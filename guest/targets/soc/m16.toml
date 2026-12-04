@@ -1,0 +1,74 @@
+# The LG M16 (LG1312), W16M's SoC: LG's kdrivers (lg115x.ko), on M16's 3.16.7 kernel
+# (3.16.7-77.deua.4, kdrv_lg1312 built in). Read from W16M 05.70.45 (HE_DTV_W16M_AFADATAA).
+# BASE_ProbeChipRev's table has M16 as id 0x18 (no M16P row); lxboot's only chip string is "M16B0",
+# so CHIP_REV 0x18b0, ACE_REV the same without ace=. KADP and the HAL test >= 0x18a0 only.
+# /proc/lg/base has chip_rev, ace_rev, platform, board_opt and graphic_res (KADP's lx_chip_rev,
+# lx_chip_plt, lx_board_opt, lx_chip_graphic_res read them). CHIP_PLT 0x2000 (only a
+# pioneer.board=...FHD gives 0x1000, which lxboot never passes); GFX_RES a constant 1920x1080.
+# BOARD_OPT from modelopt=: 0x20000 | DDR (strap 14 '1': 1.5 GB, 0x3000) | VBY1 0x200 | LCD 0x20 |
+# the SoC combination (straps 9-10 "00", M16+F16: 2): 0x23222, which board.cmdline's modelopt
+# gives; HAL_GAL_Init tests only its bit 0 (M16_ONLY).
+# The I2C devices: W16M's RELEASE.cfg "[i2c]MICOM:2:0x52:2", "[i2c]NVM:5:0xA0:1" and the one
+# NTP7515 of AMP_NTP7515_1AMP, "[i2c]NTP7515:1:0x54:1" (HAL_I2C_Read's handle[channel - 1]:
+# /dev/lg/iic<channel - 1>). Its device_table has spidev0.0 and 0.1.
+# Its security engine (/dev/lg/se0, ioctls 0x5301, 0x53fe, 0x53ff, 0x5380): the kernel's SE rows for
+# a chip above 0x179f, se_mem 0x7f600000 (2 MiB) and se_tzfw 0x7f800000 (8 MiB); W16M's kadpd has no
+# se-kadpd child (no netlink). KADP_LOGM_WriteLog's stride is 0x54 (84 bytes; the kernel's table
+# 200 x 84). GPIO_DevInit: 144 pins (18 banks).
+# Its display engine (/dev/lg/de0): de_capacity is DE_REG_M16_GetCapacity (no DDR branch): chip 5,
+# 4 windows and layers, 3840x2160 in and out, out 60 Hz, mvir 2, 3D out 1, VT up to 1920x1080, no
+# left-top align, display de-interlacing, scaling up to 1920x1080 and down to 320x240, location
+# limit 2. de_abi: W16M's KADP numbers SetVTM 86 and GetVTM 87 (112 bytes), SetVTMBlockState 90,
+# GetSysStatus 10, GetSourceStatus 26 (32 bytes) and GetOutFrRate 8; it has no GET_VTM_BUFFER, and
+# numbers the sub-window mode and source sizes as M16P (de_sub_win: 52, 53, 55, 56; HAL_VT's
+# GetVideoFrameOutputDeviceOutputInfo, and with it DILE_VT_Create, fails without GET_SUB_MODE). Its
+# HAL_VT has no floor for a frame address; de_mem is the emulator's, below the SE region. de_panel
+# LX_PANEL_TYPE_3840, the UD panel of the board. M16 has no HDR LUT map (PE_HDR_*): no pe_hdr.
+# The audio master: GET_KDRV_HANDLE nr 17, GET_EVENT nr 41 (0x80044d11, 0xc0084d29), LX_AUD_DEV_MAS0
+# 23 (the kernel's device names: DEC0-1, ENC0-1, CAP0-5, REN0-11, MAS0), no audio processing status;
+# SET_SE_FN nr 16 (0x40184d10), SetSpdifOutput nr 3 (0x40044d03). The BE: GET_FIRMWARE_INFO_ADDR
+# nr 22 and REG_ACCESS nr 20 (0x80084416, 0xc0104414: M14's pair), LED_GET_REG_INFO nr 51
+# (0x80384433); BE_LED_HAL_Init's M16 branch: the LED block at 0xc8020000 for the CPU and the MCU,
+# M16P's twelve offsets. bootd's Logger::getHWTime reads SP804 timer 2 at 0xfd100000 and divides by
+# 198000000.
+# W16N's kernel, lxboot and device_table are W16M's (the kernel differs only in its build time),
+# and its own libkadaptor issues the same numbers.
+
+board_cmdline = "/etc/emulator/board.cmdline"
+# The 65UH9500's area, a US set's (board.cmdline): W16M's _aDefineContinent entry 10 ("US"),
+# LANG_COUNTRY_US 14, HWSETTING_US 5
+continent = [10, 14, 5]
+# Its input ports, EXT_VIDEO_INPUT_ADJ and EXT_AUDIO_INPUT_ADJ of tvservice's gToolOptionDB, from
+# W16M's RELEASE.cfg (UH66 defaults), read by host/tools/research/model-config.py
+inputs = [1, 2, 3, 4, 1, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 4, 3, 2, 1, 0, 0, 0, 0]
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W16M 05.70.45's libmali.so.0.1 is the Midgard r9p0 DDK
+gles = "3.1"
+
+[[modules]]
+name = "lg115x"
+params = [
+    "chip_rev=0x18b0",
+    "ace_rev=0x18b0",
+    "platform=0x2000",
+    "graphic_res=0x07800438",
+    "board_opt=0x23222",
+    "i2c=micom:1:0x52,nvm:4:0xa0,amp:0:0x54",
+    "spi_cs=2",
+    "se_mem=0x7f600000:0x200000",
+    "se_tzfw=0x7f800000:0x800000",
+    "logm_obj=84",
+    "de_mem=0x7e000000:0x1000000",
+    "de_capacity=5:4:4:3840:2160:3840:2160:0:60:2:1:1920:1080:0:0:1:1:1920:1080:1:320:240:2",
+    "de_panel=4",
+    "de_abi=86:87:90:10:26:8",
+    "de_sub_win=1",
+    "gpio_pins=144",
+    "amst=17:41:23",
+    "amst_se=16",
+    "amst_spdif=3",
+    "be=22:20",
+    "be_led=51:0xc8020000:0xc8020000:0x4c0:0x4c4:0x4c8:0x4e4:0x4e8:0x4dc:0x4e0:0x4cc:0x4d0:0x4d4:0x4d8:0x290",
+    "timer_hz=198000000",
+]

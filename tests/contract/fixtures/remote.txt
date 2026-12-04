@@ -1,0 +1,27 @@
+# The remote line protocol: `beanjar remote pipe`'s stdio (host/core/beanjar/display/pipe.py) and
+# beanjar-vnc's --remote-local socket (host/vnc/remote.c), which the viewer of another machine
+# reaches with `ssh -W remote-local.sock`. One line a message, both ways, in this order: "<" a line
+# the host says (the first one, ready, as it starts), ">" a line the client sends (the viewer core,
+# host/viewer/core/remote-proto.c, and beanjar-web relay these; a valid one gets no answer), "@"
+# an event on the host (the guest turned the picture, for a model that turns), which it says.
+# The session is a 1280x720 display with a touch screen.
+< ready
+> down 0x7c
+> up 0x7c
+> down 124
+> up 124
+> down 0xdb30
+> up 0xdb30
+> pointer 640 360 1 1280x720
+> pointer 640 360 0 1280x720
+> touch begin 0 640 360 1280x720
+> touch move 0 650 370 1280x720
+> touch end 0 650 370 1280x720
+> probe
+< error: not 'down CODE' or 'up CODE': probe
+> down 999
+< error: IR code 999 is not 0 to 255 or 0xdb00 to 0xdbff
+> pointer 640 360 9 1280x720
+< error: not 'pointer X Y BUTTONS WxH': pointer 640 360 9 1280x720
+@ rotation 90
+< rotation 90

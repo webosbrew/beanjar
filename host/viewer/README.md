@@ -1,8 +1,13 @@
 # Beanjar Viewer
 
 Beanjar's desktop viewer (application ID `org.webosbrew.beanjar.viewer`): a GTK 4 window for QEMU's
-D-Bus display (docs/dev/architecture/viewer.md). Run it **on the QEMU host**:
-imported dmabuf file descriptors cannot cross SSH or another machine. The guest picture is drawn
+D-Bus display (docs/dev/architecture/viewer.md). For a local VM it runs **on the QEMU host**:
+imported dmabuf file descriptors cannot cross SSH or another machine. For a VM on another
+registered host, `beanjar viewer open HOST/NAME` runs it here with `--vm HOST/NAME`: the picture
+is the host's beanjar-vnc's H.264, decoded by the core (libavcodec, the hardware decoder first),
+the sound its Opus, the input its RFB and remote pipe, all through the manager's ssh
+(docs/dev/architecture/viewer.md, "A VM on another host"; `--bitrate KBITS`, `--hwdec`, and
+`--latency-probe MS`, which measures the picture's round trip). The guest picture is drawn
 in a `GtkGLArea` by the viewer's C core (`libbeanjar-viewer-core.so`: the D-Bus listener, the OSD
 over the video windows, LG's cursor, decoded-media presentation, audio, input); the window around it (libadwaita),
 a status bar with CPU/Disk/Net and the TV remote in a window of its own, is Python with PyGObject
@@ -15,7 +20,8 @@ audio and the media audio play through SDL audio. The same core without a window
 On Debian, install `libsdl2-dev libglib2.0-dev libegl-dev libgles-dev pkg-config`
 and a C compiler. The per-VM media helper decodes with the private FFmpeg that the
 host build downloads (`packaging/vendor.toml`, docs/dev/guides/build.md, "The prebuilt programs");
-the viewer has no FFmpeg dependency. SDL 2.26 or newer is required. The window needs GTK 4 and libadwaita for
+the viewer core links that FFmpeg's libavcodec and libavutil (`ffmpeg-helper`, no `-dev`
+package) to decode a VM on another host. SDL 2.26 or newer is required. The window needs GTK 4 and libadwaita for
 Python: `python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 blueprint-compiler` (GTK 4.12 and libadwaita 1.7 or newer; Debian 13
 on both machines: 4.18 and 1.7.6), at build time too, for its layouts (below); without it the viewer builds and runs headless only. The viewer is part
 of the host build (`meson.build` here, docs/dev/guides/build.md), which publishes `build/viewer/`:
@@ -26,7 +32,7 @@ viewer is not disturbed):
 ```sh
 scripts/build.sh host
 LAYERS=normal,gl DISPLAY_BACKEND=dbus host/scripts/vm-launcher start
-build/viewer/beanjar-viewer "unix:path=$PWD/build/dbus.sock" --remote
+build/viewer/beanjar-viewer "unix:path=$(readlink -f build/sockets)/dbus.sock" --remote
 ```
 
 Run the last command in the host desktop session (Wayland or X11). The VM itself remains
@@ -40,7 +46,7 @@ The window is a libadwaita window in the dark style: a compact header bar with t
 firmware (from the library VM's directory; "webOS" for the checkout's own VM) between the remote's
 **Back**, **Home** and **Settings** keys (sent as the remote's IR buttons) and **Save Screenshot**
 (the guest picture only, as PNG in `~/Pictures` or `~`), **Fullscreen** and the **Remote** toggle;
-the picture; the status bar. Messages (the screenshot saved) are toasts over
+the picture; the status bar, with the USB, Sound and Tuner buttons on its left. Messages (the screenshot saved) are toasts over
 the picture. F11 toggles fullscreen, which hides the header bar and the status bar; like the Menu
 key, F11 is not sent to the guest. Nothing in the chrome takes keyboard focus.
 
@@ -82,7 +88,7 @@ These are client settings documented in the
 
 The cursor is the guest's cursor plane: LG's gm puts libim's frames on it, and the soc layer's
 libdile_gal (guest/layers/soc/h13) sends its picture, visibility and libim's position through the
-`webos.cursor` virtio-serial port to `build/cursor.sock`. The viewer uses the socket next to the
+`webos.cursor` virtio-serial port to `build/sockets/cursor.sock`. The viewer uses the socket next to the
 D-Bus socket, or `--cursor-socket PATH`; the launcher accepts `CURSOR_SOCK`.
 Only one viewer can own this cursor connection. Stereo cursor modes are not
 implemented. No firmware cursor assets are bundled with the viewer.
@@ -103,7 +109,7 @@ To try out an edited layout without a build, give the viewer the directory of `.
 compiles them at start with blueprint-compiler:
 
 ```sh
-build/viewer/beanjar-viewer "unix:path=$PWD/build/dbus.sock" --remote --ui-dir host/ui/data/viewer
+build/viewer/beanjar-viewer "unix:path=$(readlink -f build/sockets)/dbus.sock" --remote --ui-dir host/ui/data/viewer
 ```
 
 `--ui-dir` also takes a directory of compiled `.ui` files (all of them), e.g. compiled by hand:
@@ -140,12 +146,28 @@ is none:
 - **Net**: the guest's download and upload rates, from `tap0` in QEMU's network namespace
   (`/proc/<pid>/net/dev`, mode=mitm); mode=direct and link=off have no host-side counters.
 
-The pid is the launcher's `qemu.pid`; it and `viewer-qmp.sock` are looked up next to the D-Bus
-socket (the launcher, `host/core/beanjar/runtime/qemu.py`, writes both on every start path; `QEMU_PIDFILE`,
+The pid is the launcher's `qemu.pid`, looked up in the run directory that the D-Bus socket's
+directory links as `run/`, and `viewer-qmp.sock` next to the D-Bus socket (the launcher, `host/core/beanjar/runtime/qemu.py`, writes both on every start path; `QEMU_PIDFILE`,
 `VIEWER_QMP_SOCK`). A VM started otherwise shows `—` with the reason. It is coloured as a
 libadwaita bottom bar (the header bar's colours), with dimmed labels and the success colour for a
 lit LED. The Remote toggle and the window's buttons are in the header bar. Nothing in the bar takes keyboard
-focus. `--no-statusbar` hides it.
+focus. `--no-statusbar` hides it, and with it the device buttons.
+
+**Device buttons** (`beanjar_ui/viewer/devices.py` without GTK, `devices_ui.py` the popovers): three
+menu buttons left of the indicators, each with a popover that opens upward, for a library VM:
+**USB** on every VM (`io usb list`, each device with a detach button; attach the virtual gamepad,
+the virtual camera, a disk image as a USB stick, or a USB device of this machine), **Sound** where
+the VM presents a sound bar bus (a switch for `io soundbar attach` and `detach`, a state line from
+`io soundbar show`) or the microphone (`io mic play FILE`), and **Tuner** where it presents the
+tuner (the lineup, a switch per physical channel, Map all and Unmap all, a recording on a channel,
+what the set is tuned to; all `io tuner`). What a VM presents is the core's capability rule
+(`beanjar/firmware/capability.py`: its board wired for it, its retail model not without it, the
+target's state `works` or `unknown`; `docs/dev/architecture/firmware-targets.md`), as its launch
+recorded it while it runs (`run/capabilities.json`). The viewer reaches the VM only by running `python3 -m beanjar --library L ... local/NAME
+--json` on a worker thread, never on the main loop; the core is used in this process for the
+capability checks alone. A popover reads the VM's state when it opens: nothing polls. The camera and
+a host USB device are `io usb attach` children the viewer owns; detaching one, or closing the
+viewer, sends them SIGTERM (then kill after 5 s).
 
 **Standby** (Quick Start+, docs/dev/architecture/suspend.md): the same QMP connection asks `query-chardev`
 each second; while the guest holds its `webos.standby` port open (chardev `standby`), the TV is in
@@ -262,14 +284,17 @@ constants at the top of `remote_layouts.py`; every colour on the bodies and keys
 A held key is its face mixed 25% toward black (light) or 30% toward white (dark); dimmed keys
 (below) are drawn at 40% opacity.
 
-- It is always a window of its own, "Remote", or hidden; it is never docked into the TV window,
+- It is always a window of its own, "Remote", or closed; it is never docked into the TV window,
   which keeps the picture and the status bar only and never changes size for it. The header
-  bar's Remote toggle and the PC Menu key show and hide it; `--remote` shows it at start. On X11
-  it first appears right of the TV window; on Wayland the compositor places it.
-- The window stays above the TV window and is 1.125x as tall as the picture (1.125x to 2.25x the
+  bar's Remote toggle and the PC Menu key show and close it; `--remote` shows it at start. Each show builds a
+  new window and each close destroys it (a merely hidden GTK 4 window keeps its Wayland surface,
+  and WSLg leaves a stale window). On X11 it first appears right of the TV window and then where
+  it was last closed; on Wayland the compositor places it. The chosen layout is kept.
+- The window is an independent toplevel, not transient for the TV window (a click on the picture
+  can put it behind the TV window while its toggle still says shown), and is 1.125x as tall as the picture (1.125x to 2.25x the
   layout: the normal remote 212x734 to 423x1467), following the picture's size: taller than the
   picture beside it (734 px beside the default 540 px picture, 1125 px beside a 1000 px one). The Remote toggle
-  is on exactly while the remote is on screen, however it was shown, hidden or minimized. It is
+  is on exactly while the remote is on screen, however it was shown, closed or minimized. It is
   shaped like the physical
   remote: no title bar or frame, transparent around the body, and clicks in the transparent
   corners go to whatever is under them (the window's input region is the body). Drag the body,
@@ -282,7 +307,7 @@ A held key is its face mixed 25% toward black (light) or 30% toward white (dark)
   **Place Next to TV** (X11 only; hidden on Wayland, where the compositor places windows). While
   the menu is open the keyboard is the menu's.
 - Escape (not sent to the guest while that window has focus; the remote's BACK is the guest's
-  back key) and closing the window from the desktop hide it too.
+  back key) and closing the window from the desktop close it too.
   Transparency needs a compositor: under a bare X server (Xvfb) the corners are drawn black.
 - Mouse-down on a button sends the button down, mouse-up (anywhere; the press holds the pointer)
   its release, so holding a button is a long press: the micom repeats it (below). The held button
@@ -469,7 +494,7 @@ Headless checks (`tests/regress/audio/check-audio.py`: header, FFT peak, RMS, du
 silence gaps; `--make-tone` writes a test WAV):
 
 ```sh
-build/viewer/beanjar-viewer "unix:path=$PWD/build/dbus.sock" --headless --seconds 12 \
+build/viewer/beanjar-viewer "unix:path=$(readlink -f build/sockets)/dbus.sock" --headless --seconds 12 \
   --audio-wav build/viewer-audio.wav &
 python3 tests/regress/audio/check-audio.py --make-tone build/share/out/tone-1k-3s.wav --seconds 3   # the VM's output share
 host/scripts/vm-launcher console 'webos-enter aplay -q -D hw:0,0 /mnt/host/out/tone-1k-3s.wav' 5
@@ -489,7 +514,7 @@ the guest card has no capture stream (`streams=1`).
 
 ## Video
 
-`video.c` (in `core/`, like every C file below) reads the guest's media-window table through the VM helper at `build/video.sock`
+`video.c` (in `core/`, like every C file below) reads the guest's media-window table through the VM helper at `build/sockets/video.sock`
 next to the D-Bus socket (`--video-socket PATH`; the launcher takes `VIDEO_SOCK`). The helper
 owns the QEMU-side `qemu-video.sock` for the `webos.video` virtio-serial port. The writer is LG's tvservice, through the video scaler HAL of `guest/layers/soc/h13`:
 one context per scaler window, `MAIN` or `SUB`, from videosinkmanager, tv.display, tv.avblock and
@@ -497,7 +522,7 @@ tv.power's AV mute, with the scaler input it is connected to. The wire format is
 `include/webos-video.h`: the whole table of contexts in every frame, repeated every second.
 
 `core/media.c` presents, `core/media-ipc.c` transports and `core/media-frame.c` owns received
-frames for the decoded output from the per-VM `media-helper` at `build/media-<n>.sock`
+frames for the decoded output from the per-VM `media-helper` at `build/sockets/media-<n>.sock`
 (`--media-socket PREFIX`, default `<dir of the D-Bus socket>/media`; the launcher takes
 `MEDIA_SOCK`). The helper owns QEMU's `webos.media.0`..`7` compressed ports and all FFmpeg
 video/audio decoding and resampling. Guest caps, compressed buffers and lifecycle still use
@@ -538,13 +563,16 @@ raw compressed sockets cannot be fed directly to this viewer.
   next to the guest's PulseAudio stream (the OS mixes the two); `--media-latency MS` is the output
   latency to compensate (default: two SDL buffers). Headless without `--sdl-audio`, or when no
   device opens, a thread consumes it in real time instead, as it does with `--media-silent` in a
-  window too (heard nowhere: `scripts/regress --tv --viewer`'s decode step). `--media-wav OUT.wav`
+  window too (heard nowhere: `scripts/regress --tv --viewer`'s web step). `--media-wav OUT.wav`
   records the mix (48 kHz float stereo). Compressed data always flows at standard volume; the
-  TV's master volume and speaker mute apply to the final mix as the guest's sound card applies
-  them to the TV's own sound: the gain the firmware set (lgemu.ko's `snd.c`) comes as a line at
-  each change in `sound-status` beside the bus socket (`--sound-status PATH` for another bus
-  address; none: unity), looked at every 100 ms, and a change ramps over one mixing block. The
-  viewer's virtual AMP (`--media-volume`, `--media-mute`) multiplies on top.
+  TV's master volume and speaker mute apply to the final mix and to the guest's own sound, which
+  the guest's card plays at full scale: the viewer is the amplifier. The gain the firmware set
+  (lgemu.ko's `snd.c`) comes as a line at each change in `sound-status` beside the bus socket
+  (`--sound-status PATH` for another bus address; none: unity), looked at every 100 ms, and a
+  change ramps over one mixing block or one guest Write. The VM's `tv_volume` (`run/tv-volume`,
+  followed as it changes; `--tv-volume follow|ignore` fixes it) says whether the level applies
+  (follow) or only the speaker mute (ignore). `--audio-wav` records the guest's sound after it.
+  The viewer's virtual AMP (`--media-volume`, `--media-mute`) multiplies on top of the media mix.
 - The helper's `RUN_DIR/media/media-helper.log` (rotated to `media-helper.log.1` at 4 MiB,
   rate-limited per line kind and port: docs/dev/architecture/video.md) records codec selection,
   lifecycle and decoder statistics (`decode N video session=S: h264 sw packets= decoded= dropped= errors= decode=...`).
@@ -601,7 +629,7 @@ shared memory, and the viewer draws it in a WSLg window:
 ```sh
 scripts/build.sh host                     # the viewer, and the patched QEMU published
 LAYERS=normal,gl DISPLAY_BACKEND=dbus NET_LINK=off host/scripts/vm-launcher start
-build/viewer/beanjar-viewer "unix:path=$PWD/build/dbus.sock"
+build/viewer/beanjar-viewer "unix:path=$(readlink -f build/sockets)/dbus.sock"
 host/scripts/vm-launcher stop
 ```
 
@@ -659,7 +687,7 @@ prints it), so `beanjar elements --from-png OUT-<ms>.frame.png --json` can be co
 SDL's offscreen driver creates an EGL context without opening a desktop window:
 
 ```sh
-build/viewer/beanjar-viewer "unix:path=$PWD/build/dbus.sock" \
+build/viewer/beanjar-viewer "unix:path=$(readlink -f build/sockets)/dbus.sock" \
   --headless --seconds 5 --size 960x540 \
   --replay tests/regress/input/pointer.replay --screenshot build/viewer.ppm
 python3 tests/regress/input/check-viewer.py [RUN_DIR [LOG_DIR]]   # a library VM: its run/ and logs/
@@ -679,15 +707,18 @@ scanout. Operations: `motion X Y`, `down BUTTON`, `up BUTTON` (SDL buttons 1/2/3
 `wheel STEPS`, `keydown NAME`, `keyup NAME` (SDL scancode names; the PC keyboard, so Home is
 the remote's HOME), `irdown CODE`, `irup CODE` (a remote button, its LG IR data code, e.g. 0x72, or an extended code, 0xdb30),
 `localdown CODE`, `localup CODE` (the set's own key, its micom local key code: 0xea the one key or a
-joystick's centre, 0x00-0x03 a joystick's directions; include/webos-ir.h), `blur`, and `resize WIDTH HEIGHT`; `--replay` always runs headless. `--screenshot` writes the final
+joystick's centre, 0x00-0x03 a joystick's directions; include/webos-ir.h), `blur`, and `resize WIDTH HEIGHT`; `--replay` always runs headless; `--rotation-file PATH` (a VM's `run/rotation`) maps the replay's pointer for the guest's turn, as `beanjar-vnc` does. `--screenshot` writes the final
 scaled picture (rendered offscreen at the drawable size, guest only) as PPM. Headless runs until
 `--seconds N`, SIGTERM/SIGINT or the display going away.
+`--front-end` makes it the VM's front end, as the window and `beanjar-vnc` are: it serves
+`org.beanjar.Display1`, so `beanjar remote press` (the remote through its `ir.sock` connection) and
+`beanjar screenshot` go through it (scripts/regress's BML step, which has no other front end).
 `--screenshot-every MS` also writes `OUT-<ms after the first scanout>.ppm` during the run. The
 window's own equivalent is `--capture OUT.ppm --capture-every MS` (the same files, the composite
 at 960x540 whatever the window's size), since `--screenshot` selects the headless program. `--capture-control FILE` (with
 `--capture-every MS` in a window, `--screenshot-every MS` headless) captures only while FILE
-exists, into the OUT.ppm its first line names, at 480x270, the ms counted from when it appeared:
-one viewer for many recordings (scripts/regress's decode step).
+exists, into the OUT.ppm its first line names, at 960x540, the ms counted from when it appeared:
+one viewer for many recordings (scripts/regress's web step).
 `--hide-planes video,ui,cursor` (any of them, comma-separated) leaves those planes out of the
 picture and its screenshots, headless or in the window, whose More menu shows or hides each (UI,
 Video, Cursor) for that window only; the guest's capture and `beanjar screenshot` always have all

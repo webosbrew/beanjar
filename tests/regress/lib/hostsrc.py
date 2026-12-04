@@ -5,7 +5,7 @@
 Each VM host keeps a bare repository, BARE in its home, made on first use. A run pushes the
 commit it tests there (git push: only the objects the host lacks), at REF_PREFIX<source commit>,
 and checks it out into the host's checkout DEST, exactly: files the commit does not have go,
-except what belongs to the host (PROTECTED: build outputs, scratch, what Meson
+except what belongs to the host (PROTECTED: build outputs, scratch, its regress.local.toml, what Meson
 unpacks and caches under subprojects/). Unchanged files keep their modification times, so the
 host's incremental build stays incremental. A push never touches DEST; only a run's checkout does,
 under the host-wide lock (lock_cmd) that every writer of DEST takes.
@@ -14,6 +14,7 @@ Commands here are shell text for the VM host, run from its home directory over s
 this machine; nothing here runs them.
 """
 
+import json
 import shlex
 
 BARE = "beanjar-src.git"  # in the VM host's home
@@ -26,6 +27,7 @@ PROTECTED = (
     "/.git/",  # a repository a host may keep there of its own (git clean -ff would remove it)
     "/build/",
     "/scratch/",
+    "/tests/regress.local.toml",  # the regress settings: a host's own (seed_config_cmd)
     "/subprojects/*/",
     "!/subprojects/packagefiles/",
     "/subprojects/packagecache/",
@@ -65,6 +67,11 @@ def index_name(dest):
 STAMP = "source-identity.toml"  # packaging/identity.py's STAMP
 
 
+def stamp_cmd(stamp):
+    """From DEST's top: write the identity stamp (checkout_cmd's, for a tree sent without .git)."""
+    return f"printf %s {shlex.quote(stamp)} > {STAMP}"
+
+
 def checkout_cmd(dest, sha, stamp=None):
     """Make DEST (relative to home) hold exactly the tree of commit sha, PROTECTED excepted:
     checkout -f writes what differs from DEST's index and removes what that index has and sha has
@@ -81,7 +88,22 @@ def checkout_cmd(dest, sha, stamp=None):
         # by a --working-tree sync) is not rewritten
         "{ git update-index -q --refresh >/dev/null 2>&1 || true; } && "
         f"git checkout -q -f --detach {shlex.quote(sha)} && git clean -q -ffdx {excludes}"
-        + (f" && printf %s {shlex.quote(stamp)} > {STAMP}" if stamp else "")
+        + (f" && {stamp_cmd(stamp)}" if stamp else "")
+    )
+
+
+CONFIG = "tests/regress.local.toml"
+
+
+def seed_config_cmd(coordinator):
+    """From the checkout's top: write CONFIG with this machine's coordinator only where the host has
+    no such file (never over a host's own: noclobber makes the write fail where the file is there).
+    A host's local runs need only the coordinator; hosts, sync and dest would make them reach out
+    to other hosts."""
+    text = f"coordinator = {json.dumps(coordinator)}\n"
+    return (
+        f"test -e {CONFIG} || {{ mkdir -p tests && (set -C; printf %s {shlex.quote(text)} > {CONFIG}) "
+        "2>/dev/null; true; }"
     )
 
 

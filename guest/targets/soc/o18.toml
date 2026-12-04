@@ -41,6 +41,10 @@ inputs = [1, 2, 3, 4, 1, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 4, 3, 2, 1, 0, 0
 # W19O's Linux I2C adapters (above): micom on 1, the NVM on 4, the two amplifiers on 0
 lgemu = ["i2c_buses=0,1,2,3,4,5,6,7,8,9", "i2c_dev=micom:1:0x29,nvm:4:0x50,amp:0:0x2a,amp:0:0x2b"]
 
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa gives a
+# context: W19O 05.50.00's libmali.so.0.1 (Bifrost, Mali-G71) prints "OpenGL ES 3.2 v1.r4p0-01rel0"
+gles = "3.2"
+
 [[modules]]
 name = "lg115x"
 params = [
@@ -63,6 +67,8 @@ params = [
     "gpio_level=87:1",
     "pe_hdr=0x7a100000",
     "amst=27:76:23:66:67",
+    "amst_se=60",
+    "amst_se_fn=13",
     "be=0:16",
     "be_led=45:0xc9020000:0xc9020000:0x4c0:0x4c4:0x4c8:0x4e4:0x4e8:0x4dc:0x4e0:0x4cc:0x4d0:0x4d4:0x4d8:0x290",
 ]

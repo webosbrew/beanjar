@@ -7,11 +7,30 @@
  * it gets the compressed stream that our audio_dec passes through under raw caps naming the
  * stream's own (esdec.c), or really raw PCM straight from the demuxer, and sends either to the
  * host as h13's adecsink does (essink.c), providing a monotonic GstSystemClock as the pipeline
- * clock, which the host follows. */
+ * clock, which the host follows.
+ *
+ * W18H's "audiosink" (LX_AUDIO_NEW: libgstaudiosink_new-1.0.so, plugin audio_sink_new, beside
+ * M16P's audio_sink) is the same sink as GstAudioRender, of rank primary, with one property more
+ * (audio-be-delay); W18H's gstcool.conf makes it the default audio sink and ranks audio_sink 0
+ * (gst-inspect of W18H 05.50.70).
+ *
+ * W19H's, W19O's and W19K's (LX_AUDIO_LX with LX_AUDIO_NEW: libgstlxaudiosink.so, plugin
+ * lxaudiosink) is that sink as GstLxAudioRender, of rank secondary, without serverside-trickplay,
+ * its version 20180329 (gst-inspect of W19H 05.50.00). */
 #include <gst/gst.h>
 #include <string.h>
 #include "props.h"
 #include "essink.h"
+
+#ifdef LX_AUDIO_LX
+#define GstAdecSink      GstLxAudioRender
+#define GstAdecSinkClass GstLxAudioRenderClass
+#elif defined(LX_AUDIO_NEW)
+/* the stock type's name (the element's default name: audiorender0); M16P's audio_sink, in the
+ * same process, has GstAdecSink */
+#define GstAdecSink      GstAudioRender
+#define GstAdecSinkClass GstAudioRenderClass
+#endif
 
 GST_DEBUG_CATEGORY_STATIC(audiosink_debug);
 #define GST_CAT_DEFAULT audiosink_debug
@@ -41,7 +60,9 @@ enum {
     P_DECODED_SIZE,
     P_UNDECODED_SIZE,
     P_CURRENT_PTS,
+#ifndef LX_AUDIO_LX
     P_SERVERSIDE_TRICKPLAY,
+#endif
     P_LIPSYNC_OFFSET,
     P_DISABLE_GSTSYNC,
     P_LIPSYNC,
@@ -61,6 +82,9 @@ enum {
     P_FADE,
     P_FADE_VOLUME,
     P_CLOCK_SOURCE,
+#ifdef LX_AUDIO_NEW
+    P_AUDIO_BE_DELAY,
+#endif
     P_VERSION,
     N_PROPS = P_VERSION
 };
@@ -69,7 +93,9 @@ static const struct prop_def props[N_PROPS] = {
     {"decoded-size", "Decoded Data Length", G_TYPE_UINT64, 0},
     {"undecoded-size", "UnDecoded Data Length", G_TYPE_UINT64, 0, NULL, R},
     {"current-pts", "Get current PTS", G_TYPE_UINT64, 0},
+#ifndef LX_AUDIO_LX
     {"serverside-trickplay", "Set server's trick play mode", G_TYPE_BOOLEAN, 0},
+#endif
     {"lipsync-offset", "Audio's lipsync offset(msec)", G_TYPE_UINT, 268435455},
     {"disable-gstsync", "Disable Basesink's Sync", G_TYPE_BOOLEAN, 0},
     {"lipsync", "Set Lipsync Mode", G_TYPE_BOOLEAN, 1},
@@ -89,7 +115,15 @@ static const struct prop_def props[N_PROPS] = {
     {"fade", "Set the fade volume", PROP_STRUCTURE, 0, NULL, W},
     {"fade-volume", "get the fade volume", G_TYPE_INT, -1, NULL, R},
     {"clock-source", "acquire the source of clock", G_TYPE_STRING, 0},
+#ifdef LX_AUDIO_LX
+    {"audio-be-delay", "Total delay from render to spk", G_TYPE_UINT, 106, NULL, R},
     {"version", "Version of audio sink", G_TYPE_UINT, 20180329, NULL, R},
+#elif defined(LX_AUDIO_NEW)
+    {"audio-be-delay", "Total delay from render to spk", G_TYPE_UINT, 106, NULL, R},
+    {"version", "Version of audio sink", G_TYPE_UINT, 20171013, NULL, R},
+#else
+    {"version", "Version of audio sink", G_TYPE_UINT, 20180329, NULL, R},
+#endif
 };
 #endif
 
@@ -178,7 +212,12 @@ static void gst_adec_sink_class_init(GstAdecSinkClass *klass)
 #endif
     gst_element_class_add_pad_template(element, gst_static_pad_template_get(&sink_template));
     gst_element_class_set_static_metadata(
-        element, "audio sink", "Sink/Audio",
+        element, "audio sink",
+#if defined(O22N2_MEDIA) && LX_REL == 21
+        "Sink/Audio/Hardware", /* W21K's class */
+#else
+        "Sink/Audio",
+#endif
         "LG's audio sink for the emulator: provides the clock, sends the audio to the host viewer",
         "Beanjar");
 }
@@ -196,13 +235,23 @@ static gboolean plugin_init(GstPlugin *plugin)
 #ifdef O22N2_MEDIA
     /* secondary in each firmware's own registration, W24G's too */
     return gst_element_register(plugin, "audiosink", GST_RANK_SECONDARY, gst_adec_sink_get_type());
+#elif defined(LX_AUDIO_LX)
+    return gst_element_register(plugin, "audiosink", GST_RANK_SECONDARY, gst_adec_sink_get_type());
+#elif defined(LX_AUDIO_NEW)
+    return gst_element_register(plugin, "audiosink", GST_RANK_PRIMARY, gst_adec_sink_get_type());
 #else
     return gst_element_register(plugin, "audio_sink", GST_RANK_PRIMARY, gst_adec_sink_get_type());
 #endif
 }
 
 #define PACKAGE "beanjar"
-#ifdef O22N2_MEDIA
+#ifdef LX_AUDIO_LX
+#define AUDIO_PLUGIN lxaudiosink
+#elif defined(LX_AUDIO_NEW)
+#define AUDIO_PLUGIN audio_sink_new
+#elif defined(O22N2_MEDIA) && LX_REL == 21
+#define AUDIO_PLUGIN lxaudiosink /* W21K's older LX name */
+#elif defined(O22N2_MEDIA)
 #define AUDIO_PLUGIN lgaudiosink
 #else
 #define AUDIO_PLUGIN audio_sink

@@ -21,7 +21,9 @@ import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "host", "core"))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "lib"))
 
+import scratch
 from beanjar.tuner import arib as arib
 from beanjar.tuner import band, lineup, mux
 
@@ -224,7 +226,7 @@ def sections(data):
 class StreamTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.dir = tempfile.mkdtemp(prefix="arib-")
+        cls.dir = scratch.mkdtemp("arib-")
         cls.ts = arib.make(os.path.join(cls.dir, "bml.ts"), LINEUP, "27", time.time())
         xml = subprocess.run(
             ["tstables", "--japan", "--xml-output", "-", cls.ts], capture_output=True, check=True

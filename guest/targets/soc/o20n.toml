@@ -26,6 +26,11 @@
 # - be_led: KADP_BE_LED_GetRegInfo's 0x8038442d (nr 45; HAL_VPQ_LED_Initialize fails without it),
 #   answered as the kernel's BE_LED_HW_O20_Get_RegInfo does: M17's block and offsets. No `be`:
 #   KADP has no GET_FIRMWARE_INFO_ADDR here.
+# - The security engine (/dev/lg/se0): KADP's SE layer opens it at its first call and, when that
+#   fails, its cleanup drops the SE lock's state, so the system-wide lock (semaphore 0xF0D0C0B0)
+#   stays taken: securitymanager, ppm and app removal then waited forever. The kernel's
+#   SE_InitCfg gives O20 (0x24) row 0 of gMemCfgSE and gMemCfgSE_TZFW, as O18's (guest/targets/soc/
+#   o18.toml), the same in W21O's and W21K's kernels; KADP's se-kadpd uses netlink family 31.
 
 board_cmdline = "/etc/emulator/board-atsc.cmdline"
 lgemu = [
@@ -34,6 +39,10 @@ lgemu = [
 ]
 light_bus = 5
 thermal = true
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W21O 03.70.05's bsppart libmali.so.0.1 prints "OpenGL ES 3.2 v1.r9p0-01rel0"
+gles = "3.2"
 
 [[modules]]
 name = "lg115x"
@@ -46,4 +55,7 @@ params = [
     "gpio_lines=109",
     "gpio_level=16:1,91:1,94:1,85:1",
     "be_led=45:0xc9020000:0xc9020000:0x4c0:0x4c4:0x4c8:0x4e4:0x4e8:0x4dc:0x4e0:0x4cc:0x4d0:0x4d4:0x4d8:0x290",
+    "se_mem=0x7d300000:0x1100000",
+    "se_tzfw=0x7e400000:0x1c00000",
+    "se_netlink=31",
 ]

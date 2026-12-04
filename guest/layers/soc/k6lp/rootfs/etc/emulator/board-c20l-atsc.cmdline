@@ -1,0 +1,25 @@
+# C20L's board (HE_DTV_C20L_AFAAATAA, 04.60.95, K6LP's "wee" FHD build, U-Boot board
+# TV006_K6LP_WEE_FHD). No retail model: the models DB has none for this OTA ID and the firmware names
+# none (libmodelOpt's default modelName WEBOS5.0, which it reports without a modelName= word). So
+# the board is the firmware's own, from host/tools/research/model-config.py (MODEL "-") over C20L
+# 04.60.95's tables and generators, nothing a retail model fixes:
+# - ToolOpt: LLS's default record of this firmware (libmodelOpt), as it is.
+# - hwopt: digit 0 1 countryType KR, the area of libdile_boardinfo's ATSC group (1, configd's KR:
+#   the line's own region for model_id.json's ATSC); d2 1 panelInterface LVDS and d3 1
+#   panelResolution FHD, the board's FHD LVDS panels (U-Boot's K6LpFHD_LVDS_60Hz); d11 3 ddrSize 1.5G
+#   (the guest's RAM, as W20L); d14 2 graphicResolution 1920x1080; the rest 0.
+# - countryGrp 1: that group.
+# Not set: the wee board's own U-Boot words (mainboardMaker WEE in modelopt, extmod=WEE_FHD), which
+# switch its wee panel and localisation paths; the generic LG board line instead.
+# Identity placeholders are replaced per VM.
+ethaddr=a8:23:fe:12:34:56
+devtmpfs.mount=1
+countryGrp=1
+modelopt=000000000
+hwopt=101100000003002000
+ToolOpt=394:22:2816:65:327476260:273714176
+debugMode=3
+serialNum=000RAXX00001
+chip=K6LPA0
+emmc_size=0x1d2000000
+cmdEnd

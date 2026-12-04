@@ -561,3 +561,28 @@ def test_probe_current_by_source_hash_not_mtime(tmp_path):
         os.utime(exe, (1e9, 1e9))
         lls.probe(tree)
     assert stamp.read_text().strip() == lls._probe_stamp(str(src), False)
+
+
+def test_host_recommends_the_desktop_and_ffmpeg(tmp_path):
+    """io mic play and the tuner streams run the system ffmpeg, and the tuner's pictures have
+    qrencode's codes: the package recommends them (a host without them gets a clear error, not a
+    failed install)."""
+    build = _build_module()
+    recommends = build.host_recommends("0.2.3")
+    assert recommends.split(", ") == ["beanjar-ui (= 0.2.3)", "ffmpeg", "qrencode"]
+    root = tmp_path / "pkg"
+    root.mkdir()
+    build.control(root, "beanjar", "0.2.3", "amd64", "x", "d", recommends=recommends)
+    assert (
+        "Recommends: beanjar-ui (= 0.2.3), ffmpeg, qrencode\n"
+        in (root / "DEBIAN/control").read_text()
+    )
+    assert "ffmpeg" not in build.host_dependencies("0.2.3", "libc6", build.load_identity())
+
+
+def test_diverted_multiarch_directory_is_a_library_directory(tmp_path):
+    build = _build_module()
+    assert build.diverted_libdirs("arm64", tmp_path) == ()
+    (tmp_path / "aarch64-linux-gnu").mkdir()
+    assert build.diverted_libdirs("arm64", tmp_path) == (tmp_path / "aarch64-linux-gnu",)
+    assert build.diverted_libdirs("amd64", tmp_path) == ()

@@ -317,7 +317,7 @@ On the Raspberry Pi 5 (KVM), `scripts/regress` booted k7lp-kisscurl (W21P, webOS
 k8hp-mullet (W22H) and o22-queue (W22O, webOS 26, two outputs) to Home with vhost-user-gpu. It
 also booted k5lp-goldilocks2 and m3-goldilocks, which went through Quick Start+ standby and
 resume (0% QEMU CPU in standby, Home after resume). The decode regression (`--tv --tv-steps decode
---decode-cases file.h264,mse.h264`) passed on k7lp-kisscurl, k8hp-mullet and lm21u-kisscurl with
+--codecs h264`) passed on k7lp-kisscurl, k8hp-mullet and lm21u-kisscurl with
 493 to 496 pictures shown of 500 to 502 decoded, 28 or 29 of 37 captures with a picture. That is
 the same as virtio-gpu-gl the same day and as the earlier reference run. The contact sheets look
 the same.

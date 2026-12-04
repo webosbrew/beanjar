@@ -4,7 +4,7 @@
 """Stand-in QEMU for the manager tests (it names itself qemu-system-fake in /proc/<pid>/comm, as the
 launcher's and the manager's checks for a QEMU expect):
 `qemu-system-fake [kernel cmdline words...]`, run by beanjar.runtime.unit as the launcher (RUN) for
-the VM directory FAKE_VM_DIR, writes run/qemu.pid, serves QMP query-status on run/qmp.sock
+the VM directory FAKE_VM_DIR, writes run/qemu.pid, serves QMP query-status on its qmp.sock in the VM's socket directory (run/sockets)
 (FAKE_QMP_STATUS, default running), writes "debug shell" to logs/console.log after
 FAKE_BOOT_DELAY seconds (default 0) and runs until SIGTERM, on which it exits 0 as QEMU does
 (which also stands for a guest power-off).
@@ -17,30 +17,94 @@ reset (SHUTDOWN guest-reset, exit 0), poweroff (SHUTDOWN guest-shutdown, exit 0)
 that lives S seconds after this exits, as the launcher's helpers outlive QEMU briefly. With
 FRESH_STATE (unit.run's temporary state of a STATE=none run) each start records the directory and
 the files it finds there in run/fake-fresh.jsonl, then writes run<n>.img into it, as a guest writes
-its state disks."""
+its state disks.
+
+The QMP socket also has the part of QEMU's peripheral, chardev and block-node state that beanjar's
+USB devices use (tests/lib/fakeqmp.py): a usb-storage stick is attached at once, and a usb-redir
+device's chardev is served by FAKE_USBREDIR_GUEST (tests/fakes/fake-usbredir-guest.c, the guest's
+USB stack for beanjar-virtpad and beanjar-virtcam), its log run/usb-ID.guest.log and a camera's
+frames run/usb-ID.frames.mjpeg; it is attached while that guest has the device configured.
+
+FAKE_GUEST=1 plays the guest's end of its ports, in a guest root of files at run/guest-root
+(tests/lib/guestend.py; FAKE_SENSORS: lgemu's i2c_dev, the board's sensors, e.g. light,tof,accel):
+the serial console on sockets/console.sock, its lines and their output in logs/console.log; the shell
+relay of `beanjar shell` on sockets/shell.sock (the real one, beanjar.access.guestshell, started as
+the launcher starts it) and the guest agent on QEMU's port behind it (sockets/shell-qemu.sock); the
+microphone's sockets/mic.sock, what it hears appended to run/mic.raw; the micom ready
+(run/micom-status) and the guest's rotation report (run/rotation). FAKE_TUNER=BROADCAST also plays
+the tuner: the host's feeder (beanjar.tuner.antenna, started as the launcher starts it, with the
+stream cache FAKE_TUNER_CACHE) on sockets/tuner.sock, tuned to the first channel of each map it sends,
+the first FAKE_TUNER_BYTES (default 2000000) of its transport stream kept in run/tuner-rx.ts.
+
+FAKE_MITM=1 makes this a mode=mitm VM's QEMU with its inspector ready: its own environment names
+it (NET_MODE, NETNS_MITM_READY, NETSTUB_WEB_HOST/PORT/PASSWORD_FILE, as netns.py's), and a stand-in
+mitmweb answers on 127.0.0.1 (HEAD / with its Server header, GET /state, POST /clear with the
+token of run/mitm.password; each request logged in run/mitm.log).
+
+FAKE_DISPLAY=WxH puts QEMU's D-Bus display on the VM's bus as well: tests/fakes/fake-qemu.py on
+run/ (--reuse-bus, the unit's private bus at run/dbus.sock), with its Keyboard, Mouse and
+MultiTouch, cursor.sock and ir.sock, every input it gets logged in run/input.log; with FAKE_AUDIO=1 its
+audio too (a 1 kHz tone). It is ended with this process."""
 
 import json
 import os
 import signal
 import socket
+import subprocess
+import sys
 import threading
 import time
 
-with open("/proc/self/comm", "w") as f:  # an interpreter's comm would be python3
-    f.write("qemu-system-fake")
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOP = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(TOP, "host", "core"))
+from beanjar import base  # noqa: E402
+
 d = os.environ["FAKE_VM_DIR"]
 run, logs = os.path.join(d, "run"), os.path.join(d, "logs")
 os.makedirs(run, exist_ok=True)
 os.makedirs(logs, exist_ok=True)
-qmp = os.path.join(run, "qmp.sock")
-
+qmp = base.sock_path(run, "qmp.sock")  # in the VM's socket directory, which the launcher made
+socks = os.path.dirname(qmp)
+if os.environ.get("FAKE_MITM") and not os.environ.get("NETNS_MITM_READY"):
+    # the environment a mode=mitm QEMU has from netns.py, which the manager reads in /proc
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    ready, password = os.path.join(run, "mitm.ready"), os.path.join(run, "mitm.password")
+    with open(password, "w") as f:
+        f.write("throwaway-mitm-token\n")
+    open(ready, "w").close()
+    env = dict(os.environ, NET_MODE="mitm", NETNS_MITM_READY=ready, NETSTUB_WEB_HOST="127.0.0.1",
+               NETSTUB_WEB_PORT=str(port), NETSTUB_WEB_PASSWORD_FILE=password)  # fmt: skip
+    os.execve(sys.executable, [sys.executable, os.path.abspath(__file__), *sys.argv[1:]], env)
+with open("/proc/self/comm", "w") as f:  # an interpreter's comm would be python3
+    f.write("qemu-system-fake")
+sys.path.insert(0, os.path.join(TOP, "tests", "lib"))
+import fakeqmp  # noqa: E402
 
 # netns.py's way with its socket directory (NETNS_SOCK_DIR): made at the start, removed at the end
 if os.environ.get("NETNS_SOCK_DIR"):
     os.makedirs(os.environ["NETNS_SOCK_DIR"], exist_ok=True)
 
 
+display = None
+children = {}  # what this started: name -> Popen, ended with it
+
+
+def end(p):
+    p.terminate()
+    try:
+        p.wait(5)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+
+
 def bye(*_):
+    for p in [display, *children.values()]:
+        if p is not None:
+            end(p)
     if os.environ.get("NETNS_SOCK_DIR"):
         import shutil
 
@@ -63,6 +127,49 @@ srv.bind(qmp)
 srv.listen(1)
 
 
+class Usb(fakeqmp.UsbQmp):
+    """The USB state, a usb-redir chardev served by fake-usbredir-guest."""
+
+    def listen(self, chardev, path):
+        guest = os.environ.get("FAKE_USBREDIR_GUEST")
+        if not guest:
+            return super().listen(chardev, path)
+        base = os.path.join(run, chardev.removesuffix("-chr"))
+        children[chardev] = subprocess.Popen(
+            [guest, path, base + ".guest.log", base + ".frames.mjpeg"], stdin=subprocess.DEVNULL
+        )
+        for _ in range(100):  # listening before chardev-add returns, as QEMU's
+            if os.path.exists(path + ".state"):
+                break
+            time.sleep(0.02)
+
+    def unlisten(self, chardev, path):
+        p = children.pop(chardev, None)
+        if p is not None:
+            end(p)
+        for name in (path, path + ".state"):
+            try:
+                os.unlink(name)
+            except FileNotFoundError:
+                pass
+
+    def is_attached(self, dev):
+        if dev in self.attached:
+            return True
+        chardev = self.devices[dev][1]
+        if chardev not in children:
+            return False
+        path = os.path.join(socks, dev + ".sock.state")
+        try:
+            with open(path) as f:
+                return f.read().strip() == "attached"
+        except OSError:
+            return False
+
+
+usb = Usb()
+
+
 def serve():
     while True:
         c, _ = srv.accept()
@@ -71,14 +178,15 @@ def serve():
             f.write(json.dumps({"QMP": {"version": {}, "capabilities": []}}) + "\n")
             f.flush()
             for line in f:
-                cmd = json.loads(line).get("execute")
-                if cmd == "query-status":
+                cmd = json.loads(line)
+                if cmd.get("execute") == "query-status":
                     st = os.environ.get("FAKE_QMP_STATUS", "running")
-                    f.write(
-                        json.dumps({"return": {"status": st, "running": st == "running"}}) + "\n"
-                    )
+                    replies = [{"return": {"status": st, "running": st == "running"}}]
+                elif usb.handles(cmd.get("execute")):
+                    replies = usb.answer(cmd)
                 else:
-                    f.write(json.dumps({"return": {}}) + "\n")
+                    replies = [{"return": {}}]
+                f.write("".join(json.dumps(r) + "\n" for r in replies))
                 f.flush()
         except (OSError, ValueError):
             pass
@@ -86,6 +194,173 @@ def serve():
 
 
 threading.Thread(target=serve, daemon=True).start()
+
+
+def helper(name, argv):
+    """A helper beside QEMU as the launcher starts it: its output in run/NAME.log."""
+    with open(os.path.join(run, name + ".log"), "ab") as out:
+        children[name] = subprocess.Popen(
+            [sys.executable, "-m", *argv], stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+            close_fds=True, env=dict(os.environ, PYTHONPATH=os.path.join(TOP, "host", "core")
+                                     + os.pathsep + os.environ.get("PYTHONPATH", "")),
+        )  # fmt: skip
+
+
+def guest():
+    import guestend
+    from beanjar.access import guestshell
+
+    root = guestend.Root(
+        os.path.join(run, "guest-root"), sensors=os.environ.get("FAKE_SENSORS", ""), run_dir=run
+    )
+    guestend.Console(
+        os.path.join(socks, "console.sock"), os.path.join(logs, "console.log"), root
+    ).start()
+    shell, qemu_end = (
+        os.path.join(socks, guestshell.SOCK),
+        os.path.join(socks, guestshell.QEMU_NAME),
+    )
+    port = socket.socket(socket.AF_UNIX)
+    for path in (shell, qemu_end):
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+    port.bind(qemu_end)
+    port.listen(1)
+
+    def agent():
+        while True:
+            try:
+                c, _ = port.accept()
+            except OSError:
+                return
+            a = guestend.Agent(c, root)
+            a.start()
+
+    threading.Thread(target=agent, daemon=True).start()
+    relay = socket.socket(socket.AF_UNIX)
+    relay.bind(shell)
+    os.chmod(shell, 0o600)
+    relay.listen(8)
+    with open(os.path.join(run, "shell-relay.log"), "ab") as out:
+        children["shell-relay"] = subprocess.Popen(
+            [sys.executable, "-m", "beanjar.access.guestshell", str(os.getpid()),
+             str(relay.fileno()), qemu_end],
+            stdin=subprocess.DEVNULL, stdout=out, stderr=out, close_fds=True,
+            pass_fds=(relay.fileno(),),
+        )  # fmt: skip
+    relay.close()
+    guestend.listen(os.path.join(socks, "mic.sock"), keep=os.path.join(run, "mic.raw"))
+    with open(os.path.join(run, "micom-status"), "w") as f:
+        f.write("ready=1 standby=0\n")
+    open(os.path.join(run, "rotation"), "w").close()
+
+
+def tuner(broadcast):
+    from beanjar.tuner import antenna
+
+    keep = int(os.environ.get("FAKE_TUNER_BYTES", "2000000"))
+    path = os.path.join(socks, antenna.SOCK)
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    srv = socket.socket(socket.AF_UNIX)
+    srv.bind(path)
+    srv.listen(1)
+
+    def pump():  # the guest's side of webos.tuner (virtio-tuner.c and dtv_soc)
+        while True:
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
+            reader, tuned, got = antenna.FrameReader(), None, 0
+            out = open(os.path.join(run, "tuner-rx.ts"), "wb")
+            with c, out:
+                while data := c.recv(65536):
+                    for kind, freq, payload in reader.feed(data):
+                        if kind == antenna.MAP:
+                            channels = antenna.map_channels(payload)
+                            if channels and channels[0] != tuned:
+                                tuned = channels[0]
+                                c.sendall(antenna.tune_frame(*tuned))
+                                with open(os.path.join(run, "tuner-rx.log"), "a") as log:
+                                    log.write(f"tune {tuned[0]} {tuned[1]}\n")
+                        elif kind == antenna.TS and got < keep:
+                            out.write(payload)
+                            out.flush()
+                            got += len(payload)
+
+    threading.Thread(target=pump, daemon=True).start()
+    helper("tuner", ["beanjar.tuner.antenna", str(os.getpid()), run, os.path.join(d, "state"),
+                     os.environ.get("FAKE_TUNER_CACHE", os.path.join(run, "tuner-cache")),
+                     broadcast])  # fmt: skip
+
+
+def mitmweb():
+    import http.server
+
+    token = open(os.environ["NETSTUB_WEB_PASSWORD_FILE"]).read().strip()
+
+    class Web(http.server.BaseHTTPRequestHandler):
+        def version_string(self):
+            return "mitmproxy/12.0.1"
+
+        def log_message(self, *a):
+            pass
+
+        def answer(self, status):
+            with open(os.path.join(run, "mitm.log"), "a") as f:
+                f.write(json.dumps([self.command, self.path, self.headers.get("Authorization"),
+                                    self.headers.get("X-XSRFToken")]) + "\n")  # fmt: skip
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_HEAD(self):
+            self.answer(405)
+
+        def do_GET(self):
+            ok = self.headers.get("Authorization") == f"Bearer {token}"
+            self.answer(200 if self.path == "/state" and ok else 401 if not ok else 404)
+
+        def do_POST(self):
+            ok = self.headers.get("Authorization") == f"Bearer {token}"
+            xsrf = self.headers.get("X-XSRFToken")
+            cookie = self.headers.get("Cookie") or ""
+            fine = ok and xsrf and f"_mitmproxy_xsrf={xsrf}" in cookie
+            self.answer(200 if self.path == "/clear" and fine else 403)
+
+    port = int(os.environ["NETSTUB_WEB_PORT"])
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Web)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+sys.path.insert(0, os.path.join(TOP, "host", "core"))
+if os.environ.get("FAKE_GUEST"):
+    guest()
+if os.environ.get("FAKE_TUNER"):
+    tuner(os.environ["FAKE_TUNER"])
+if os.environ.get("NETNS_MITM_READY") and os.environ.get("FAKE_MITM"):
+    mitmweb()
+if os.environ.get("FAKE_DISPLAY"):
+    ready = os.path.join(run, "ready")
+    try:
+        os.unlink(ready)
+    except FileNotFoundError:
+        pass
+    here = os.path.dirname(os.path.abspath(__file__))
+    display = subprocess.Popen(
+        [sys.executable, os.path.join(here, "fake-qemu.py"), run, "--reuse-bus",
+         "--size", os.environ["FAKE_DISPLAY"], *(["--audio"] if os.environ.get("FAKE_AUDIO") else [])],
+        stdin=subprocess.DEVNULL,
+    )  # fmt: skip
+    for _ in range(200):
+        if os.path.exists(ready) or display.poll() is not None:
+            break
+        time.sleep(0.05)
 with open(os.path.join(run, "qemu.pid"), "w") as f:
     f.write(f"{os.getpid()}\n")
 

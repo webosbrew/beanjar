@@ -90,6 +90,11 @@ struct stream {
     unsigned late_n;
     double aslip_sum, aslip_max;
     unsigned aslip_n, resyncs, underruns, nudges;
+    /* PCM chunks as they arrive: how long before they come due (lead, ms; late: those already
+     * due), and the gaps between one chunk's end and the next one's start in its own times */
+    double alead_sum, alead_min, agap_sum;
+    unsigned alead_n, alate, agaps;
+    int64_t aend; /* where the last chunk received ends (running time), or NONE */
     unsigned long long audio_frames, reported_packets;
     int64_t last_report;
     int64_t pts_first, pts_last; /* of the pictures drawn since OPEN (NONE: none yet) */
@@ -129,6 +134,8 @@ struct media {
 };
 
 int64_t mono_ns(void);
+/* the running time due at host time now, NONE when not known (s->lock held) */
+int64_t due_rt(struct stream *s, int64_t now);
 /* media-frame.c: validate, map and own one received frame; sending its release. */
 void frame_free(struct received_frame **ptr);
 struct received_frame *frame_receive(int fd, const struct host_media_message *msg, int *fds,

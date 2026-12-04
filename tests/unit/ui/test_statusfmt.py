@@ -13,8 +13,15 @@ for package in ("ui", "core"):
     sys.path.append(
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "host", package)
     )
+from beanjar.runtime import vmstats  # noqa: E402
 from beanjar_ui.viewer import stats  # noqa: E402
 from beanjar_ui.viewer import statusfmt as f
+
+
+def qmp_line(sampler, line):
+    """The reply object of one QMP line, as the sampler takes it."""
+    o = json.loads(line)
+    sampler._replies({o["id"]: o})
 
 
 def test_statusfmt():
@@ -294,52 +301,50 @@ def test_statusfmt():
     )
 
     with tempfile.TemporaryDirectory() as directory:
-        changes, standby = [], []
-        sample = stats.Stats(directory, lambda: changes.append(True), standby.append)
+        sample = vmstats.Sampler(directory)
         try:
             check(sample.power_state is None, "power is unknown before a standby report")
+            changes, standby = [], []
+            shown = stats.RemoteStats(lambda: changes.append(True), standby.append)
             for value in (False, True, False):
-                sample._qmp_line(
+                qmp_line(
+                    sample,
                     json.dumps(
                         {"id": "chardev", "return": [{"label": "standby", "frontend-open": value}]}
-                    )
+                    ),
                 )
-                check(
-                    sample.power_state is value and sample.standby is value,
-                    f"reported standby {value} updates power state",
-                )
+                check(sample.power_state is value, f"reported standby {value} updates power state")
+                shown.feed(vmstats.Snapshot(sample.src, None, sample.power_state))
+                check(shown.standby is value, f"standby {value} reaches the status bar's state")
             check(
                 standby == [True, False] and len(changes) == 3,
                 "standby and wake callbacks preserve input routing and refresh the LED",
             )
-            sample._qmp_line('{"id":"chardev","return":[]}')
+            qmp_line(sample, '{"id":"chardev","return":[]}')
             check(sample.power_state is None, "missing standby port is unknown, not on")
-            sample._qmp_line('{"id":"chardev","return":[{"label":"standby","frontend-open":true}]}')
-            sample._qmp_line('{"id":"chardev","error":{"desc":"unavailable"}}')
+            qmp_line(sample, '{"id":"chardev","return":[{"label":"standby","frontend-open":true}]}')
+            qmp_line(sample, '{"id":"chardev","error":{"desc":"unavailable"}}')
             check(
-                sample.power_state is None and sample.standby,
-                "failed power query clears the LED without changing known wake routing",
+                sample.power_state is True,
+                "failed power query leaves the known state, and so the wake routing",
             )
             sample._qmp_reset("disconnected")
-            check(
-                sample.power_state is None and not sample.standby,
-                "QMP disconnect clears reported power state",
-            )
+            check(sample.power_state is None, "QMP disconnect clears reported power state")
 
             # webos.memory's ring: whole lines only, a line split across two reads joined
-            sample._qmp_line(json.dumps({"id": "memory", "return": "ee=1\nswap total=614396 fr"}))
+            qmp_line(sample, json.dumps({"id": "memory", "return": "ee=1\nswap total=614396 fr"}))
             check(
                 sample.guest_swap is None
                 and sample.swap_why == "waiting for the guest's first report",
                 "a read without a whole line is no report",
             )
-            sample._qmp_line(json.dumps({"id": "memory", "return": "ee=602108\nswap total=6"}))
+            qmp_line(sample, json.dumps({"id": "memory", "return": "ee=602108\nswap total=6"}))
             check(
                 sample.guest_swap == {"total": 614396, "free": 602108, "used": 12288},
                 "a line split across two reads is read whole",
             )
-            sample._qmp_line(json.dumps({"id": "balloon", "error": {"desc": "no balloon"}}))
-            sample._qmp_line(json.dumps({"id": "memory", "error": {"desc": "no chardev"}}))
+            qmp_line(sample, json.dumps({"id": "balloon", "error": {"desc": "no balloon"}}))
+            qmp_line(sample, json.dumps({"id": "memory", "error": {"desc": "no chardev"}}))
             check(
                 sample.guest_ram is None
                 and sample.guest_ram_why == "no balloon (QMP: no balloon)"
@@ -347,34 +352,34 @@ def test_statusfmt():
                 "a VM without the balloon or the port leaves the disk numbers alone",
             )
             sample.guest_swap = {"total": 614396, "free": 602108, "used": 12288}
-            sample.swap_at = stats.time.monotonic() - stats.SWAP_STALE_S - 1
-            sample.pid, sample._qmp, sample.guest_ram = (
+            sample.swap_at = vmstats.time.monotonic() - vmstats.SWAP_STALE_S - 1
+            sample.pid, sample._qmp_ok, sample.guest_ram = (
                 os.getpid(),
-                "ready",
-                stats.guest_ram(BALLOON, BALLOON["last-update"] + 1)[0],
+                True,
+                vmstats.guest_ram(BALLOON, BALLOON["last-update"] + 1)[0],
             )
-            with patch.object(stats, "memory_usage", return_value=None):
-                sample._memory(stats.time.monotonic())
+            with patch.object(vmstats, "memory_usage", return_value=None):
+                sample._memory(vmstats.time.monotonic())
             memory = sample.src[stats.MEM]
             check(
                 memory.ok and memory.bars == (memory.a,) and memory.memory["swap"] is None,
                 "stale guest swap is unknown and draws no swap bar",
             )
-            sample.swap_at = stats.time.monotonic()
-            with patch.object(stats, "memory_usage", return_value=None):
-                sample._memory(stats.time.monotonic())
+            sample.swap_at = vmstats.time.monotonic()
+            with patch.object(vmstats, "memory_usage", return_value=None):
+                sample._memory(vmstats.time.monotonic())
             check(len(memory.bars) == 2, "a guest with swap draws a second bar")
             sample.guest_swap = {"total": 0, "free": 0, "used": 0}
-            with patch.object(stats, "memory_usage", return_value=None):
-                sample._memory(stats.time.monotonic())
+            with patch.object(vmstats, "memory_usage", return_value=None):
+                sample._memory(vmstats.time.monotonic())
             check(len(memory.bars) == 1, "a guest without swap draws the RAM bar alone")
-            sample._qmp, sample.pid = "idle", 0
+            sample._qmp_ok, sample.pid = False, 0
 
             # Direct/off backends must never borrow counters from an unrelated host tap0.
             host_tap = "tap0: 1000 0 0 0 0 0 0 0 2000 0 0 0 0 0 0 0"
             with (
                 patch.object(sample, "_netdev", return_value="user,id=net0"),
-                patch.object(stats, "_read", return_value=host_tap) as read,
+                patch.object(vmstats, "_read", return_value=host_tap) as read,
             ):
                 sample._net(1.0)
                 network = sample.src[stats.NET]
@@ -393,7 +398,7 @@ def test_statusfmt():
                 )
             with (
                 patch.object(sample, "_netdev", return_value="hubport,id=net0,hubid=0"),
-                patch.object(stats, "_read", return_value=host_tap) as read,
+                patch.object(vmstats, "_read", return_value=host_tap) as read,
             ):
                 sample._net(2.0)
                 check(
@@ -402,11 +407,11 @@ def test_statusfmt():
                 )
             with (
                 patch.object(sample, "_netdev", return_value="tap,id=net0,ifname=tap0"),
-                patch.object(stats, "_read", return_value=host_tap),
+                patch.object(vmstats, "_read", return_value=host_tap),
             ):
                 sample._net(3.0)
                 host_tap = host_tap.replace("1000", "1200").replace("2000", "2400")
-                with patch.object(stats, "_read", return_value=host_tap):
+                with patch.object(vmstats, "_read", return_value=host_tap):
                     sample._net(4.0)
                 check(
                     f.state(network) == f.ACTIVE and (network.a, network.b) == (400, 200),
@@ -442,8 +447,8 @@ def test_statusfmt():
                 base + "/task/203/comm": "IO worker\n",
             }
             with (
-                patch.object(stats.os, "listdir", return_value=["201", "203", "202"]),
-                patch.object(stats, "_read", side_effect=files.get),
+                patch.object(vmstats.os, "listdir", return_value=["201", "203", "202"]),
+                patch.object(vmstats, "_read", side_effect=files.get),
             ):
                 sample._cpu(1.0)
                 cpu = sample.src[stats.CPU]

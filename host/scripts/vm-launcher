@@ -14,6 +14,10 @@ sys.path.insert(
         "core",
     ),
 )
-from beanjar.runtime.launch import main  # noqa: E402
+# the console and out-share commands without launch.py's imports (beanjar/runtime/sharecmd.py)
+if len(sys.argv) > 1 and sys.argv[1] in ("console", "put-out", "get-out", "rm-out"):
+    from beanjar.runtime.sharecmd import main  # noqa: E402
+else:
+    from beanjar.runtime.launch import main  # noqa: E402
 
 sys.exit(main())

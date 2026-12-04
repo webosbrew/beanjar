@@ -62,15 +62,23 @@ VM, and stopping the VM stops it.
   (`netns.lan_relay_pairs`; a connection while VNC is not running is closed). Each LAN VM has its
   own address, so 5900 there never collides; `--port` moves only this host's listener, and
   `--listen` is refused (both addresses are the VM's own).
-- **The local socket.** `beanjar vnc start` also adds `--local run/rfb-local.sock`: RFB on a unix
+- **The local socket.** `beanjar vnc start` also adds `--local run/sockets/rfb-local.sock`: RFB on a unix
   socket in the VM's run directory, without RFB authentication (security type None alone, whatever
   the password), created owner-only (mode 0600, under a umask of 0177 from its bind on). The
   file's permissions are the access control: only the VM's owner (and root) can connect. It is for
   this host's own front ends: `beanjar vnc pipe [HOST/]NAME` relays stdin and stdout to it, which
   is how the [web viewer](web-viewer.md) reaches a VM's picture, on this host or another one over
   the manager's ssh. beanjar-vnc removes it at exit, the manager after a stop.
-- **Audio.** `beanjar vnc start` also adds `--audio-local run/audio-local.sock`, the VM's sound on
+- **Audio.** `beanjar vnc start` also adds `--audio-local run/sockets/audio-local.sock`, the VM's sound on
   a second owner-only socket (below).
+- **The remote.** And `--remote-local run/sockets/remote-local.sock`: `beanjar remote pipe`'s lines
+  (`down CODE`, `up CODE`, `touch ...`, `pointer ...`; `ready`, `error: ...`, `rotation N` back) on
+  an owner-only socket, served by beanjar-vnc itself with the core's own input calls
+  (`host/vnc/remote.c`, `remote-server.c`), so a viewer on another machine reaches the VM's buttons
+  with `ssh -W` and the host runs no Python for it. `--rotation-file run/rotation` (a model that
+  turns to portrait) adds the rotation lines and `--remote-touch` accepts touches (a model with a
+  touch screen). Unlike `remote pipe` it takes IR codes only, not a layout's key names. Held
+  buttons, pointer buttons and touches are released when the client goes away.
 
 ## GL
 
@@ -182,7 +190,7 @@ be decoded.
 
 With `--video-local PATH` beanjar-vnc also serves the composed picture, the frames its RFB clients
 get, cursor included, as H.264 on an owner-only (0600) unix socket, made and removed as
-the audio one is. `beanjar vnc start` passes `run/video-local.sock` when beanjar-vnc is built with it (its
+the audio one is. `beanjar vnc start` passes `run/sockets/video-local.sock` when beanjar-vnc is built with it (its
 `--help` names the option); `beanjar vnc video-pipe [HOST/]NAME` relays stdio to it, and the
 [web viewer](web-viewer.md#the-h264-picture) decodes it with WebCodecs. neatvnc's own H.264 (RFB
 encoding 50) needs GBM frames and a VA-API or V4L2 encoder that imports them;

@@ -565,7 +565,11 @@ static GstPad *gst_vdec_sink_request_new_pad(GstElement *element, GstPadTemplate
     GstPad *ghost = gst_ghost_pad_new_from_template(padname, target, templ);
     gst_object_unref(target);
     g_free(padname);
-    g_object_set_data(G_OBJECT(ghost), "vdecsink-output", sink);
+    /* The pad holds its sink: GstBin's dispose removes (and so frees) the children before
+     * GstElement's releases the request pads, so release_pad can come after the sink left the
+     * bin. WebKit's MSE pipeline in webOS 1's web process is dropped that way at its end. */
+    g_object_set_data_full(G_OBJECT(ghost), "vdecsink-output", gst_object_ref(sink),
+                           gst_object_unref);
     if (GST_STATE(self) > GST_STATE_NULL)
         gst_pad_set_active(ghost, TRUE);
     gst_element_add_pad(element, ghost);
@@ -581,7 +585,8 @@ static GstPad *gst_vdec_sink_request_new_pad(GstElement *element, GstPadTemplate
 static void gst_vdec_sink_release_pad(GstElement *element, GstPad *pad)
 {
     GstVdecSink *self = (GstVdecSink *)element;
-    GstElement *sink = g_object_get_data(G_OBJECT(pad), "vdecsink-output");
+    GstElement *sink = g_object_steal_data(G_OBJECT(pad), "vdecsink-output"); /* the pad's ref */
+    gboolean child;
     GST_INFO_OBJECT(self, "releasing pad %s:%s", GST_DEBUG_PAD_NAME(pad));
     gst_object_ref(pad);
     gst_pad_set_active(pad, FALSE);
@@ -589,7 +594,12 @@ static void gst_vdec_sink_release_pad(GstElement *element, GstPad *pad)
     if (sink) {
         gst_element_set_locked_state(sink, TRUE);
         gst_element_set_state(sink, GST_STATE_NULL);
-        gst_bin_remove(GST_BIN(self), sink);
+        GST_OBJECT_LOCK(sink);
+        child = GST_OBJECT_PARENT(sink) == GST_OBJECT_CAST(self);
+        GST_OBJECT_UNLOCK(sink);
+        if (child) /* not when the bin's dispose removed it */
+            gst_bin_remove(GST_BIN(self), sink);
+        gst_object_unref(sink);
     }
     gst_object_unref(pad);
 }

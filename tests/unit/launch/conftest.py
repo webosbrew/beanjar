@@ -6,8 +6,10 @@ import pytest
 import testunits
 
 
-@pytest.fixture(autouse=True, scope="session")
+@pytest.fixture(autouse=True, scope="module")
 def _units():
     """The test units stopped however the run ends (testunits): installed when the tests run, not
-    when they are collected."""
-    testunits.install()
+    when they are collected; the signal handlers back as each module ends."""
+    restore = testunits.install()
+    yield
+    restore()

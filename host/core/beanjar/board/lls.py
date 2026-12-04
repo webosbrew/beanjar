@@ -40,8 +40,17 @@ board's command line (the soc layer's board.cmdline):
   7. with the VM's country (vm.toml firmware.country, countries.py), the factory DB's countryName
      item, a string as devicereset's setFactoryLLSData writes it on a change of country: the
      country a set of that country leaves the factory with (a live webOS 6 set's
-     factorydb.countryName.selector holds its USA), from which devicereset sets settings' country
-     on every boot. Without one, LLS's default record's (its group's default country).
+     factorydb.countryName.selector holds its USA); configd's Broadcast Country Code takes its
+     selector as an alternative, and devicereset never reads it (a new state's settings country is
+     configd's system.defaultCountry, which the initramfs makes the VM's). Without one, LLS's default record's (its group's default country).
+  8. where the firmware has it, the panel DB's panelMakerCode as panelcontroller keeps it in sync:
+     88 ('X'), its code when its panel-code DB (panelcontroller.db.panelCode.json in cmn_data, or
+     the firmware's own) is not valid, as on every VM ("XpanelMaker saved as X when panelCode is
+     not X"). A set leaves the factory with the two in agreement. The default record's 0 made
+     panelcontroller write 88 at the first boot, after LLS's init; panelMakerCode is a snapshot
+     ("snap") item, so LLS's doPropertyAction then asked for a new snapshot image and answered
+     tvpowerd's suspend request with a nack until it restarts, and the first power-off of a new
+     state went cold instead of to Quick Start+'s standby (W22O 43.21.89: 4 of 4 regress runs).
 
 The programs run under qemu-arm in bwrap, in a root of the files they read, extracted from the
 firmware's paks with unsquashfs as the VM stacks them (the release's pak lowers over the
@@ -82,7 +91,7 @@ from ..firmware import probe as fwprobe
 from ..firmware import superpak, targets
 from . import nvm
 
-VERSION = 12
+VERSION = 13
 SIZE = 0x8000
 SDK_GCC = "/opt/arm-webos-linux-gnueabi_sdk-buildroot/bin/arm-webos-linux-gnueabi-gcc"
 # the programs run, in the firmware's root
@@ -519,7 +528,7 @@ def _guest_request(sysroot, cmdline, tmp, command, tree, eeprom=None, timeout=12
             "-initrd",
             tree.build("initramfs.cpio.gz"),
             "-append",
-            "console=ttyAMA0 beanjar.board.prepare=1",
+            "console=ttyAMA0 beanjar.prepare=1",
         ]
         if eeprom:
             cmd += [
@@ -818,6 +827,9 @@ FACTORY_STRINGS = (("modelName", "modelname"), ("serialNum", "serialnumber"))
 # a JSON boolean. A blank chip's default record says false, a set whose In-Stop is still to come,
 # and notificationmgr, tts and fancontroller act on it.
 FACTORY_DONE = (("bool", "system", "instop_completed", "true"),)
+# Items a set's own services keep in sync with the board, as they stand when it leaves the factory
+# (8. above); '?': a firmware without the item has none
+SYNCED = (("?number", "panel", "panelMakerCode", str(ord("X"))),)
 
 
 def _country_items(country):
@@ -839,7 +851,7 @@ def _board_items(cmdline, country=None):
         words.get("ToolOpt", "").split(":") if words.get("ToolOpt") else (), 1
     ):
         args += ["string", "factory", f"toolOption{n}Value", str(int(value))]
-    for done in FACTORY_DONE:
+    for done in FACTORY_DONE + SYNCED:
         args += list(done)
     return args + _country_items(country)
 
@@ -957,7 +969,7 @@ def generate(fw, target, cmdline, work, tree=paths.TREE, say=print, country=None
         words.get("ToolOpt", "").split(":") if words.get("ToolOpt") else (), 1
     ):
         strings += ["string", "factory", f"toolOption{n}Value", str(int(value))]
-    for done in FACTORY_DONE:
+    for done in FACTORY_DONE + SYNCED:
         strings += list(done)
     strings += _country_items(country)
     rc, out, err = _run(

@@ -1,3 +1,25 @@
-models = ["W22P"]
-bring_up = ["W22P"]
+models = ["W22P", "C22P"]
+bring_up = ["W22P", "C22P"]
 v4l2_capture = true
+
+# Media APIs seen passing on W22P firmware, scripts/regress --tv --media, the current judges:
+# - audio, smp and ndl2 in run media-m1 on the Raspberry Pi (KVM) (smp and ndl re-judged offline from the run's evidence with the current judges).
+# - web: H.264 with <video> and Media Source in run media-m1 on the Raspberry Pi (KVM), judged before the loosening in df1acb87, 61b26fa6 and feba7d46.
+# What scripts/regress --tv has seen this target do on the Raspberry Pi (KVM): an eARC sound bar (ARC up in 2.1 s, down in 2.0 s), and ES 3.0 on the Pi's V3D under the TV's 3.2.
+[capabilities]
+soundbar.earc = "works"
+gles = { state = "works", version = "3.2" }
+media.audio = "works"
+media.web = "works"
+media.ndl2 = "works"
+capture.histogram = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libvtcapture.so.1.0.0 exports no vtCapture_initHistogram (screen-capture-webos 1.0.0-46-r5)" }
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+tuner.atsc = "works"
+tuner.dvb = "works"
+media.smp = "works"
+
+# C22P, the "wee" line: its own partition pins (partmap/c22-mullet.toml says how)
+[lines.C22P]
+partmap = "c22-mullet"

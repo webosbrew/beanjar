@@ -1,0 +1,29 @@
+{
+  "note": "io usb attach --image FILE HOST/NAME (cli/forward.py remote_usb_image): FILE copied with a shell's cat over ssh to RUN_DIR/NAME (.part first), then attached there by its path; io usb detach removes such a copy",
+  "sample": {
+    "run_dir": "/srv/beanjar/vms/tv/run",
+    "cases": [
+      {
+        "image": "/home/someone/stick.img",
+        "name": "usb-upload-stick.img"
+      },
+      {
+        "image": "/home/someone/My Stick (1).img",
+        "name": "usb-upload-My_Stick__1_.img"
+      },
+      {
+        "image": "/home/someone/\u00fc.img",
+        "name": "usb-upload-\u00fc.img"
+      }
+    ],
+    "copy": "cat > {part} && mv -f -- {part} {dest} || {{ rm -f -- {part}; exit 1; }}",
+    "attach": [
+      "io",
+      "usb",
+      "attach",
+      "local/tv",
+      "--image",
+      "{dest}"
+    ]
+  }
+}

@@ -9,6 +9,7 @@
     <file>layer-row.ui</file>
     <file>vm-row.ui</file>
     <file>progress.ui</file>
+    <file alias="icons/scalable/actions/funnel-symbolic.svg">funnel-symbolic.svg</file>
     <file alias="icons/scalable/apps/org.webosbrew.beanjar.svg">icon.svg</file>
   </gresource>
 </gresources>

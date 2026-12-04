@@ -284,7 +284,7 @@ def main():
             m.win.window_title.get_title() == "Beanjar"
             and not m.win.window_title.get_subtitle()
             and m.win.window_title.get_tooltip_text()
-            in (m.lib.root, "~" + m.lib.root[len(os.path.expanduser("~")) :]),
+            in (m.backend.root, "~" + m.backend.root[len(os.path.expanduser("~")) :]),
             f"the title is Beanjar, the library's path its tooltip ({m.win.window_title.get_tooltip_text()})",
         )
         check(
@@ -819,7 +819,8 @@ def main():
         yield lambda: form.closed
         os.unlink(os.path.join(lib.vm("tv2").dir, "fail-prepare"))
 
-        # 2b'. link and mode (Network): listen with nat, the LAN address with lan, mode unused with off
+        # 2b'. link and mode (Network): listen with nat, the LAN address with lan and mitm (with direct
+        # the guest takes its own lease), mode unused with off
         m.settings()
         form = m.dialog
         yield 0.3
@@ -844,20 +845,34 @@ def main():
             f"a LAN address without its prefix is refused ({form.error.get_title()})",
         )
         form.fields["address"].set_text("10.0.0.5/24,10.0.0.1")
-        form.fields["mode"].set_selected(vm_settings.MODES.index("direct"))
+        form.fields["mode"].set_selected(vm_settings.MODES.index("mitm"))
         form.submit()
         yield lambda: form.closed
         cfg = lib.vm("tv2").config
         check(
             (cfg["link"], cfg["mode"], cfg.get("address"), cfg.get("listen"))
-            == ("lan", "direct", "10.0.0.5/24,10.0.0.1", None),
-            f"Save took link lan, mode direct and the address ({cfg})",
+            == ("lan", "mitm", "10.0.0.5/24,10.0.0.1", None),
+            f"Save took link lan, mode mitm and the address ({cfg})",
         )
         yield 0.3
         check(
-            m.summary_view.fields["network"].get_text() == "LAN · Direct",
-            "the summary shows LAN · Direct",
+            m.summary_view.fields["network"].get_text() == "LAN · MITM",
+            "the summary shows LAN · MITM",
         )
+        # lan with direct: no address; refused without lg_services=real, which the form does not show
+        m.settings()
+        form = m.dialog
+        yield 0.3
+        form.show_page("network")
+        form.fields["mode"].set_selected(vm_settings.MODES.index("direct"))
+        check(not form.address_group.get_visible(), "lan and direct: no LAN address")
+        form.submit()
+        check(
+            not form.closed and "needs lg_services=real" in form.error.get_title(),
+            f"lan and direct refused with the LG mock ({form.error.get_title()})",
+        )
+        form.close()
+        yield 0.3
         m.settings()
         form = m.dialog
         yield 0.3
@@ -1192,7 +1207,7 @@ def main():
             and tiles["state"].dot.has_css_class("dimmed")
             and tiles["time"].value.get_text() == "Never"
             and tiles["cpu"].value.get_text() == str(lib.vm("tv2").config.get("smp"))
-            and tiles["memory"].value.get_text() == "1792 MiB",
+            and tiles["memory"].value.get_text() == "1.75 GiB",
             f"off: State, Last run, CPUs, Memory ({[t.value.get_text() for t in tiles.values()]})",
         )
         yield lambda: ("tv2", ("--last",)) in shot_runs and not m.pictures.entry("tv2").pending
@@ -1933,28 +1948,39 @@ def main():
             menu_actions(m.win.vm_menu_button.get_menu_model())
             == [
                 "win.settings",
+                "win.screenshot",
                 "win.rename",
                 "win.clone",
                 "win.wipe",
                 "win.new-identity",
                 "win.delete",
             ],
-            "the VM menu (⋮) has Settings… and the rare actions only",
+            "the VM menu (⋮) has Settings…, Take Screenshot and the rare actions only",
         )
         context = menu_actions(m.win.vm_context_menu)
+        vm_menu = menu_actions(m.win.vm_menu_button.get_menu_model())
         check(
             all(
                 f"win.{k}" in context
                 for k in ("start", "shutdown", "unplug", "connect", "disconnect", "settings")
             )
-            and context[-6:] == menu_actions(m.win.vm_menu_button.get_menu_model()),
+            and context[-len(vm_menu) :] == vm_menu,
             "the context menu has every action, the VM menu's last",
         )
+        scrolled = m.vm_list.get_ancestor(Gtk.ScrolledWindow)
+        scroll = scrolled.get_vadjustment().get_value()
         m.context_menu("tv2", 20, 20)
         yield 0.3
         check(
             m.selected() == "tv2" and m.vm_menu.get_visible(),
             "the context menu selects its VM and opens",
+        )
+        # inside the viewport, the opened menu's focus scrolled a long list to its top and the
+        # menu lost the row it points to (it went to the window's corner)
+        check(
+            m.vm_menu.get_ancestor(Gtk.Viewport) is None
+            and scrolled.get_vadjustment().get_value() == scroll,
+            "the context menu is outside the list's viewport and does not scroll the list",
         )
         m.vm_menu.popdown()
         yield 0.3

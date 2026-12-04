@@ -34,7 +34,7 @@
 #   libaibspLib/     O22's AI tone and scene services for pqcontroller, likewise
 #   libhal_direct/   the direct video decoder and audio output under DILE's direct libraries
 #                    (NDL DirectMedia's first API), to the host's media ports
-#   omx_core/        MStar's OpenMAX IL core under NDL's Esplayer (W15U), to the host's media
+#   omx_core/        the vendor's OpenMAX IL core under NDL's Esplayer (W15U, W16P), to the host's media
 #                    ports
 #   video/           the media elements under their stock names, in gst_plugin_dir (none if '')
 #

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-# In the guest, as root (tests/regress/virtcam/run-camera.py --app runs it over beanjar ares-shell --root):
+# In the guest, as root (tests/regress/virtcam/run-camera.py --app runs it over beanjar shell):
 # LG's camera app on the camera's default path, without LG's raw-format override, for SECS
 # seconds.
 #

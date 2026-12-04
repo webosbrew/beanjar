@@ -35,6 +35,21 @@ board_cmdline = "/etc/emulator/board.cmdline"
 # tvservice's _aDefineContinent; eLanguageCountry LANG_COUNTRY_EU = 24, eHWSettingGroup
 # HWSETTING_EU = 0, the enums' values in its DWARF)
 continent = [50, 24, 0]
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W16R 05.70.50: bsppart's libmali.so.0.1 prints "OpenGL ES 2.0", "OpenGL ES GLSL ES 1.00"
+# (Mali Utgard)
+gles = "2.0"
+
+# W16Z's projector (firmware_model): its own board (board-w16z.cmdline says where each value comes
+# from), Korean as its RELEASE.cfg (szCountryGroupCode KR, nContinentIdx 0 "KR", LANG_COUNTRY_KR 13,
+# HWSETTING_KR 4) on its ATSC paks, and its amplifier, RELEASE.cfg's AMP_TAS5780 row
+# "[i2c]TAS5780:4:0x90" (channel 4 is port 0). Its release keeps no input ports in the NVM.
+[model_boards.W16Z]
+broadcast = "atsc"
+board = "/etc/emulator/board-w16z.cmdline"
+firmware = ["W16Z"]
+continent = [0, 13, 4]
+amp_i2c = 0x0090
 
 [[modules]]
 name = "mstar-utopia"
@@ -58,3 +73,9 @@ params = [
     "semutex_del_keeps=1",
 ]
 derived = "mstar-mboot"
+
+# W16Z's micom monitors the projector's two fans and its NTC sensor (its tvservice's
+# API_FAN_CheckSystemAbnormal reads micom 0x8C and 0x90; GPIO 39-41 all low, model type 4, two
+# fans); W16R's tvservice has no fan monitor. lgemu's fans=2 answers them as a running set's.
+[firmware_params.W16Z]
+lgemu = ["fans=2"]

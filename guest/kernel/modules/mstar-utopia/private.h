@@ -72,6 +72,9 @@ void mailbox_init(void);
 bool mailbox_enabled(void);
 int mailbox_proc_create(struct proc_dir_entry *dir);
 void mailbox_free(void);
+/* svp-ta.c: MStar's SVP TA behind lgemu.ko's /dev/tee0, with svp_ta=1 */
+int svp_ta_add(struct proc_dir_entry *dir);
+void svp_ta_remove(void);
 void gop_exit(void);
 
 #define UTOPIA_STATUS_SUCCESS          0

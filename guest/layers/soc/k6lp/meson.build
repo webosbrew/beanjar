@@ -45,10 +45,12 @@ soc_phys_base = '0x60000000u'
 gl_vendor_stubs = []
 gl_vendor_gl = 'mali'
 gl_vendor_gl_needs = ['EGL', 'GLESv2', 'GLESv1_CM', 'wayland-egl']
+# libgm-wayland (hybridtv-manager's data broadcast, the broadcast services' caption window) makes an
+# EGLImage of a Mali native pixmap on each update, as on o22 and the K8 chips (guest/layers/gl/
+# meson.build, gl_egl_mali_pixmap): without it W20L's BML page loaded and never drew
+# ("eglCreateImageKHR(... EGL_NATIVE_PIXMAP_KHR ...) is failed. eglError : 0x300c"). W20L's,
+# W20H's and C20P's libgm-wayland NEED libmali.so, W21P's libmali.so.0; K6HP and K7LP inherit it.
+gl_vendor_mali_pixmap = true
 
 # this chip's part of the soc layer (guest/layers/soc/meson.build)
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
-# The OpenGL ES version of the chip's GPU (gl_es_version), at most which the gl layer's Mesa
-# gives a context: W20L 04.63.25: libmali.so.1.0 prints "OpenGL ES 3.2 v1.r11p0-01rel0" (the DDK's
-# level; the fitted part is not named)
-gl_es_version = '3.2'

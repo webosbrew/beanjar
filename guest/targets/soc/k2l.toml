@@ -10,6 +10,9 @@
 # _Write_Mapping in mode 1, and W16K's remap table there is W16P's (1 to 2, 2 to 0, 4 to 1, 6 to 3;
 # the 8-bit address halved): the micom on bus 2, the EEPROM and the amplifier on bus 1.
 # The GPU is a PowerVR Rogue G6110 (DDK 1.6), which the gl layer replaces (the k3lp soc layer).
+# The media windows (vsc, vsc_screen): as K2LP's, tvservice's KADP_VSC ioctls on /dev/vscdev in the
+# panel's pixels, which the launcher takes from the board's hwopt panel digit (targets.vsc_panel;
+# digit 3 is UD, 3840x2160, on the 55UH7650).
 
 board_cmdline = "/etc/emulator/board.cmdline"
 # The 55UH7650's area, a US set's, the US group of W16K's tables (host/tools/research/model-config.py
@@ -22,6 +25,9 @@ inputs = [1, 2, 3, 4, 1, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 4, 3, 2, 1, 0, 0
 lgemu = [
     "i2c_buses=0,1,2,3,4,5,6,7", "i2c_dev=micom:2:0x29,nvm:1:0x50,amp:1:0x2a",
 ]
+
+# W16K 05.70.55: the PowerVR Rogue G6110's "OpenGL ES 3.1 build 1.6@3626709", as W16P's
+gles = "3.1"
 
 [[modules]]
 name = "rtk"
@@ -50,6 +56,7 @@ params = [
     "stores=rtkaudio:0x80046107:0x40046106",
     "pwms=pwm-I-0,pwm-I-1,pwm-I-2,pwm-I-3,pwm-M-0,pwm-M-1,pwm-M-2,pwm-M-3",
     "vt=vivtdev:1920:1080:60:3",
+    "vsc=vscdev",
     "rpc_fn009=201:248",
     "rpc_audio_config=201:16",
     "rpc_spdifo_source=201:90",

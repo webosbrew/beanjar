@@ -20,7 +20,8 @@ same bus and RuntimeDirectory: a cold start, as a TV's (lifecycle.py). With STAT
 one temporary state that every start of it uses, made empty at the run's start and removed at its
 end (lifecycle.fresh_state), so a guest restart keeps what the guest wrote. Its resources: CPUWeight
 below the host's own processes, and under KVM MemoryHigh at the VM's RAM and the start's headroom,
-what the library's admission counts as the VM's (none under TCG: resources).
+what the library's admission counts as the VM's, at most the host's memory less its reserve (none
+under TCG: resources).
 
 Its slice: core.unit_slice, beanjar-<library tag>.slice for beanjar-vm-<tag>-<name>, in beanjar.slice,
 so `systemctl --user status beanjar.slice` shows every VM of every library and `beanjar list --all`
@@ -52,14 +53,16 @@ import sys
 import threading
 import time
 
-from .. import paths
+from .. import base, paths
 from ..access import console
 from ..base import read_pid
+from ..guestside import share
 from . import lifecycle
 from .vmunits import linger, systemctl, unit_slice
 
 # seconds a restart waits for the last QEMU's helpers to end (unit.reap_orphans)
 ORPHAN_WAIT = 10
+POWEROFF_MARKER = "poweroff-requested"  # in the out share: the guest's reset is a power-off
 UP = ("active", "activating", "deactivating", "reloading")
 # The unit's environment (env_for): only what the launcher and the processes it runs in the unit read,
 # never the caller's whole environment (a password exported in the starting shell went into
@@ -130,6 +133,7 @@ ENV_NAMES = frozenset(
         "SERIAL",
         "BROADCAST",
         "MODEL",
+        "TRY_CAPABILITIES",
         "COUNTRY",
         "IDENTITY_DIR",
         "QEMU",
@@ -223,7 +227,7 @@ class Paths:
         self.run_dir = env.get("RUN_DIR") or tree.build()
         self.log_dir = env.get("LOG_DIR") or tree.build()
         self.pidfile = env.get("QEMU_PIDFILE") or os.path.join(self.run_dir, "qemu.pid")
-        self.sock = env.get("SOCK") or os.path.join(self.run_dir, "console.sock")
+        self.sock = env.get("SOCK") or base.sock_path(self.run_dir, "console.sock")
         self.log = env.get("LOG") or os.path.join(self.log_dir, "console.log")
 
     def qemu_pid(self):
@@ -264,14 +268,16 @@ def resources(mem, env=None):
     in host RAM (hostswap.py, qemu.vm_host_swap) is on top: its memfd's pages are shmem, charged to
     the cgroup of QEMU, which writes them, and reclaimable only to the host's swap, so a MemoryHigh
     without them would throttle QEMU as the guest swaps. The admission does not count it: it is
-    not taken up front, only as the guest swaps (capacity.claim_mib leaves it out too)."""
+    not taken up front, only as the guest swaps (capacity.claim_mib leaves it out too). Either way
+    MemoryHigh stays below the host's MemTotal less capacity.HOST_RESERVE_MIB
+    (capacity.memory_high_mib): throttled there the VM stalls, but the host keeps its ssh."""
     from . import qemu
-    from .capacity import reservation_mib
+    from .capacity import memory_high_mib
 
     env = os.environ if env is None else env
     props = [f"CPUWeight={CPU_WEIGHT}"]
     if mem and qemu.vm_accel(env) == "kvm":
-        props.append(f"MemoryHigh={reservation_mib(mem, env) + qemu.vm_host_swap(env)}M")
+        props.append(f"MemoryHigh={memory_high_mib(mem, env)}M")
     return props
 
 
@@ -353,7 +359,7 @@ def start_bus(run_dir):
     SO_PEERCRED for EXTERNAL). A plain --session bus offers no ANONYMOUS; restricting <auth> to
     EXTERNAL+ANONYMOUS drops DBUS_COOKIE_SHA1 and breaks dbus-grab, so keep the defaults and only
     add anonymous."""
-    sock = os.path.join(run_dir, "dbus.sock")
+    sock = base.sock_path(run_dir, "dbus.sock")
     try:
         os.unlink(sock)
     except FileNotFoundError:
@@ -423,8 +429,9 @@ def cleanup(p):
     """What the VM's processes leave: pidfiles, the bus socket, the console bridge."""
     if not p.qemu_pid():
         _rm(p.pidfile)
-    for n in ("dbus-daemon.pid", "dbus.sock", "launcher.pid"):
+    for n in ("dbus-daemon.pid", "launcher.pid"):
         _rm(os.path.join(p.run_dir, n))
+    _rm(base.sock_path(p.run_dir, "dbus.sock"))
     # The console bridge (a session of its own) ends with the console socket, but make sure.
     bridge = read_pid(p.sock + ".in.pid")
     if bridge:
@@ -509,6 +516,7 @@ def run(words, tree=paths.TREE):
     SIGTERM, which systemd counts as a clean stop (an exit status of 143 would read as a failure)."""
     env = dict(os.environ)
     p = Paths(env, tree)
+    socks = base.make_sock_dir(p.run_dir)  # the VM's Unix sockets (a start made it already)
     bus = start_bus(p.run_dir) if env.get("DISPLAY_BACKEND") == "dbus" else None
     # systemd removes its RuntimeDirectory at every stop, SIGKILL included, where netns.py's own
     # temporary directory would stay behind. A directory of its own in it: netns.py removes it
@@ -528,7 +536,7 @@ def run(words, tree=paths.TREE):
         lifecycle.discard_fresh_state(env, tree.top)
         os.makedirs(fresh)
         env["FRESH_STATE"] = fresh
-    sock = os.path.join(env.get("RUNTIME_DIRECTORY") or p.run_dir, lifecycle.SOCK)
+    sock = os.path.join(env.get("RUNTIME_DIRECTORY") or socks, lifecycle.SOCK)
     set_subreaper()
     rc = 1
     stopped = []
@@ -566,13 +574,30 @@ def run(words, tree=paths.TREE):
                         "the guest's restart"
                     )
 
+            out_share = share.dirs(p.run_dir)[3]
+
+            def is_poweroff():
+                """The guest's power-off marker (guest/initramfs/rootfs/bin/webos-start): taken
+                at once, so that a later restart is not read as one."""
+                try:
+                    share.read(out_share, POWEROFF_MARKER)
+                except share.Error:
+                    return False
+                share.remove(out_share, POWEROFF_MARKER)
+                return True
+
             while True:
+                try:  # a marker left by a guest that was killed in between is not this run's
+                    share.remove(out_share, POWEROFF_MARKER)
+                except share.Error:
+                    pass
                 monitor = lifecycle.Monitor(
                     sock,
                     say,
                     devices=lambda: lifecycle.read_usb(state),
                     on_reset=on_reset,
                     on_ready=on_ready,
+                    is_poweroff=is_poweroff,
                 ).start()
                 env["LIFECYCLE_SOCK"] = sock
                 proc = subprocess.Popen(

@@ -14,6 +14,3 @@ hal_stock += {
 gst_elements = 'mstar-m3r'
 
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
-# The OpenGL ES version of the chip's GPU (gl_es_version), at most which the gl layer's Mesa
-# gives a context: W19R 05.40.97's bsppart Mali-470 (Utgard), "OpenGL ES 2.0" as M3's
-gl_es_version = '2.0'

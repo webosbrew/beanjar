@@ -5,7 +5,7 @@
 # on this emulator, and what the soc layer's HAL and DILE shims let it do: master volume, AV on
 # and off, screenshots. Leaves nothing behind (the volume is set to what it was). The replies that
 # name the firmware or differ between its tvservice releases are chosen by the board's chip= and modelName=
-# (guest/layers/soc/<chip>/rootfs/etc/emulator/board.cmdline): WT1H on H13, W15M on M14, W15U on LM15U, W15L on mtka5lr (A5LR), W16R on M2, W17H
+# (guest/layers/soc/<chip>/rootfs/etc/emulator/board.cmdline): WT1H on H13, WT1M (a 42LB650V) and W15M on M14, W15H on H15 (a 55UF950V), W15U on LM15U, W15L on mtka5lr (A5LR), W16R on M2, W16M on M16 (a 65UH9500), W16N on M16 lite (a 55UH6550), W17H
 # on M16P, W17M on M16P lite (a 43UJ6300-UA), W18H on M16PP (a 55SK8000PUA), W18M on M16PP lite (a 43UK6300PJF), W19H on M16P3 (a 55SM9000PUA), W19O on O18 (an OLED65C9PUA), W19K on O18K (a 75SM9970PUA), W17R on M2R, W18R on M3, W18A on LM18A, W19R on M3R, W16K on K2L, W16P on K2LP, W17P on K3LP and W19P on K5LP. Every later board (webOS 5 on: only the services they still
 # have) takes its expectations from the firmware's own files (model_id.json, tvconfig) and the firmware's name.
 #   (the VM gets it with `host/scripts/vm-launcher put tests/regress/tvservice/app-calls.sh` on the host)
@@ -40,6 +40,20 @@ H13*)   model=WT1H ota=AFAAABAA fw=05.06.10 platform=lg115x sound_bad_type=SOUND
 # on the arena lock forever: every later call to that thread times out with an empty reply. No
 # configuration avoids it: types 7 and 8 are 1 and skipped whatever the tool options say, so a set
 # overruns by at least 36 bytes too.
+# WT1M: the M14 on webOS 1 (afro), WT1H's tvservice generation over the M14 B0: WT1H's sound
+# error, and its getMaximumExternalDeviceNumber answers (WT1H's code: no overrun). DILE_VT is the
+# shim (H13's interface). The board is a 42LB650V: FHD table row 2, SCART, AV, component, HDMI x3;
+# edge LED.
+M14*/42LB650V*) model=WT1M ota=AFAAABAA fw=05.05.90 platform=lg1311 sound_bad_type=SOUND_ERROR_1001
+	capture_no_video=CAPTURE_ERROR_09 inputs=6 reset3d='"returnValue":true'
+	tool_options='"panelInch":"42","backlightType":"edgeLed","cameraReady":"ready","headphone":"true"'
+	max_devices='"validDeviceNumber":6,"deviceList":[{"deviceID":"SCART_1","deviceNumber":1},{"deviceID":"AV_1","deviceNumber":1},{"deviceID":"COMP_1","deviceNumber":1},{"deviceID":"HDMI_1","deviceNumber":1},{"deviceID":"HDMI_2","deviceNumber":1},{"deviceID":"HDMI_3","deviceNumber":1}]' ;;
+# W15H (lg1210 is H15's name; lxboot's chip=H15B0), webOS 2.2, W15M's tvservice generation: a
+# 55UF950V, UHD DVB table row 2 (ToolOpt2's video input index): HDMI x3, component, SCART, AV; edge
+# LED, camera ready, a headphone output, 3D (RELEASE.cfg's UF95 defaults: ToolOpt3, ToolOpt5).
+H15*)   model=W15H ota=AFADABAA fw=04.06.30 platform=lg1210 sound_bad_type=SOUND_ERROR_013
+	capture_no_video=CAPTURE_ERROR_09 max_devices= inputs=6 reset3d='"returnValue":true'
+	tool_options='"panelInch":"55","backlightType":"edgeLed","cameraReady":"ready","headphone":"true"' ;;
 # The board is a 42LF652V: FHD table row 2, SCART, AV, component, HDMI x3.
 M14*)   model=W15M ota=AFAAABAA fw=04.06.75 platform=lg1311 sound_bad_type=SOUND_ERROR_013
 	capture_no_video=CAPTURE_ERROR_09 max_devices= inputs=6 reset3d='"returnValue":true'
@@ -54,6 +68,15 @@ M14*)   model=W15M ota=AFAAABAA fw=04.06.75 platform=lg1311 sound_bad_type=SOUND
 LM15U*) model=W15U ota=AFADABAA fw=04.06.25 platform=lm15u sound_bad_type=SOUND_ERROR_013
 	capture_no_video=CAPTURE_ERROR_01 max_devices= inputs=6 reset3d='"returnValue":true'
 	tool_options='"panelInch":"65","backlightType":"edgeLed","cameraReady":"ready","headphone":"true"' ;;
+# W15A and W15B (MStar LM14A; MBoot's chip=LM14AB0, both name their platform lm14a), webOS 2 on
+# MStar: a 65UF770V and a 49UF640V with RELEASE.cfg's UF85 reference words past ToolOpt1, so UHD
+# DVB table row 4: HDMI x3, component, SCART, AV; edge LED, camera ready, a headphone output.
+LM14A*/65UF770V*) model=W15A ota=AFADABAA fw=04.26.35 platform=lm14a sound_bad_type=SOUND_ERROR_013
+	capture_no_video=CAPTURE_ERROR_01 max_devices= inputs=6 reset3d='"returnValue":true'
+	tool_options='"panelInch":"65","backlightType":"edgeLed","cameraReady":"ready","headphone":"true"' ;;
+LM14A*/49UF640V*) model=W15B ota=AFADABAA fw=03.20.65 platform=lm14a sound_bad_type=SOUND_ERROR_013
+	capture_no_video=CAPTURE_ERROR_01 max_devices= inputs=6 reset3d='"returnValue":true'
+	tool_options='"panelInch":"49","backlightType":"edgeLed","cameraReady":"ready","headphone":"true"' ;;
 # W15L (mtka5lr is its own platform name; chip=A5LRA0), webOS 2 on MediaTek: a 49LF590V, FHD DVB
 # table row 4 (ToolOpt2's video input index): HDMI x2, component, SCART, AV; edge LED, no camera, a
 # headphone output, 2D only, so reset3DStatus answers DISPLAY_ERROR_1002 as W16R's (RELEASE.cfg's
@@ -104,6 +127,19 @@ M2[AB]*) model=W16R ota=AFAAABAA fw=05.70.50 platform=msd93f2g sound_bad_type=SO
 # RELEASE.cfg's SK85 defaults with the model's inch and tool type: edge LED (ToolOpt2, unlike the
 # SK8000PUA's direct LED); row 1 of the input table, AV,
 # component, HDMI x4. The rest as W18H's.
+# W16M (LG1312: lxboot's chip=M16B0), webOS 3.4, the ATSC build: a 65UH9500 (US), RELEASE.cfg's
+# UH66 defaults: edge LED, camera ready, a headphone output, 2D only (reset3DStatus "Not support 3D
+# feature"); tvservice lists AV, component and HDMI x3, and has no getMaximumExternalDeviceNumber or
+# getCalibrationImageDrawingState ("Unknown method"). tvSystemName is atsc, platformName lg1312.
+# W16N (M16 lite, the same chip=M16B0): a 55UH6550, W16N's own build of the same tvservice.
+M16B0/65UH9500*) model=W16M ota=AFADATAA fw=05.70.45 platform=lg1312 sound_bad_type=SOUND_ERROR_013
+	capture_no_video=CAPTURE_ERROR_09 max_devices= calibration= inputs=5 tv_system=atsc
+	tool_options='"panelInch":"65","backlightType":"edgeLed","cameraReady":"ready","headphone":"true"'
+	reset3d='"errorCode":"DISPLAY_ERROR_1002"' ;;
+M16B0/55UH6550*) model=W16N ota=AFADATAA fw=05.70.45 platform=lg1312 sound_bad_type=SOUND_ERROR_013
+	capture_no_video=CAPTURE_ERROR_09 max_devices= calibration= inputs=5 tv_system=atsc
+	tool_options='"panelInch":"55","backlightType":"edgeLed","cameraReady":"ready","headphone":"true"'
+	reset3d='"errorCode":"DISPLAY_ERROR_1002"' ;;
 M16P*/43UK6300*) model=W18M ota=AFADJAAA fw=05.50.60 platform=lg1313c sound_bad_type=SOUND_ERROR_013
 	capture_no_video='CAPTURE_ERROR_01 CAPTURE_ERROR_09' max_devices= calibration= inputs=6
 	private_answer='Denied method call' tv_system=arib
@@ -118,6 +154,15 @@ O18*/75SM9970*) model=W19K ota=AFADATAA fw=05.50.00 platform=lg1211 sound_bad_ty
 	input_count=deviceid private_answer='Denied method call' tv_system=atsc
 	no_keys='clearPlus contiLockRatingAU contiLockRatingNZ contiLockRatingSG'
 	tool_options='"panelInch":"75","backlightType":"directL","cameraReady":"off","headphone":"true"'
+	reset3d='"returnValue":true' ;;
+# W18O (O18 on goldilocks: lxboot's chip=O18A0 as W19O's, so matched by its board's model before
+# O18), webOS 4.0 with W18H's platform, the ATSC build: an OLED65C8PUA (US), an OLED panel, no
+# camera, a headphone output, HDMI x4. The rest as W19O's.
+O18*/OLED65C8*) model=W18O ota=AFABATAA fw=05.50.70 platform=lg1211 sound_bad_type=SOUND_ERROR_013
+	capture_no_video='CAPTURE_ERROR_01 CAPTURE_ERROR_09' max_devices= calibration= inputs=4
+	input_count=deviceid private_answer='Denied method call' tv_system=atsc
+	no_keys='clearPlus contiLockRatingAU contiLockRatingNZ contiLockRatingSG'
+	tool_options='"panelInch":"65","backlightType":"oled","cameraReady":"off","headphone":"true"'
 	reset3d='"returnValue":true' ;;
 # W19O (O18: lxboot's chip=O18A0), webOS 4.10 on LG's own SoC, the ATSC build: an OLED65C9PUA
 # (US), RELEASE.cfg's C9 defaults: an OLED panel, no camera, a headphone output; tvservice lists HDMI
@@ -241,9 +286,10 @@ K5LP*)  model=W19P ota=AFADABAA fw=05.40.97 platform=rtd2873 sound_bad_type=SOUN
 	# W22O's AFABATPU), the firmware's name only the version
 	json() { sed -n "s/.*\"$2\": *\"\([A-Za-z0-9_]*\)\".*/\1/p" "$1" 2>/dev/null; }
 	ota_id=$(json /etc/starfish/model_id.json otaid)
-	model=$(printf %s "$ota_id" | sed -n 's/^HE_DTV_\([A-Z0-9]*\)_.*/\1/p')
+	model=$(printf %s "$ota_id" | sed -n 's/^HE_[A-Z]*_\([A-Z0-9]*\)_.*/\1/p')
 	ota=${ota_id##*_} fw=$(printf %s "$1" | cut -d. -f1-3) webos5=1
-	[ "$model" ] || { echo "FAIL /etc/starfish/model_id.json: no otaid HE_DTV_<model>_<OTA id> (got '$ota_id')"; exit 1; }
+	kind=${ota_id%%_${model}_*}  # HE_DTV, a projector's HE_PJT, a hotel set's HE_IDD
+	[ "$model" ] || { echo "FAIL /etc/starfish/model_id.json: no otaid HE_<type>_<model>_<OTA id> (got '$ota_id')"; exit 1; }
 	# boardType is <SoC chip>_<broadcast system>_<area>, all three from the firmware's own generators
 	# (docs/user/board-profiles.md) as configd gets them: hw-option-gen's SoCChipType (O22 for
 	# chip=O22A0, but O22N2 on O22N2's boards, K8LPN2 on chip=K8LPNN), nyx-option-gen's
@@ -293,8 +339,10 @@ check "settings' getProperties keys all known" $S/getProperties "$keys" '"return
 # the model and serial are the board's (modelName=, serialNum= on the command line; the serial is the VM's own)
 board='"modelName":"'"$(cmdline modelName)"'","serialNumber":"'"$(cmdline serialNum)"'",'
 if [ "$webos5" ]; then
+	# a board without a retail model (no modelName=: LG's wee lines) has the firmware's own name
+	model_name='"modelName":"'; [ "$(cmdline modelName)" ] && model_name='"modelName":"'"$(cmdline modelName)"'"'
 	check_each "board strings" $S/getSystemInfo '{"keys":["modelName","serialNumber"]}' \
-		'"modelName":"'"$(cmdline modelName)"'"' '"serialNumber":"'"$(cmdline serialNum)"'"'
+		"$model_name" '"serialNumber":"'"$(cmdline serialNum)"'"'
 	if [ "$board_type" ]; then
 		check "board type $board_type" $S/getSystemInfo '{"keys":["boardType"]}' '"boardType":"'$board_type'"'
 	else
@@ -310,17 +358,17 @@ check "sdx identity keys" $S/getProperties \
 	'"returnValue":true'
 if [ "$webos5" ]; then
 	check_each "sdx identity values" $S/getSystemInfo '{"keys":["otaId","firmwareVersion","hardwareVersion"]}' \
-		'"otaId":"HE_DTV_'$model'_'$ota'"' '"firmwareVersion":"'$fw'"' '"hardwareVersion":"1"'
+		'"otaId":"'${kind:-HE_DTV}_$model'_'$ota'"' '"firmwareVersion":"'$fw'"' '"hardwareVersion":"1"'
 else
 	check "sdx identity values" $S/getSystemInfo '{"keys":["otaId","firmwareVersion","hardwareVersion","displayType","contiEtcChinaCP"]}' \
-		'"otaId":"HE_DTV_'$model'_'$ota'","firmwareVersion":"'$fw'","hardwareVersion":"1","displayType":"lcd_display","contiEtcChinaCP":"off"'
+		'"otaId":"'${kind:-HE_DTV}_$model'_'$ota'","firmwareVersion":"'$fw'","hardwareVersion":"1","displayType":"lcd_display","contiEtcChinaCP":"off"'
 fi
 # webOS 5's sdx answers only once its secure store gives up (no /proc/partinfo: about 53 s into the boot on KVM): its limit is the step's, not 10 s
 sdx_limit=10; [ "$webos5" ] && sdx_limit=120
 check "sdx platform header" luna://com.webos.service.sdx/getHttpHeaderForServiceRequest '{}' \
 	'"X-Device-Platform":"'$model'"' luna-send $sdx_limit
 check "sdx model header" luna://com.webos.service.sdx/getHttpHeaderForServiceRequest '{}' \
-	'"X-Device-Model":"HE_DTV_'$model'_'$ota'"' luna-send $sdx_limit
+	'"X-Device-Model":"'${kind:-HE_DTV}_$model'_'$ota'"' luna-send $sdx_limit
 check "unknown key still fails" $S/getProperties '{"keys":["dvb","nosuchkey"]}' '"errorCode":"ERROR_06"'
 if [ -z "$webos5" ]; then
 E=luna://com.webos.service.tv.externaldevice

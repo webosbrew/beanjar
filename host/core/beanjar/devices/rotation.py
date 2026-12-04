@@ -213,7 +213,7 @@ def turn_sensor(vm, angle):
         out = console.send(
             f"echo {x},{y},{z} > {ACCEL_MG} && cat {ACCEL_MG}",
             wait=5,
-            sock=os.path.join(vm.run_dir, "console.sock"),
+            sock=base.sock_path(vm.run_dir, "console.sock"),
             log=vm.console_log,
             tree=paths.Tree(vm.library.repo),
         )

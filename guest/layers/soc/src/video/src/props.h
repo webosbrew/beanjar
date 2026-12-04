@@ -14,6 +14,9 @@
 #define PROP_STRUCTURE G_TYPE_BOXED
 /* G_TYPE_POINTER stands for a GValueArray of guint (MStar's mvsink "rectangle"). */
 #define PROP_UINT_ARRAY G_TYPE_POINTER
+/* G_TYPE_UCHAR only where the includer defines PROPS_UCHAR (MediaTek's gst-omx): the other
+ * elements must not link g_param_spec_uchar or g_value_set_uchar, which their targets' facts files
+ * do not list. */
 
 struct prop_def {
     const char *name, *blurb;
@@ -40,6 +43,11 @@ static inline void props_install_one(GObjectClass *klass, const struct prop_def 
         spec = g_param_spec_uint(d->name, d->name, d->blurb, d->bounded ? d->minimum : 0,
                                  d->bounded ? d->maximum : G_MAXUINT, (guint)d->def, rw);
         break;
+#ifdef PROPS_UCHAR
+    case G_TYPE_UCHAR:
+        spec = g_param_spec_uchar(d->name, d->name, d->blurb, 0, G_MAXUINT8, (guchar)d->def, rw);
+        break;
+#endif
     case G_TYPE_UINT64:
         spec = g_param_spec_uint64(d->name, d->name, d->blurb, 0, G_MAXUINT64, (guint64)d->def, rw);
         break;
@@ -106,6 +114,11 @@ static inline void props_init(GValue *values, const struct prop_def *defs, guint
         case G_TYPE_UINT:
             g_value_set_uint(&values[i], (guint)defs[i].def);
             break;
+#ifdef PROPS_UCHAR
+        case G_TYPE_UCHAR:
+            g_value_set_uchar(&values[i], (guchar)defs[i].def);
+            break;
+#endif
         case G_TYPE_UINT64:
             g_value_set_uint64(&values[i], (guint64)defs[i].def);
             break;

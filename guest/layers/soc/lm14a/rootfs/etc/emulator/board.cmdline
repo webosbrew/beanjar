@@ -1,0 +1,52 @@
+# Board parameters the bootloader (MStar's MBoot, LG's build for LM14A in boot.pak) puts on the
+# kernel command line, parsed by libdile_boardinfo, tvservice and the Upstart jobs. The initramfs
+# appends these to the real cmdline and bind-mounts the result over /proc/cmdline inside webOS.
+# Format and order follow W15A's MBoot (its command line builder appends them in this order, each
+# value followed by a space; W15B's MBoot prints the same); the values describe a 65UF770V, a model
+# that runs W15A (the models DB), in W15A's own encodings; they are not read from a real set.
+# W15A's RELEASE.cfg is a 65UF85 reference board (INCH_65, TOOL_UF85, BOARD_LM14A_DVB_EU), not a
+# W15A model's. MBoot's kernel-only parameters between chip= and emmc_size= (emmc_log=1, NR_BANK=,
+# vmalloc=, LX_MEM*=, EMAC_MEM=, DRAM_LEN=, DRAM_SIZE1/2=, KERNEL_PROTECT) are left out: libkadaptor
+# reads the memory layout from /proc/mmapger. So are sver=/bver= and innolux=. There is no rev=.
+ethaddr=a8:23:fe:12:34:56
+# 12 model-option straps, '0'/'1' each, as W15A's MBoot reads its GPIO pads 190 189 186 188 185 218
+# 43 44 33 37 103 5: "10" EU (gmodelopt_country_type), "01" tuner column 1 (T2 + S, one internal
+# tuner), no optical out, pad 218 '1' UHD, URSA type "00" (none: RELEASE.cfg names UD_BE_URSA7,
+# which no strap value gives; the emulator models no FRC chip), pad 33 '0' (external EDID), pad 37
+# unused, pad 103 '1' V-by-One, pad 5 '1' webOS 2.0. Optical out, URSA and the panel interface of
+# a retail 65UF770V are not established.
+modelopt=100101000011
+# 19 digits (MBoot's "%d" x 19), as this MBoot prints them for those straps and W15A's tvservice
+# (SystemHdrInit) decodes them: EU (d0 2), external EDID (d1 1), V-by-One (d2 2), UD (d3 2), no FRC
+# (d4 0), panel type 4 (constant), tuner column 1 (d8 1), DDR 2 GB (d11 3, DDR_SIZE_2G: a constant
+# in this MBoot, as its DRAM_SIZE1 and DRAM_SIZE2 of 1 GB each), graphic resolution 1920x1080 (d14
+# 2, constant), webOS 2.0 (d18 1); the digits no MBoot code writes are 0
+hwopt=2122040010030020001
+# W15A's MBoot prints 7 tool option words (the ToolOptionDB's 16-bit words ToolOption1..7; not
+# ToolOption9, which keeps the EEPROM's default record), which the launcher programs into a new
+# EEPROM (host/core/beanjar/board/nvm.py) for tvservice. Decoded with W15A's tvservice's DWARF:
+#   ToolOpt1 34601: inch index 9 (INCH_65), tool type 57 (TOOL_UF77), maker 0 (LGD), LVDS bit 1.
+#   ToolOpt2..7: RELEASE.cfg's 65UF85 reference words, the only ones the firmware has: video input
+#     row 4 of the UHD DVB table (HDMI x3, component, SCART, AV), edge LED, three USB ports;
+#     AMP_NTP7515 (RELEASE.cfg "[i2c]NTP7515:4:0x54:1"; tvservice's AMP_CTL_10W_24V_EU_49UF77_49UF85
+#     gives UF77 the UF85's amplifier); demodulators TCS_COMBO (S), DVB_SI2169C (T2/C); the Magic
+#     Remote in the box. A 65UF770V's own words 2..7 are not established.
+ToolOpt=34601:4628:25257:64601:10790:2376:48271
+# 4 = EU (W15A's libdile_boardinfo)
+countryGrp=4
+# 3 = DEBUG, 4 = EVENT, 5 = RELEASE (MBoot copies the EEPROM's debug status byte; the lginit_app
+# and tvservice jobs start the reboot job when they end in RELEASE)
+debugMode=3
+# modelName <= 12 chars, serialNum <= 16 chars (MBoot copies the EEPROM's ModelInfoDB). The
+# EEPROM's area (ContinentOptionDB) is the factory's, not MBoot's: targets.py's Soc.continent.
+modelName=65UF770V-ZA serialNum=505RAXX00001
+# chip= is MBoot's LM14AA0, LM14AA1 or LM14AB0 by a revision byte it reads; which one a retail set
+# prints is not established: B0, as on LM15U. mknod.conf creates the /etc/device_table nodes only
+# with devtmpfs.mount=1.
+devtmpfs.mount=1 chip=LM14AB0
+# 0x + 9 hex digits (MBoot's 0x%01lx%08lx); parsers drop the last 2 digits and read KB. The
+# firmware's own partition map's device size, 3,833,593,856 B (lginit_app2's partinfo; the
+# state disks' sizes are the launcher's, not this)
+emmc_size=0x0e4800000
+# MBoot ends with cmdEnd.
+cmdEnd

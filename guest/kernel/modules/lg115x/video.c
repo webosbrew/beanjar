@@ -155,6 +155,13 @@ MODULE_PARM_DESC(de_src_status, "LX_DE_SRC_STATUS_T's size, GET_SRC_STATUS's (M1
 static unsigned int de_fw_version;
 module_param(de_fw_version, uint, 0444);
 MODULE_PARM_DESC(de_fw_version, "GET_FIRMWARE_INFO's version (0: the command is not answered)");
+/* M16's KADP numbers the VTM commands two below M16P's but its sub-window mode and source sizes as
+ * M16P does (52, 53, 55, 56), and its HAL_VT_GetVideoFrameOutputDeviceOutputInfo fails, and with
+ * it DILE_VT_Create, when GET_SUB_MODE is not answered */
+static bool de_sub_win;
+module_param(de_sub_win, bool, 0444);
+MODULE_PARM_DESC(de_sub_win, "with de_abi: answer the sub-window mode and the source sizes at "
+                             "M16P's numbers (52, 53, 55, 56) all the same (M16)");
 
 static struct lx_de_capacity de_capa;
 static u32 de_base, de_size, de_frame_size;
@@ -211,11 +218,12 @@ static unsigned int de_command(unsigned int cmd)
         return de_fw_version ? cmd : 0;
     case DE_IOW_GET_VTM_BUFFER:
     case DE_IOWR_FPP_INIT:
+        return de_abi_given ? 0 : cmd;
     case DE_IOW_SET_SUB_MODE:
     case DE_IOW_GET_SUB_MODE:
     case DE_IOW_SET_SRC_SIZE:
     case DE_IOR_GET_SRC_SIZE:
-        return de_abi_given ? 0 : cmd;
+        return de_abi_given && !de_sub_win ? 0 : cmd;
     }
     return 0;
 }

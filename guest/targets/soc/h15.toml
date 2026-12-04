@@ -1,0 +1,60 @@
+# The LG H15 (LG1210), W15H's SoC: LG's kdrivers (lg115x.ko) on H15's 3.16.0 kernel
+# (3.16.0-61.beehive4tv.7, kdrv_lg1210 built in), run as AArch32. Read from W15H 04.06.30
+# (HE_DTV_W15H_AFADABAA).
+# BASE_Init's chip table has H15 as id 0x17; lxboot reads A0, A1 or B0 from the chip, and
+# libdile_boardinfo and tvservice know H15A1 and H15B0 only: chip=H15B0, CHIP_REV 0x17b0, ACE_REV
+# the same without ace=. KADP and the HAL test > 0x179f (H15 or later), HDMI 2.0 > 0x17a0 and
+# KADP_PE_Open gives B0 its own flag. /proc/lg/base has chip_rev, ace_rev, platform and graphic_res
+# (no board_opt): BASE_PLT_Probe returns CHIP_PLT 0x2000; GFX_RES a constant 1920x1080.
+# The I2C devices: W15H's RELEASE.cfg "[i2c]MICOM:2:0x52:0", "[i2c]NVM:5:0xA0:1" and the three
+# NTP7515s of AMP_NTP15_3AMP, "NTP7515_3AMP_F:1:0x54:1", "_H:1:0x56:1" and "_W:5:0x54:1"
+# (HAL_I2C_Read's handle[channel - 1]: /dev/lg/iic<channel - 1>). Its device_table has spidev0.0
+# and 0.1.
+# Its security engine (/dev/lg/se0, ioctls 0x5301, 0x53fe, 0x53ff, 0x5380): SE_InitCfg's rows for a
+# chip above 0x179f, se_mem 0x7f600000 (2 MiB) and se_tzfw 0x7f800000 (8 MiB), as M16's; KADP's SE
+# client opens it (hdcp2, securitymanager) and leaks its lock without it. No se-kadpd. The logm
+# objects are 80 bytes (KADP_LOGM_WriteLog), as M14's. GPIO_DevInit: 144 pins (18 banks).
+# Its display engine (/dev/lg/de0): de_capacity is DE_REG_H15_GetCapacity (no DDR branch): chip 4,
+# 4 windows and layers, 3840x2160 in and out, out 60 Hz, mvir 4, 3D out 1, VT up to 1920x1080, no
+# left-top align, display de-interlacing, scaling up to 1920x1080 and down to 320x240, location
+# limit 2. de_abi: W15H's KADP numbers SetVTM 49 and GetVTM 50 (112 bytes), SetVTMBlockState 55,
+# GetSysStatus 86, GetSourceStatus 87 (32 bytes) and GetOutFrRate 22: M14's. Its HAL imports
+# W15M's KADP_DE_* set (no sub-window calls); nothing reads the panel size of GetSysStatus. No HDR
+# LUT map (PE_HDR_*). de_mem is the emulator's, below the SE region.
+# The audio master: GET_KDRV_HANDLE nr 17, GET_EVENT nr 41 (0x80044d11, 0xc0084d29), LX_AUD_DEV_MAS0
+# 23 (AUDIO_AllocDev's counts 1, 2, 2, 6, 12, 1), no audio processing status; SET_SE_FN nr 16
+# (0x40184d10), SetSpdifOutput nr 3 (0x40044d03). The BE: GET_FIRMWARE_INFO_ADDR nr 22 and
+# REG_ACCESS nr 20 (0x80084416, 0xc0104414); nothing calls KADP_BE_LED_GetRegInfo. bootd's
+# Logger::getHWTime reads SP804 timer 2 at 0xfd100000 and divides by 198000000.
+
+board_cmdline = "/etc/emulator/board.cmdline"
+# The 55UF950V's area: W15H's RELEASE.cfg nContinentIdx 50, LANG_COUNTRY_EU 24, HWSETTING_EU 0
+continent = [50, 24, 0]
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W15H 04.06.30's libmali.so.0.1 is the Midgard r4p1-00rel0 DDK, an OpenGL ES 3.0
+# driver (as W15U's)
+gles = "3.0"
+
+[[modules]]
+name = "lg115x"
+params = [
+    "chip_rev=0x17b0",
+    "ace_rev=0x17b0",
+    "platform=0x2000",
+    "graphic_res=0x07800438",
+    "i2c=micom:1:0x52,nvm:4:0xa0,amp:0:0x54,amp:0:0x56,amp:4:0x54",
+    "spi_cs=2",
+    "se_mem=0x7f600000:0x200000",
+    "se_tzfw=0x7f800000:0x800000",
+    "logm_obj=80",
+    "gpio_pins=144",
+    "amst=17:41:23",
+    "amst_se=16",
+    "amst_spdif=3",
+    "be=22:20",
+    "timer_hz=198000000",
+    "de_mem=0x7e000000:0x1000000",
+    "de_capacity=4:4:4:3840:2160:3840:2160:0:60:4:1:1920:1080:0:0:1:1:1920:1080:1:320:240:2",
+    "de_abi=49:50:55:86:87:22",
+]

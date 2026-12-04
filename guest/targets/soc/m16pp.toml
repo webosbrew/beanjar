@@ -25,7 +25,9 @@
 #   753 or keeps its VT device closed and every capture fails: 754, the lowest it takes (the
 #   firmware's own number is in the kernel's DE driver, not read here).
 # - The audio master: GET_KDRV_HANDLE nr 27, GET_EVENT nr 76 (W18H's KADP: 0xc0084d4c), the
-#   audio processing status 66 and its query 67 as M16P's. The BE: GET_FIRMWARE_INFO_ADDR nr 30
+#   audio processing status 66 and its query 67 as M16P's; SET_SE_FN nr 60 (amst_se) with the 2018
+#   kdriver's 32-byte struct (KADP_AUDIO_SetSEFunctions' 0x40204d3c), whose function 9 is the OSD
+#   volume (HAL_AUDIO_LGSE_SetFN009). The BE: GET_FIRMWARE_INFO_ADDR nr 30
 #   and REG_ACCESS nr 28; LED_GET_REG_INFO nr 61 (KADP_BE_LED_GetRegInfo's 0x8038443d, M16P's 53)
 #   with the LED register block as M16P's.
 # - KADP's logm objects are 84 bytes, as M16P's.
@@ -42,6 +44,20 @@ continent = [10, 14, 5]
 inputs = [1, 2, 3, 4, 1, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 4, 3, 2, 1, 0, 0, 0, 0]
 # W18H's KADP's Linux I2C adapters (above): micom on 1, the NVM on 4, the two amplifiers on 0
 lgemu = ["i2c_buses=0,1,2,3,4,5", "i2c_dev=micom:1:0x29,nvm:4:0x50,amp:0:0x2a,amp:0:0x2b"]
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W18H 05.50.70's libmali.so.0.1 (another build than W17H's) prints "OpenGL ES
+# 3.2 v1.r12p0-04rel0"
+gles = "3.2"
+
+# H18M's hotel set (firmware_model): its own board (board-h18m.cmdline says where each value comes
+# from), Korean as its RELEASE.cfg (nContinentIdx 0 "KR", LANG_COUNTRY_KR 13, HWSETTING_KR 4); its
+# input ports and I2C map (libdile_i2c's gsI2cAllConf: micom 1, NVM 4, the two NTP7518 on 0) are
+# the target's.
+[model_boards.H18M]
+broadcast = "atsc"
+board = "/etc/emulator/board-h18m.cmdline"
+firmware = ["H18M"]
+continent = [0, 13, 4]
 
 [[modules]]
 name = "lg115x"
@@ -65,6 +81,7 @@ params = [
     "gpio_lines=144",
     "pe_hdr=0x7d700000",
     "amst=27:76:23:66:67",
+    "amst_se=60",
     "be=30:28",
     "be_led=61:0xc9020000:0xc9020000:0x4c0:0x4c4:0x4c8:0x4e4:0x4e8:0x4dc:0x4e0:0x4cc:0x4d0:0x4d4:0x4d8:0x290",
 ]
@@ -79,4 +96,18 @@ params = [
     "version_cmd=0xc0",
     "lock_cmd=0xae",
     "postjob_cmd=0xb0",
+]
+
+# H18M's kernel (4.4.84-147) and KADP differ from W18H's: its security engine's regions are
+# gMemCfgSE 0x7f100000:0x500000 and gMemCfgSE_TZFW 0x7f600000:0xa00000, and its libkadaptor's BE
+# ioctls from about nr 25 on are one lower (it has no KADP_BE_TOP_Get_GSRStatus):
+# GET_FIRMWARE_INFO_ADDR 0x8008441d (nr 29), REG_ACCESS 0xc010441b (27), LED_GET_REG_INFO
+# 0x8038443c (60). The LED register block stays the kernel's M17 one. These words follow the
+# table's and replace them.
+[firmware_params.H18M]
+lg115x = [
+    "se_mem=0x7f100000:0x500000",
+    "se_tzfw=0x7f600000:0xa00000",
+    "be=29:27",
+    "be_led=60:0xc9020000:0xc9020000:0x4c0:0x4c4:0x4c8:0x4e4:0x4e8:0x4dc:0x4e0:0x4cc:0x4d0:0x4d4:0x4d8:0x290",
 ]

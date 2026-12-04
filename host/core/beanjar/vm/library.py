@@ -237,11 +237,14 @@ class VM:
         self.capture_sink_pidfile = os.path.join(self.run_dir, capture_relay.SINK_PIDFILE)
         self.capture_sink_hold = os.path.join(self.run_dir, capture_relay.SINK_HOLD)
         # beanjar-vnc's RFB without authentication, owner-only (0600): beanjar vnc pipe's
-        self.vnc_local_sock = os.path.join(self.run_dir, "rfb-local.sock")
+        self.vnc_local_sock = base.sock_path(self.run_dir, "rfb-local.sock")
         # beanjar-vnc's mixed audio, owner-only (0600): beanjar vnc audio-pipe's
-        self.audio_local_sock = os.path.join(self.run_dir, "audio-local.sock")
+        self.audio_local_sock = base.sock_path(self.run_dir, "audio-local.sock")
         # beanjar-vnc's picture as H.264, owner-only (0600): beanjar vnc video-pipe's
-        self.video_local_sock = os.path.join(self.run_dir, "video-local.sock")
+        self.video_local_sock = base.sock_path(self.run_dir, "video-local.sock")
+        # beanjar-vnc's remote buttons, touches and pointer in remote pipe's lines, owner-only
+        # (0600): what a viewer on another machine reaches with ssh -W (host/vnc/remote.c)
+        self.remote_local_sock = base.sock_path(self.run_dir, "remote-local.sock")
         # its password, owner-only, kept with the VM's identity (keys.ensure_vnc_password)
         self.vnc_password_file = os.path.join(self.identity_dir, "vnc.password")
         self.stopping_file = os.path.join(self.run_dir, "stopping")
@@ -249,8 +252,8 @@ class VM:
         self.power_off_file = os.path.join(self.run_dir, poweroff.POWER_OFF_SENT)
         self.lock_path = os.path.join(self.dir, "start.lock")
         self.console_log = os.path.join(self.logs_dir, "console.log")
-        self.qmp_sock = os.path.join(self.run_dir, "qmp.sock")
-        self.dbus_sock = os.path.join(self.run_dir, "dbus.sock")
+        self.qmp_sock = base.sock_path(self.run_dir, "qmp.sock")
+        self.dbus_sock = base.sock_path(self.run_dir, "dbus.sock")
         # the last thumbnail taken (Library.screenshot), kept after the VM stops (beanjar-web's
         # Off card shows it)
         self.thumbnail_file = os.path.join(self.dir, "thumbnail.png")
@@ -318,7 +321,9 @@ class VM:
             return self.config["mem"]
         try:
             target = self.target()
-            model = self.config.get("model")
+            model = targets.board_model(
+                target, self.firmware_dir(), self.config.get("broadcast"), self.config.get("model")
+            )
             broadcast = targets.board_broadcast(
                 target, self.firmware_dir(), self.config.get("broadcast"), model
             )
@@ -422,8 +427,12 @@ class VM:
         removed."""
         return base.qemu_pid(self.pidfile, self.unit_file)
 
+    # what a viewer's process is called: beanjar-viewer, which execs viewer-headless in place for
+    # --headless (host/ui/bin/beanjar-viewer)
+    VIEWER_NAMES = ("beanjar-viewer", "viewer-headless")
+
     def viewer_pid(self):
-        return self._frontend_pid(self.viewer_pidfile, "beanjar-viewer")
+        return self._frontend_pid(self.viewer_pidfile, *self.VIEWER_NAMES)
 
     def vnc_pid(self):
         return self._frontend_pid(self.vnc_pidfile, "beanjar-vnc")
@@ -470,12 +479,12 @@ class VM:
         except (keys.Error, OSError) as e:
             raise Error(f"{self.name}: VNC password: {e}") from None
 
-    def _frontend_pid(self, pidfile, name):
+    def _frontend_pid(self, pidfile, *names):
         """A display front end's pid if it runs; a stale pidfile is removed."""
         pid = read_pid(pidfile)
         if pid is None:
             return None
-        if proc_alive(pid, name):
+        if proc_alive(pid, *names):
             return pid
         try:
             os.unlink(pidfile)
@@ -946,6 +955,26 @@ class Library:
                 vm.save_config(cfg)
         return tags
 
+    def set_tv_volume(self, name, mode):
+        """Make mode (settings.TV_VOLUMES; "" the default, follow) VM name's tv_volume, whether it
+        runs or not: the players read it, not its launch. While it runs its players follow it at
+        once (run/tv-volume, settings.write_tv_volume). The mode."""
+        mode = mode or settings.DEFAULT_TV_VOLUME
+        if mode not in settings.TV_VOLUMES:
+            raise Error(f"tv_volume={mode}: one of {', '.join(settings.TV_VOLUMES)}", "tv_volume")
+        vm = self.vm(name)
+        with identity.slot_lock(self.root):  # with another change of vm.toml at once
+            cfg = vm.config
+            if mode != cfg.get("tv_volume", settings.DEFAULT_TV_VOLUME):
+                if mode == settings.DEFAULT_TV_VOLUME:
+                    cfg.pop("tv_volume", None)  # follow is the default, not written out
+                else:
+                    cfg["tv_volume"] = mode
+                vm.save_config(cfg)
+        if vm.alive() and os.path.isdir(vm.run_dir):
+            settings.write_tv_volume(vm.run_dir, mode)
+        return mode
+
     def create(self, name, **kw):
         """A new VM: vm.create.create (fw, the settings; out)."""
         from . import create as vm_create
@@ -1035,6 +1064,16 @@ class Library:
             elif k == "broadcast" and not str(v).strip():
                 cfg.pop(k, None)  # the firmware's own, else the chip's default board
                 continue
+            elif k == "try_capabilities":
+                from ..firmware import capability
+
+                try:
+                    v = list(capability.parse_tried(v))
+                except targets.Error as e:
+                    raise Error(str(e), k) from None
+                if not v:
+                    cfg.pop(k, None)  # none, the default
+                    continue
             elif k == "model":
                 if not str(v).strip():
                     cfg.pop(k, None)  # the board of the broadcast standard
@@ -1088,18 +1127,33 @@ class Library:
             # the board's country group, after the broadcast standard that picks the board
             try:
                 target = probe.firmware_target(d)
+                model = targets.board_model(target, d, cfg.get("broadcast"), cfg.get("model"))
                 countries.check(
                     d,
                     target,
                     cfg["country"],
                     paths.Tree(self.repo),
-                    targets.board_broadcast(target, d, cfg.get("broadcast"), cfg.get("model")),
-                    cfg.get("model"),
+                    targets.board_broadcast(target, d, cfg.get("broadcast"), model),
+                    model,
                 )
             except (ValueError, OSError, targets.Error) as e:
                 raise Error(f"country: {e}", "country") from None
             except countries.Error as e:
                 raise Error(str(e), "country") from None
+        if cfg.get("try_capabilities") and any(
+            values.get(k) is not None for k in ("try_capabilities", "fw", "broadcast", "model")
+        ):
+            # each named capability may be tried on the board the VM boots (capability.refuse_try)
+            from ..firmware import capability
+
+            try:
+                target = probe.firmware_target(d)
+                model = targets.board_model(target, d, cfg.get("broadcast"), cfg.get("model"))
+                broadcast = targets.board_broadcast(target, d, cfg.get("broadcast"), model)
+                retail = targets.board_retail_model(paths.Tree(self.repo), target, broadcast, model)
+                capability.check_tried(target, cfg["try_capabilities"], retail, broadcast)
+            except (ValueError, OSError, targets.Error) as e:
+                raise Error(str(e), "try_capabilities") from None
         if values.get("fw") is not None:
             # the platform is the firmware's (its target's)
             try:
@@ -1591,6 +1645,11 @@ class Library:
         argv += ["--local", vm.vnc_local_sock, "--audio-local", vm.audio_local_sock]
         if self.vnc_has_video():
             argv += ["--video-local", vm.video_local_sock]
+        argv += ["--remote-local", vm.remote_local_sock]
+        if vm.portrait():  # the guest's rotation (run/rotation) as "rotation N" lines
+            argv += ["--rotation-file", os.path.join(vm.run_dir, "rotation")]
+        if vm.touch():
+            argv.append("--remote-touch")
         argv += ["--password-file", vm.ensure_vnc_password()]
         with open(vm.vnc_file, "w") as f:
             json.dump({"listen": address, "port": port, "lan": lan}, f)
@@ -1598,14 +1657,13 @@ class Library:
         start = os.path.getsize(log) if os.path.exists(log) else 0
         # on big.LITTLE hosts beanjar-vnc and QEMU's main thread on the big cores (cpus.py)
         cpus.thread_on_big(vm.pid())
-        pid = self._frontend_open(
-            vm,
-            self.vnc_server(),
-            "vnc",
-            vm.vnc_pidfile,
-            [*argv, "--name", name, *args],
-            on_big=True,
-        )
+        argv = [*argv, "--name", name, *args]
+        if vm.unit_name() and vm.unit_up():
+            pid = self._vnc_unit_open(vm, argv, log)
+        else:
+            pid = self._frontend_open(
+                vm, self.vnc_server(), "vnc", vm.vnc_pidfile, argv, on_big=True
+            )
         # its "listening" lines, then "ready"; or its error, when it exits first
         end = time.monotonic() + wait
         while True:
@@ -1628,6 +1686,61 @@ class Library:
                 return pid, None
             time.sleep(0.1)
 
+    def _vnc_unit_open(self, vm, argv, log, wait=10.0):
+        """beanjar-vnc for vm, which runs as a unit, as a unit of its own beside it
+        (vmunits.vnc_unit_name, in the VM's slice), not in the caller's session: a forwarded
+        `vnc start HOST/NAME` would leave it in the ssh session's scope, outside every bound and
+        ended with that session. It is bound to the VM's unit (BindsTo, After: it stops first when
+        the VM stops) and held to capacity.VNC_MEMORY_HIGH_MIB; its output goes to log as before.
+        Its pid (the unit's main process) is written to the pidfile."""
+        from ..runtime import unit as unitlib
+
+        program = self.vnc_server()
+        if not os.access(program, os.X_OK):
+            raise Error(f"no vnc program at {program} (scripts/build.sh host)")
+        os.makedirs(vm.logs_dir, exist_ok=True)
+        vm_unit = vm.unit_name()
+        name = vmunits.vnc_unit_name(vm_unit)
+        cmd = [
+            "systemd-run",
+            "--user",
+            "--quiet",
+            "--collect",
+            f"--unit={name}",
+            f"--slice={vmunits.unit_slice(vm_unit)}",
+            f"--description=beanjar-vnc of VM {vm.name}",
+            f"--working-directory={self.repo}",
+            "--property=Type=exec",
+            f"--property=BindsTo={vm_unit}.service",
+            f"--property=After={vm_unit}.service",
+            f"--property=MemoryHigh={capacity.VNC_MEMORY_HIGH_MIB}M",
+            f"--property=CPUWeight={unitlib.CPU_WEIGHT}",
+            "--property=TimeoutStopSec=6",
+            f"--property=StandardOutput=append:{log}",
+            f"--property=StandardError=append:{log}",
+            *(f"--setenv={k}={v}" for k, v in unitlib.env_for(os.environ).items()),
+            "--",
+            *cpus.on_big([program, *argv]),
+        ]
+        p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if p.returncode:
+            raise Error(
+                f"could not start beanjar-vnc as {name}.service: "
+                + (p.stderr.strip().splitlines() or [f"systemd-run exited {p.returncode}"])[-1]
+            )
+        pid = None
+        end = time.monotonic() + wait
+        while not pid and time.monotonic() < end:
+            pid = int(vmunits.unit_show(name).get("MainPID") or 0) or None
+            if not pid:
+                time.sleep(0.05)
+        if not pid:
+            raise Error(f"beanjar-vnc did not start: {name}.service has no process (see {log})")
+        with open(vm.vnc_pidfile, "w") as f:
+            f.write(f"{pid}\n")
+        self._release_capture_sink(vm)
+        return pid
+
     @staticmethod
     def _vnc_cleanup(vm):
         for path in (
@@ -1636,6 +1749,7 @@ class Library:
             vm.vnc_local_sock,
             vm.audio_local_sock,
             vm.video_local_sock,
+            vm.remote_local_sock,
         ):
             try:
                 os.unlink(path)
@@ -1709,23 +1823,23 @@ class Library:
 
     def unview(self, name, wait=6.0):
         vm = self.vm(name)
-        return self._frontend_close(vm.viewer_pid(), "beanjar-viewer", vm.viewer_pidfile, wait)
+        return self._frontend_close(vm.viewer_pid(), vm.VIEWER_NAMES, vm.viewer_pidfile, wait)
 
     def unvnc(self, name, wait=6.0):
         vm = self.vm(name)
-        closed = self._frontend_close(vm.vnc_pid(), "beanjar-vnc", vm.vnc_pidfile, wait)
+        closed = self._frontend_close(vm.vnc_pid(), ("beanjar-vnc",), vm.vnc_pidfile, wait)
         self._vnc_cleanup(vm)
         return closed
 
     @staticmethod
-    def _frontend_close(pid, comm, pidfile, wait):
+    def _frontend_close(pid, names, pidfile, wait):
         if not pid:
             return False
         os.kill(pid, signal.SIGTERM)
         end = time.monotonic() + wait
         while time.monotonic() < end:
             hostprocs.reap(pid)
-            if not proc_alive(pid, comm):
+            if not proc_alive(pid, *names):
                 break
             time.sleep(0.1)
         else:
@@ -1746,6 +1860,7 @@ class Library:
             self.unview(name)
         if vm.vnc_pid():
             self.unvnc(name)
+        base.remove_sock_dir(vm.run_dir)
         shutil.rmtree(vm.dir)
 
     def rename(self, name, new):
@@ -1811,6 +1926,7 @@ class Library:
                 try:
                     if relabelled:
                         keys.relabel(vm.identity_dir, new)
+                    base.remove_sock_dir(vm.run_dir)  # a start makes the new name's
                     os.rename(vm.dir, dest.dir)
                 except BaseException:
                     if relabelled and os.path.isdir(vm.identity_dir):

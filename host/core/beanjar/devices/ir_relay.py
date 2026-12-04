@@ -23,9 +23,12 @@ micom is in standby (MICOM_STATUS, the run's micom-status file, says standby=1),
 once per time the SoC is down: not again after a wake, which the guest may take a moment to show.
 
 The launcher listens on ir.sock (LISTEN_FD) before QEMU starts; QEMU's chardev for the port is
-QEMU_SOCK (qemu_path). One client at a time, as QEMU's chardev took them: each gets its own
-connection to QEMU, closed when the client leaves, which the guest sees as the port's hang-up (a
-held key comes up). It ends when PID (the launcher's, QEMU's after its exec) does.
+QEMU_SOCK (qemu_path), which takes one connection. The relay takes any number of clients at once (a
+front end, the viewer or beanjar-vnc, keeps its connection while it runs, and a test's ir-key.py
+comes and goes beside it) and merges their whole records onto one connection to QEMU, made with the
+first client and closed when the last leaves, which the guest sees as the port's hang-up (a held key
+comes up). A client that leaves with keys down gets their key-ups sent for it, as a remote's button
+comes up when it is let go. It ends when PID (the launcher's, QEMU's after its exec) does.
 """
 
 import json
@@ -74,6 +77,7 @@ class Filter:
         self.standby, self.wake = standby, wake
         self.buf = b""
         self.dropped = set()  # (magic, custom, code) of key-downs dropped in standby
+        self.held = set()  # (magic, custom, code) of key-downs passed, their key-ups not yet
 
     def feed(self, data):
         self.buf += data
@@ -93,6 +97,7 @@ class Filter:
         key = (rec[0], rec[2], rec[3])
         if rec[1]:
             if not self.standby():
+                self.held.add(key)
                 return rec
             if wakes(rec):
                 say(f"standby: key 0x{rec[3]:02x} wakes the SoC")
@@ -104,7 +109,14 @@ class Filter:
         if key in self.dropped:
             self.dropped.discard(key)
             return b""
+        self.held.discard(key)
         return rec
+
+    def release(self):
+        """The key-ups of the keys this client left down, which pass: the client has gone."""
+        out = b"".join(bytes((m, 0, c, k)) for m, c, k in sorted(self.held))
+        self.held.clear()
+        return out
 
 
 class PowerDown:
@@ -198,27 +210,73 @@ def connect(path, running):
     return None
 
 
-def serve(conn, qemu_sock, f, running, tick=lambda: None):
-    """Relays one client until it or QEMU leaves; tick() between."""
-    q = connect(qemu_sock, running)
-    if q is None:
-        return
-    with q:
+def relay(listener, qemu_sock, make_filter, running, tick=lambda: None):
+    """Takes clients on listener and relays each one's records (make_filter() each: its Filter) to
+    one connection to QEMU's socket, open while there are clients; until running() is false. What
+    QEMU sends goes to every client. QEMU gone closes the clients, as its chardev's hang-up did."""
+    clients = {}  # socket: its Filter
+    q = None
+
+    def drop(conn):
+        f = clients.pop(conn)
+        conn.close()
+        out = f.release()
+        if out and q is not None:
+            try:
+                q.sendall(out)
+            except OSError:
+                pass
+
+    try:
         while running():
-            ready = select.select([conn, q], [], [], POLL)[0]
+            ready = select.select([listener, *clients, *([q] if q else [])], [], [], POLL)[0]
             tick()
-            if conn in ready:
-                data = conn.recv(CHUNK)
+            if listener in ready:
+                conn, _ = listener.accept()
+                if q is None:
+                    q = connect(qemu_sock, running)
+                    if q is None:
+                        conn.close()
+                        return
+                clients[conn] = make_filter()
+            for conn in [c for c in ready if c in clients]:
+                try:
+                    data = conn.recv(CHUNK)
+                except OSError:
+                    data = b""
                 if not data:
-                    return
-                out = f.feed(data)
+                    drop(conn)
+                    continue
+                out = clients[conn].feed(data)
                 if out:
-                    q.sendall(out)
-            if q in ready:
-                data = q.recv(CHUNK)
-                if not data:
-                    return
-                conn.sendall(data)
+                    try:
+                        q.sendall(out)
+                    except OSError:
+                        ready.append(q)  # QEMU gone: handled below
+            if q is not None and q in ready:
+                try:
+                    data = q.recv(CHUNK)
+                except OSError:
+                    data = b""
+                if data:
+                    for conn in list(clients):
+                        try:
+                            conn.sendall(data)
+                        except OSError:
+                            drop(conn)
+                else:
+                    q.close()
+                    q = None
+                    for conn in list(clients):
+                        drop(conn)
+            if q is not None and not clients:
+                q.close()
+                q = None
+    finally:
+        for conn in clients:
+            conn.close()
+        if q is not None:
+            q.close()
 
 
 def main(argv=None):
@@ -230,18 +288,13 @@ def main(argv=None):
     listener = socket.socket(fileno=fd)
     running = lambda: alive(pid)
     down = power_down(qmp_sock, micom_status)
-    while running():
-        ready = select.select([listener], [], [], POLL)[0]
-        down.tick()
-        if not ready:
-            continue
-        conn, _ = listener.accept()
-        with conn:
-            try:
-                f = Filter(lambda: qmp_standby(qmp_sock), down.wake)
-                serve(conn, qemu_sock, f, running, down.tick)
-            except OSError:
-                pass
+    relay(
+        listener,
+        qemu_sock,
+        lambda: Filter(lambda: qmp_standby(qmp_sock), down.wake),
+        running,
+        down.tick,
+    )
     return 0
 
 

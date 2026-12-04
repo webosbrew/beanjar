@@ -104,7 +104,7 @@ def _config(env, tree):
             int(value)
             if key in ("mem", "smp")
             else settings.as_layers(value)
-            if key == "layers"
+            if key in ("layers", "try_capabilities")
             else value
         )
     return config
@@ -152,7 +152,13 @@ def prepare(env, tree=paths.TREE):
                 ):
                     cfg["slot"] = vm_identity.free_slot(library)
                     vm_config.write(str(Path(temporary) / "vm.toml"), cfg)
-                    os.rename(temporary, directory)
+                    if os.path.isdir(directory):
+                        # the folder is there without a vm.toml (the regress runner links its run/
+                        # before the first start): a VM is its vm.toml, so the folder holds no VM
+                        # yet; its files stay, the vm.toml arrives in one rename
+                        os.rename(Path(temporary) / "vm.toml", Path(directory) / "vm.toml")
+                    else:
+                        os.rename(temporary, directory)
     stored = settings.vm_launcher_env(str(config))
     if env.get("FW") and os.path.realpath(env["FW"]) != os.path.realpath(stored["FW"]):
         resolved, _ = tree.firmware(env["FW"])

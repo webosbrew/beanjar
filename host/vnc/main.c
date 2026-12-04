@@ -26,6 +26,8 @@
 #include "../viewer/core/pace.h"
 #include "rate.h"
 #include "audio.h"
+#include "remote-server.h"
+#include "stream-proto.h"
 #include "keysym.h"
 #ifdef HAVE_GBM
 #include "frames.h"
@@ -278,14 +280,14 @@ struct client {
 /* beanjar-web's markers on a --local connection (docs/dev/architecture/vnc.md, "Paused RFB
  * clients"): a ClientCutText of exactly these bytes pauses or resumes that connection's picture
  * while its page plays the H.264 stream. They are never clipboard text. */
-#define MARK_PAUSE  "beanjar:rfb-pause"
-#define MARK_RESUME "beanjar:rfb-resume"
+#define MARK_PAUSE  STREAM_RFB_PAUSE
+#define MARK_RESUME STREAM_RFB_RESUME
 /* beanjar-web's planes (docs/dev/architecture/vnc.md, "Planes"): "beanjar:planes=N" hides the
  * planes of the WV_PLANE_* bits N (0 to 7) for every client, "beanjar:planes?" asks; both are
  * answered on the --local listener with a ServerCutText "beanjar:planes=N", the planes hidden now.
  */
-#define MARK_PLANES     "beanjar:planes="
-#define MARK_PLANES_ASK "beanjar:planes?"
+#define MARK_PLANES     STREAM_RFB_PLANES
+#define MARK_PLANES_ASK STREAM_RFB_PLANES_ASK
 
 static gboolean render(gpointer data);
 static void shots_after_frame(struct server *s);
@@ -1307,9 +1309,11 @@ static const char usage[] =
     "  [--name NAME] [--native-cursor] [--password-file PATH] [--unix PATH] [--local PATH]\n"
     "  [--cursor-socket PATH] [--video-socket PATH] [--ir-socket PATH] [--media-socket PREFIX]\n"
     "  [--capture-socket PATH] [--no-media] [--hwdec auto|none|TYPE] [--no-osd] "
-    "[--audio-local PATH]\n  [--gl-adapter NAME|software] [--frames auto|gbm|memory] "
+    "[--audio-local PATH]\n  [--remote-local PATH [--rotation-file PATH] [--remote-touch]] "
+    "[--gl-adapter NAME|software] [--frames auto|gbm|memory] "
     "[--hide-planes video,ui,cursor]\n" VIDEO_USAGE
-    "BUS_ADDRESS: the VM's D-Bus display (unix:path=VM/run/dbus.sock; the other sockets beside "
+    "BUS_ADDRESS: the VM's D-Bus display (unix:path=VM/run/sockets/dbus.sock; the other sockets "
+    "beside "
     "it).\n"
     "ADDRESS: the VM's own, 127.0.1.N (beanjar vnc start gives it). Defaults: port 5900, "
     "1280x720,\n"
@@ -1325,6 +1329,10 @@ static const char usage[] =
     "host's own clients (beanjar vnc pipe): its permissions are the access control.\n"
     "--audio-local PATH: the guest's and the media's audio, mixed, on a unix socket at PATH, mode\n"
     "0600, as Opus or 48 kHz s16 PCM, as each client asks (beanjar vnc audio-pipe).\n" VIDEO_HELP
+    "--remote-local PATH: the remote's buttons, touches and pointer on a unix socket at PATH, "
+    "mode\n"
+    "0600, in `beanjar remote pipe`'s lines (a viewer on another machine reaches it with ssh -W);\n"
+    "--rotation-file PATH (run/rotation) adds its rotation lines, --remote-touch accepts touches.\n"
     "--native-cursor: LG's cursor sent as the clients' own cursor, instead of drawn into the\n"
     "picture at the VNC pointer: with its alpha (VMware's cursor) where neatvnc and the client\n"
     "have it, else with a 1-bit mask (the Cursor pseudo-encoding).\n"
@@ -1374,9 +1382,9 @@ int main(int argc, char **argv)
     struct server s = {.width = 1280, .height = 720, .local = -1};
     const char *addr = NULL, *listen = NULL, *name = "Beanjar", *password_file = NULL,
                *unix_path = NULL, *local_path = NULL, *audio_path = NULL, *video_path = NULL,
-               *video_encoder = "auto", *vaapi_adapter = NULL, *gl_adapter = NULL,
-               *frames_mode = "auto";
-    int port = 5900, fps = 0 /* the panel's */, websocket = 0;
+               *remote_path = NULL, *rotation_file = NULL, *video_encoder = "auto",
+               *vaapi_adapter = NULL, *gl_adapter = NULL, *frames_mode = "auto";
+    int port = 5900, fps = 0 /* the panel's */, websocket = 0, remote_touch = 0;
     wv_signals();
     signal(SIGPIPE, SIG_IGN);
     s.v = wv_new();
@@ -1424,6 +1432,20 @@ int main(int argc, char **argv)
         if (!strcmp(option, "audio-local") && value) {
             audio_path = value;
             i++;
+            continue;
+        }
+        if (!strcmp(option, "remote-local") && value) {
+            remote_path = value;
+            i++;
+            continue;
+        }
+        if (!strcmp(option, "rotation-file") && value) {
+            rotation_file = value;
+            i++;
+            continue;
+        }
+        if (!strcmp(option, "remote-touch")) {
+            remote_touch = 1;
             continue;
         }
         if (!strcmp(option, "video-local") && value) {
@@ -1527,6 +1549,13 @@ int main(int argc, char **argv)
                        (local_path && !strcmp(video_path, local_path)) ||
                        (audio_path && !strcmp(video_path, audio_path))))
         die("--video-local is the path of another socket");
+    if (remote_path && ((unix_path && !strcmp(remote_path, unix_path)) ||
+                        (local_path && !strcmp(remote_path, local_path)) ||
+                        (audio_path && !strcmp(remote_path, audio_path)) ||
+                        (video_path && !strcmp(remote_path, video_path))))
+        die("--remote-local is the path of another socket");
+    if (!remote_path && (rotation_file || remote_touch))
+        die("--rotation-file and --remote-touch are for --remote-local");
 #ifdef HAVE_VIDEO
     if (!video_encoder_known(video_encoder))
         die("--video-encoder is auto, nvenc, vaapi, v4l2 or x264");
@@ -1574,6 +1603,15 @@ int main(int argc, char **argv)
         }
     } else
         wv_option(s.v, "no-audio", NULL);
+
+    struct remote_server *remote = NULL;
+    if (remote_path) {
+        remote = remote_server_new(remote_path, s.v, rotation_file, remote_touch);
+        if (!remote) {
+            fprintf(stderr, "beanjar-vnc: cannot listen on %s: %s\n", remote_path, strerror(errno));
+            return 1;
+        }
+    }
 
     egl();
     struct vnc_frame *gbm = NULL; /* a GBM frame, for its geometry; NULL: read back into memory */
@@ -1743,6 +1781,9 @@ int main(int argc, char **argv)
         fprintf(stderr, "beanjar-vnc: listening unix:%s (local, no password)\n", local_path);
     if (audio_path)
         fprintf(stderr, "beanjar-vnc: listening unix:%s (audio, opus or pcm)\n", audio_path);
+    if (remote_path)
+        fprintf(stderr, "beanjar-vnc: listening unix:%s (remote: buttons, touches, pointer)\n",
+                remote_path);
     if (video_path)
         fprintf(stderr, "beanjar-vnc: listening unix:%s (video, h264, encoder %s)\n", video_path,
                 video_encoder);
@@ -1810,6 +1851,8 @@ int main(int argc, char **argv)
                 s.starved);
     frames_free(s.gbm);
 #endif
+    /* releases what its clients hold, through v, which wv_finish frees */
+    remote_server_free(remote);
     int failed = wv_finish(s.v, extra);
     audio_server_free(audio);
     g_free(extra);

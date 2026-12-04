@@ -1,0 +1,5 @@
+# Emulator: no LG kernel drivers to load (the rootfs's ESM HDMI 2.0 host module, linux_hld_module.ko,
+# for LG's 3.16.0 kernel).
+script
+	echo "[Upstart Job: $UPSTART_JOB] emulator: nothing to load"
+end script

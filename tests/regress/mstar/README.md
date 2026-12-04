@@ -73,8 +73,9 @@ checksums with independently calculated CRC32 of these 16 KiB byte sequences:
 
 ```python
 import zlib
+
 for xor in (0, 0x55):
-    print(f'{zlib.crc32(bytes((i & 255) ^ xor for i in range(16384))):08x}')
+    print(f"{zlib.crc32(bytes((i & 255) ^ xor for i in range(16384))):08x}")
 ```
 
 Unload/reload the module after these checks to discard the test backing before starting

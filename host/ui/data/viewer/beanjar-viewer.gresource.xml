@@ -10,8 +10,13 @@
     <file>statusfield.ui</file>
     <file>remote-window.ui</file>
     <file alias="icons/scalable/actions/remote-control-symbolic.svg">remote-control-symbolic.svg</file>
+    <file alias="icons/scalable/actions/tuner-symbolic.svg">tuner-symbolic.svg</file>
     <file alias="icons/scalable/actions/cpu-symbolic.svg">cpu-symbolic.svg</file>
     <file alias="icons/scalable/actions/beanjar-power-symbolic.svg">beanjar-power-symbolic.svg</file>
+    <file alias="icons/scalable/actions/beanjar-link-0-symbolic.svg">beanjar-link-0-symbolic.svg</file>
+    <file alias="icons/scalable/actions/beanjar-link-1-symbolic.svg">beanjar-link-1-symbolic.svg</file>
+    <file alias="icons/scalable/actions/beanjar-link-2-symbolic.svg">beanjar-link-2-symbolic.svg</file>
+    <file alias="icons/scalable/actions/beanjar-link-3-symbolic.svg">beanjar-link-3-symbolic.svg</file>
     <file alias="icons/scalable/apps/org.webosbrew.beanjar.viewer.svg">icon.svg</file>
   </gresource>
 </gresources>

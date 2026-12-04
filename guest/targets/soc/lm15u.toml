@@ -5,6 +5,10 @@ board_cmdline = "/etc/emulator/board.cmdline"
 # W15U's RELEASE.cfg: nContinentIdx 50 ("DE"), LANG_COUNTRY_EU, HWSETTING_EU (as soc/m2.toml)
 continent = [50, 24, 0]
 
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W15U 04.06.25: libmali.so.0.1 (Midgard r4p1-00rel0) is an OpenGL ES 3.0 driver
+gles = "3.0"
+
 # mstar-utopia: W15U's kdrv_lm15u.ko and libkadaptor.so.1 (read from this firmware)
 # - utopia32: the older Utopia2K structs with 32-bit fields: SYS_INFO 0xc0485399 (0x48 bytes),
 #   MPOOL_SET 0x80104d04 (16 bytes, the address an offset in its MIU), KERNELDETECT 0xc0104d05 and

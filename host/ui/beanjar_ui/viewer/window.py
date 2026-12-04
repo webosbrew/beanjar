@@ -100,6 +100,15 @@ class ViewerWindow(Adw.ApplicationWindow):
             self.home_button.set_tooltip_text("NetCast (Super)")
         if pane.system_layout.name in ("netcast", "simplesmart"):
             self.settings_button.set_tooltip_text("Menu")
+        from beanjar.devices.remote_layouts import find
+
+        if pane.link_host and not pane.local_key and find("POWER", pane.system_layout) >= 0:
+            # a VM on another host: the power button is the remote's POWER key, through remote
+            # pipe (the set's own key goes to its micom, which only its own host reaches; its
+            # front LED is not known here)
+            self.local_key_group.set_visible(True)
+            self.local_key_button.set_tooltip_text("Power: the remote's POWER key")
+            keys["POWER"] = self.local_key_button
         pane.attach(self.remote_button, keys, self.toasts, self.toggle_fullscreen)
         # the set's own key, on a model with one: a onekey set's key, else a joystick
         if pane.local_key:
@@ -122,6 +131,7 @@ class ViewerWindow(Adw.ApplicationWindow):
             )
             pane.attach_key_leds((self.local_key_button, self.joystick_button))
         self.add_controller(key_controller(pane))
+        self.devices = self.make_devices(pane)
         for name, fn in (
             ("fullscreen", lambda *_: self.toggle_fullscreen()),
             ("screenshot", lambda *_: pane.screenshot()),
@@ -174,6 +184,27 @@ class ViewerWindow(Adw.ApplicationWindow):
         self.add_action(self.mouse_action)
         self.mouse_button.set_visible(pane.view.touch)
         self.input_button.set_visible(pane.view.touch)
+
+    def make_devices(self, pane):
+        """The USB, Sound and Tuner buttons of the status bar, for a library VM or one on another
+        host, each only where its board has the hardware (devices.capabilities); none without a
+        status bar or for a VM that is neither."""
+        from . import devices
+        from .devices_ui import DeviceButtons
+
+        if pane.link_host and pane.remote_devices and pane.bar:
+            # a VM on another host: the same buttons, each command run for HOST/NAME
+            name, caps = pane.remote_devices
+            return DeviceButtons(pane, pane.bar, caps, devices.Cli(None, name, pane.link_host))
+        library = devices.library_of(pane.sockets)
+        if not (library and pane.vm_name and pane.bar):
+            return None
+        return DeviceButtons(
+            pane,
+            pane.bar,
+            devices.capabilities(library, pane.vm_name),
+            devices.Cli(library, pane.vm_name),
+        )
 
     def plane_changed(self, action, value, bit):
         """A plane of More shown (value true) or hidden, in this window's picture."""
@@ -261,5 +292,7 @@ class ViewerWindow(Adw.ApplicationWindow):
 
     @Gtk.Template.Callback()
     def on_close_request(self, _w):
+        if self.devices:
+            self.devices.close()
         self.pane.finish()
         return False

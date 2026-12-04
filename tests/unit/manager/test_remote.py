@@ -16,6 +16,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 import typing
 import unittest
 from unittest import mock
@@ -23,13 +24,16 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOP = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 sys.path.insert(0, os.path.join(TOP, "host", "core"))
+sys.path.insert(0, os.path.join(TOP, "tests", "lib"))
 import subprocess  # noqa: E402
 
+import hostfake  # noqa: E402
 from beanjar import base  # noqa: E402
 from beanjar.access import ares, remote  # noqa: E402
-from beanjar.cli import dispatch, main  # noqa: E402
+from beanjar.cli import dispatch, forward, main  # noqa: E402
 from beanjar.cli import vms as vm_commands  # noqa: E402
 from beanjar.display import framing, pipe  # noqa: E402
+from beanjar.guestside import compat  # noqa: E402
 from beanjar.network import inspector  # noqa: E402
 from beanjar.runtime import hostconfig  # noqa: E402
 from beanjar.vm import library as vm_library  # noqa: E402
@@ -56,12 +60,12 @@ class Fake:
         host = argv[argv.index("--") + 1].removesuffix(".example")
         remote_argv = argv[argv.index("--") + 2]
         self.calls.append((host, remote_argv, stdin))
-        h = self.hosts[host]
+        h = self.hosts.get(host, {})
         if h.get("down"):
             return 255, b"", f"ssh: {h['down']}\n"
         words = remote_argv.split()
-        if words[1:] == ["--version", "--json"] and "version" in h:
-            return 0, json.dumps(h["version"]).encode(), ""
+        if words[1:] == ["--version", "--json"]:
+            return 0, json.dumps(h.get("version") or hostfake.identity()).encode(), ""
         # a host with hosts of its own ("indirect"): a bare name or a plain list reaches theirs
         if words[1:3] == ["config", "show"]:
             name = words[3].removeprefix("local/")
@@ -72,8 +76,6 @@ class Fake:
         if words[1] == "list":
             if "rows" not in h:
                 return 0, b"not json", ""
-            if h.get("old"):
-                return 2, b"", "beanjar: error: unrecognized arguments: --local\n"
             indirect = [] if "--local" in words else h.get("indirect_rows", [])
             return 0, json.dumps(h["rows"] + indirect).encode(), ""
         rc, out, err = self.reply or (0, b'{"ok": true}\n', "progress\n")
@@ -117,6 +119,16 @@ class Base(unittest.TestCase):
             remote.add_host(name, f"ssh://{name}.example")
 
 
+class HostLibraryTest(unittest.TestCase):
+    def test_ssh_argv_carries_the_hosts_library(self):
+        plain = remote.ssh_argv("ssh://me@pi", ["show", "local/tv"])
+        self.assertTrue(plain[-1].endswith("beanjar show local/tv"), plain)
+        uri = remote.HostUri("ssh://me@pi", "/srv/dev lib")
+        argv = remote.ssh_argv(uri, ["show", "local/tv"])
+        self.assertTrue(argv[-1].endswith("beanjar --library '/srv/dev lib' show local/tv"), argv)
+        self.assertEqual(remote.parse_uri(uri), remote.parse_uri("ssh://me@pi"))
+
+
 class HostsTest(Base):
     def test_uri(self):
         t = remote.parse_uri("ssh://user@vmhost:2222")
@@ -139,7 +151,10 @@ class HostsTest(Base):
         rc, out, _ = self.beanjar("host", "list", "--json")
         self.assertEqual(
             json.loads(out),
-            [{"name": "pi", "uri": "ssh://me@pi"}, {"name": "b2", "uri": "ssh://b"}],
+            [
+                {"name": "pi", "uri": "ssh://me@pi", "library": None},
+                {"name": "b2", "uri": "ssh://b", "library": None},
+            ],
         )
         self.assertIn("ssh://me@pi", self.beanjar("host", "list")[1])
         # a duplicate, a reserved or invalid name, an invalid URI: refused, nothing written
@@ -294,15 +309,49 @@ class CommandsTest(Base):
             self.fake.reply = (status, b"", '{"error": "nope"}\n')
             self.assertEqual(self.beanjar("wipe", "pi/tv")[0], status)
 
+    def test_other_protocol_refused(self):
+        """A host of another protocol (or one that predates the number) is refused before anything
+        runs there: one message naming both numbers and which side to update, with --json an error
+        object with them; a viewer is not started for it. Once it is updated, it is asked again."""
+        self.add(pi={"vms": ["tv"]})
+        cases = (
+            (compat.PROTOCOL + 1, f"pi runs protocol {compat.PROTOCOL + 1}, this machine "
+                                  f"{compat.PROTOCOL}: update this machine"),
+            (compat.PROTOCOL - 1, f"pi runs protocol {compat.PROTOCOL - 1}, this machine "
+                                  f"{compat.PROTOCOL}: update pi"),
+            (None, f"pi runs protocol none, this machine {compat.PROTOCOL}: update pi"),
+        )  # fmt: skip
+        for found, message in cases:
+            with self.subTest(found=found):
+                self.fake.hosts["pi"]["version"] = hostfake.identity(protocol=found)
+                self.fake.calls.clear()
+                for words in (("stop", "pi/tv"), ("vnc", "pipe", "pi/tv"),
+                              ("status", "pipe", "pi/tv"), ("viewer", "open", "pi/tv"),
+                              ("io", "mic", "play", "pi/tv", os.devnull)):  # fmt: skip
+                    rc, out, err = self.beanjar(*words)
+                    self.assertEqual((rc, out, err), (1, "", f"beanjar: {message}\n"), words)
+                rc, out, err = self.beanjar("stop", "pi/tv", "--json")
+                self.assertEqual((rc, out), (1, ""))
+                self.assertEqual(json.loads(err), {
+                    "error": message,
+                    "protocol": {"host": "pi", "found": found, "expected": compat.PROTOCOL},
+                })  # fmt: skip
+                ran = {c[1] for c in self.fake.calls}
+                self.assertEqual(ran, {"beanjar --version --json"}, "nothing else ran on pi")
+        self.fake.hosts["pi"]["version"] = hostfake.identity()
+        rc, _out, err = self.beanjar("stop", "pi/tv")
+        self.assertEqual((rc, err), (0, "pi: progress\n"), "updated: asked again, and run")
+
     def test_drift_warned_once_and_in_json(self):
         """A host whose beanjar is another commit's: a warning on stderr once per command, naming
         both versions and the fix, and with --json a "drift" field in the result or the error.
         The host's version is asked once in PERSIST seconds; the command runs all the same."""
         from beanjar.cli import forward
 
-        mine = {"name": "beanjar", "version": "0.7.0+git276.g" + "b" * 12, "commit": "b" * 40,
-                "source": "checkout", "dirty": False, "guest": {"version": "unknown", "commit": None}}  # fmt: skip
-        theirs = {"name": "beanjar", "version": "0.7.0+git215.g" + "a" * 12}
+        mine = hostfake.identity(version="0.7.0+git276.g" + "b" * 12, commit="b" * 40,
+                                 source="checkout", guest={"version": "unknown", "commit": None})  # fmt: skip
+        theirs = hostfake.identity(version="0.7.0+git215.g" + "a" * 12, commit=None,
+                                   source="package", guest={"version": "unknown", "commit": None})  # fmt: skip
         self.add(pi={"vms": ["tv"], "version": theirs})
         with mock.patch.object(forward, "version_info", return_value=mine):
             rc, out, err = self.beanjar("stop", "pi/tv")
@@ -333,9 +382,9 @@ class CommandsTest(Base):
 
     def test_host_show(self):
         """host show NAME: the host's versions, asked now, and the drift from this beanjar."""
-        theirs = {"name": "beanjar", "version": "0.7.0+git215.g" + "a" * 12, "commit": "a" * 40,
-                  "source": "package", "dirty": False,
-                  "guest": {"version": "0.7.0+git181.g" + "c" * 12, "commit": "c" * 40}}  # fmt: skip
+        theirs = hostfake.identity(version="0.7.0+git215.g" + "a" * 12, commit="a" * 40,
+                                   source="package",
+                                   guest={"version": "0.7.0+git181.g" + "c" * 12, "commit": "c" * 40})  # fmt: skip
         self.add(pi={"vms": [], "version": theirs})
         rc, out, _ = self.beanjar("host", "show", "pi", "--json")
         self.assertEqual(rc, 0)
@@ -347,7 +396,18 @@ class CommandsTest(Base):
         rc, out, _ = self.beanjar("host", "show", "pi")
         self.assertIn("beanjar-guest: 0.7.0+git181", out)
         self.assertIn("drift: host pi's guest payload is 0.7.0+git181", out)
+        self.assertIn(f"protocol: {compat.PROTOCOL}", out)
         self.assertEqual(self.beanjar("host", "show", "nope")[0], 1)
+        # a host of another protocol: shown, with the refusal its commands get, and no drift
+        self.fake.hosts["pi"]["version"] = dict(theirs, protocol=compat.PROTOCOL + 1)
+        rc, out, _ = self.beanjar("host", "show", "pi", "--json")
+        data = json.loads(out)
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["protocol"], {"host": "pi", "found": compat.PROTOCOL + 1,
+                                            "expected": compat.PROTOCOL})  # fmt: skip
+        self.assertEqual(data["refused"], f"pi runs protocol {compat.PROTOCOL + 1}, this machine "
+                                          f"{compat.PROTOCOL}: update this machine")  # fmt: skip
+        self.assertNotIn("drift", data)
 
     def test_snapshot(self):
         """snapshot VERB HOST/NAME [SNAP] runs on the VM's host, where its snapshots are."""
@@ -423,8 +483,6 @@ class CommandsTest(Base):
     def test_refused_remotely(self):
         self.add(pi={"vms": ["tv"]})
         for argv, text in (
-            (("viewer", "open", "pi/tv"), "beanjar vnc start pi/tv"),
-            (("viewer", "open", "tv"), "beanjar vnc start pi/tv"),
             (("key", "model", "set", "pi/tv", "F"), "run it on pi"),
             (("create", "pi/tv", "--firmware", "D"), "on this machine only"),
         ):
@@ -433,6 +491,41 @@ class CommandsTest(Base):
                 self.assertNotEqual(rc, 0)
                 self.assertIn(text, err)
         self.assertEqual([c for c in self.fake.calls if "config show" not in c[1]], [])
+
+    def test_viewer(self):
+        """viewer open HOST/NAME starts this machine's viewer for it (--vm HOST/NAME and the
+        options), once; viewer close ends it. The host is asked nothing: the viewer does that."""
+        self.add(pi={"vms": ["tv"]})
+        stub = os.path.join(self.tmp, "viewer-stub")
+        argv_file = os.path.join(self.tmp, "viewer-argv")
+        with open(stub, "w") as f:
+            # its command line keeps --vm HOST/NAME, as the viewer's does
+            f.write(
+                f'#!/bin/sh\necho "$@" > {argv_file}\n'
+                'exec python3 -c "import time; time.sleep(30)" "$@"\n'
+            )
+        os.chmod(stub, 0o755)
+        os.environ["BEANJAR_VIEWER"] = stub
+        self.addCleanup(os.environ.pop, "BEANJAR_VIEWER", None)
+        rc, out, err = self.beanjar("viewer", "open", "pi/tv", "--json", "--remote")
+        self.assertEqual(rc, 0, err)
+        pid = json.loads(out)["viewer"]
+        self.addCleanup(lambda: os.kill(pid, signal.SIGKILL) if base.proc_alive(pid) else None)
+        for _ in range(50):
+            if os.path.exists(argv_file):
+                break
+            time.sleep(0.1)
+        with open(argv_file) as f:
+            self.assertEqual(f.read().split(), ["--vm", "pi/tv", "--remote"])
+        rc, _out, err = self.beanjar("viewer", "open", "tv")  # a bare name found on pi alone
+        self.assertNotEqual(rc, 0)
+        self.assertIn(f"already open for pi/tv (pid {pid})", err)
+        rc, out, err = self.beanjar("viewer", "close", "pi/tv", "--json")
+        self.assertEqual(json.loads(out), {"name": "tv", "host": "pi", "closed": True}, err)
+        os.waitpid(pid, 0)
+        rc, out, _ = self.beanjar("viewer", "close", "pi/tv", "--json")
+        self.assertFalse(json.loads(out)["closed"])
+        self.assertFalse([c for c in self.fake.calls if "viewer" in c[1] or "vnc" in c[1]])
 
     def test_info(self):
         self.add(pi={"vms": ["tv"]})
@@ -456,12 +549,45 @@ class CommandsTest(Base):
             self.assertEqual(f.read(), PNG)
         self.assertEqual(json.loads(out)["width"], 1280)
         self.assertEqual(json.loads(out)["host"], "pi")
-        # an old beanjar: no picture
-        self.fake.reply = (0, b'{"file": "-"}', "")
-        rc, _out, err = self.beanjar("screenshot", "pi/tv", target)
-        self.assertEqual(rc, 1)
-        self.assertIn("update beanjar on the host", err)
         self.assertEqual(self.beanjar("screenshot", "pi/tv", "-", "--json")[0], 2)
+
+    def test_attach_execs_ssh(self):
+        """attach replaces the process with ssh (no Python parent), stdio flushed first."""
+        with mock.patch.object(remote.os, "execvp") as ex:
+            remote.attach("pi", "ssh://pi.example", ["vnc", "pipe", "local/tv"])
+        argv = ex.call_args[0][1]
+        self.assertEqual(ex.call_args[0][0], "ssh")
+        self.assertEqual(argv[-2:], ["pi.example", "beanjar vnc pipe local/tv"])
+
+    def test_byte_pipes_use_ssh_stream(self):
+        """vnc pipe, audio-pipe and video-pipe connect to beanjar-vnc's socket with ssh -W (no
+        beanjar on the host but the one show); a refused open says beanjar-vnc is not serving."""
+        self.add(pi={"vms": ["tv"]})
+        self.fake.reply = (0, b'{"dir": "/vms/tv", "socket_dir": "/vms/tv/s"}', "")
+        runs = []
+
+        def run(argv, **kw):
+            runs.append(argv)
+            return subprocess.CompletedProcess(argv, 0, None, "")
+
+        with mock.patch.object(forward.subprocess, "run", run):
+            for verb, sock in (
+                ("pipe", "rfb-local.sock"),
+                ("audio-pipe", "audio-local.sock"),
+                ("video-pipe", "video-local.sock"),
+            ):
+                rc, _out, _err = self.beanjar("vnc", verb, "pi/tv")
+                self.assertEqual(rc, 0)
+                self.assertEqual(runs[-1][runs[-1].index("-W") + 1], f"/vms/tv/s/{sock}")
+        self.assertEqual(runs[-1][-1], "pi.example")
+
+        def refused(argv, **kw):
+            return subprocess.CompletedProcess(argv, 255, None, "Session open refused by peer\n")
+
+        with mock.patch.object(forward.subprocess, "run", refused):
+            rc, _out, err = self.beanjar("vnc", "pipe", "pi/tv")
+        self.assertEqual(rc, 1)
+        self.assertIn("beanjar-vnc is not serving pi/tv", err)
 
     def test_pipes(self):
         """vnc pipe, vnc audio-pipe and remote pipe run on the host with this process's stdio
@@ -470,7 +596,7 @@ class CommandsTest(Base):
         attached = []
         fake = lambda host, uri, argv, tty=False: attached.append((host, uri, argv, tty)) or 3
         with mock.patch.object(remote, "attach", fake):
-            for words in (["vnc", "pipe"], ["vnc", "audio-pipe"], ["remote", "pipe"]):
+            for words in (["remote", "pipe"],):
                 rc, _out, _err = self.beanjar(*words, "pi/tv")
                 self.assertEqual(rc, 3)
                 self.assertEqual(
@@ -493,12 +619,162 @@ class CommandsTest(Base):
         self.assertEqual(stdin, b"s3cret\n")
         self.assertNotIn("s3cret", argv)
 
+    def test_mic_play_sends_the_file_on_stdin(self):
+        """io mic play HOST/NAME FILE reads the file here and runs `io mic play NAME -` there."""
+        self.add(pi={"vms": ["tv"]})
+        path = os.path.join(self.tmp, "tone.wav")
+        with open(path, "wb") as f:
+            f.write(b"RIFFsound")
+        rc, _out, _err = self.beanjar("io", "mic", "play", "pi/tv", path, "--json")
+        self.assertEqual(rc, 0)
+        host, argv, stdin = self.fake.calls[-1]
+        self.assertEqual(argv, "beanjar io mic play local/tv - --json")
+        self.assertEqual(stdin, b"RIFFsound")
+        self.assertNotIn(path, argv)
+        rc, _out, err = self.beanjar("io", "mic", "play", "pi/tv", os.path.join(self.tmp, "none"))
+        self.assertNotEqual(rc, 0)
+        self.assertIn("none", err)
+
     def test_local_prefix(self):
         """local/NAME is this machine's NAME: the library is asked, not a host."""
         self.add(pi={"vms": []})
         rc, _out, err = self.beanjar("show", "local/nope")
         self.assertEqual((rc, err), (1, "beanjar: no VM named nope\n"))
         self.assertEqual(self.fake.calls, [])
+
+
+class UsbImageTest(Base):
+    """io usb attach --image FILE HOST/NAME copies FILE to the VM's run directory on the host and
+    attaches the copy; io usb detach HOST/NAME ID removes such a copy."""
+
+    RUN = "/srv/lib/vms/tv/run"
+
+    def setUp(self):
+        super().setUp()
+        self.add(pi={"vms": ["tv"]})
+        self.devices = []  # what the host's `io usb list` says
+        self.shell = []  # (command, bytes read from stdin)
+        self.attach_rc = 0
+        self.listing = ""
+        self.image = os.path.join(self.tmp, "stick.img")
+        with open(self.image, "wb") as f:
+            f.write(b"X" * 3000)
+        fake = self.fake
+
+        def transport(argv, stdin=None, on_stderr=None, timeout=None):
+            if version := hostfake.version_reply(argv):
+                return version
+            command = argv[argv.index("--") + 2]
+            words = command.split()
+            if words[:2] == ["beanjar", "show"]:
+                return 0, json.dumps({"name": "tv", "dir": "/srv/lib/vms/tv"}).encode(), ""
+            if words[:4] == ["beanjar", "io", "usb", "list"]:
+                return 0, json.dumps({"name": "tv", "devices": self.devices}).encode(), ""
+            if words[0] == "beanjar":
+                fake.calls.append(("pi", command, stdin))
+                return self.attach_rc, b'{"id": "1"}\n', ""
+            data = stdin.read(1 << 20) if hasattr(stdin, "read") else stdin
+            while hasattr(stdin, "read") and (more := stdin.read(1 << 20)):
+                data += more
+            self.shell.append((command, data))
+            return 0, self.listing.encode() if words[0] == "ls" else b"", ""
+
+        patch = mock.patch.object(remote, "transport", transport)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def beanjar_calls(self):
+        return [c for _h, c, _s in self.fake.calls if c.startswith("beanjar io usb")]
+
+    def test_attach_uploads_then_attaches_the_copy(self):
+        rc, _out, err = self.beanjar("io", "usb", "attach", "pi/tv", "--image", self.image)
+        self.assertEqual(rc, 0, err)
+        dest = f"{self.RUN}/usb-upload-stick.img"
+        upload = [(c, d) for c, d in self.shell if c.startswith("cat >")]
+        self.assertEqual(len(upload), 1)
+        command, data = upload[0]
+        self.assertEqual(data, b"X" * 3000)
+        self.assertIn(f"cat > {dest}.part && mv -f -- {dest}.part {dest}", command)
+        self.assertEqual(self.beanjar_calls(), [f"beanjar io usb attach local/tv --image {dest}"])
+        self.assertIn("copying", err)
+        self.assertIn("MiB sent", err)
+
+    def test_attach_passes_readonly_id_and_json(self):
+        rc, _out, err = self.beanjar(
+            "io",
+            "usb",
+            "attach",
+            "pi/tv",
+            "--image",
+            self.image,
+            "--readonly",
+            "--id",
+            "7",
+            "--json",
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(
+            self.beanjar_calls(),
+            [
+                f"beanjar io usb attach local/tv --image {self.RUN}/usb-upload-stick.img "
+                "--readonly --id 7 --json"
+            ],
+        )
+        self.assertNotIn("copying", err)  # no progress lines in --json
+
+    def test_stale_copies_go_before_the_upload(self):
+        self.devices = [{"id": "1", "kind": "storage", "image": f"{self.RUN}/usb-upload-live.img"}]
+        self.listing = "usb-upload-live.img\nusb-upload-old.img\nother\n"
+        rc, _out, err = self.beanjar("io", "usb", "attach", "pi/tv", "--image", self.image)
+        self.assertEqual(rc, 0, err)
+        removals = [c for c, _d in self.shell if c.startswith("rm -f")]
+        self.assertEqual(removals, [f"rm -f -- {self.RUN}/usb-upload-old.img"])
+
+    def test_the_same_stick_twice_is_refused(self):
+        self.devices = [{"id": "2", "kind": "storage", "image": f"{self.RUN}/usb-upload-stick.img"}]
+        rc, _out, err = self.beanjar("io", "usb", "attach", "pi/tv", "--image", self.image)
+        self.assertEqual(rc, 1)
+        self.assertIn("USB device 2", err)
+        self.assertEqual([c for c, _d in self.shell if c.startswith("cat")], [])
+
+    def test_failed_attach_removes_the_copy(self):
+        self.attach_rc = 1
+        rc, _out, _err = self.beanjar("io", "usb", "attach", "pi/tv", "--image", self.image)
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.shell[-1][0], f"rm -f -- {self.RUN}/usb-upload-stick.img")
+
+    def test_missing_and_oversize_images(self):
+        rc, _out, err = self.beanjar("io", "usb", "attach", "pi/tv", "--image", "/nonexistent.img")
+        self.assertEqual(rc, 1)
+        self.assertIn("no such disk image", err)
+        with mock.patch.object(forward, "MAX_UPLOAD", 1000):
+            rc, _out, err = self.beanjar("io", "usb", "attach", "pi/tv", "--image", self.image)
+        self.assertEqual(rc, 1)
+        self.assertIn("too big", err)
+        self.assertEqual(self.shell, [])
+        self.assertEqual(self.beanjar_calls(), [])
+
+    def test_detach_removes_an_uploaded_copy(self):
+        dest = f"{self.RUN}/usb-upload-stick.img"
+        self.devices = [{"id": "1", "kind": "storage", "image": dest}]
+        rc, _out, err = self.beanjar("io", "usb", "detach", "pi/tv", "1")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.beanjar_calls(), ["beanjar io usb detach local/tv 1"])
+        self.assertEqual(self.shell, [(f"rm -f -- {dest}", None)])
+
+    def test_detach_leaves_other_images_and_failures(self):
+        mine = "/home/someone/disk.img"
+        self.devices = [
+            {"id": "1", "kind": "storage", "image": mine},
+            {"id": "2", "kind": "storage", "image": f"{self.RUN}/usb-upload-x.img"},
+            {"id": "3", "kind": "storage", "image": "/elsewhere/run/usb-upload-y.img"},
+        ]
+        self.assertEqual(self.beanjar("io", "usb", "detach", "pi/tv", "1")[0], 0)
+        self.assertEqual(self.beanjar("io", "usb", "detach", "pi/tv", "3")[0], 0)
+        self.assertEqual(self.shell, [])
+        self.attach_rc = 1  # the detach itself fails: the copy stays
+        self.assertEqual(self.beanjar("io", "usb", "detach", "pi/tv", "2")[0], 1)
+        self.assertEqual(self.shell, [])
 
 
 class NestedHostsTest(Base):
@@ -522,7 +798,8 @@ class NestedHostsTest(Base):
         self.assertEqual((rc, err), (0, ""))
         self.assertEqual([(r["host"], r["name"]) for r in json.loads(out)],
                          [("pi", "pi-tv"), ("board", "board-tv")])  # fmt: skip
-        self.assertTrue(all("--local" in c[1] for c in self.fake.calls))
+        listed = [c for c in self.fake.calls if c[1] != "beanjar --version --json"]
+        self.assertTrue(all("--local" in c[1] for c in listed))
 
     def test_bare_name_found_once(self):
         warnings = []
@@ -531,13 +808,27 @@ class NestedHostsTest(Base):
         self.beanjar("stop", "board-tv")
         self.assertEqual(self.fake.calls[-1][:2], ("board", "beanjar stop local/board-tv"))
 
-    def test_older_remote(self):
-        """A beanjar without list --local: a usage error, which says to update it."""
-        self.fake.hosts["pi"]["old"] = True
-        rc, _out, err = self.beanjar("list", "--json")
-        self.assertEqual(rc, 0)
-        self.assertIn("unrecognized arguments: --local", err)
-        self.assertIn("update it on the host", err)
+    def test_other_protocol(self):
+        """A host of another protocol, or one that predates the number, is left out of the list
+        with the refusal's line (the manager shows it on that host's section); nothing else is
+        run there, and the other hosts are listed."""
+        for found, shown, fix in ((None, "none", "pi"), (compat.PROTOCOL + 1, compat.PROTOCOL + 1,
+                                  "this machine")):  # fmt: skip
+            with self.subTest(found=found):
+                self.fake.hosts["pi"]["version"] = hostfake.identity(protocol=found)
+                self.fake.calls.clear()
+                for f in os.listdir(remote.control_dir()):
+                    if f.startswith("version-"):
+                        os.unlink(os.path.join(remote.control_dir(), f))
+                rc, out, err = self.beanjar("list", "--json")
+                line = f"pi runs protocol {shown}, this machine {compat.PROTOCOL}: update {fix}"
+                self.assertEqual(rc, 0)
+                self.assertEqual([r["host"] for r in json.loads(out)], ["board"])
+                self.assertEqual(err, f"beanjar: warning: {line}\n")
+                self.assertEqual([c[1] for c in self.fake.calls if c[0] == "pi"],
+                                 ["beanjar --version --json"] * 2, "asked again, nothing run")  # fmt: skip
+                rc, _out, err = self.beanjar("list", "--host", "pi", "--json")
+                self.assertEqual((rc, err), (1, f"beanjar: warning: {line}\n"))
 
 
 class WorkerScreenshotTest(Base):
@@ -903,7 +1194,7 @@ class AresRemoteTest(Base):
     command's."""
 
     TARGET: typing.ClassVar = {"name": "tv", "layers": ["devmode"], "running": True,
-              "address": "127.0.1.5", "port": 9922, "key": "KEY\n"}  # fmt: skip
+              "address": "127.0.1.5", "port": 9922, "key": "KEY\n", "lan": None}  # fmt: skip
 
     def setUp(self):
         super().setUp()
@@ -931,6 +1222,8 @@ class AresRemoteTest(Base):
         remote.add_host("pi", "ssh://me@pi.example:2222")
 
     def transport(self, argv, stdin=None, on_stderr=None, timeout=None):
+        if version := hostfake.version_reply(argv):
+            return version
         command = argv[-1]
         self.helper.append(command)
         if command.startswith("beanjar config show "):
@@ -1052,16 +1345,9 @@ class AresRemoteTest(Base):
         self.assertEqual(self.requests(), [], "no forward for a VM refused")
 
     def test_host_errors(self):
-        """A host whose beanjar predates the query (a usage error) is named, to update; its own
-        error (no such VM) is passed on; an answer it cannot read is refused. No forward."""
+        """The host's own error (no such VM) is passed on. No forward."""
         for reply, message in (
-            ((2, b"", "beanjar: error: argument COMMAND: invalid choice: '_ares'\n"),
-             "host pi: its beanjar has no `_ares` query, which ares-TOOL -d pi/NAME needs: "
-             "update beanjar on pi"),
             ((1, b"", '{"error": "no VM named tv"}\n'), "host pi: no VM named tv"),
-            ((0, b"{}", ""), "host pi: its beanjar's `_ares` answer is not what this one reads"),
-            ((0, b'{"name": "tv", "layers": [], "running": true, "address": "a", "port": "x",'
-                 b' "key": "K"}', ""), "is not what this one reads"),
         ):  # fmt: skip
             with self.subTest(message):
                 self.reply = reply
@@ -1330,16 +1616,15 @@ class MitmConnectTest(AresRemoteTest):
             ({"status": "Inspector is not ready", "ready": False},
              "VM tv's traffic inspector: Inspector is not ready"),
             ({"url": None}, "host pi: its beanjar mitm show gave no inspector address"),
-            ({"ready": "yes"}, "host pi: its beanjar mitm show is not what this one reads"),
         ):  # fmt: skip
             with self.subTest(message):
                 self.show = dict(self.SHOW, **change)
                 rc, _out, err = self.connect("pi/tv")
                 self.assertEqual(rc, 1)
                 self.assertIn(message, err)
-        self.reply = (2, b"", "beanjar: error: argument VERB: invalid choice: 'show'\n")
+        self.reply = (1, b"", '{"error": "no VM named tv"}\n')
         rc, _out, err = self.connect("pi/tv")
-        self.assertIn("is it an older beanjar? update it on the host", err)
+        self.assertIn("host pi: no VM named tv", err)
         self.assertEqual(self.requests(), [], "no forward for a VM refused")
         self.assertEqual(self.held, [])
 

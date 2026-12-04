@@ -7,14 +7,13 @@
                 [--fps 30] [--pattern smpte] [--keep]
 
 Plugs the camera in (beanjar io usb attach NAME --camera: the camera runs on this machine, also for a
-VM on another host), runs tests/regress/virtcam/camera.sh in the guest as root (beanjar ares-shell --root:
-the VM needs the rootssh layer) and checks what it saw: the device in sysfs at high speed with
+VM on another host), runs tests/regress/virtcam/camera.sh in the guest as root (beanjar shell) and checks what it saw: the device in sysfs at high speed with
 uvcvideo bound and V4L2 nodes, PDM listing it as a camera, LG's camera service listing it and
 calling it supported, and a preview through the service (open, setFormat, startPreview) for
 --seconds at the service's own frame rate (its log's fps lines; the first, which covers the start,
 is left out) of at least 80% of the rate asked for, or of what the camera can do at that size (the
 C920 lists 1280x720 YUY2 at 10 fps at most). The rate is counted in the preview's shared memory by
-tests/regress/virtcam/shm-frames.c, built here with the webOS SDK (WEBOS_CC) and copied in with ares-push; without the SDK
+tests/regress/virtcam/shm-frames.c, built here with the webOS SDK (WEBOS_CC) and copied in with beanjar shell; without the SDK
 the service's own fps log lines are taken, which it writes only now and then. The camera's own
 counters (frames sent, late wake-ups, skipped and dropped packets over the preview) come from its
 stderr. With --keep the camera stays plugged in until Ctrl-C (for the camera app); else it is
@@ -53,6 +52,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "lib"))
 import camclass
+import hostshell
 
 CAMERA_APP = "com.webos.app.camera"
 RATE = re.compile(
@@ -111,16 +111,12 @@ def run_app(a):
     script = open(os.path.join(HERE, "camera-app.sh")).read()
     command = f"set -- {a.app} {a.seconds} {1 if a.keep else 0}\n" + script
     try:
-        r = subprocess.run(
-            [BEANJAR, "ares-shell", "--root", "-d", a.name, "-r", command],
-            capture_output=True, text=True, timeout=a.seconds + 120, env=env(),
-            stdin=subprocess.DEVNULL,
-        )  # fmt: skip
+        r = hostshell.shell(BEANJAR, a.name, command, a.seconds + 120, env())
     except subprocess.TimeoutExpired:
         # the script runs on in the guest and would close the next run's app: stop it (its pid
         # file; the next run's script stops a leftover one too)
         subprocess.run(
-            [BEANJAR, "ares-shell", "--root", "-d", a.name, "-r", APP_STOP],
+            hostshell.shell_argv(BEANJAR, a.name, APP_STOP),
             capture_output=True, timeout=60, env=env(), stdin=subprocess.DEVNULL,
         )  # fmt: skip
         raise
@@ -237,35 +233,20 @@ def main():
             raise SystemExit
         script = open(os.path.join(HERE, "camera.sh")).read()
         args = [VID, PID, a.seconds, a.width, a.height, a.format, a.fps]
-        # the tool is copied in with ares-push: a command line is limited (the guest's SSH server
-        # drops one of 9000 bytes or more)
+        # the tool is copied in through beanjar shell's stdin: a binary does not fit a command line
         with tempfile.TemporaryDirectory() as d:
             tool = shm_tool(os.path.join(d, "shm-frames"))
             if tool:
-                subprocess.run(
-                    [BEANJAR, "ares-push", "--root", "-d", a.name, os.path.join(d, "shm-frames"),
-                     GUEST_TOOL],
-                    capture_output=True, timeout=120, env=env(), stdin=subprocess.DEVNULL,
-                    check=True,
-                )  # fmt: skip
-                subprocess.run(
-                    [BEANJAR, "ares-shell", "--root", "-d", a.name, "-r", f"chmod 755 {GUEST_TOOL}"],
-                    capture_output=True, timeout=60, env=env(), stdin=subprocess.DEVNULL,
-                    check=True,
+                hostshell.push(
+                    BEANJAR, a.name, os.path.join(d, "shm-frames"), GUEST_TOOL, 120, env(),
+                    mode="755",
                 )  # fmt: skip
         command = (
             (f"export SHM_FRAMES={GUEST_TOOL}\n" if tool else "")
             + "set -- " + " ".join(str(x) for x in args) + "\n" + script
         )  # fmt: skip
         before = time.monotonic()
-        r = subprocess.run(
-            [BEANJAR, "ares-shell", "--root", "-d", a.name, "-r", command],
-            capture_output=True,
-            text=True,
-            timeout=a.seconds + 180,
-            env=env(),
-            stdin=subprocess.DEVNULL,
-        )
+        r = hostshell.shell(BEANJAR, a.name, command, a.seconds + 180, env())
         out = r.stdout
         if not out.strip():
             print(f"camera.sh: no output (status {r.returncode}): {r.stderr.strip()[-500:]}")
@@ -365,4 +346,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(hostshell.guarded(main))

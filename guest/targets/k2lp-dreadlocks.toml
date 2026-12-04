@@ -1,5 +1,19 @@
 models = ["W16P"]
 
+# Media APIs seen passing on W16P firmware, scripts/regress --tv --media, the current judges:
+# - audio in run media-m1 on the Raspberry Pi (KVM).
+# - H.264 with <video> and Media Source, smp, esplayer and lgnc in run om-final2-k2lp on the Raspberry Pi (KVM).
+[capabilities]
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.esplayer = "works"
+media.lgnc = "works"
+capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture.so.1 in rootfs.pak, bsppart.pak, fonts.pak, license.pak, otncabi-atsc.pak, otycabi-atsc.pak, smartkey.pak, tvservice-atsc.pak" }
+capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }
+media.ndl1 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, bsppart.pak, fonts.pak, license.pak, otncabi-atsc.pak, otycabi-atsc.pak, smartkey.pak, tvservice-atsc.pak" }
+media.ndl2 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, bsppart.pak, fonts.pak, license.pak, otncabi-atsc.pak, otycabi-atsc.pak, smartkey.pak, tvservice-atsc.pak" }
+
 # W16P dreadlocks (05.70.50, "dreadlocks-digya" 3.4, HE_DTV_W16P_AFADATAA, the ATSC build):
 # dreadlocks' paks (named -atsc, which the release's -dvb names resolve to), mount points and
 # EEPROM layout (W16P's tvservice places its ModelInfoDB, ToolOptionDB, LastInputDB and

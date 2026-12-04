@@ -15,6 +15,7 @@ the command here or, for HOST/NAME, on that host (forward.py); ares_main runs an
   sensors.py         sensor show|set: light, presence, temperature, rotate
   devices.py         io: tuner, usb
   mitm.py            mitm
+  targets.py         target list, show
   shell.py           shell
   forward.py         a command for a VM of another host, run there over ssh
 

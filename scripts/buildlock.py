@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The checkout's build lock (docs/dev/guides/build.md, "The build lock"): build/.build.lock, an
 flock that a command writing the build's outputs holds exclusive (scripts/build.sh) and one only
-reading them holds shared (scripts/regress, for its whole run; it builds first under the exclusive
-lock, then holds it shared):
+reading them holds shared (scripts/regress, for its whole run: it takes the lock shared, and
+exclusive only while it has to build what build/.build.state.json does not list for its tree):
 
   scripts/buildlock.py exclusive|shared -- COMMAND [ARGS...]
 
@@ -23,18 +23,57 @@ No holder waits for itself:
 """
 
 import fcntl
+import json
 import os
 import sys
 
 TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCK = os.path.join(TOP, "build", ".build.lock")
 ENV = "BUILD_LOCKED"
+STATE = os.path.join(TOP, "build", ".build.state.json")
 MODES = {"exclusive": fcntl.LOCK_EX, "shared": fcntl.LOCK_SH}
 
 
 class Held(Exception):
     """The lock cannot be had without waiting for ever: an ancestor holds it shared and the
     command needs it exclusive."""
+
+
+def read_state(path=None):
+    """What the last build left in build/ (write_state): {"tree": id of the source tree it was built
+    from, "done": [what was built there]}; {} without it. Read under the lock (shared is enough: a
+    writer holds it exclusive)."""
+    try:
+        with open(path or STATE) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("tree"), str)
+        or not isinstance(data.get("done"), list)
+    ):
+        return {}
+    return {"tree": data["tree"], "done": [str(x) for x in data["done"]]}
+
+
+def write_state(tree, done, path=None):
+    """The build's outputs are those of source tree `tree`, for the parts in `done`. Under the
+    exclusive lock."""
+    path = path or STATE
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"tree": tree, "done": sorted(set(done))}, f)
+    os.replace(tmp, path)
+
+
+def forget_state(path=None):
+    """The outputs are no longer known to be any tree's: a command that builds without recording
+    (scripts/build.sh by hand) calls this, under the exclusive lock."""
+    try:
+        os.unlink(path or STATE)
+    except OSError:
+        pass
 
 
 def _parent(pid):
@@ -120,12 +159,14 @@ class Lock:
     """The build lock in a mode, held from acquire() to release(). held: not taken here because
     the caller holds it (BUILD_LOCKED, an ancestor)."""
 
-    def __init__(self, mode, command=None, path=LOCK, say=None):
+    def __init__(self, mode, command=None, path=LOCK, say=None, waiting=None):
         if mode not in MODES:
             raise ValueError(f"mode {mode}: exclusive or shared")
         self.mode, self.path, self.fd, self.held = mode, path, None, False
         self.command = command or " ".join(sys.argv)
         self.say = say or (lambda text: print(text, file=sys.stderr, flush=True))
+        # waiting(holders) as a wait starts, waiting(None) as it ends: a caller that shows its state
+        self.waiting = waiting or (lambda holders: None)
 
     def acquire(self):
         if os.environ.get(ENV):
@@ -150,11 +191,14 @@ class Lock:
             self.say(
                 f"waiting for {os.path.relpath(self.path)} ({self.mode}): held by {who(self.path)}"
             )
+            self.waiting(who(self.path))
             try:
                 fcntl.flock(fd, MODES[self.mode])
             except BaseException:
                 os.close(fd)
                 raise
+            finally:
+                self.waiting(None)
         self.fd = fd
         _record(self.path, self.mode, self.command)
         return self
@@ -171,7 +215,33 @@ class Lock:
             fcntl.flock(self.fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
             self.say(f"waiting for {os.path.relpath(self.path)} (shared): held by {who(self.path)}")
-            fcntl.flock(self.fd, fcntl.LOCK_SH)
+            self.waiting(who(self.path))
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_SH)
+            finally:
+                self.waiting(None)
+        _record(self.path, self.mode, self.command)
+
+    def upgrade(self):
+        """Shared to exclusive, for a run that has to build. It waits until no other holder is left:
+        flock converts by letting go and taking again, so every holder that wants the same waits
+        with nothing held (none can hold the other's shared lock), and a holder's own state read
+        before is stale after this (read it again)."""
+        if self.mode == "exclusive":
+            return
+        self.mode = "exclusive"
+        if self.fd is None:
+            return
+        try:
+            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            held = who(self.path)
+            self.say(f"waiting for {os.path.relpath(self.path)} (exclusive): held by {held}")
+            self.waiting(held)
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX)
+            finally:
+                self.waiting(None)
         _record(self.path, self.mode, self.command)
 
     def release(self):
@@ -199,6 +269,8 @@ def main(argv):
         return 1
     if lock.fd is not None:
         os.set_inheritable(lock.fd, True)  # the command holds it from here, through the exec
+        if lock.mode == "exclusive":
+            forget_state()  # it writes the outputs and records nothing: no tree is theirs now
     os.environ[ENV] = "1"
     try:
         os.execvp(command[0], command)

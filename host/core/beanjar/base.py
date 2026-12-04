@@ -12,6 +12,7 @@ the address this host reaches its TV-service ports on, and the query's answer (t
 
 import os
 import re
+import stat
 
 # host/core, the directory that holds this package (beanjar/): found here once, so that a module
 # moving between subpackages cannot change where it looks.
@@ -39,6 +40,84 @@ CONFIG = "vm.toml"  # in a VM's folder
 RUN_DIR = "run"  # in a VM's folder: its run state
 PIDFILE = "qemu.pid"  # in run/: QEMU's pid
 UNIT_FILE = "unit"  # in run/: the unit it was last started as
+
+
+SOCK_LINK = "sockets"  # in run/: a link to the VM's socket directory (sock_dir)
+RUN_LINK = "run"  # in the socket directory: a link back to run/, for what finds only the sockets
+
+
+def sock_dir(run_dir):
+    """Where a VM's Unix sockets are: a short directory that does not depend on where the run
+    directory is (a socket's path is limited to 107 bytes): the one run_dir's SOCK_LINK records
+    (make_sock_dir made it at the VM's start), else the one make_sock_dir would make."""
+    try:
+        return os.readlink(os.path.join(run_dir, SOCK_LINK))
+    except OSError:
+        return _sock_target(run_dir)
+
+
+def sock_path(run_dir, name):
+    """The VM's socket name (sock_dir)."""
+    return os.path.join(sock_dir(run_dir), name)
+
+
+def _sock_parent(make=False):
+    """The user's directory for sockets: beanjar/ under XDG_RUNTIME_DIR, else a per-user directory
+    in /tmp (macOS has no XDG_RUNTIME_DIR), owner only (made and checked with make)."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    parent = (
+        os.path.join(runtime, "beanjar")
+        if runtime and os.path.isabs(runtime)
+        else os.path.join("/tmp", f"beanjar-{os.getuid()}")
+    )
+    if make:
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        st = os.lstat(parent)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+            raise Error(f"{parent} is not a directory of yours: no place for the VM's sockets")
+        os.chmod(parent, 0o700)
+    return parent
+
+
+def _sock_target(run_dir):
+    import hashlib
+
+    digest = hashlib.sha256(os.path.abspath(run_dir).encode()).hexdigest()[:10]
+    return os.path.join(_sock_parent(), digest)
+
+
+def make_sock_dir(run_dir):
+    """Make the VM's socket directory (<the user's socket directory>/<a hash of the run directory>,
+    owner only), link it as run_dir's SOCK_LINK and run_dir back from it as RUN_LINK (replacing old
+    links), and return it."""
+    _sock_parent(make=True)
+    target = _sock_target(run_dir)
+    os.makedirs(target, mode=0o700, exist_ok=True)
+    run_dir = os.path.abspath(run_dir)
+    os.makedirs(run_dir, exist_ok=True)
+    _link(os.path.join(run_dir, SOCK_LINK), target)
+    _link(os.path.join(target, RUN_LINK), run_dir)
+    return target
+
+
+def remove_sock_dir(run_dir):
+    """Remove the VM's socket directory, the one run_dir's SOCK_LINK records (a VM that is off)."""
+    import shutil
+
+    try:
+        target = os.readlink(os.path.join(run_dir, SOCK_LINK))
+    except OSError:
+        return
+    if os.path.dirname(target) == _sock_parent():
+        shutil.rmtree(target, ignore_errors=True)
+
+
+def _link(link, target):
+    if os.path.islink(link) and os.readlink(link) == target:
+        return
+    tmp = f"{link}.{os.getpid()}"
+    os.symlink(target, tmp)
+    os.replace(tmp, link)
 
 
 def default_library():

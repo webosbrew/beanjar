@@ -11,7 +11,8 @@
 # M2's names libhal_msd93f2g.so and libhal_m2.so linked to it). W17R's bsppart also has DILE's direct
 # HALs as W18R's (libhal_vdec_direct and libhal_audio_direct, the same HAL_* exports but
 # _HAL_VDEC_DIRECT_GetStreamId): NDL DirectMedia runs over them, so the shims send both streams to
-# the host as on M3. The other shims are M2's (libdile_gal.so.1.0.2, bsppart's libkadaptor.so.0.1.0
+# the host as on M3. Its audio HAL numbers the mixers as M2's (hal_audio_direct_mixer0 = 2, from
+# M2's file: MAdp_AUDIO_PcmMixer_Open of the index less 2). The other shims are M2's (libdile_gal.so.1.0.2, bsppart's libkadaptor.so.0.1.0
 # and libhal_crypto.so.0.1.0, whose HAL_CRYPTO_ReadMskToSecureStore is still exported).
 hal_stock += {
   'libhal_avd': ['libhal_msd93xbg.so', 'libhal_msd93xbg.so.0.1.0', ['libhal_msd93xbg.so.0', 'libhal_m2.so', 'libhal_m2.so.0', 'libhal_msd93f2g.so'], 'bsppart'],
@@ -22,6 +23,3 @@ hal_stock += {
 gst_elements = 'mstar-m2r'
 
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
-# The OpenGL ES version of the chip's GPU (gl_es_version), at most which the gl layer's Mesa
-# gives a context: W17R 06.10.60's bsppart Mali (Utgard, r6p1), "OpenGL ES 2.0" as M2's
-gl_es_version = '2.0'

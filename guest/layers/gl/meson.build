@@ -32,8 +32,11 @@
 #   libegl-kms.so                               compositor only (LD_PRELOAD): window 0 -> KMS
 #   libstarfishsurface.so.0.0.0                 QtWebKit's shared surfaces on gbm/dmabuf
 #   libIMGegl.so*, libsrv_um.so*, libglslcompiler.so*   empty stubs
-#   /usr/share/beanjar/gles-version             the TV's OpenGL ES version (gl_es_version), at most
+#   /usr/share/beanjar/gles-version             the TV's OpenGL ES version (soc table gles), at most
 #                                               which Mesa gives a context (patches/mesa/0005-*)
+#   /usr/share/beanjar/egl-any-config-current   the TV's driver (Mali) makes a context current on
+#                                               surfaces of any config, so Mesa does
+#                                               (patches/mesa/0009-*)
 #   /usr/share/beanjar/gbm-window-formats       the GBM formats the TV's driver makes window configs
 #                                               of, in its order (the firmware's libmali, the facts'
 #                                               gbmformats), whose configs Mesa adds first in that
@@ -79,12 +82,26 @@ gl_native_cursor_bridge = not gl_adapt_compositor and guest_target == 'o22n2-spa
 gl_native_tv_head = not gl_adapt_compositor and guest_target == 'o22n2-spacebuns'
 
 subdir('mesa')          # libffi, libdrm, Wayland and Mesa (mesa_dep, wl_compat, mesa_lib)
-# The OpenGL ES versions a TV's GPU may have, and the template of the file that states it
-gl_es_versions = ['2.0', '3.0', '3.1', '3.2']
+# The OpenGL ES version of the chip's GPU: its soc table's gles (guest/targets/soc/<chip>.toml,
+# which the target table's loader checks), '' where it states none; and the template of the file
+# that states it
+gl_es_version = run_command(top / 'host/scripts/vm-launcher', 'config', 'GLES', '--target', guest_target,
+                            check: true).stdout().strip()
+# reading the target's file and its chip's tables (with their bases) here reconfigures when they change
+fs.read(top / 'guest/targets' / guest_target + '.toml')
+gl_es_chip = soc
+foreach i : range(8)
+  if gl_es_chip != '' and fs.is_file(top / 'guest/targets/soc' / gl_es_chip + '.toml')
+    gl_es_base = ''
+    foreach line : fs.read(top / 'guest/targets/soc' / gl_es_chip + '.toml').split('\n')
+      if line.startswith('base = "')
+        gl_es_base = line.split('"')[1]
+      endif
+    endforeach
+    gl_es_chip = gl_es_base
+  endif
+endforeach
 gl_es_version_in = files('gles-version.in')
-if get_variable('gl_es_version', '') not in [''] + gl_es_versions
-  error('gl_es_version: not one of ' + ', '.join(gl_es_versions))
-endif
 
 # ---- our own libraries ----
 # Callbacks and stubs keep the signatures of the APIs they implement.
@@ -276,12 +293,23 @@ if fw_wayland == ''
 endif
 gl_layer_args += ['--file', jail_gpu, L + 'libjail-gpu.so', '755']
 # usr/share/beanjar/gles-version: the OpenGL ES version of the TV's own GPU, the chip's
-# gl_es_version (soc table), at most which the guest's Mesa gives a context
+# gl_es_version (its soc table's gles), at most which the guest's Mesa gives a context
 # (patches/mesa/0005-*); none where the chip states none
-gl_es_version = get_variable('gl_es_version', '')
 if gl_es_version != ''
   gl_layer_args += ['--file', configure_file(input: gl_es_version_in, output: 'gles-version',
     configuration: {'GLES': gl_es_version}), 'usr/share/beanjar/gles-version', '644']
+endif
+# usr/share/beanjar/egl-any-config-current: the TV's own GPU driver makes a context current on
+# surfaces of any config, and so does the guest's Mesa (patches/mesa/0009-*). Mali's eglMakeCurrent
+# compares no configs (read in W21O's r9p0, W22O's r28p0 and W17H's Midgard libmali; its only
+# EGL_BAD_MATCH there is the spec's null-surface rule and the window's resize); LG's Qt 5.12 Wayland clients depend
+# on it, as the context is made for a format without alpha and the window's surface, once its colour
+# turns transparent, for one with alpha (webOS 6's screen saver). Every Mali chip: gl_vendor_gl
+# mali, or the standard ABI with Mali's pixmaps.
+if gl_vendor_gl == 'mali' or get_variable('gl_vendor_mali_pixmap', false)
+  gl_layer_args += ['--file', configure_file(input: 'egl-any-config-current.in',
+    output: 'egl-any-config-current', configuration: {'DRIVER': 'Mali'}),
+    'usr/share/beanjar/egl-any-config-current', '644']
 endif
 # usr/share/beanjar/gbm-window-formats: the GBM formats the TV's own GPU driver makes window
 # configs of, in its order, whose configs the guest's Mesa adds first in that order

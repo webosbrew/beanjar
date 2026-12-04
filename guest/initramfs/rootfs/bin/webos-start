@@ -40,8 +40,8 @@ chmod +x /run/webos-init
 (
 	# The restart and the power-off both end with the filesystems read-only (sysrq u, done when
 	# the kernel logs it, 0.1 s under load), which leaves them clean, then an immediate kernel
-	# call: sysrq b (emergency restart, shuts nothing down) or sysrq o (power off, which still
-	# shuts the devices down first, so it narrows the race below without removing it).
+	# call: sysrq b (emergency restart, shuts nothing down); the power-off is such a restart
+	# too, announced to the host (below), as sysrq o shuts the devices down first.
 	# Not reboot -f or poweroff -f: the kernel's restart shuts the devices down first, and the
 	# virtio bus breaks and resets each one while user space still runs, so a page swapped in
 	# meanwhile fails ("Read-error on swap-device"; init's own so panics the kernel) and so do the
@@ -57,9 +57,18 @@ chmod +x /run/webos-init
 	unshare --pid --fork --uts --ipc --mount --propagation private /run/webos-init \
 		<"$console" >"$console" 2>&1
 	rc=$?
+	# webos.reset=0 (debugging): a power-off or restart of webOS leaves the VM up with the debug
+	# shell, so the crash that led to it can be inspected; the default turns it into the machine's.
+	case " $(cat /proc/cmdline) " in *" webos.reset=0 "*) [ $rc -ne 129 ] && [ $rc -ne 130 ] || {
+		echo "webos-start: webOS asked for a $([ $rc -eq 129 ] && echo restart || echo power-off); webos.reset=0 keeps the VM up" >/dev/console
+		exit 0
+	} ;; esac
 	case $rc in
 	130) echo "webos-start: webOS powered the set off (SIGINT); powering off" >/dev/console
-	     ro_then o ;;
+	     # By a reset the host takes for a power-off (it reads the marker): sysrq o would run the
+	     # kernel's device shutdown, where the virtio reset races a swap-in. Without the
+	     # out share, or a host that does not read the marker, sysrq o as before.
+	     if echo 1 > /host/out/poweroff-requested 2>/dev/null; then ro_then b; else ro_then o; fi ;;
 	129) echo "webos-start: webOS rebooted the set (SIGHUP); resetting" >/dev/console
 	     ro_then b ;;
 	*)   echo "webos-start: webOS ended with status $rc; the VM stays up" >/dev/console ;;

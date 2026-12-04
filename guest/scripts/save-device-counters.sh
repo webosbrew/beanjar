@@ -25,7 +25,7 @@ read_counter() {
     fi
 }
 for entry in 'mstar-utopia/ioctls:mstar-ioctls' 'utopia:utopia' \
-    'mstar-utopia/tee:mstar-tee' 'webos_tv/props:webos-properties' \
+    'mstar-utopia/tee:mstar-tee' 'mstar-utopia/optee:mstar-optee' 'webos_tv/props:webos-properties' \
     'rtk/ioctl:rtk-ioctls' 'rtk/rpc:rtk-rpc' 'rtk/tee:rtk-tee'; do
     path=${entry%:*}; key=${entry#*:}
     rm -f "$out/$key.txt" "$out/$key.error"

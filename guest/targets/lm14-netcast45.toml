@@ -25,6 +25,10 @@ bring_up = ["NC5U", "NC5B"]
 # failures let tHDCP22Task's 5 s wait run out and fault on the unset context). GOP_FRAMEBUFFER (gop_fb, derived: the record
 # libmadp's gfx_Init makes its GOP pool in, 60 in 04.11.18) is the pool of the GOP node our libgal
 # (guest/layers/netcast45) allocates from.
+[capabilities]
+capture.screen = { state = "unsupported", evidence = "no capture luna service or libvtcapture in the firmware" }
+capture.vt = { state = "unsupported", evidence = "no capture luna service or libvtcapture in the firmware" }
+
 [soc]
 board_cmdline = "/etc/emulator/board.cmdline"
 board_src = "guest/layers/netcast45/rootfs"

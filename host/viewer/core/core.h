@@ -14,7 +14,7 @@
  * keyboard/tablet input to QEMU and the TV remote's IR to the guest's micom (webos.ir). Everything
  * runs on the default GMainContext and in the core's own threads (decoders, audio), which never
  * call back, except the audio clock into wv_audio_sink's function. */
-#define WV_ABI 16
+#define WV_ABI 18
 struct wv;
 typedef void (*wv_callback)(void *data);
 
@@ -23,15 +23,24 @@ struct wv *wv_new(void);
 /* Options by their command-line names (beanjar-viewer --help): "address", "size" (WxH, logical),
  * "straight-alpha", "cursor-socket", "video-socket", "ir-socket", "capture-socket", "media-socket",
  * "no-media", "hwdec", "media-wav", "media-latency", "media-volume" (0 to 2, 1.0 standard),
- * "media-mute", "sound-status" (the TV's master volume and speaker mute for the media mix,
- * sound-status.h; by default beside a unix bus socket, else none: unity), "no-audio", "audio-wav",
+ * "media-mute", "sound-status" (the TV's master volume and speaker mute, which the player applies
+ * to the guest's sound and the media mix, sound-status.h; by default beside a unix bus socket,
+ * else none: unity), "tv-volume" ("follow" or "ignore", fixed: whether the TV's volume level
+ * applies, or only its speaker mute; by default the VM's config tv_volume, run/tv-volume beside a
+ * unix bus socket, followed as it changes), "no-audio", "audio-wav" (the guest's sound after the
+ * TV's volume),
  * "sdl-audio", "headless", "osd-alpha", "no-osd", "media-silent", "no-cursor" (the front end shows
  * LG's cursor itself, from wv_cursor: the scene is drawn without it, and neither the pointer nor
  * libim moving it is a change), "hide-planes" (a comma-separated list of "video", "ui" and
  * "cursor", or "none": wv_planes at start), "output-hz" (the pictures a second the redraw callback
  * and wv_poll allow: 0 unpaced; by default the panel's refresh, vm-info.toml's panel_hz, else 60,
- * whatever it is; counters panel_hz, output_hz and pictures, the output's pictures drawn). Flags
- * take NULL or "1". Returns 0, or -1 for an unknown name or a bad value. */
+ * whatever it is; counters panel_hz, output_hz and pictures, the output's pictures drawn).
+ * A VM on another host (remote.h) instead of the bus: "remote-video", "remote-audio", "remote-rfb"
+ * and "remote-input", the file descriptors of sockets to `beanjar vnc video-pipe`, `vnc
+ * audio-pipe`, `vnc pipe` and `remote pipe` (the core owns them; with remote-video no address is
+ * needed and the display's sockets are not opened), "remote-bitrate" (kbit/s) and "remote-probe"
+ * (ms: the latency probe); counters remote_*. Flags take NULL or "1". Returns 0, or -1 for an
+ * unknown name or a bad value. */
 int wv_option(struct wv *v, const char *name, const char *value);
 /* make_current: make the GL context the core draws with current (GtkGLArea.make_current); NULL
  * when it always is (headless, VNC). redraw: the composed frame changed (a scanout, the cursor, a
@@ -51,6 +60,11 @@ void wv_signals(void);
  * the guest's audio listener is registered even with no-audio. */
 typedef void (*wv_audio_fn)(void *data, const short *pcm, int frames);
 void wv_audio_sink(struct wv *v, wv_audio_fn fn, void *data);
+/* Whether the TV's volume level applies from now on: mode 0 follow (the level and the speaker
+ * mute), 1 ignore (only the mute), -1 only asks. Takes effect at once, ramped; the VM's config
+ * changing later (run/tv-volume) changes it again, unless the "tv-volume" option fixed it. Returns
+ * the mode in effect. */
+int wv_tv_volume(struct wv *v, int mode);
 /* Whether the sink has listeners: without, the clock skips the guest's conversion, the mix and
  * the call (the media mix is still consumed). Any thread; starts as 0. */
 void wv_audio_wanted(struct wv *v, int wanted);
@@ -72,6 +86,9 @@ int wv_picture(struct wv *v, int *x, int *y, int *w, int *h);
  * coordinates of wv_motion, wv_button and wv_touch are mapped back into the unturned picture.
  * Screenshots and wv_frame stay unturned (the panel's own pixels). */
 void wv_turn(struct wv *v, int degrees);
+/* The guest's pointer mapped for a picture turned clockwise by degrees, as wv_turn does, without
+ * turning this picture: beanjar-vnc, whose picture stays the panel's (the clients turn it). */
+void wv_pointer_turn(struct wv *v, int degrees);
 /* The scene rendered offscreen at width x height, as PPM (guest only); with osd-alpha also the
  * OSD as received, PATH.osd.pam. 0 on success. */
 int wv_screenshot(struct wv *v, const char *path, int width, int height);
@@ -124,6 +141,13 @@ void wv_wheel(struct wv *v, int steps);
 /* A real touch (a touchscreen's, not the mouse's) to the guest's touch screen: kind 0 begin, 1
  * move, 2 end, 3 cancel (input.h's INPUT_TOUCH_*), slot 0 to 9, logical coordinates. */
 void wv_touch(struct wv *v, unsigned kind, unsigned slot, int x, int y);
+/* The same in the guest's display (scanout) pixels, as the bus's Display1 calls take them (the
+ * remote socket of beanjar-vnc, host/vnc/remote-server.c): display_size gives the display's size,
+ * 0 while there is no picture; pointer_abs moves the tablet and sets the buttons' mask (bit 0 left,
+ * 1 middle, 2 right); touch_abs is wv_touch's kinds at a display pixel. */
+int wv_display_size(struct wv *v, unsigned *width, unsigned *height);
+void wv_pointer_abs(struct wv *v, unsigned x, unsigned y, unsigned buttons);
+void wv_touch_abs(struct wv *v, unsigned kind, unsigned slot, unsigned x, unsigned y);
 void wv_release(struct wv *v);
 /* 1 while the host pointer is inside the displayed TV picture, independent of
  * webos.cursor visibility/shape/connection. The front end counts each transition. */

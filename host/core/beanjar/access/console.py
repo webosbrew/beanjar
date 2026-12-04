@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 
-from .. import paths
+from .. import base, paths
 
 
 def _alive(pid):
@@ -95,7 +95,9 @@ def send(line, wait=3.0, sock=None, log=None, tree=paths.TREE):
     sock = (
         sock
         or os.environ.get("SOCK")
-        or os.path.join(tree.top, os.environ.get("RUN_DIR") or "build", "console.sock")
+        or base.sock_path(
+            os.path.join(tree.top, os.environ.get("RUN_DIR") or "build"), "console.sock"
+        )
     )
     log = (
         log

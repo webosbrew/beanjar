@@ -776,6 +776,22 @@ class HubBase(unittest.TestCase):
         # The future pictures fill the queue for good; every later picture is late and dropped.
         self.assertIn(" dropped=95 ", line)
 
+    def test_closed_session_not_reported_again(self):
+        """After CLOSE the periodic report names no session: a closed one's counters, kept until
+        the next OPEN, read as a stream still playing in the next case's log slice."""
+        caps, video, data = self.fast_clip()
+        self.start_stream(0, 1, caps, time.monotonic_ns())
+        for p in video:
+            self.packet(0, p, data)
+        self.send(0, EOS)
+        self.send(0, CLOSE)
+        self.decode_report(0, " (closed)")
+        time.sleep(6)  # past REPORT_NS (decode-priv.h)
+        self.logfile.seek(0)
+        lines = self.logfile.read().splitlines()
+        after = lines[next(i for i, x in enumerate(lines) if " (closed)" in x) + 1 :]
+        self.assertFalse([x for x in after if x.startswith("decode 0 ")], after)
+
     def guest_answers(self, port, inputs, timeout=5):
         """PICTURE messages from the helper on the guest's port until the LAST answer to each
         of inputs: [(picture fields, bytes)]."""

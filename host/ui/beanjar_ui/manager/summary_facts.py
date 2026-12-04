@@ -75,14 +75,6 @@ def last_run(logs_dir):
     return max(times) if times else None
 
 
-def fmt_gib(mib):
-    """Memory as the tiles show it: "1.9 GiB", "512 MiB"."""
-    if mib >= 1024:
-        gib = mib / 1024
-        return f"{gib:.0f} GiB" if abs(gib - round(gib)) < 0.05 else f"{gib:.1f} GiB"
-    return f"{mib} MiB"
-
-
 def first_sentence(text):
     """text's first sentence, capitalised, for a title: up to its first ". ", without a closing
     parenthesis of advice ("... (stop another VM, or ...)")."""

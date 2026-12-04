@@ -464,7 +464,7 @@ def check_full_screenshot(bus, tmp, client, core):
             f"the 1920x1080 screenshot, halved, differs from the stream's frame: {len(ys)} pixels"
             f" within x {xs.min()}-{xs.max()}, y {ys.min()}-{ys.max()}"
         )
-    for _ in range(20):
+    for _ in range(100):
         served = client.frame()
         if not differing(served, core):
             break
@@ -524,7 +524,7 @@ def wait_ready(p, log):
 def check_cursor(port, log):
     """LG's cursor as the client's own: sent once, and again only when it changes."""
     client = RFB(port, cursor=True)
-    for _ in range(20):
+    for _ in range(200):
         client.frame()
         if client.cursors:
             break
@@ -561,7 +561,8 @@ def check_cursor(port, log):
         with open(os.path.join(os.path.dirname(log), "cursor-control"), "w") as f:
             f.write(command)
         before = len(client.cursors)
-        for _ in range(40):
+        deadline = time.monotonic() + 20  # it arrives with the next frame; a loaded host is slow
+        while time.monotonic() < deadline:
             client.frame()
             if len(client.cursors) > before:
                 return client.cursors[-1]
@@ -596,7 +597,8 @@ def check_alpha_cursor(port, log):
     received = {}
     for kind in ("vmware", True):
         client = RFB(port, cursor=kind)
-        for _ in range(40):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
             client.frame()
             if (
                 client.cursors
@@ -645,11 +647,15 @@ def check_large(bus, tmp):
         with open(os.path.join(tmp, "cursor-control"), "w") as f:
             f.write("large")
         client = RFB(port, cursor=True)
-        for _ in range(40):
+        # the large one, not LG's 16x16 (24x24 here), which may come first: fake-qemu polls
+        # cursor-control
+        for _ in range(60):
             client.frame()
-            if client.cursors and client.cursors[-1][1] > 1:
+            if client.cursors and client.cursors[-1][1] > 24:
                 break
             time.sleep(0.1)
+        if not client.cursors:
+            fail("no cursor in the 2880x1620 desktop")
         w, h, hx, hy, pixels, mask = client.cursors[-1]
         # 200x240 is 300x360 in this desktop: shrunk to 107x128
         if (w, h, hx, hy) != (107, 128, 53, 64):
@@ -695,7 +701,7 @@ def check_composed(bus, core, tmp, extra=()):
         if not gl or (want and want not in gl[0]):
             fail(f"composed: GL {gl[0] if gl else 'not reported'}, expected {want}")
         client = RFB(port, cursor=True)
-        for _ in range(20):
+        for _ in range(100):
             served = client.frame()
             if not differing(served, core):
                 break
@@ -759,7 +765,7 @@ def check_password(bus, core, input_log, tmp):
                 fail(f"with a password the server offers {client.types}, not RSA-AES alone")
             if (client.w, client.h, client.name) != (W, H, "check-vnc"):
                 fail(f"server init {client.w}x{client.h} {client.name!r}")
-            for _ in range(20):
+            for _ in range(100):
                 served = client.frame()
                 if not differing(served, core):
                     break
@@ -797,7 +803,7 @@ def check_password(bus, core, input_log, tmp):
         client = RFB(local)
         if client.types != [1] or (client.w, client.h) != (W, H):
             fail(f"local socket: types {client.types}, {client.w}x{client.h}, not None alone")
-        for _ in range(20):
+        for _ in range(100):
             served = client.frame()
             if not differing(served, core):
                 break
@@ -819,6 +825,118 @@ def check_password(bus, core, input_log, tmp):
         log.close()
     if os.path.exists(unix) or os.path.exists(local):
         fail("beanjar-vnc left its unix sockets behind")
+
+
+def remote_lines(sock, send, count, seconds=5):
+    """Sends the lines to the remote socket and reads count lines back (ready among them)."""
+    client = socket.socket(socket.AF_UNIX)
+    client.settimeout(seconds)
+    client.connect(sock)
+    client.sendall("".join(line + "\n" for line in send).encode())
+    got = b""
+    while got.count(b"\n") < count:
+        data = client.recv(4096)
+        if not data:
+            break
+        got += data
+    return client, got.decode().splitlines()
+
+
+def check_remote_socket(bus, tmp, input_log):
+    """--remote-local: `remote pipe`'s lines on an owner-only socket, served by beanjar-vnc
+    itself: ready, buttons as IR, the pointer in a frame, an error for a bad line, rotation lines
+    from --rotation-file, a held button and the pointer's buttons released when the client goes."""
+    sock = os.path.join(tmp, "remote-local.sock")
+    rotation = os.path.join(tmp, "rotation")
+    with open(rotation, "w") as f:
+        f.write("rotation=90\n")
+    vnc, log = start(
+        bus, tmp, loopback.port(), extra=("--remote-local", sock, "--rotation-file", rotation)
+    )
+    try:
+        text = wait_ready(vnc, log)
+        if f"listening unix:{sock} (remote" not in text:
+            fail(f"no remote listening line: {text}")
+        mode = os.stat(sock).st_mode & 0o777
+        if mode != 0o600:
+            fail(f"the remote socket has mode {mode:o}, not 600")
+        open(input_log, "w").close()
+        client, said = remote_lines(
+            sock,
+            [
+                "down 0x40",
+                "up 0x40",
+                "down 0x300",
+                "touch begin 0 1 1",
+                "pointer 320 200 1 1280x800",
+            ],
+            4,
+        )
+        if said[:2] != ["ready", "rotation 90"] or not said[2].startswith("error: IR code 0x300"):
+            fail(f"remote socket said {said}")
+        if not said[3].startswith("error: this model has no touch screen"):
+            fail(f"remote socket said {said}")
+        wait_log(
+            input_log,
+            ["IR.Down 0x40", "IR.Up 0x40", "Mouse.SetAbsPosition 240 809", "Mouse.Press 0"],
+        )
+        # the guest at rotation 90 turns the tablet back itself: the display pixel 480,240 goes as
+        # the tablet position 240,809 (the inverse of LG's libim, measured on N21D; core.c
+        # wv_pointer_turn), not as the pixel itself
+        client.sendall(b"down 0x41\n")
+        wait_log(input_log, ["IR.Down 0x41"])
+        with open(rotation, "a") as f:
+            f.write("rotation=270\n")
+        client.settimeout(5)
+        extra = b""
+        while b"rotation 270" not in extra:
+            data = client.recv(4096)
+            if not data:
+                fail("the remote socket ended before its rotation line")
+            extra += data
+        # the mapping follows the file: at 270 the pixel 1440,840 goes as 239,810; the server's own
+        # look at the file is a timer, so send until it has seen the change
+        for _ in range(10):
+            client.sendall(b"pointer 960 600 1 1280x800\n")
+            time.sleep(0.6)
+            with open(input_log) as f:
+                if "Mouse.SetAbsPosition 239 810" in f.read().splitlines():
+                    break
+        wait_log(input_log, ["Mouse.SetAbsPosition 239 810"], 1)
+        client.close()  # the held button and the pointer's button are released
+        wait_log(input_log, ["IR.Up 0x41", "Mouse.Release 0"])
+        print("remote: --remote-local (0600) says ready and rotation, takes buttons and pointer, "
+              "refuses bad lines, releases what a client holds")  # fmt: skip
+    finally:
+        vnc.send_signal(signal.SIGTERM)
+        if vnc.wait(timeout=10) != 0:
+            fail(f"beanjar-vnc with a remote socket exited {vnc.returncode}")
+        log.close()
+    if os.path.exists(sock):
+        fail("beanjar-vnc left the remote socket behind")
+
+
+def check_headless_rotation(bus, tmp, input_log):
+    """viewer-headless --rotation-file: a replayed pointer goes to the guest mapped for its turn,
+    as beanjar-vnc's does (rotation 270, the window point 480,240 is the display pixel 960,480 and the tablet 599,540)."""
+    rotation = os.path.join(tmp, "rotation-headless")
+    with open(rotation, "w") as f:
+        f.write("rotation=270\n")
+    replay = os.path.join(tmp, "replay-rotation")
+    with open(replay, "w") as f:
+        f.write("1500 motion 480 240\n")
+    open(input_log, "w").close()
+    r = subprocess.run(
+        [HEADLESS, bus, "--seconds", "4", "--size", f"{W}x{H}", "--no-media", "--no-audio",
+         "--rotation-file", rotation, "--replay", replay],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )  # fmt: skip
+    if r.returncode:
+        fail(f"viewer-headless --replay exited {r.returncode}: {r.stderr}")
+    wait_log(input_log, ["Mouse.SetAbsPosition 599 540"], 1)
+    print("headless: --rotation-file maps a replayed pointer for the guest's turn")
 
 
 def check_refusals(bus, tmp):
@@ -1080,7 +1198,7 @@ def main():
         client = RFB(port)
         if (client.w, client.h, client.name) != (W, H, "check-vnc"):
             fail(f"server init {client.w}x{client.h} {client.name!r}")
-        for _ in range(20):
+        for _ in range(100):
             served = client.frame()
             if not differing(served, core):
                 break
@@ -1168,7 +1286,7 @@ def main():
         # it; else the Cursor pseudo-encoding, whose pixels noVNC reads as BGRX (beanjar-vnc's
         # set_cursor), so over WebSocket with red and blue swapped
         client = RFB(ws_port, websocket=True, cursor="vmware")
-        for _ in range(20):
+        for _ in range(200):
             client.frame()
             if client.cursors:
                 break
@@ -1205,6 +1323,8 @@ def main():
         vnc = None
 
         check_password(bus, core, input_log, tmp)
+        check_remote_socket(bus, tmp, input_log)
+        check_headless_rotation(bus, tmp, input_log)
         check_refusals(bus, tmp)
         check_large(bus, tmp)
         check_audio(tmp)

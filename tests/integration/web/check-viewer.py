@@ -27,8 +27,11 @@ except ImportError:
     sys.exit(77)
 
 TOP = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(TOP / "tests/lib"))
+from cdp import CDP, FLAGS, chromium  # noqa: E402
+
 VNC = sys.argv[1]
-CHROME = shutil.which("chromium")
+CHROME = chromium()
 if not CHROME:
     print("chromium is not installed: skipped")
     sys.exit(77)
@@ -53,39 +56,6 @@ async def until(check):
             return value
         await asyncio.sleep(0.1)
     raise AssertionError("wait timed out")
-
-
-class CDP:
-    def __init__(self, ws):
-        self.ws, self.id = ws, 0
-
-    async def cmd(self, method, **params):
-        self.id += 1
-        ident = self.id
-        await self.ws.send_json({"id": ident, "method": method, "params": params})
-        while True:
-            msg = await asyncio.wait_for(self.ws.receive_json(), 20)
-            if msg.get("id") == ident:
-                assert "error" not in msg, msg
-                return msg.get("result", {})
-
-    async def js(self, expression):
-        r = await self.cmd(
-            "Runtime.evaluate", expression=expression, returnByValue=True, awaitPromise=True
-        )
-        assert "exceptionDetails" not in r, r
-        return r["result"].get("value")
-
-    async def wait(self, expression):
-        for _ in range(150):
-            try:
-                if await self.js(expression):
-                    return
-            except AssertionError:
-                pass  # the page is not there yet
-            await asyncio.sleep(0.1)
-        print("browser status:", await self.js("document.body.innerText"), flush=True)
-        raise AssertionError(expression)
 
 
 async def checks(tmp):
@@ -147,13 +117,7 @@ async def checks(tmp):
         "chromium",
         [
             CHROME,
-            "--headless",
-            "--mute-audio",
-            "--autoplay-policy=no-user-gesture-required",
-            "--no-sandbox",
-            "--disable-gpu",
-            "--disable-dev-shm-usage",
-            "--disable-background-networking",
+            *FLAGS,
             "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
             "--remote-debugging-port=0",
             "--user-data-dir=" + str(profile),
@@ -356,6 +320,9 @@ async def checks(tmp):
             assert await c.js(
                 "testSockets.filter(w=>/\\/(audio|video)$/.test(new URL(w.url).pathname)).every(w=>w.readyState === 3)"
             ), "old media sockets did not close"
+            # Reconnect comes once the page has asked the list twice, 3.5 s apart (viewer.js's
+            # disconnect handler): later than the sleep above with a slow list
+            await c.wait('!!document.querySelector("#status button")')
             await c.js('document.querySelector("#status button").click()')
             await c.wait(
                 'document.querySelector("#status").hidden && window.beanjarSpeaker !== window.oldSpeaker && window.beanjarSpeaker?.stats.messages > 5 && window.beanjarPicture !== window.oldPicture && window.beanjarPicture?.stats.drawn > 5'

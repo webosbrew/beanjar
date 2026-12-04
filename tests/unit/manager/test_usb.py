@@ -21,116 +21,14 @@ from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "host/core"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests/lib"))
+import hostfake
 from beanjar import base
 from beanjar.access import ares, remote
 from beanjar.cli import main
 from beanjar.devices import usb
 from beanjar.runtime import lifecycle
-
-
-class FakeQemu:
-    """A QMP server on path with the part of QEMU's peripheral and chardev state usb.py reads.
-    greet_delay holds the greeting back (another client holding QMP)."""
-
-    def __init__(self, path, greet_delay=0.0):
-        self.path, self.greet_delay = path, greet_delay
-        self.chardevs = {"compat_monitor0": "unix:/qmp,server=on", "standby": "null"}
-        self.devices = {"balloon": ("virtio-balloon-pci", None)}  # id: (driver, chardev or drive)
-        self.nodes = {}  # node-name: {"file", "ro"}
-        self.attached, self.fail_device_add = set(), False
-        self.commands = []
-        self.server = socket.socket(socket.AF_UNIX)
-        self.server.bind(path)
-        self.server.listen(4)
-        threading.Thread(target=self.serve, daemon=True).start()
-
-    def close(self):
-        self.server.close()
-
-    def serve(self):
-        while True:
-            try:
-                conn, _ = self.server.accept()
-            except OSError:
-                return
-            try:
-                with conn, conn.makefile("rw") as f:  # one client at a time, as QEMU
-                    time.sleep(self.greet_delay)
-                    f.write('{"QMP": {"version": {}, "capabilities": []}}\n')
-                    f.flush()
-                    for line in f:
-                        for r in self.answer(json.loads(line)):
-                            f.write(json.dumps(r) + "\n")
-                        f.flush()
-            except OSError:
-                pass  # the client left
-
-    def answer(self, cmd):
-        self.commands.append(cmd)
-        ex, args = cmd["execute"], cmd.get("arguments", {})
-        if ex == "qom-list":
-            return [{"return": [{"name": "type", "type": "string"}]
-                     + [{"name": k, "type": f"child<{d}>"} for k, (d, _c) in self.devices.items()]}]  # fmt: skip
-        if ex == "query-chardev":
-            return [{"return": [{"label": k, "filename": v, "frontend-open": False}
-                                for k, v in self.chardevs.items()]}]  # fmt: skip
-        if ex == "qom-get":
-            dev = args["path"].rsplit("/", 1)[1]
-            prop = args["property"]
-            return [
-                {"return": dev in self.attached if prop == "attached" else self.devices[dev][1]}
-            ]
-        if ex == "chardev-add":
-            path = args["backend"]["data"]["addr"]["data"]["path"]
-            if args["id"] in self.chardevs:
-                return [{"error": {"class": "GenericError", "desc": "duplicate"}}]
-            self.chardevs[args["id"]] = f"disconnected:unix:{path},server=on"
-            Path(path).touch()
-            return [{"return": {}}]
-        if ex == "blockdev-add":
-            if args["node-name"] in self.nodes:
-                return [{"error": {"class": "GenericError", "desc": "duplicate node name"}}]
-            self.nodes[args["node-name"]] = {
-                "file": args["file"]["filename"],
-                "ro": args["read-only"],
-            }
-            return [{"return": {}}]
-        if ex == "blockdev-del":
-            node = args["node-name"]
-            if node not in self.nodes or any(c == node for _d, c in self.devices.values()):
-                return [{"error": {"class": "GenericError", "desc": "not found or in use"}}]
-            del self.nodes[node]
-            return [{"return": {}}]
-        if ex == "query-named-block-nodes":
-            return [{"return": [{"node-name": k, **v} for k, v in self.nodes.items()]}]
-        if ex == "device_add":
-            link = args.get("chardev") or args.get("drive")
-            if self.fail_device_add or link not in (*self.chardevs, *self.nodes):
-                return [{"error": {"class": "GenericError", "desc": "no"}}]
-            self.devices[args["id"]] = (args["driver"], link)
-            if args["driver"] == "usb-storage":  # a stick needs no client
-                self.attached.add(args["id"])
-            return [{"return": {}}]
-        if ex == "device_del":
-            if self.devices[args["id"]][0] == "usb-storage":
-                self.devices.pop(args["id"])
-                return [{"return": {}}, {"event": "DEVICE_DELETED", "data": {"device": args["id"]}}]
-            _d, chardev = self.devices.pop(args["id"])
-            path = self.chardevs.pop(chardev).split("unix:")[1].split(",")[0]
-            os.unlink(path)  # usb-redir's unrealize destroys its chardev
-            return [{"return": {}}, {"event": "DEVICE_DELETED", "data": {"device": args["id"]}}]
-        if ex == "chardev-remove":
-            if args["id"] not in self.chardevs:
-                return [{"error": {"class": "GenericError", "desc": "not found"}}]
-            del self.chardevs[args["id"]]
-            return [{"return": {}}]
-        return [{"return": {}}]
-
-    def connect(self, id_):
-        """A usbredir client connected and the guest attached the device."""
-        cid = usb.chardev_id(id_)
-        self.chardevs[cid] = self.chardevs[cid].removeprefix("disconnected:")
-        self.attached.add(usb.device_id(id_))
+from fakeqmp import FakeQemu
 
 
 class Base(unittest.TestCase):
@@ -140,10 +38,12 @@ class Base(unittest.TestCase):
         self.tmp = tmp.name
         run = os.path.join(self.tmp, "run")
         os.mkdir(run)
+        base.make_sock_dir(run)  # the VM's sockets are in the directory run/sockets links
+        self.addCleanup(base.remove_sock_dir, run)
         self.vm = SimpleNamespace(
             name="tv",
             run_dir=run,
-            qmp_sock=os.path.join(run, "qmp.sock"),
+            qmp_sock=base.sock_path(run, "qmp.sock"),
             pid=lambda: 1,
             unit_name=lambda: None,  # the setsid fallback: the record in run/
         )
@@ -214,7 +114,7 @@ class QmpTest(Base):
     def test_attach_list_detach(self):
         q = self.qemu()
         a = usb.attach(self.vm)
-        self.assertEqual(a, {"id": "1", "socket": os.path.join(self.vm.run_dir, "usb-1.sock")})
+        self.assertEqual(a, {"id": "1", "socket": base.sock_path(self.vm.run_dir, "usb-1.sock")})
         self.assertTrue(os.path.exists(a["socket"]))
         self.assertEqual(usb.attach(self.vm)["id"], "2")
         self.assertEqual(usb.attach(self.vm, "kbd")["id"], "kbd")
@@ -225,7 +125,7 @@ class QmpTest(Base):
         self.assertEqual(sorted(got), ["1", "2", "kbd"])  # not the balloon
         self.assertEqual(
             got["2"],
-            {"id": "2", "kind": "redir", "socket": os.path.join(self.vm.run_dir, "usb-2.sock"),
+            {"id": "2", "kind": "redir", "socket": base.sock_path(self.vm.run_dir, "usb-2.sock"),
              "connected": True, "attached": True},
         )  # fmt: skip
         self.assertEqual((got["1"]["connected"], got["1"]["attached"]), (False, False))
@@ -282,7 +182,11 @@ class QmpTest(Base):
         self.assertEqual(
             lifecycle.read_usb(self.vm.run_dir),
             [
-                {"id": "1", "kind": "redir", "socket": os.path.join(self.vm.run_dir, "usb-1.sock")},
+                {
+                    "id": "1",
+                    "kind": "redir",
+                    "socket": base.sock_path(self.vm.run_dir, "usb-1.sock"),
+                },
                 {"id": "2", "kind": "storage", "image": img, "readonly": True},
             ],
         )
@@ -345,9 +249,13 @@ class QmpTest(Base):
             with self.assertRaisesRegex(base.Error, "not running"):
                 f()
         self.vm.pid = lambda: 1
+        # the sockets are in a short directory wherever the run directory is, unless the user's
+        # runtime directory is itself too long
         self.vm.run_dir = "/" + "d" * 110
-        with self.assertRaisesRegex(base.Error, "longer than"):
-            usb.attach(self.vm)
+        self.assertLess(len(base.sock_path(self.vm.run_dir, "usb-1.sock")), usb.SUN_PATH_MAX)
+        with mock.patch.dict(os.environ, XDG_RUNTIME_DIR="/" + "d" * 110):
+            with self.assertRaisesRegex(base.Error, "longer than"):
+                usb.attach(self.vm)
 
     def test_busy(self):
         self.qemu(greet_delay=0.6)
@@ -394,6 +302,15 @@ class DeviceTest(unittest.TestCase):
         for bad in ("046d", "046d:82d", "1:2", "a-b", ""):
             with self.subTest(bad), self.assertRaisesRegex(base.Error, "invalid --device"):
                 usb.find_device(bad, self.sysfs)
+
+    def test_host_devices(self):
+        devices = usb.host_devices(self.sysfs)
+        self.assertEqual(
+            sorted((d["bus"], d["dev"], d["vid"], d["product"]) for d in devices),
+            [(1, 1, "1d6b", None), (1, 4, "046d", "HD Pro Webcam C920"), (3, 2, "1d6b", "kbd"),
+             (3, 5, "1d6b", None)],
+        )  # fmt: skip
+        self.assertEqual(usb.host_devices(os.path.join(self.sysfs, "none")), [])
 
     def test_present(self):
         d = usb.find_device("3-2", self.sysfs)
@@ -746,6 +663,8 @@ class CliTest(unittest.TestCase):
         remote.add_host("pi", "ssh://pi.example")
 
     def transport(self, argv, stdin=None, on_stderr=None, timeout=None):
+        if version := hostfake.version_reply(argv):
+            return version
         words = argv[argv.index("--") + 2].split()[1:]
         self.calls.append(words)
         if words[:2] == ["config", "show"]:
@@ -799,19 +718,8 @@ class CliTest(unittest.TestCase):
              ["io", "usb", "detach", "local/tv", "k", "--json"]],
         )  # fmt: skip
 
-    def test_remote_image_attach(self):
-        rc, _o, err = self.beanjar(
-            "io", "usb", "attach", "pi/tv", "--image", "/srv/ntfs.img", "--readonly"
-        )
-        self.assertEqual(rc, 0, err)
-        self.assertEqual(
-            self.calls[-1],
-            ["io", "usb", "attach", "local/tv", "--image", "/srv/ntfs.img", "--readonly"],
-        )
-        self.calls.clear()
-        rc, _o, err = self.beanjar("io", "usb", "attach", "pi/tv", "--image", "ntfs.img")
-        self.assertEqual(rc, 2)
-        self.assertIn("absolute", err)
+    def test_remote_image_attach_usage(self):
+        # the image is copied to the host (test_remote.UsbImageTest), so this machine checks first
         rc, _o, err = self.beanjar("io", "usb", "attach", "pi/tv", "--readonly")
         self.assertEqual(rc, 2)
         self.assertIn("--readonly goes with --image", err)

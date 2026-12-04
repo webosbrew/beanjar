@@ -4,7 +4,12 @@
 """Quick Start+'s standby of a running checkout VM, from its host (scripts/regress's standby step;
 docs/dev/architecture/suspend.md):
 
-    standby.py wait TIMEOUT    wait until the guest is in standby: "STANDBY <seconds>"
+    standby.py wait TIMEOUT [--evidence FILE [--prepare-suspend]]
+                               wait until the guest is in standby: "STANDBY <seconds>"; with
+                               --evidence, also watch FILE (the guest's tests/regress/standby-watch.sh
+                               output) and end with "EVIDENCE <kind>" and its lines, exit 3, when it
+                               shows that the guest will not suspend (evidence(); --prepare-suspend:
+                               the Prepare Suspend timeout of btmngr's wait counts too)
     standby.py cpu SECONDS     QEMU's CPU use over SECONDS: "CPU <percent of one host CPU>"
     standby.py wake-early TIMEOUT  test hook: the power key the moment the standby shows (the
                                suspend's entry, before the s2idle: the micom latches it and wakes the
@@ -27,13 +32,15 @@ import time
 
 TOP = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 RUN = os.path.join(TOP, os.environ.get("RUN_DIR") or "build")
+sys.path.insert(0, os.path.join(TOP, "host", "core"))
+from beanjar import base  # noqa: E402
 
 
 def qmp(*cmds):
     """The returns of cmds ({"execute": ...}) on one QMP connection."""
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(5)
-        s.connect(os.path.join(RUN, "qmp.sock"))
+        s.connect(base.sock_path(RUN, "qmp.sock"))
         f = s.makefile("rw")
         json.loads(f.readline())
         out = []
@@ -65,11 +72,60 @@ def wait_for(want, timeout):
     return None
 
 
+# the guest's own account, one line "UPTIME KIND LOG-LINE" each (standby-watch.sh), of why a power-off
+# does not end in the suspend; EVIDENCE_GRACE s the standby may still come after it
+EVIDENCE_GRACE = 3.0
+
+
+def evidence(text, prepare_suspend=False):
+    """The kind of defect that the watch file's lines show, else None:
+    "prepare-suspend": tvpowerd's Prepare Suspend timed out with btmngr outstanding (only where the
+    caller expects it: prepare_suspend, from the firmware's own fact);
+    "audiod-mute": audiod muted an empty previous sound output (powerStateMute with soundOutput "")
+    and got the false reply of audiooutputd (error 20): at the first power-off of a fresh state
+    (W20O) it then never calls powerOff after its power-off sound (Active Standby, "Playback
+    Completed, Now Continue with setting Mute and Calling Power Off API"), or never acks Prepare
+    Suspend, and tvpowerd restarts the set. The power-off did not suspend: the caller knows."""
+    kinds = {line.split(None, 2)[1] for line in text.splitlines() if len(line.split(None, 2)) > 1}
+    if prepare_suspend and "prepare-suspend" in kinds:
+        return "prepare-suspend"
+    if {"empty-output", "mute-false"} <= kinds:
+        return "audiod-mute"
+    return None
+
+
+def read_evidence(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def wait_evidence(timeout, path, prepare_suspend):
+    """Waits for the standby like wait_for(True, timeout) while path shows evidence: (seconds, None),
+    (None, (kind, text)) once evidence has stood EVIDENCE_GRACE s without the standby, or
+    (None, None) on the timeout."""
+    start = time.monotonic()
+    seen = None
+    while time.monotonic() - start < timeout:
+        if standby():
+            return time.monotonic() - start, None
+        text = read_evidence(path)
+        kind = evidence(text, prepare_suspend)
+        if kind and seen is None:
+            seen = time.monotonic()
+        if kind and time.monotonic() - seen > EVIDENCE_GRACE:
+            return None, (kind, text)
+        time.sleep(0.1)
+    return None, None
+
+
 def power_key():
     """The remote's POWER, down and up, on ir.sock (include/webos-ir.h records)."""
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(5)
-        s.connect(os.path.join(RUN, "ir.sock"))
+        s.connect(base.sock_path(RUN, "ir.sock"))
         s.sendall(bytes((0x49, 1, 0x04, 0x08)))
         time.sleep(0.1)
         s.sendall(bytes((0x49, 0, 0x04, 0x08)))
@@ -91,6 +147,13 @@ def cpu(seconds):
 
 
 def main(argv):
+    path = None
+    if "--evidence" in argv:
+        i = argv.index("--evidence")
+        path = argv[i + 1] if i + 1 < len(argv) else None
+        argv = argv[:i] + argv[i + 2 :]
+    ps = "--prepare-suspend" in argv
+    argv = [x for x in argv if not x.startswith("--")]
     if len(argv) != 2 or argv[0] not in ("wait", "cpu", "wake", "wake-early"):
         print(__doc__.strip(), file=sys.stderr)
         return 2
@@ -117,7 +180,14 @@ def main(argv):
             return 1
         print(f"WOKEN {time.monotonic() - start:.2f}")
         return 0
-    t = wait_for(True, n)
+    if what == "wait" and path:
+        t, found = wait_evidence(n, path, ps)
+        if found:
+            print(f"EVIDENCE {found[0]}")
+            print(found[1].strip())
+            return 3
+    else:
+        t = wait_for(True, n)
     if t is None:
         print(f"no standby within {n:.0f} s")
         return 1

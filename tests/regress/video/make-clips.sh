@@ -1,44 +1,46 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-# The test clips of the media checks (tests/regress/video/check-media.sh), made with the host's ffmpeg (libx264, libx265, libvpx, libmp3lame; --decode also
+# The test clips of the media checks (tests/regress/video/check-media.sh), made with the host's ffmpeg (libx264, libx265, libvpx, libmp3lame; --web also
 # libsvtav1 and libopus) into OUT
 # (default build/media-test). Never committed. 20 s each, testsrc2 pictures and a 1 kHz tone that
 # beeps each second, except av-sync.mp4: black with a white frame and a 50 ms beep at each second
 # (for WEBOS_MEDIA_PROBE=1).
 #   tests/regress/video/make-clips.sh [OUT]
-#   tests/regress/video/make-clips.sh --decode OUT
-# --decode: the clips of scripts/regress --tv's decode step (tests/regress/lib/tvsuite.py DECODE_CASES),
-# 20 s at 960x540 25 fps, each with its case's name and the media time burned in over testsrc2 and a
-# beeping 1 kHz tone, into OUT/media/: for <video> one file per case, for MSE (tvapp's player) an
+#   tests/regress/video/make-clips.sh --web OUT [CODEC...]
+# --web: the clips of scripts/regress --tv's web step (tests/regress/lib/tvsuite.py WEB_CASES),
+# 10 s at 960x540 25 fps, each with its case's name and the media time burned in over testsrc2, a QR
+# code in every picture and a 1 kHz tone with DTMF marks (host/core/beanjar/mediacode.py; qrencode),
+# into OUT/media/: for <video> one file per case, for MSE (tvapp's player) an
 # init segment and 2 s media segments per track (ffmpeg's dash muxer), video and audio apart; and
-# OUT/media/cases.js, the page's table of them (DECODE: files, MIME types, codec strings).
+# OUT/media/cases.js, the page's table of them (WEB_CASES: files, MIME types, codec strings). CODEC...:
+# only these codecs' clips and entries (tvsuite.WEB_CODECS, file and MSE of each); none: all.
 set -eu
 f() { ffmpeg -hide_banner -loglevel error -y "$@"; }
-if [ "${1:-}" = --decode ]; then
-	OUT=${2:?usage: make-clips.sh --decode OUT}/media
+if [ "${1:-}" = --web ]; then
+	OUT=${2:?usage: make-clips.sh --web OUT [CODEC...]}/media
+	shift 2
+	CODECS=" $* "
+	# want CODEC: whether CODEC's clips are asked for (no CODEC given: all)
+	want() { [ "$CODECS" = "  " ] || case $CODECS in *" $1 "*) ;; *) return 1 ;; esac; }
+	TOP=$(cd "$(dirname "$0")/../../.." && pwd)
 	mkdir -p "$OUT"
 	cd "$OUT"
-	font=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
-	# vid CASE: the picture, with CASE and the media time when there is a font
-	vid() {
-		t=
-		[ -f $font ] && t=",drawtext=fontfile=$font:text='$1 %{pts\\:hms}':fontsize=48:fontcolor=white:box=1:boxcolor=black@0.7:x=(w-tw)/2:y=h-th-30"
-		echo "testsrc2=size=960x540:rate=25$t"
-	}
-	A="-f lavfi -i sine=frequency=1000:beep_factor=4:sample_rate=48000 -ac 2"
+	# raw CASE N LABEL [--no-sound]: raw.mkv, the case's lossless clip (host/core/beanjar/mediacode.py):
+	# testsrc2 with LABEL and the media time, a QR code bj:CASE:<frame> in every picture, sized to
+	# be read in the run's captures, where the page's video is 270 lines high (tvsuite.DECODE_RECT in
+	# a 960x540 capture), and a 1 kHz tone with DTMF track N's marks each second; N is the case's
+	# place in tvsuite.WEB_CASES, from 1
+	raw() { python3 "$TOP/host/core/beanjar/mediacode.py" clip raw.mkv --stream "$1" --number "$2" \
+		--size 960x540 --fps 25 --seconds "$S" --shown 270 --label "$3" ${4:-}; }
+	S=10 # s, tvsuite.DECODE_CLIP
 	H264="-c:v libx264 -profile:v main -level 3.1 -pix_fmt yuv420p -g 50 -b:v 800k"
 	HEVC="-c:v libx265 -x265-params log-level=error:keyint=50:min-keyint=50:level-idc=31 -pix_fmt yuv420p -tag:v hvc1 -b:v 600k"
 	VP9="-c:v libvpx-vp9 -b:v 800k -g 50 -deadline realtime -cpu-used 8"
 	AV1="-c:v libsvtav1 -preset 10 -g 50 -b:v 600k -pix_fmt yuv420p"
 	OPUS="-c:a libopus -b:a 96k"
+	AACENC="-c:a aac -b:a 96k"
 	export SVT_LOG=1 # SVT-AV1 prints its banner otherwise
-	f -f lavfi -i "$(vid 'file H.264+AAC')" $A -t 20 $H264 -c:a aac -b:a 96k -shortest -movflags +faststart file-h264.mp4
-	f -f lavfi -i "$(vid 'file HEVC+AAC')" $A -t 20 $HEVC -c:a aac -b:a 96k -shortest -movflags +faststart file-hevc.mp4
-	f -f lavfi -i "$(vid 'file VP9')" -t 20 $VP9 file-vp9.webm
-	f -f lavfi -i "$(vid 'file MPEG-2+AAC TS')" $A -t 20 -c:v mpeg2video -b:v 1200k -g 25 -c:a aac -b:a 96k -shortest file-mpeg2.ts
-	f -f lavfi -i "$(vid 'file VP9+Opus')" $A -t 20 $VP9 $OPUS -shortest file-vp9-opus.webm
-	f -f lavfi -i "$(vid 'file AV1+Opus')" $A -t 20 $AV1 $OPUS -shortest file-av1.webm
 	# seg IN MAP NAME [webm]: IN's MAP track as NAME-init.<ext> and NAME-<n>.<ext>
 	seg() {
 		ext=m4s init=mp4 type=
@@ -47,17 +49,35 @@ if [ "${1:-}" = --decode ]; then
 			-init_seg_name "$3-init.$init" -media_seg_name "$3-\$Number\$.$ext" "$3.mpd"
 		rm -f "$3.mpd"
 	}
-	f -f lavfi -i "$(vid 'MSE H.264+AAC')" $A -t 20 $H264 -c:a aac -b:a 96k -shortest mse-h264.mp4
-	seg mse-h264.mp4 0:v mse-h264-v; seg mse-h264.mp4 0:a mse-h264-a
-	f -f lavfi -i "$(vid 'MSE HEVC+AAC')" $A -t 20 $HEVC -c:a aac -b:a 96k -shortest mse-hevc.mp4
-	seg mse-hevc.mp4 0:v mse-hevc-v; seg mse-hevc.mp4 0:a mse-hevc-a
-	f -f lavfi -i "$(vid 'MSE VP9')" -t 20 $VP9 mse-vp9.webm
-	seg mse-vp9.webm 0:v mse-vp9-v webm
-	f -f lavfi -i "$(vid 'MSE VP9+Opus')" $A -t 20 $VP9 $OPUS -shortest mse-vp9opus.webm
-	seg mse-vp9opus.webm 0:v mse-vp9opus-v webm; seg mse-vp9opus.webm 0:a mse-vp9opus-a webm
-	f -f lavfi -i "$(vid 'MSE AV1+Opus')" $A -t 20 $AV1 $OPUS -shortest mse-av1.webm
-	seg mse-av1.webm 0:v mse-av1-v webm; seg mse-av1.webm 0:a mse-av1-a webm
-	rm -f mse-h264.mp4 mse-hevc.mp4 mse-vp9.webm mse-vp9opus.webm mse-av1.webm
+	if want h264; then
+		raw file.h264 1 'file H.264+AAC' && f -i raw.mkv $H264 $AACENC -movflags +faststart file-h264.mp4
+		raw mse.h264 7 'MSE H.264+AAC' && f -i raw.mkv $H264 $AACENC mse-h264.mp4
+		seg mse-h264.mp4 0:v mse-h264-v; seg mse-h264.mp4 0:a mse-h264-a
+	fi
+	if want hevc; then
+		raw file.hevc 2 'file HEVC+AAC' && f -i raw.mkv $HEVC $AACENC -movflags +faststart file-hevc.mp4
+		raw mse.hevc 8 'MSE HEVC+AAC' && f -i raw.mkv $HEVC $AACENC mse-hevc.mp4
+		seg mse-hevc.mp4 0:v mse-hevc-v; seg mse-hevc.mp4 0:a mse-hevc-a
+	fi
+	if want vp9; then
+		raw file.vp9 3 'file VP9' --no-sound && f -i raw.mkv $VP9 file-vp9.webm
+		raw mse.vp9 9 'MSE VP9' --no-sound && f -i raw.mkv $VP9 mse-vp9.webm
+		seg mse-vp9.webm 0:v mse-vp9-v webm
+	fi
+	if want mpeg2; then
+		raw file.mpeg2 4 'file MPEG-2+AAC TS' && f -i raw.mkv -c:v mpeg2video -b:v 1200k -g 25 $AACENC file-mpeg2.ts
+	fi
+	if want vp9-opus; then
+		raw file.vp9-opus 5 'file VP9+Opus' && f -i raw.mkv $VP9 $OPUS file-vp9-opus.webm
+		raw mse.vp9-opus 10 'MSE VP9+Opus' && f -i raw.mkv $VP9 $OPUS mse-vp9opus.webm
+		seg mse-vp9opus.webm 0:v mse-vp9opus-v webm; seg mse-vp9opus.webm 0:a mse-vp9opus-a webm
+	fi
+	if want av1; then
+		raw file.av1 6 'file AV1+Opus' && f -i raw.mkv $AV1 $OPUS file-av1.webm
+		raw mse.av1 11 'MSE AV1+Opus' && f -i raw.mkv $AV1 $OPUS mse-av1.webm
+		seg mse-av1.webm 0:v mse-av1-v webm; seg mse-av1.webm 0:a mse-av1-a webm
+	fi
+	rm -f mse-h264.mp4 mse-hevc.mp4 mse-vp9.webm mse-vp9opus.webm mse-av1.webm raw.mkv
 	# segs NAME: the page's list of NAME's files, init first
 	segs() {
 		printf '["media/%s"' "$(ls "$1"-init.* | head -n 1)"
@@ -66,24 +86,44 @@ if [ "${1:-}" = --decode ]; then
 	}
 	# AV1: main profile, level 3.0 (seq_level_idx 4, which 960x540 at 25 fps fits), 8 bits
 	AVC='avc1.4d401f' AAC='mp4a.40.2' HVC='hvc1.1.6.L93.B0' AV01='av01.0.04M.08'
+	# ent TEXT: one entry of the table, a comma after the one before
+	sep=
+	ent() {
+		[ -z "$sep" ] || printf ',\n'
+		printf '%s' "$1"
+		sep=1
+	}
 	{
-		echo "// made by tests/regress/video/make-clips.sh --decode; the decode step's cases (tvsuite.DECODE_CASES)"
-		echo "var DECODE = {"
-		echo " \"file.h264\": {\"src\": \"media/file-h264.mp4\", \"mime\": \"video/mp4; codecs=\\\"$AVC, $AAC\\\"\"},"
-		echo " \"file.hevc\": {\"src\": \"media/file-hevc.mp4\", \"mime\": \"video/mp4; codecs=\\\"$HVC, $AAC\\\"\"},"
-		echo " \"file.vp9\": {\"src\": \"media/file-vp9.webm\", \"mime\": \"video/webm; codecs=\\\"vp9\\\"\"},"
-		echo " \"file.mpeg2\": {\"src\": \"media/file-mpeg2.ts\", \"mime\": \"video/mp2t\"},"
-		echo " \"file.vp9-opus\": {\"src\": \"media/file-vp9-opus.webm\", \"mime\": \"video/webm; codecs=\\\"vp9, opus\\\"\"},"
-		echo " \"file.av1\": {\"src\": \"media/file-av1.webm\", \"mime\": \"video/webm; codecs=\\\"$AV01, opus\\\"\"},"
-		echo " \"mse.h264\": {\"mse\": [{\"mime\": \"video/mp4; codecs=\\\"$AVC\\\"\", \"segs\": $(segs mse-h264-v)},"
-		echo "   {\"mime\": \"audio/mp4; codecs=\\\"$AAC\\\"\", \"segs\": $(segs mse-h264-a)}]},"
-		echo " \"mse.hevc\": {\"mse\": [{\"mime\": \"video/mp4; codecs=\\\"$HVC\\\"\", \"segs\": $(segs mse-hevc-v)},"
-		echo "   {\"mime\": \"audio/mp4; codecs=\\\"$AAC\\\"\", \"segs\": $(segs mse-hevc-a)}]},"
-		echo " \"mse.vp9\": {\"mse\": [{\"mime\": \"video/webm; codecs=\\\"vp9\\\"\", \"segs\": $(segs mse-vp9-v)}]},"
-		echo " \"mse.vp9-opus\": {\"mse\": [{\"mime\": \"video/webm; codecs=\\\"vp9\\\"\", \"segs\": $(segs mse-vp9opus-v)},"
-		echo "   {\"mime\": \"audio/webm; codecs=\\\"opus\\\"\", \"segs\": $(segs mse-vp9opus-a)}]},"
-		echo " \"mse.av1\": {\"mse\": [{\"mime\": \"video/webm; codecs=\\\"$AV01\\\"\", \"segs\": $(segs mse-av1-v)},"
-		echo "   {\"mime\": \"audio/webm; codecs=\\\"opus\\\"\", \"segs\": $(segs mse-av1-a)}]}"
+		echo "// made by tests/regress/video/make-clips.sh --web; the web step's cases (tvsuite.WEB_CASES)"
+		echo "var WEB_CASES = {"
+		if want h264; then
+			ent " \"file.h264\": {\"src\": \"media/file-h264.mp4\", \"mime\": \"video/mp4; codecs=\\\"$AVC, $AAC\\\"\"}"
+			ent " \"mse.h264\": {\"mse\": [{\"mime\": \"video/mp4; codecs=\\\"$AVC\\\"\", \"segs\": $(segs mse-h264-v)},
+   {\"mime\": \"audio/mp4; codecs=\\\"$AAC\\\"\", \"segs\": $(segs mse-h264-a)}]}"
+		fi
+		if want hevc; then
+			ent " \"file.hevc\": {\"src\": \"media/file-hevc.mp4\", \"mime\": \"video/mp4; codecs=\\\"$HVC, $AAC\\\"\"}"
+			ent " \"mse.hevc\": {\"mse\": [{\"mime\": \"video/mp4; codecs=\\\"$HVC\\\"\", \"segs\": $(segs mse-hevc-v)},
+   {\"mime\": \"audio/mp4; codecs=\\\"$AAC\\\"\", \"segs\": $(segs mse-hevc-a)}]}"
+		fi
+		if want vp9; then
+			ent " \"file.vp9\": {\"src\": \"media/file-vp9.webm\", \"mime\": \"video/webm; codecs=\\\"vp9\\\"\"}"
+			ent " \"mse.vp9\": {\"mse\": [{\"mime\": \"video/webm; codecs=\\\"vp9\\\"\", \"segs\": $(segs mse-vp9-v)}]}"
+		fi
+		if want mpeg2; then
+			ent " \"file.mpeg2\": {\"src\": \"media/file-mpeg2.ts\", \"mime\": \"video/mp2t\"}"
+		fi
+		if want vp9-opus; then
+			ent " \"file.vp9-opus\": {\"src\": \"media/file-vp9-opus.webm\", \"mime\": \"video/webm; codecs=\\\"vp9, opus\\\"\"}"
+			ent " \"mse.vp9-opus\": {\"mse\": [{\"mime\": \"video/webm; codecs=\\\"vp9\\\"\", \"segs\": $(segs mse-vp9opus-v)},
+   {\"mime\": \"audio/webm; codecs=\\\"opus\\\"\", \"segs\": $(segs mse-vp9opus-a)}]}"
+		fi
+		if want av1; then
+			ent " \"file.av1\": {\"src\": \"media/file-av1.webm\", \"mime\": \"video/webm; codecs=\\\"$AV01, opus\\\"\"}"
+			ent " \"mse.av1\": {\"mse\": [{\"mime\": \"video/webm; codecs=\\\"$AV01\\\"\", \"segs\": $(segs mse-av1-v)},
+   {\"mime\": \"audio/webm; codecs=\\\"opus\\\"\", \"segs\": $(segs mse-av1-a)}]}"
+		fi
+		echo
 		echo "};"
 	} > cases.js
 	exit 0

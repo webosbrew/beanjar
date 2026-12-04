@@ -1,0 +1,54 @@
+{
+  "note": "beanjar list --local --json on the host (cli/vms.py): remote.list_rows adds host; read by the manager (manager/hosts.py), the viewer (viewer/remote_vm.py) and beanjar-web",
+  "sample": [
+    {
+      "name": "tv",
+      "library": "/srv/beanjar",
+      "tag": "lib_adb279",
+      "unit": null,
+      "state": "Running",
+      "detail": "",
+      "platform": "webOS 1",
+      "touch": false,
+      "portrait": false,
+      "fw": "/srv/beanjar/vms/tv/firmware",
+      "firmware": "05.06.10.01-HE_DTV_WT1H_AFAAABAA",
+      "fw_external": false,
+      "mem": 3072,
+      "guest_ram": 3072,
+      "smp": 4,
+      "display": "dbus",
+      "network": "nat+mitm",
+      "address": "127.0.1.1",
+      "lan_address": null,
+      "pid": 4242,
+      "uptime": 12.5,
+      "viewer": null,
+      "vnc": 4243,
+      "layers": [
+        "normal",
+        "gl"
+      ],
+      "layer_versions": {},
+      "reason": {
+        "text": "contract sample",
+        "set": "2026-11-28T12:00:00+0000",
+        "user": "me",
+        "by": "tests"
+      },
+      "tags": [
+        "contract"
+      ],
+      "gpu": {
+        "enabled": false,
+        "available": false,
+        "driver": "",
+        "engines": {},
+        "headline": null,
+        "resident_memory_kib": null,
+        "total_memory_kib": null
+      },
+      "host": null
+    }
+  ]
+}

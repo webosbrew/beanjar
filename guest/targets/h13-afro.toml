@@ -1,1 +1,17 @@
 models = ["WT1H"]
+
+# What scripts/regress --tv has seen this target do on the Raspberry Pi (KVM): ES 3.0 on the Pi's V3D, which is the TV's 3.0 too.
+# Media APIs seen passing on WT1H firmware, scripts/regress --tv --media, the current judges:
+# - audio and lgnc in run h13-media-1 on the Raspberry Pi (KVM).
+# - web (H.264 file and Media Source) in runs i466-h13-1 to i466-h13-6 on a ROCK Pi 4 (KVM), six in a row.
+[capabilities]
+gles = { state = "works", version = "3.0" }
+media.audio = "works"
+media.web = "works"
+media.lgnc = "works"
+capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }
+media.smp = "works"
+media.ndl1 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+media.ndl2 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }

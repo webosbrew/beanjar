@@ -1,0 +1,19 @@
+# W15H is LG's 2015 flagship UHD line (55UF950x, 65UF950x) on the LG1210 (H15): webOS 2.2
+# beehive-biscayne, W15M's release and HAL generation. Only a European DVB build is archived
+# (HE_DTV_W15H_AFADABAA, 04.06.30).
+models = ["W15H"]
+
+# Media APIs seen passing on W15H firmware, scripts/regress --tv --media, the current judges:
+# - audio and web in run h15-board-1 on a ROCK Pi 4 (KVM), LGNC in so2-direct-2 on a board (the
+#   direct HAL stand-ins); smp (old ABI) in run smp-old-11, the NDL ES player (the OpenMAX IL core
+#   stand-in) in run w1-esplayer-20261203.
+[capabilities]
+media.audio = "works"
+media.web = "works"
+media.lgnc = "works"
+media.esplayer = "works"
+capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }
+media.smp = "works"
+media.ndl1 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+media.ndl2 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }

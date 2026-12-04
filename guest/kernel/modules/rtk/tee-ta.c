@@ -36,6 +36,26 @@
  *   others (0x400/0x401 RPMB, 0x1619 DRM key, 0x10000.. MFi, ...): TEEC_ERROR_NOT_SUPPORTED, which
  *                            the helpers turn into a clean failure
  *
+ * histogram: the TA behind webOS 9's libvtcapture histogram calls on Realtek (UUID
+ * db746f3c-a412-260c-df7a-f02ead429afa; W24H 23.23.30 and W24P 33.20.23, libvtcapture
+ * 1.0.0-54.obr4tv.1). Verified from their bsppart libhistogram and libkadaptor: HAL_Start,
+ * SetPreset, Get and StopHistogram are kadp_histogram_*, which ask /dev/vivtdev for the VT
+ * carve-out (rtk-vt.c, ioctl 28) and open a session (login 0, no operation) for
+ *
+ *   0x3333 set     p0 value in (a the preset, 0xff to stop; b the carve-out's address), p1 value
+ *                  in (a v4l2_vt_open_flag, b 0x200000); kadp retries on TEEC_ERROR_TARGET_DEAD
+ *   0x4444 get     p0 memref in (64 bytes, not initialised), p1 memref out (the caller's 16 blocks
+ *                  of 1540 bytes), p2 value out (a, as a signed byte, kadp's result: 0 success)
+ *
+ * and libvtcapture copies the preset's blocks (16, 16, 16, 14) to its client without parsing
+ * them. The real TA is encrypted, so what it does inside is unknown; ours answers with the blocks
+ * lgemu's video60 gives for the same preset (lgemu/capture-histogram.c, lgemu-drv.h): a set starts
+ * the shared histogram for its session and sets the preset (global, as video60's), 0xff stops it,
+ * as closing the session does; a get writes the session's preset's blocks, numbered 0..n-1
+ * itself (an output memref brings nothing in), and has a = -1 when its session has not started
+ * or before the first update with data (our choice; the probe and libvtcapture's callers read
+ * again). The carve-out and the open flag are not used.
+ *
  * Every other UUID is TEEC_ERROR_ITEM_NOT_FOUND, as before (no TEE at all), which their callers
  * (CI+, ACAS, OEMCrypto, PlayReady, SKB, ...) take cleanly. /proc/rtk/tee counts each (TA, command,
  * result); the first call of each command is logged with its parameters' types and sizes. */
@@ -47,6 +67,7 @@
 #include <linux/proc_fs.h>
 #include <linux/random.h>
 #include <linux/sched.h>
+#include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/tee.h>
 #include <linux/unaligned.h>
@@ -465,12 +486,111 @@ static u32 sstore_open(void **state, struct lgemu_ta_param *p)
     return TEEC_SUCCESS;
 }
 
+/* ---- histogram ---- */
+
+#define HIST_SET  0x3333
+#define HIST_GET  0x4444
+#define HIST_STOP 0xff /* the set's preset that stops it */
+#define VO        TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_OUTPUT
+
+struct hist_session {
+    bool started; /* lgemu-drv.h's flag: this session started the histogram */
+    u32 preset;   /* its last set's, which sizes its gets */
+};
+
+static u32 hist_set(struct hist_session *s, struct lgemu_ta_param *p)
+{
+    bool was = s->started;
+
+    if (types_of(p) != T(VI, VI, 0, 0))
+        return TEEC_ERROR_BAD_PARAMETERS;
+    if (p[0].a == HIST_STOP) {
+        lgemu_capture_histogram_stop(&s->started);
+        return TEEC_SUCCESS;
+    }
+    lgemu_capture_histogram_start(&s->started);
+    if (lgemu_capture_histogram_preset(&s->started, p[0].a)) {
+        if (!was) /* not a preset: as it was before */
+            lgemu_capture_histogram_stop(&s->started);
+        return TEEC_ERROR_BAD_PARAMETERS;
+    }
+    s->preset = p[0].a;
+    return TEEC_SUCCESS;
+}
+
+/* the preset's blocks only: kadp declares 16 blocks over libvtcapture's buffer of the preset's
+ * (14 in preset 3), and the client copies back the size the TA sets (lgemu/tee.c: registered
+ * memory) */
+static u32 hist_get(struct hist_session *s, struct lgemu_ta_param *p)
+{
+    unsigned int want = lgemu_capture_histogram_count(s->preset);
+    unsigned int n = min_t(size_t, p[1].size / LGEMU_HIST_BLOCK, want);
+
+    if (types_of(p) != T(MI, MO, VO, 0))
+        return TEEC_ERROR_BAD_PARAMETERS;
+    if (n < want || !p[1].buf) {
+        p[1].size = want * LGEMU_HIST_BLOCK;
+        return TEEC_ERROR_SHORT_BUFFER;
+    }
+    p[2].b = 0;
+    if (lgemu_capture_histogram_blocks(&s->started, p[1].buf, n)) {
+        p[1].size = 0;
+        p[2].a = (u8)-1;
+        return TEEC_SUCCESS;
+    }
+    p[1].size = n * LGEMU_HIST_BLOCK;
+    p[2].a = 0;
+    return TEEC_SUCCESS;
+}
+
+static u32 hist_invoke(void *state, u32 cmd, struct lgemu_ta_param *p)
+{
+    u32 types = types_of(p), ret;
+    size_t sizes[4];
+
+    for (int i = 0; i < 4; i++)
+        sizes[i] = p[i].size;
+    ret = cmd == HIST_SET   ? hist_set(state, p)
+          : cmd == HIST_GET ? hist_get(state, p)
+                            : TEEC_ERROR_NOT_SUPPORTED;
+    lgemu_count(&tee_counts, "histogram", cmd, ret);
+    if (first(cmd))
+        pr_info("histogram command %#x (%s): params %#x, sizes %zu %zu %zu %zu: %#x\n", cmd,
+                current->comm, types, sizes[0], sizes[1], sizes[2], sizes[3], ret);
+    return ret;
+}
+
+static u32 hist_open(void **state, struct lgemu_ta_param *p)
+{
+    struct hist_session *s = kzalloc(sizeof(*s), GFP_KERNEL);
+
+    if (!s)
+        return TEEC_ERROR_OUT_OF_MEMORY;
+    *state = s;
+    lgemu_count(&tee_counts, "histogram", OPEN, TEEC_SUCCESS);
+    return TEEC_SUCCESS;
+}
+
+static void hist_close(void *state)
+{
+    struct hist_session *s = state;
+
+    lgemu_capture_histogram_stop(&s->started);
+    kfree(s);
+}
+
 static const struct lgemu_ta tas[] = {
     {.name = "sstore",
      .uuid = {0xa1, 0xbc, 0x89, 0x0f, 0x21, 0xdc, 0xf5, 0x4b, 0x97, 0x45, 0xd6, 0xf6, 0xa0, 0xe7,
               0x68, 0xf6},
      .open = sstore_open,
      .invoke = sstore_invoke},
+    {.name = "histogram",
+     .uuid = {0xdb, 0x74, 0x6f, 0x3c, 0xa4, 0x12, 0x26, 0x0c, 0xdf, 0x7a, 0xf0, 0x2e, 0xad, 0x42,
+              0x9a, 0xfa},
+     .open = hist_open,
+     .invoke = hist_invoke,
+     .close = hist_close},
 };
 
 static int ta_setup(struct proc_dir_entry *dir)

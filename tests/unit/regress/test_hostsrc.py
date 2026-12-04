@@ -99,6 +99,7 @@ def test_checkout_is_exact_and_keeps_what_is_the_hosts(tmp_path, env):
             "x/__pycache__/m.pyc": "c",
             "build/Image": "k",
             "scratch/s": "s",
+            "tests/regress.local.toml": 'coordinator = "host:1"\n',
             "subprojects/q/unpacked.c": "u",
             "subprojects/packagecache/q.tar": "t",
             "subprojects/packagefiles/p/extra": "e",
@@ -110,6 +111,7 @@ def test_checkout_is_exact_and_keeps_what_is_the_hosts(tmp_path, env):
         ".git/HEAD",
         "build/Image",
         "scratch/s",
+        "tests/regress.local.toml",
         "subprojects/packagecache/q.tar",
         "subprojects/q/unpacked.c",
     ]
@@ -169,3 +171,16 @@ def test_push_argv():
     argv = hostsrc.push_argv("/top", "pi", "f" * 40, "refs/hosts/" + "c" * 40)
     assert argv[-2:] == ["pi:beanjar-src.git", f"+{'f' * 40}:refs/hosts/{'c' * 40}"]
     assert "core.sshCommand=ssh -o BatchMode=yes -o ConnectTimeout=10" in argv
+
+
+def test_seed_config_writes_only_where_the_host_has_none(tmp_path, env):
+    checkout = tmp_path / "beanjar"
+    checkout.mkdir()
+    cmd = hostsrc.seed_config_cmd("lab.example:20408")
+    assert on_host(env, checkout, cmd).returncode == 0
+    target = checkout / hostsrc.CONFIG
+    assert target.read_text() == 'coordinator = "lab.example:20408"\n'
+    target.write_text('coordinator = "own:1"\nhosts = ["x"]\n')
+    assert on_host(env, checkout, cmd).returncode == 0
+    assert target.read_text() == 'coordinator = "own:1"\nhosts = ["x"]\n'
+    assert f"/{hostsrc.CONFIG}" in hostsrc.PROTECTED  # a checkout leaves it alone

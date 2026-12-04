@@ -6,6 +6,7 @@
  * client. */
 #include "audio.h"
 #include "../viewer/core/core.h"
+#include "stream-proto.h"
 #include <errno.h>
 #include <glib.h>
 #include <glib-unix.h>
@@ -20,8 +21,8 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-enum { FORMAT_PCM = 1, FORMAT_OPUS = 2 };
-#define RATE         48000
+enum { FORMAT_PCM = STREAM_AUDIO_PCM, FORMAT_OPUS = STREAM_AUDIO_OPUS };
+#define RATE         STREAM_AUDIO_RATE
 #define OPUS_FRAMES  480 /* 10 ms: one core mix block */
 #define OPUS_BITRATE 128000
 #define OPUS_MAX     1500    /* bytes a packet may take */
@@ -218,17 +219,13 @@ static gboolean request(gint fd, GIOCondition cond, gpointer data)
     }
     *end = 0;
     g_strstrip(c->req);
-    int format = !strcmp(c->req, "pcm") ? FORMAT_PCM : !strcmp(c->req, "opus") ? FORMAT_OPUS : 0;
+    int format = stream_audio_request(c->req);
     if (!format || (format == FORMAT_OPUS && !c->s->enc)) {
         refuse(c, "not 'opus' or 'pcm'");
         return G_SOURCE_REMOVE;
     }
-    unsigned char h[16] = {'B', 'J', 'A', 'U', 16, 0, 0, 0};
-    h[8] = RATE & 0xff;
-    h[9] = (RATE >> 8) & 0xff;
-    h[10] = (RATE >> 16) & 0xff;
-    h[12] = 2;
-    h[14] = (unsigned char)format;
+    unsigned char h[STREAM_AUDIO_HEADER];
+    stream_audio_header(h, format);
     if (send(fd, h, sizeof h, MSG_DONTWAIT | MSG_NOSIGNAL) != (ssize_t)sizeof h) {
         refuse(c, "the header could not be sent");
         return G_SOURCE_REMOVE;

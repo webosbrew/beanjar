@@ -11,9 +11,10 @@ US ATSC, the Japanese ISDB-T one on an ARIB board or the European DVB one on a D
 the scan must find, on the air and on cable: the scan keeps the digital passes, terrestrial and
 (where the board has cable: ATSC, DVB) cable, so that a cable channel found by an earlier scan is
 not kept when its RF is unmapped, and skips the others (analogue, satellite),
-waits for its legacy-broadcast (legacy-broadcast-atsc, -arib or -dvb) to be steady (the same
+waits for its legacy-broadcast (legacy-broadcast-atsc, -arib or -dvb; jhericurl's one
+legacy-broadcast for every standard) to be steady (the same
 process for a minute, registered with the bus and answering; a first boot respawns it), runs tests/regress/tuner/scan.sh in the guest as root
-(beanjar ares-shell --root: the VM needs the rootssh layer), and checks its answers: every mapped
+(beanjar shell), and checks its answers: every mapped
 virtual channel in iepg/getChannelList, no other, and a current event for each in
 getCurrentEventList with the title the lineup has on air now, after scan.sh has watched the
 channels in Live TV (a set reads only the tuned RF's guide). A channel is named as the set numbers
@@ -33,7 +34,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOP = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 sys.path.insert(0, os.path.join(TOP, "host", "core"))
-
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+import hostshell  # noqa: E402
 from beanjar.tuner import arib as arib
 from beanjar.tuner import band, mux
 from beanjar.tuner import dvb as dvb
@@ -48,16 +50,8 @@ def env():
 
 
 def shell(name, command, timeout):
-    r = subprocess.run(
-        [BEANJAR, "ares-shell", "--root", "-d", name, "-r", command],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        env=env(),
-        stdin=subprocess.DEVNULL,
-    )
-    return r.stdout
+    """The guest's stdout; a failed beanjar call is a HostCommandError (a FAIL), never an empty answer."""
+    return hostshell.shell(BEANJAR, name, command, timeout, env()).stdout
 
 
 # a channelId starts with its source type: 1 digital terrestrial, 3 digital cable
@@ -104,11 +98,12 @@ def expected(channels, now, lineup):
 
 # legacy-broadcast, set up on a just-booted VM, can exit and be respawned for a while (a scan then
 # fails with "legacybroadcast.channel is not running"): steady is the same process ids for STEADY_S
-# in a row while it is registered with the bus and answers a call, bounded by STEADY_MAX_S in all
+# in a row while it is registered with the bus and answers a call, bounded by STEADY_MAX_S in all.
+# jhericurl (webOS 5) has one /usr/sbin/legacy-broadcast for every standard
 STEADY_S = 60
 STEADY_MAX_S = 900
 STEADY_PROBE = (
-    "p=$(pidof {service}); echo $p; "
+    "p=$(pidof {service} legacy-broadcast); echo $p; "
     'ls-monitor -l 2>/dev/null | grep -q "^$p .*com.webos.service.legacybroadcast.broadcast" && echo registered; '
     "luna-send -n 1 -w 5000 luna://com.webos.service.legacybroadcast.broadcast/getAudioLanguageList "
     '\'{{"broadcastId":"-"}}\' </dev/null 2>&1 | grep -q returnValue && echo answers'
@@ -183,21 +178,7 @@ def main():
         print(f"FAIL: {service} is not steady (not running, or respawning)")
         return 1
     print(f"broadcast_steady_s={ready}")
-    subprocess.run(
-        [
-            BEANJAR,
-            "ares-push",
-            "--root",
-            "-d",
-            a.name,
-            os.path.join(HERE, "scan.sh"),
-            "/tmp/scan.sh",
-        ],
-        capture_output=True,
-        check=True,
-        env=env(),
-        timeout=120,
-    )
+    hostshell.push(BEANJAR, a.name, os.path.join(HERE, "scan.sh"), "/tmp/scan.sh", 120, env())
     watch = f" '{WATCH[broadcast]}'" if broadcast in WATCH else ""
     passes = PASSES.get(broadcast, "TERRESTRIAL_DIGITAL")
     out = shell(a.name, f"PASSES='{passes}' sh /tmp/scan.sh {a.timeout}{watch}", a.timeout + 300)
@@ -261,4 +242,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(hostshell.guarded(main))

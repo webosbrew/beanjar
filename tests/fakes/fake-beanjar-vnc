@@ -3,11 +3,25 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Stand-in for beanjar-vnc in the manager tests: records its arguments, refuses as beanjar-vnc does (an
 address other than loopback, or --unix, without --password-file; --websocket with one), prints its
-"listening" and "ready" lines, runs until SIGTERM."""
+"listening" and "ready" lines, runs until SIGTERM.
+
+It serves the local sockets it is given, as the protocol between hosts has them (tests/contract):
+--video-local (a request line, the BJVI header, then fake-vnc-frame.h264, a 64x64 keyframe, every
+100 ms), --audio-local ("opus" or "pcm", the BJAU header, then a packet or a block every 10 ms),
+--local (RFB 3.8 with security None, a 64x64 ServerInit; it reads the client's messages and answers
+"beanjar:planes?") and --remote-local (remote pipe's lines: "ready", then an "error: ..." for a line
+that is not down/up/touch/pointer). What its clients send goes to fake-vnc.jsonl beside the
+sockets, one JSON object a line: {"socket", and "request", "cut", "key", "pointer" or "line"}."""
 
 import ipaddress
+import json
+import os
+import re
 import signal
+import socket
+import struct
 import sys
+import threading
 import time
 
 if sys.argv[1:] == ["--help"]:  # what the manager looks for: --video-local is served
@@ -42,6 +56,149 @@ if not password and unix:
     sys.exit("beanjar-vnc: --unix needs a --password-file: a relay serves it elsewhere")
 if not password and not loopback:
     sys.exit(f"beanjar-vnc: {listen} is not a loopback address: give a --password-file")
+FRAME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake-vnc-frame.h264")
+START = time.monotonic()
+LOG_LOCK = threading.Lock()
+LINE = re.compile(
+    r"(down|up) (0x[0-9a-fA-F]+|[0-9]+)|touch (begin|move|end|cancel) [0-9] [0-9]+ [0-9]+( [0-9]+x[0-9]+)?"
+    r"|pointer [0-9]+ [0-9]+ [0-7] [0-9]+x[0-9]+"
+)
+
+
+def note(path, **entry):
+    with LOG_LOCK, open(os.path.join(os.path.dirname(path), "fake-vnc.jsonl"), "a") as f:
+        f.write(json.dumps(entry) + "\n")
+
+
+def read_line(conn):
+    data = b""
+    while not data.endswith(b"\n"):
+        piece = conn.recv(1)
+        if not piece:
+            return None
+        data += piece
+    return data.decode(errors="replace").strip()
+
+
+def read_n(conn, n):
+    data = b""
+    while len(data) < n:
+        piece = conn.recv(n - len(data))
+        if not piece:
+            raise EOFError
+        data += piece
+    return data
+
+
+def video(conn, path):
+    request = read_line(conn)
+    note(path, socket="video", request=request)
+    words = (request or "").split()
+    bitrate = 10000
+    for w in words[1:]:
+        m = re.fullmatch(r"bitrate=([0-9]+)", w)
+        bitrate = int(m[1]) if m and 100 <= int(m[1]) <= 50000 else -1
+    if not words or words[0] != "h264" or bitrate < 0:
+        return
+    with open(FRAME, "rb") as f:
+        frame = f.read()
+    conn.sendall(struct.pack("<4sIHHHHI12s", b"BJVI", 32, 64, 64, 30, 1, bitrate, b"x264"))
+    while True:
+        ts = int((time.monotonic() - START) * 1e6)
+        conn.sendall(struct.pack("<IIQ", len(frame), 1, ts) + frame)
+        time.sleep(0.1)
+
+
+def audio(conn, path):
+    request = read_line(conn)
+    note(path, socket="audio", request=request)
+    fmt = {"pcm": 1, "opus": 2}.get(request)
+    if not fmt:
+        return
+    conn.sendall(struct.pack("<4sIIHH", b"BJAU", 16, 48000, 2, fmt))
+    packet = bytes(1920) if fmt == 1 else struct.pack("<H", 1) + b"\xfc"  # Opus: TOC alone
+    while True:
+        conn.sendall(packet)
+        time.sleep(0.01)
+
+
+def rfb(conn, path):
+    conn.sendall(b"RFB 003.008\n")
+    read_n(conn, 12)
+    conn.sendall(b"\x01\x01")  # one security type: None
+    read_n(conn, 1)
+    conn.sendall(struct.pack(">I", 0))
+    read_n(conn, 1)  # ClientInit
+    pixel = struct.pack(">BBBBHHHBBB3x", 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
+    conn.sendall(struct.pack(">HH", 64, 64) + pixel + struct.pack(">I", 4) + b"fake")
+    sizes = {0: 19, 3: 9, 4: 7, 5: 5}  # after the type byte
+    while True:
+        kind = read_n(conn, 1)[0]
+        if kind == 6:  # ClientCutText
+            _pad, n = struct.unpack(">3sI", read_n(conn, 7))
+            text = read_n(conn, n).decode("latin-1")
+            note(path, socket="rfb", cut=text)
+            if text == "beanjar:planes?":
+                answer = b"beanjar:planes=0"
+                conn.sendall(struct.pack(">B3xI", 3, len(answer)) + answer)
+        elif kind == 255:  # QEMU's extended key event
+            sub, down, _keysym, qnum = struct.unpack(">BHII", read_n(conn, 11))
+            note(path, socket="rfb", key=[down, qnum], sub=sub)
+        elif kind == 5:
+            buttons, x, y = struct.unpack(">BHH", read_n(conn, 5))
+            note(path, socket="rfb", pointer=[x, y, buttons])
+        elif kind == 2:
+            _pad, n = struct.unpack(">BH", read_n(conn, 3))
+            read_n(conn, 4 * n)
+        elif kind in sizes:
+            read_n(conn, sizes[kind])
+        else:
+            note(path, socket="rfb", unknown=kind)
+            return
+
+
+def remote(conn, path):
+    conn.sendall(b"ready\n")
+    while (line := read_line(conn)) is not None:
+        note(path, socket="remote", line=line)
+        if not LINE.fullmatch(line):
+            conn.sendall(f"error: not 'down CODE' or 'up CODE': {line}\n".encode())
+
+
+def serve(path, handler):
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(path)
+    os.chmod(path, 0o600)
+    server.listen(8)
+
+    def one(conn):
+        with conn:
+            try:
+                handler(conn, path)
+            except (OSError, EOFError):
+                pass
+
+    def loop():
+        while True:
+            conn, _ = server.accept()
+            threading.Thread(target=one, args=(conn,), daemon=True).start()
+
+    threading.Thread(target=loop, daemon=True).start()
+
+
+for option, handler in (
+    ("--video-local", video),
+    ("--audio-local", audio),
+    ("--local", rfb),
+    ("--remote-local", remote),
+):
+    if value(option):
+        serve(value(option), handler)
+
 print(f"beanjar-vnc: listening vnc://{listen}:{port}", flush=True)
 if websocket:
     print(f"beanjar-vnc: listening ws://{listen}:{websocket}", flush=True)

@@ -3,11 +3,18 @@
 # The test tiers (docs/dev/guides/testing.md), run by pytest: tests/unit (no build, no firmware),
 # tests/integration (this build's outputs, named in artefacts.json). One Meson test per tier and
 # area (`meson test -C build/host --suite unit`, `--suite vnc`), plus the compiled checks, which
-# Meson builds and runs itself. tests/regress is the VM boot suite (scripts/regress), not run here.
+# Meson builds and runs itself; tests/e2e, the real beanjar from a shell (suite e2e). tests/regress
+# is the VM boot suite (scripts/regress), not run here.
 # A run whose every test skipped exits 77 (tests/conftest.py).
 xvfb_run = find_program('xvfb-run', required: false)   # the GTK and SDL checks' private X display
 subdir('unit')          # the compiled unit checks
 subdir('integration')   # the compiled check-audio-context and check-media-sandbox
+# QEMU's usb-redir end for the e2e tier's stand-in QEMU (tests/fakes/qemu-system-fake): the
+# guest's side of beanjar-virtpad and beanjar-virtcam
+if have_virtpad
+  usbredir_guest = executable('fake-usbredir-guest', 'fakes/fake-usbredir-guest.c',
+    dependencies: [virtpad_dep], override_options: ['c_std=c11', 'warning_level=2', 'werror=true'])
+endif
 
 # What the integration tests run, by name: the `artefact` fixture (tests/conftest.py). A name with
 # an empty path is not built here; its tests skip.
@@ -22,6 +29,9 @@ test_artefacts = {
   'check_audio_context': check_audio_context.full_path(),
   'check_media_sandbox': check_media_sandbox.full_path(),
   'vnc': have_vnc ? vnc.full_path() : '',
+  'virtpad': have_virtpad ? virtpad.full_path() : '',
+  'virtcam': have_virtcam ? virtcam.full_path() : '',
+  'usbredir_guest': have_virtpad ? usbredir_guest.full_path() : '',
   'manager_gresource': have_gtk ? manager_gresource.full_path() : '',
   'viewer_gresource': have_gtk ? viewer_gresource.full_path() : '',
   'qemu': is_variable('qemu_stage') ? qemu_stage / 'bin' / 'qemu-system-aarch64' : '',
@@ -40,13 +50,40 @@ tests_dir = meson.current_source_dir()
 foreach area, timeout : {
     'manager': 600, 'launch': 300, 'regress': 120, 'packaging': 180, 'securestore': 300,
     'netstub': 120, 'web': 60, 'model-config': 60, 'firmware': 60, 'formatting': 60,
-    'publish': 60, 'kernel': 120, 'gl': 120, 'ui': 30, 'tcg': 30,
-    'layers': 120, 'build': 60,
+    'publish': 300, 'kernel': 120, 'gl': 120, 'ui': 120, 'tcg': 30,
+    'layers': 120, 'build': 60, 'initramfs': 60, 'webui': 120,
   }
   if fs.is_dir(tests_dir / 'unit' / area)
     test('unit-' + area, python, args: pytest + [tests_dir / 'unit' / area],
       env: pytest_env, timeout: timeout, suite: ['unit', area])
   endif
+endforeach
+
+# The contract between hosts (tests/contract; docs/dev/architecture/manager.md, "The protocol between
+# hosts"), part of the unit tier: the fixtures' manifest, the CLI's argv and JSON, the streams' bytes
+# on both sides, and the loopback session between two fixture worlds, which feeds the viewer core
+# (viewer_core; skipped without it) the other world's streams.
+check_contract_streams = executable('check-contract-streams', 'contract/check-streams.c',
+  '../host/vnc/stream-proto.c', '../host/vnc/remote.c', '../host/viewer/core/remote-proto.c',
+  override_options: ['c_std=c11', 'warning_level=2', 'werror=true'])
+test('check-contract-streams', check_contract_streams, args: [tests_dir / 'contract' / 'fixtures'],
+  suite: ['unit', 'contract'], timeout: 10, protocol: 'tap')
+test('unit-contract', python, args: pytest + [tests_dir / 'contract'], env: pytest_env,
+  depends: [viewer_core], timeout: 300, suite: ['unit', 'contract'])
+
+# The e2e tier (tests/e2e; docs/dev/guides/testing.md): the real beanjar from a shell, as a user
+# types it, one Meson test per module (a fixture world of its own each, so they run in parallel),
+# on the stand-ins of tests/fakes and this build's beanjar-vnc, viewer-headless, beanjar-virtpad,
+# beanjar-virtcam and fake-usbredir-guest (what a build lacks, its tests skip).
+e2e_depends = [viewer_headless] + (have_vnc ? [vnc] : []) + \
+  (have_virtpad ? [virtpad, usbredir_guest] : []) + (have_virtcam ? [virtcam] : [])
+# module: seconds
+foreach module, timeout : {
+    'commands': 120, 'vms': 180, 'settings': 120, 'display': 180, 'remote': 180, 'guest': 180,
+    'usb': 180, 'tuner': 300, 'hosts': 120,
+  }
+  test('e2e-' + module, python, args: pytest + [tests_dir / 'e2e' / 'test_' + module + '.py'],
+    env: pytest_env, depends: e2e_depends, timeout: timeout, suite: ['e2e'])
 endforeach
 
 # area: [seconds, what its tests run]
@@ -55,7 +92,7 @@ integration_depends = {
   'ui': [300, have_gtk ? [manager_gresource] : []],
   'media-helper': [180, [media_helper, check_media_sandbox]],
   'vnc': [600, have_vnc ? [vnc, viewer_headless, media_helper] : []],
-  'web': [300, have_vnc ? [vnc] : []],
+  'web': [600, have_vnc ? [vnc] : []],
   'viewer': [600, [viewer_core, viewer_headless, check_audio_context] +
                   (have_gtk ? [viewer_gresource] : []) + (have_vnc ? [vnc] : []) +
                   (is_variable('qemu_stage') ? [qemu] : [])],

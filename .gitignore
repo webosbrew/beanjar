@@ -5,7 +5,8 @@ scratch/
 node_modules/
 .claude/*
 !.claude/skills/
-local/
+# a host's own settings for scripts/regress (the labgrid coordinator)
+/tests/regress.local.toml
 __pycache__/
 *.py[cod]
 /subprojects/*/

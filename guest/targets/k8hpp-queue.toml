@@ -1,7 +1,19 @@
 models = ["W23H"]
-bring_up = ["W23H"]
-tested = false
 v4l2_capture = true
+
+[capabilities]
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+tuner.atsc = "works"
+tuner.dvb = "works"
+soundbar.earc = "works"
+gles = { state = "works", version = "3.2" }
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.ndl2 = "works"
+capture.histogram = "works"
 
 # W23H queue-qilian (43.22.73) keeps ponytail's paks and fstab pins; its jails' secure-store pins
 # move down by two (p17, p18, p21, p24), as W22O queue's do (o22-queue keeps its map too).

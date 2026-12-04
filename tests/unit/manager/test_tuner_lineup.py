@@ -19,7 +19,9 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "host", "core"))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "tests", "lib"))
 
+import hostfake
 from beanjar.access import remote
 from beanjar.cli import main
 from beanjar.tuner import antenna, band, lineup, mux, user_stream
@@ -156,6 +158,31 @@ class FormatTest(unittest.TestCase):
                 f.write(b"<bml>other</bml>")
             os.utime(os.path.join(d, "page", "startup.bml"), ns=(1, 1))
             self.assertNotEqual(parse(ARIB_MIN, d)["key"], key)
+
+    def test_codes(self):
+        """codes = true: each service's stream name (its channel number as the set shows it) and its
+        tracks' numbers over the lineup; without the key, no codes and no "code" keys at all."""
+        self.assertFalse(lineup.default("atsc")["codes"])
+        self.assertNotIn("code", lineup.default("atsc")["rf"][0]["services"][0])
+        with open(lineup.default_path("atsc"), encoding="utf-8") as f:
+            text = "codes = true\n" + f.read()
+        lu = parse(text, lineup.DEFAULTS_DIR)
+        got = [(s["code"], [t["code"] for t in s["sound"]]) for rf in lu["rf"]
+               for s in rf["services"]]  # fmt: skip
+        self.assertEqual(
+            got, [("7.1", [1, 2]), ("7.2", [3]), ("14.1", [4]), ("33.1", [5]), ("c78.1", [6])]
+        )
+        self.assertNotEqual(lu["key"], lineup.default("atsc")["key"])
+        self.assertEqual(lineup.public(lu)["rf"][0]["services"][0]["code"], "7.1")
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "page"))
+            with open(os.path.join(d, "page", "startup.bml"), "wb") as f:
+                f.write(b"<bml/>")
+            # remote key 3, service 0x0408 (its number in the TS 0): 031
+            (svc,) = parse("codes = true\n" + ARIB_MIN, d)["rf"][0]["services"]
+            self.assertEqual(svc["code"], "031")
+        with self.assertRaises(lineup.Error):
+            parse("codes = 1\n" + ATSC_MIN)
 
     def test_errors(self):
         cases = [
@@ -681,8 +708,8 @@ class RemoteTest(unittest.TestCase):
 
     def transport(self, argv, stdin=None, on_stderr=None, timeout=None):
         words = argv[argv.index("--") + 2].split()[1:]
-        if words[:1] == ["--version"]:
-            return 1, b"", "an older beanjar"  # remote.identity: no drift to report
+        if version := hostfake.version_reply(argv):
+            return version
         self.calls.append((words, stdin))
         channels = [{"channel": "20", "center_hz": 491000000, "delsys": 11, "mapped": True,
                      "services": [], "stream": None}]  # fmt: skip
@@ -821,7 +848,8 @@ class RemoteTest(unittest.TestCase):
     def test_host_refusal_is_reported(self):
         rec_path = os.path.join(self.dir, "rec.ts")
         stream(rec_path)
-        with mock.patch.object(remote, "transport", lambda *a, **k: (1, b"", "no such VM\n")):
+        refusing = lambda argv, *a, **k: hostfake.version_reply(argv) or (1, b"", "no such VM\n")  # noqa: E731
+        with mock.patch.object(remote, "transport", refusing):
             rc, _out, err = self.beanjar("io", "tuner", "map", "pi/tv", "20", "--stream", rec_path)
         self.assertNotEqual(rc, 0)
         self.assertIn("no such VM", err)

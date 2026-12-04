@@ -10,13 +10,8 @@
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
 # W19H's GStreamer is 1.14.1 over GLib 2.48, and its LG elements are other plugin files without the
 # -1.0 suffix: libgstlxvideodec.so and libgstlxvideosink.so (omx_lxvideodec, omx_lxvideosink as
-# before), libgstlxaudiodec.so and libgstlxaudiosink.so (lxaudiodec with audio_dec and per-codec
-# *_audiodec elements, lxaudiosink with audio_sink), in place of W18H's libgstaudiodec-1.0.so and
-# libgstaudiosink-1.0.so. The media elements are not built for it yet: the stock plugins stay, and
-# without the media elements the direct-media HAL shims are not built either
-# (guest/layers/soc/meson.build).
-gst_plugin_dir = ''
-# The OpenGL ES version of the chip's GPU (gl_es_version), at most which the gl layer's Mesa gives a
-# context: W19H 05.50.00's libmali.so.0.1 (another build than W18H's) prints "OpenGL ES 3.2
-# v1.r12p0-04rel0"
-gl_es_version = '3.2'
+# before), libgstlxaudiodec.so (lxaudiodec: the per-codec *_audiodec elements, no audio_dec) and
+# libgstlxaudiosink.so (lxaudiosink: audiosink), in place of W18H's libgstaudiodec-1.0.so,
+# libgstaudiosink-1.0.so and their _new siblings (gst-inspect of W19H 05.50.00): the lx-m16p3 set.
+gst_plugin_dir = 'usr/lib/gstreamer-1.0'
+gst_elements = 'lx-m16p3'

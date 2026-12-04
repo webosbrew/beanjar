@@ -26,6 +26,7 @@ def run_cap(tmp_path):
         with (
             mock.patch.dict(os.environ, {"BEANJAR_MEMINFO": str(meminfo)}),
             mock.patch.object(capacity, "memory_headroom_mib", return_value=headroom),
+            mock.patch.object(create.targets, "board_model", return_value=None),
             mock.patch.object(create.targets, "board_broadcast", return_value="atsc"),
             mock.patch.object(nvm, "board_ram", return_value=board),
             mock.patch.object(qemu, "vm_accel", return_value=accel),

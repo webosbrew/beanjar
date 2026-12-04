@@ -26,7 +26,8 @@ The chosen split is `libbeanjar-viewer-core.so` (C) for the first kind and the P
 `beanjar_ui.viewer` (GTK 4 through PyGObject) for the second. The reasons:
 
 - **The Pi does not need GTK development packages.** The C core does not include a single GTK
-  header. It needs EGL, GLES, GIO and SDL2 (audio only); FFmpeg belongs to the per-VM media helper.
+  header. It needs EGL, GLES, GIO and SDL2 (audio only); FFmpeg is the per-VM media helper's, which
+  the core uses itself only for a VM on another host ([below](#a-vm-on-another-host)).
   The GTK side needs only the runtime packages `python3-gi` and `gir1.2-gtk-4.0`. A native GTK
   program would need `libgtk-4-dev` and its whole chain of `-dev` packages on every host that
   builds it.
@@ -35,7 +36,7 @@ The chosen split is `libbeanjar-viewer-core.so` (C) for the first kind and the P
   `beanjar_ui.viewer.window.ViewerPane`), so the manager can import it as a pane. A C GTK widget would
   need a GObject-introspection typelib (g-ir-scanner at build time) to be used from Python.
 - **The UI is small in Python.** The status bar, the 48-button remote, the menu and the stats
-  (`/proc` plus QMP through `Gio.SocketClient` and the stdlib `json`) are short Python. With the
+  (`/proc` plus QMP through a blocking socket and the stdlib `json`, in the core's `vmstats.py`) are short Python. With the
   stats in Python, the C/json-glib stats module and its `libjson-glib-dev` dependency are dropped.
 - **The frame path stays in C.** The listener, `media.c`, `audio.c`, `video.c` and
   `cursor.c` compose and present frames. Since 2026-10-09, decoding and media-audio resampling
@@ -195,7 +196,8 @@ viewer-headless (C, SDL offscreen): core/headless.c (+ SDL scancode names for --
 
 - **Setup.** `wv_new`, `wv_option(name, value)` takes the CLI names: `size`, `straight-alpha`,
   `cursor-socket`, `video-socket`, `capture-socket`, `media-socket`, `no-media`, `hwdec`, `media-wav`,
-  `media-latency`, `media-volume` (0 to 2, 1.0 standard), `media-mute`,
+  `media-latency`, `media-volume` (0 to 2, 1.0 standard), `media-mute`, `sound-status`,
+  `tv-volume` (follow or ignore, [the TV's volume](viewer-audio.md#the-tvs-volume-the-player-is-the-amplifier)),
   `no-audio`, `audio-wav`, `sdl-audio`, `headless`, `osd-alpha`, `no-osd`, `no-cursor`, `no-ir`,
   `output-hz`
   ([Output rate](#output-rate)).
@@ -243,6 +245,14 @@ viewer-headless (C, SDL offscreen): core/headless.c (+ SDL scancode names for --
   `wv_screenshot_request(&w, &h)` (its path) and answers it with `wv_screenshot_reply(failed)`,
   then or later; `failed` < 0 hands it to the core's own `wv_screenshot`. The counter `changes`
   counts the scene's changes. [beanjar-vnc's thumbnails](vnc.md#thumbnails) are built on them.
+- **The display's pixels** (`WV_ABI` 17). `wv_display_size`, `wv_pointer_abs` and `wv_touch_abs`
+  are the bus's `Pointer` and `Touch` in the guest display's pixels, for beanjar-vnc's remote socket.
+- **The TV's volume** (`WV_ABI` 18). `wv_tv_volume(mode)` sets whether the player applies the
+  TV's volume level and speaker mute (0, follow) or only the mute (1, ignore) to the guest's sound
+  and the media mix, at once; -1 only reads it. The VM's `tv_volume` changing later
+  (`run/tv-volume`) changes it again unless the `tv-volume` option fixed it. The GTK viewer's Sound
+  popover calls it, then sets the config
+  ([viewer audio](viewer-audio.md#the-tvs-volume-the-player-is-the-amplifier)).
 - **Planes shown** (`WV_ABI` 16). `wv_planes(hidden)` sets the planes this front end
   leaves out of its picture, `WV_PLANE_VIDEO`, `WV_PLANE_UI` and `WV_PLANE_CURSOR` (`hide-planes`
   at start: `video,ui,cursor`); a negative value only reads them. `draw()` skips them in
@@ -437,7 +447,8 @@ Audio keeps using SDL, with only the audio subsystem initialized.
     initramfs's `virtio-meminfo` writes it, docs/dev/architecture/build-and-boot.md, "Guest memory
     channel"), both on the same connection and tick as Disk. The tooltip adds the VM's host
     footprint (its unit's cgroup or QEMU's `/proc/<pid>/status`).
-  - `qemu.pid` and `viewer-qmp.sock` are looked up next to the D-Bus socket.
+  - `viewer-qmp.sock` is looked up next to the D-Bus socket, `qemu.pid` in the run directory that the
+    socket directory links as `run/`.
   - Power is QMP `query-chardev`'s `frontend-open` for the `standby` chardev. Until it is
     reported, or when the connection or query fails, the LED is unavailable.
 - **`--no-statusbar`** hides the bar.
@@ -473,14 +484,18 @@ Audio keeps using SDL, with only the audio subsystem initialized.
   - the held button gets the `held` style class;
   - keys WT1H lacks are dimmed and insensitive, with a tooltip saying why.
 - **Its own window, always.** The remote is only ever the separate `Gtk.Window` titled "Remote"
-  (`RemoteWindow`), made when first shown and kept, or hidden. It is never docked into the TV
+  (`RemoteWindow`), built at each show and destroyed at each hide (`ViewerPane.show_remote`,
+  `close_remote`), never kept hidden. It is never docked into the TV
   window: the docked sidebar (the TV window growing and shrinking by its width, its 2× cap, the
   dock control) was removed by user decision on 2026-09-28. The TV window holds the picture and
   the status bar only and never changes size for the remote.
   - The header bar's Remote toggle and the Menu key show and hide it; `--remote` shows it once the
-    TV window is mapped. It is transient for the TV window, so it stays above it: as an unrelated
-    toplevel it went behind the TV window at the first click on the picture (WSLg), still shown
-    but out of sight, and the next click on the toggle "hid" it with nothing seen to happen. The
+    TV window is mapped. It is an independent toplevel, not transient for the TV window: a click on the
+    picture can put it behind the TV window while the toggle still says shown (accepted). It is
+    destroyed, not `set_visible(False)`, when hidden: GTK 4 then destroys the xdg_toplevel but
+    keeps a hidden window's wl_surface, and WSLg leaves a stale Windows window. What outlives it is
+    the pane's: the panel (`pane.remote`, with the chosen layout), `remote_position` (where the
+    last window was closed, X11) and `remote_ever_shown`. The
     toggle is active exactly while the window is visible and not minimized (`Gtk.Window:suspended`),
     kept in step on `notify::visible` and `notify::suspended`, whatever showed or hid it.
   - It is 1.125× as tall as the TV picture, at 1.125× to 2.25× the reference (the normal remote
@@ -518,8 +533,8 @@ Audio keeps using SDL, with only the audio subsystem initialized.
     read as print on the body and not as TV keys. They send nothing to the guest.
     - **close** (x) closes the window: a plain `Gtk.Button` on GTK's own `window.close` action,
       so it is the window's close request, the same as closing it from the desktop or turning the
-      Remote toggle off (the window hidden and kept, the toggle off, the toggle or the Menu key
-      opening it again).
+      Remote toggle off (the window destroyed, the toggle off, the toggle or the Menu key
+      building a new one).
     - **menu** is a `Gtk.MenuButton` popping up with `remote_menu` (`remote-window.blp`): Normal
       Remote / Service Remote (`remote.layout`) and Place Next to TV (`remote.place`: the X11
       placement again; the action is disabled and the item hidden, `hidden-when: action-disabled`,
@@ -641,11 +656,11 @@ its `.ui` files, or its `.blp` files compiled at start with blueprint-compiler, 
 the viewer window's size or position. It cannot go through QEMU: `screendump` fails on
 `-display dbus,gl=on` ("no surface"), and the video windows and LG's cursor are composited by the
 front end, not by QEMU. A second display client cannot run beside the viewer either (the cursor,
-video, IR, media and capture chardevs take one client). So whoever owns the VM's display takes the
+video, media and capture chardevs take one client). So whoever owns the VM's display takes the
 picture:
 
 - **A front end is running.** `wv_attach()` (the GTK viewer and [beanjar-vnc](vnc.md) both call
-  it) requests the well-known name `org.beanjar.Display1` on the VM's own bus (`run/dbus.sock`, the
+  it) requests the well-known name `org.beanjar.Display1` on the VM's own bus (`run/sockets/dbus.sock`, the
   connection that QEMU's display and the core already use) with `DO_NOT_QUEUE`, and exports object
   `/org/beanjar/Display1` with the method `Screenshot(s path, u width, u height)` (the naming follows
   QEMU's `org.qemu.Display1`). One front end owns the name, as one front end serves a VM; a second
@@ -661,7 +676,7 @@ picture:
   No `WV_ABI` change. A script can call it without the CLI, then convert the PPM itself:
 
   ```sh
-  gdbus call --address unix:path=$LIB/vms/tv1/run/dbus.sock --dest org.beanjar.Display1 \
+  gdbus call --address unix:path=$LIB/vms/tv1/run/sockets/dbus.sock --dest org.beanjar.Display1 \
     --object-path /org/beanjar/Display1 --method org.beanjar.Display1.Screenshot /tmp/tv1.ppm 1280 720
   ```
 
@@ -694,7 +709,7 @@ is what the [web viewer](web-viewer.md)'s remote uses. Both need a front end (be
 viewer) to own the name.
 
 ```sh
-gdbus call --address unix:path=$LIB/vms/tv1/run/dbus.sock --dest org.beanjar.Display1 \
+gdbus call --address unix:path=$LIB/vms/tv1/run/sockets/dbus.sock --dest org.beanjar.Display1 \
   --object-path /org/beanjar/Display1 --method org.beanjar.Display1.Ir 0x7c true
 ```
 
@@ -741,6 +756,147 @@ the guest's report. The GTK viewer has no preview or thumbnail of a VM's screen 
 list shows none), so there is nothing else to turn.
 `WV_ABI` 15.
 
+## A VM on another host
+
+`beanjar viewer open HOST/NAME` opens the viewer on this machine for a VM that runs on a
+registered host. It uses no protocol of its own: it runs the manager's existing
+commands for `HOST/NAME`, which reach the host over the manager's shared ssh connection
+(`host/core/beanjar/access/remote.py`), the same ones beanjar-web runs, and reads and writes their
+stdio exactly as the host sends it. Nothing but ssh goes between the machines: the viewer never
+connects to a VM's VNC or LAN address and opens no port. The host's beanjar must speak this
+machine's protocol ([manager](manager.md#the-protocol-between-hosts)): `show` refuses one that does
+not, and the viewer prints that line instead of opening.
+
+```
+beanjar viewer open pi/tv   (forward.py: this machine's viewer, --vm pi/tv; pid and log in
+ │                            $XDG_RUNTIME_DIR/beanjar-viewer/)
+ └─ beanjar-viewer --vm pi/tv (remote_vm.py)
+     ├─ beanjar show pi/tv --json            the VM runs? its platform and broadcast (the remote)
+     ├─ beanjar vnc start pi/tv --port 0      only if its beanjar-vnc is not running
+     ├─ ssh -W run/sockets/video-local.sock   ─ socket pair ─ core remote-video   H.264 (BJVI)
+     ├─ ssh -W run/sockets/audio-local.sock   ─ socket pair ─ core remote-audio   Opus (BJAU)
+     ├─ ssh -W run/sockets/rfb-local.sock     ─ socket pair ─ core remote-rfb     RFB: keys, pointer, wheel
+     ├─ ssh -W run/sockets/remote-local.sock  ─ socket pair ─ core remote-input   IR buttons, touch, rotation
+     ├─ beanjar status pipe pi/tv     ─ StatusFeed (remote_vm.py)          CPU, memory, ...: a JSON line a second
+     └─ beanjar vnc stop pi/tv                at the end, only if it started it
+```
+
+- **The picture** (`core/remote.c`). The host's beanjar-vnc composes the TV picture (video
+  windows, OSD, LG's cursor) and encodes it ([vnc](vnc.md#video)), so the viewer shows one
+  picture: no media helper, no video windows, no cursor channel. A thread of the core reads the
+  units (`core/remote-proto.c` parses the header and the unit heads) and decodes them with
+  libavcodec: the first hardware decoder that opens, in FFmpeg's order for H.264 (CUDA on this
+  PC's NVIDIA; VA-API fails cleanly on WSL without its d3d12 variables), its frames downloaded,
+  else software with slice threads; `--hwdec none|TYPE` chooses. A hardware decoder that fails
+  mid-stream is replaced by software, fed again from the last keyframe. The newest decoded
+  picture waits for the main loop, which converts it (NV12 or I420, BT.601 or BT.709, limited or
+  full range as the stream says) into the core's source texture with a YUV shader and copies it
+  into the cache as a scanout is copied, so drawing, letterboxing, screenshots, the Elements layer
+  and turning are the local path's. The library uses the media helper's FFmpeg
+  (`/usr/lib/beanjar/ffmpeg-helper`, in the same package; every decoder and the hardware ones'
+  hwaccels); beanjar-vnc, which loads the same library, resolves the soname to its own full
+  FFmpeg first and never calls the decoding.
+- **Sound.** Opus, decoded by libavcodec, queued on an SDL device: playing from 40 ms queued,
+  packets dropped past 200 ms, priming again after an underrun.
+- **Keys, the pointer and the wheel go over RFB**, as the web viewer's noVNC sends them
+  ([web viewer](web-viewer.md#design)): a minimal RFB client (RFB 3.8, security None on the host's
+  local socket, ClientInit shared) that never asks for a framebuffer update and sends
+  `beanjar:rfb-pause` right after ServerInit, so beanjar-vnc composes nothing for it. Keys are
+  QEMU's extended key events (the qnum of `input_evdev_qnum`; neatvnc takes them without
+  SetEncodings and gives beanjar-vnc the evdev code), so the PC key map is the local viewer's;
+  Home or Super, Escape and the volume keys go as the remote's IR, as locally. The pointer and its
+  buttons are PointerEvents in the RFB framebuffer, the wheel one press and release of button 4 or
+  5 a notch. beanjar-vnc draws LG's cursor where the RFB pointer is in its next frame, so the
+  cursor follows without a guest round trip. Motion is sent at most once a poll (4 ms).
+- **The remote's buttons and touches go over remote pipe's lines** (to beanjar-vnc's
+  `run/sockets/remote-local.sock` with `ssh -W`; `down CODE`, `up CODE`, `touch KIND SLOT X Y WxH`). It also reports a portrait set's rotation (`rotation N`), and the
+  core turns the picture as it does for `run/rotation` locally. While the picture is turned, the
+  pointer goes as remote pipe's `pointer X Y BUTTONS WxH` lines and the wheel is dropped, as in
+  the web viewer. The set's own keys have no line in remote pipe and are not sent.
+- **The window.** The header's title is the platform with its version, as locally: `show --json`
+  gives the platform alone, so the host's `list --host HOST --json` row, asked at the same time,
+  gives "webOS 6" (and the model's touch screen and portrait). Its power button is the remote's
+  POWER key over remote pipe; the set's own key and its front LED belong to the micom, which only
+  the VM's host reaches. The status bar has the link field, the device buttons and the
+  host's numbers (below). The header, the remote window, screenshots and the Elements layer work.
+  The host's pointer stays visible over the picture, since LG's cursor comes back a round trip
+  later.
+- **The host's numbers.** The CPU, GPU, memory, disk and network indicators and the front LED
+  come from `beanjar status pipe HOST/NAME`, which `remote_vm.StatusFeed` runs over the shared ssh
+  like the other pipes: one JSON line a second, the sampling of `beanjar/runtime/vmstats.py` (GTK-free
+  core; the local viewer's `stats.Stats` runs the same `Sampler` in a worker thread), so both paths
+  read the same numbers. The host's side is its QMP socket for the viewer (`viewer-qmp.sock`, free
+  while no viewer runs there, which the one-front-end rule already ensures). `stats.RemoteStats`
+  fills the same `Source`s the bar reads, so the standby blackout and the LED work as locally. Until
+  the first line the fields are hidden; a pipe that ends without a line has its reason written to
+  stderr, and no error is shown. The fields hide again when the pipe ends. The line format is in `host/core/README.md`.
+- **The device buttons.** The USB, Sound and Tuner buttons are the local ones (`devices.py`,
+  `devices_ui.py`) with `Cli(None, NAME, HOST)`: each action is one `python3 -m beanjar io ... HOST/NAME
+  --json`, which the manager forwards. Which buttons show is decided from the VM's target, worked out
+  on this machine from `show --json`'s firmware directory, broadcast, model and try_capabilities
+  (`devices.remote_capabilities`: the core's capability rule, as for a local VM that is not running,
+  on the firmware collection's same path); a
+  firmware this machine does not have leaves USB alone. The feeds the viewer owns (`io usb attach
+  --device|--camera`) run here as children of the viewer, as locally. `io mic play` reads its file
+  here and streams it on the stdin of the host's `io mic play NAME -`; `io tuner map|lineup`
+  already make and keep their streams here (a feed over the host's socket).
+- **The link field.** Signal bars for the ssh that carries every pipe (`link.py`). Once a second
+  the core writes a line remote pipe cannot do (`probe`), one at a time, and times its `error:`
+  answer: the round trip through the manager's ssh, with nothing new on the host. Once a second
+  the pane reads the core's counters and rates the last 10 s: 3 bars for a median round trip
+  under 30 ms, jitter (the mean difference between consecutive round trips) under 10 ms and no
+  answer slower than 200 ms; 2 bars under 80 ms with no answer slower than 500 ms; else 1. None
+  (greyed) while an echo has waited over 500 ms, with no answer for 2 s, or with RFB or remote
+  pipe ended. Pictures are not the measure: beanjar-vnc sends none while the screen is still.
+  The tooltip has the median and jitter, the pictures drawn a second, those dropped (replaced
+  before they were drawn) and those late (drawn over 50 ms after their unit came). Local VMs do
+  not have it.
+- **One front end per VM.** Every client of the host's beanjar-vnc is one of its clients; the
+  host's own GTK viewer and beanjar-vnc exclude each other there, so `vnc start` fails while a
+  viewer is open on the host itself, and the remote viewer says so and exits. Several machines
+  may each show the same VM. This machine refuses a second viewer of the same `HOST/NAME`.
+- **The end.** The video stream's end (beanjar-vnc stopped, the ssh gone) ends the viewer.
+  Closing it closes the four sockets, the pipes see their stdin end and exit, and the VNC it
+  started is stopped. `viewer close HOST/NAME` sends SIGTERM, so that happens too.
+- **No GL wait after the copy.** A scanout's copy into the cache ends with a `glFinish` (QEMU
+  reuses its buffer after the reply). A remote picture's texture is the core's own, so it has
+  none: on Mesa's d3d12 that wait took up to 460 ms whenever pictures came sparsely.
+
+### Measured
+
+2026-11-28, this PC (WSL2, d3d12 on the Intel UHD 770, CUDA decoding on the RTX 4070 Ti), the GTK
+viewer in a headless weston (Wayland, so that GTK's frame clock runs as on a desktop, without the
+user's display), 1280x720 at most 60 fps, default 10 Mbit/s cap, Opus sound on.
+
+- **Latency.** `--latency-probe MS` (the core's `remote-probe`) moves the pointer over RFB
+  between two points every MS and watches the decoded luma around them: beanjar-vnc draws LG's
+  cursor there with its next frame, so the time from the event's send to the screen draw of the
+  first picture that shows it is a round trip (input to the host, compose, encode, the picture
+  back, decode, draw). Remote pipe's echo (the link field's, above) times the transport's round
+  trip alone. Picture latency is the first less half the second. The browser study's "source to
+  canvas" ([SBC web viewer latency](../../research/sbc-web-av-latency.md)) starts at a fake QEMU's frame; here it starts
+  at the input that changes the picture on the host, through the same compose, encode, pipe and
+  decode stages, and ends at the GL draw (not the compositor's presentation).
+
+| Host, encoder | probe round trip ms (median, p5 to p95) | to decoded | transport echo | picture latency | browser's source to canvas |
+|---|---|---|---|---|---|
+| ROCK Pi 4 (RK3399), 0.8.1, v4l2 (hantro VEPU2) | 34.0 (31.5 to 37.2), n=136 | 33.2 | 3.6 | about 32 | 59.2 |
+| Raspberry Pi 5, 0.8.1+git43, x264 | none: 32 of 39 probes timed out | | 2.2 (1.8 to 4.0), n=74 | | |
+
+On the Pi's webOS 5 VM (W20H) the probe found no cursor in the pictures, on Home and on Live TV
+alike, so its round trip is not measured; the keys, Home and Back reached the set as on the ROCK
+Pi.
+
+- **Frame rate and CPU**, a looping 1280x720 60 fps clip in a web app on the VM, 30 s: ROCK Pi
+  4 decoded 55 units a second and the window drew 38 a second (headless weston repaints at that
+  rate; pictures not yet drawn are replaced); beanjar-vnc on the board took 33 to 39% of a core,
+  the viewer on this PC 28% (decoding, GL, Python), the ssh master 1%. On a still home screen
+  with the probe: beanjar-vnc 8%, the viewer 6%. Raspberry Pi 5, 60 s of the same clip: 59 units a
+  second decoded, 38 drawn, x264 in beanjar-vnc 103% of a core, the viewer 30%, the ssh master
+  1%; on Home, beanjar-vnc 6% and the viewer 7%; on Live TV's animated gallery, 48% and 19%.
+- From the unit's arrival: decoded in 2.5 ms (median), in the texture 3 ms, drawn 4.3 ms (still
+  screen) or 10.7 ms (the clip, waiting for the frame clock).
+
 ## Signals
 
 `wv_signals()` keeps the existing policy: the first SIGINT/SIGTERM sets the quit flag, which the
@@ -753,8 +909,11 @@ first, so PyGObject does not install its fallback over the core's.
 The build stays in `host/viewer/meson.build`, in the host build.
 
 - `libbeanjar-viewer-core.so` is a `shared_library`. It needs gio-unix, egl, glesv2, sdl2 (audio),
-  threads and m. It has no libavcodec, libavutil or libswresample dependency; the private FFmpeg
-  belongs to `host/helpers/media-helper/meson.build`.
+  threads and m, and libavcodec and libavutil of the media helper's private FFmpeg
+  (`vendor_deps['ffmpeg-helper/...']`, RUNPATH `$ORIGIN/../ffmpeg-helper/lib` and
+  `/usr/lib/beanjar/ffmpeg-helper/lib`) for a VM on another host
+  ([above](#a-vm-on-another-host)). No new build dependency: the prebuilt tree is the host
+  build's already.
 - `viewer-headless` is an `executable` linked to it, with an rpath of `$ORIGIN`.
 - `beanjar-viewer` is the Python launcher, and `beanjar_ui/viewer/` is the package. Both are published
   as-is.
@@ -779,7 +938,7 @@ The build stays in `host/viewer/meson.build`, in the host build.
 
 The launcher (`host/core/beanjar/runtime/qemu.py`) adds three
 things on both machines:
-- `-qmp unix:$VIEWER_QMP_SOCK,server=on,wait=off`, which defaults to `build/viewer-qmp.sock` next to
+- `-qmp unix:$VIEWER_QMP_SOCK,server=on,wait=off`, which defaults to `build/sockets/viewer-qmp.sock` next to
   the D-Bus socket
 - `-name webos,debug-threads=on`, for the vCPU count
 - `-pidfile $QEMU_PIDFILE`, which defaults to `build/qemu.pid`, so every start path writes it, not

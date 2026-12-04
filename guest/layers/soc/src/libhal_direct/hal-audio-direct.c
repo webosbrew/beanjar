@@ -39,11 +39,16 @@ enum { /* HAL_AUDIO_DIRECT_CODEC_TYPE_T */
        CODEC_AAC = 3,
        CODEC_MP3 = 5,
 };
-#define INDEX_MAX   11 /* HAL_AUDIO_DIRECT_MIXER7 */
-#define FIRST_MIXER 4  /* HAL_AUDIO_DIRECT_MIXER0 */
-#define RING_BYTES  (256u << 10)
-#define NS          1000000000ll
-#define LEAD_MS     100 /* the low-delay window's lower bound when the app sets none */
+/* HAL_AUDIO_DIRECT_MIXER0: the index after the decoders, 4 from W17H on; W16P's and W17P's
+ * HAL has ADEC0, ADEC1 and MIXER0 to MIXER7 as 0 to 9 (the chip's table: hal_audio_direct_mixer0)
+ */
+#ifndef FIRST_MIXER
+#define FIRST_MIXER 4
+#endif
+#define INDEX_MAX  (FIRST_MIXER + 7) /* HAL_AUDIO_DIRECT_MIXER7 */
+#define RING_BYTES (256u << 10)
+#define NS         1000000000ll
+#define LEAD_MS    100 /* the low-delay window's lower bound when the app sets none */
 
 struct audio_direct {
     struct media_port port;

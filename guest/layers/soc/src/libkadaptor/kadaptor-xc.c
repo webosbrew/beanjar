@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* libkadaptor for the emulator on M2 (W16R) and LM15U (W15U): the XC scaler's window calls, also to
- * the kernel.
+/* libkadaptor for the emulator on M2 (W16R), LM15U (W15U) and LM14A (W15A, W15B, whose KADP has
+ * W16R's shape: libkadaptor.so.0.1.0, no SONAME, the window calls through its PLT): the XC
+ * scaler's window calls, also to the kernel.
  *
  * The viewer draws the media at the scaler's windows, which on MStar chips mstar-utopia.ko decodes
  * from the kernel-mode Utopia XC commands that carry them (guest/kernel/modules/mstar-utopia,

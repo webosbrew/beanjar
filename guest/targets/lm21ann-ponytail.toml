@@ -1,8 +1,20 @@
 models = ["W23A"]
-bring_up = ["W23A"]
-tested = false
-lg_scaler = [3840, 2160]
+lg_scaler = true
 v4l2_capture = true
+
+[capabilities]
+capture.screen = "works"
+capture.vt = "works"
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, boot.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+soundbar.cec = "works"
+gles = { state = "works", version = "3.2" }
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.ndl2 = "works"
+capture.histogram = "works"
 
 # W23A ponytail-papikonda (33.31.66) keeps number1's MStar fstab and jail pins and kernel modules, and
 # names the fonts pak fonts-global again.

@@ -10,9 +10,13 @@
  * 0x10f62..0x10f6c), not /dev/mem. These offsets name vmalloc-backed planes;
  * physical-address export is deliberately unsupported.
  * Frames come only from a fresh, successful viewer readback. The histogram controls
- * (0x982a14..17) are capture-histogram.c's. */
+ * (0x982a14..17) are capture-histogram.c's.
+ * The O22 family's histogram thread (libpqeca's romeo_thread, start_vt) instead sets
+ * 0x982a03 to buffer location 5 and asks 0x982a06 for the capture's physical memory, whose
+ * addresses it passes to its TA (lg115x se-tee.c); see histogram_memory. */
 #define pr_fmt(fmt) "capture: " fmt
 #include <linux/compat.h>
+#include <linux/delay.h>
 #include <linux/fs.h>
 #include <linux/hrtimer.h>
 #include <linux/kref.h>
@@ -51,6 +55,13 @@
 #define CAP_NV16          4
 #define CAP_MEMORY_LIMIT  (64UL * 1024 * 1024)
 #define CAP_OFFSET_STRIDE (4UL * 1024 * 1024)
+/* romeo_thread's buffer location (verified in W24G's libpqeca start_vt: 0x982a03 {5, 0, 160 x
+ * 90, 1} and 0x982a06 with buf_location 5; LG's enum names only 0 and 1) */
+#define CAP_HIST_LOCATION 5
+/* the stand-in Y and C addresses 0x982a06 gives for it: our choice, nonzero and stable (the TA
+ * refuses 0); nothing maps them, as lg115x's pqeuta stand-in counts lgemu's own capture */
+#define CAP_HIST_Y 0x7c000000u
+#define CAP_HIST_C (CAP_HIST_Y + 160 * 90)
 
 static atomic_long_t allocated = ATOMIC_LONG_INIT(0);
 static struct lgemu_cdev cdev;
@@ -285,6 +296,42 @@ static void rect(u8 *p, unsigned int width, unsigned int height)
     put_unaligned_le16(height, p + 6);
 }
 
+/* 0x982a06, V4L2_CID_EXT_CAPTURE_PHYSICAL_MEMORY_INFO (32 bytes: buf_index @0, 32-bit user
+ * pointers to the Y and C addresses @8 and @0x10, buf_location @0x18), for location 5 only: the
+ * stand-in addresses. Physical memory is not exported otherwise.
+ * romeo_thread loops with no sleep of its own, asking this once an iteration (W24G libpqeca
+ * 0xf38): the answer waits until one histogram period after the last, so that the thread runs as
+ * often as the blocks are counted anew and not at 100% CPU. The wait is here, outside the SE
+ * client's request lock, so that no other secure-world client waits behind it. */
+static int histogram_memory(u8 *data)
+{
+    static DEFINE_MUTEX(pace_lock);
+    static ktime_t next;
+    ktime_t now;
+    s64 wait;
+
+    static bool told;
+
+    if (!told)
+        pr_info("physical memory info for location %u (%s)\n", get_unaligned_le32(data + 0x18),
+                current->comm);
+    told = true;
+    if (get_unaligned_le32(data + 0x18) != CAP_HIST_LOCATION)
+        return -EOPNOTSUPP;
+    mutex_lock(&pace_lock);
+    now = ktime_get();
+    wait = ktime_ms_delta(next, now);
+    if (wait > 0 && wait <= LGEMU_HIST_PERIOD_MS)
+        msleep_interruptible(wait);
+    now = ktime_get();
+    next = ktime_add_ms(now, LGEMU_HIST_PERIOD_MS);
+    mutex_unlock(&pace_lock);
+    if (put_user(CAP_HIST_Y, (u32 __user *)compat_ptr(get_unaligned_le32(data + 8))) ||
+        put_user(CAP_HIST_C, (u32 __user *)compat_ptr(get_unaligned_le32(data + 0x10))))
+        return -EFAULT;
+    return 0;
+}
+
 static int extended(struct file *file, unsigned int cmd, void __user *arg)
 {
     struct capture_file *f = file->private_data;
@@ -320,12 +367,16 @@ static int extended(struct file *file, unsigned int cmd, void __user *arg)
     case CAP_BASE + 4:
         size = 8;
         break;
+    case CAP_BASE + 6:
+        size = 32;
+        break;
     default:
         return -EOPNOTSUPP;
     }
     if (control[1] != size)
         return -EINVAL;
-    if (!get && copy_from_user(data, ptr, size))
+    /* a set's value; 0x982a06's get brings its pointers in */
+    if ((!get || id == CAP_BASE + 6) && copy_from_user(data, ptr, size))
         return -EFAULT;
     switch (id) {
     case CAP_BASE:
@@ -379,6 +430,8 @@ static int extended(struct file *file, unsigned int cmd, void __user *arg)
             u32 width = get_unaligned_le16(data + 8);
             u32 height = get_unaligned_le16(data + 10);
             u32 count = get_unaligned_le32(data + 12);
+            if (location == CAP_HIST_LOCATION)
+                return 0; /* romeo_thread's: no buffers come of it (histogram_memory) */
             if (f->count || f->streaming)
                 return -EBUSY;
             if (location < WEBOS_CAPTURE_VIDEO || location > WEBOS_CAPTURE_OSD ||
@@ -395,6 +448,13 @@ static int extended(struct file *file, unsigned int cmd, void __user *arg)
             rect(data + 4, f->width, f->height);
             put_unaligned_le32(f->count ? f->count : f->requested, data + 12);
         }
+        break;
+    case CAP_BASE + 6:
+        if (!get)
+            return -EOPNOTSUPP;
+        ret = histogram_memory(data);
+        if (ret)
+            return ret;
         break;
     case CAP_BASE + 4:
         if (get) {

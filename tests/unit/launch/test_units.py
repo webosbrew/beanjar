@@ -343,10 +343,55 @@ class MaxRunningTest(unittest.TestCase):
         self.assertIn("could not start beanjar-vm-test-max.service", why)
 
 
+class VncUnitTest(unittest.TestCase):
+    def test_vnc_unit_is_no_vm(self):
+        """A VM's beanjar-vnc unit is named after the VM's unit and sits in its slice, and
+        vm_units (the VMs up on the host, which max_running and list --all count) leaves it out."""
+        vm_unit = "beanjar-vm-beanjar_609de7-tv"
+        self.assertEqual(vmunits.vnc_unit_name(vm_unit), "beanjar-vnc-beanjar_609de7-tv")
+        self.assertEqual(
+            vmunits.vnc_unit_name(vm_unit + ".service"), "beanjar-vnc-beanjar_609de7-tv"
+        )
+        listed = (
+            "beanjar-vm-beanjar_609de7-tv.service loaded active running webOS VM /x/run\n"
+            "beanjar-vnc-beanjar_609de7-tv.service loaded active running beanjar-vnc of VM tv\n"
+        )
+        shown = (
+            "Id=beanjar-vm-beanjar_609de7-tv.service\nSlice=beanjar-beanjar_609de7.slice\n"
+            "ActiveState=active\n"
+        )
+        calls = []
+
+        def systemctl(*args, timeout=5):
+            calls.append(args)
+            return (0, listed) if args[0] == "list-units" else (0, shown)
+
+        env = {k: v for k, v in os.environ.items() if k != "BEANJAR_UNITS"}
+        with (
+            mock.patch.object(vmunits, "systemctl", systemctl),
+            mock.patch.dict(os.environ, env, clear=True),
+        ):
+            units = vmunits.vm_units()
+        self.assertEqual(list(units), ["beanjar-vm-beanjar_609de7-tv"])
+        self.assertNotIn("beanjar-vnc-beanjar_609de7-tv.service", calls[1])
+
+
 class UnitResourcesTest(unittest.TestCase):
+    def meminfo(self, total_mib):
+        """The host's MemTotal as capacity reads it (BEANJAR_MEMINFO), for the rest of the test."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path = os.path.join(d, "meminfo")
+        with open(path, "w") as f:
+            f.write(f"MemTotal: {total_mib * 1024} kB\nMemAvailable: {total_mib * 1024} kB\n")
+        patch = mock.patch.dict(os.environ, BEANJAR_MEMINFO=path)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_resources(self):
         """CPUWeight always; under KVM MemoryHigh at the RAM and the start's headroom where the RAM is
         known; under TCG no MemoryHigh."""
+        self.meminfo(65536)
         kvm, tcg = {"ACCEL": "kvm"}, {"ACCEL": "tcg"}
         self.assertEqual(unit.resources(None, kvm), [f"CPUWeight={unit.CPU_WEIGHT}"])
         self.assertEqual(
@@ -355,6 +400,26 @@ class UnitResourcesTest(unittest.TestCase):
         )
         self.assertEqual(unit.resources(1536, tcg), [f"CPUWeight={unit.CPU_WEIGHT}"])
         self.assertEqual(unit.resources(None, tcg), [f"CPUWeight={unit.CPU_WEIGHT}"])
+
+    def test_memory_high_keeps_the_host_reserve(self):
+        """MemoryHigh is the RAM and the headroom, but never above MemTotal less the host's
+        reserve: the ROCK Pi of the freeze (3850 MiB) with its 2560 MiB VM gets 3850 less the
+        reserve, not 3584; a qemu-user VM's swap in host RAM is held to the same bound."""
+        kvm = {"ACCEL": "kvm"}
+        self.meminfo(3850)
+        self.assertEqual(capacity.memory_high_mib(1536, kvm), 1536 + capacity.START_HEADROOM_MIB)
+        self.assertEqual(capacity.memory_high_mib(2560, kvm), 3850 - capacity.HOST_RESERVE_MIB)
+        self.assertEqual(
+            unit.resources(2560, kvm),
+            [f"CPUWeight={unit.CPU_WEIGHT}", f"MemoryHigh={3850 - capacity.HOST_RESERVE_MIB}M"],
+        )
+        with mock.patch.object(qemu, "vm_host_swap", return_value=1536):
+            self.assertEqual(capacity.memory_high_mib(1024, kvm), 3850 - capacity.HOST_RESERVE_MIB)
+        self.meminfo(65536)
+        with mock.patch.object(qemu, "vm_host_swap", return_value=1536):
+            self.assertEqual(
+                capacity.memory_high_mib(1024, kvm), 1024 + capacity.START_HEADROOM_MIB + 1536
+            )
 
     def test_reservation(self):
         """The admission's claim: RAM and headroom under KVM; under TCG also the TB cache."""

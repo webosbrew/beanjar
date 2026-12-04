@@ -28,9 +28,10 @@ wrong types, missing required keys, a `base` or partition map that does not exis
 | File | What it holds | Python name |
 |---|---|---|
 | `<chip>-<release>.toml` | one target: its model codes, those still in bring-up, whether it was ever booted (`tested`), its own flags, and its own rows where its firmware line differs | `MODELS`, `BRING_UP`, `TARGETS`, `TARGET_SOCS`, `TARGET_RELEASES` |
-| `soc/<chip>.toml` | the SoC: board command line, broadcast boards and other retail models' boards (`model_boards`, a VM's `model`), SoC module parameters, lgemu devices, the model's hardware facts | `SOCS`, `Soc` |
+| `soc/<chip>.toml` | the SoC: board command line, broadcast boards and other retail models' boards (`model_boards`, a VM's `model`), SoC module parameters, lgemu devices, what its boards are wired for (`mic_wired`), the OpenGL ES version of its GPU (`gles`) | `SOCS`, `Soc` |
 | `release/<release>.toml` | the release: paks and mounts, state and NVM disks, the EEPROM layout, init system, platform and version, always-used layers, peripheral modules | `RELEASES`, `Release` |
 | `partmap/<name>.toml` | a partition map assembled for releases whose own is stale, named for the first row that uses it | `PartmapLayout` |
+| `model/<RETAIL MODEL>.toml` | a retail model's hardware facts (`mic`, `tuner`, `earc`), named by a board's `modelName=` | `MODEL_HARDWARE`, `hardware` |
 
 The soc and release names are the layer directories' (`guest/layers/soc/<chip>`,
 `guest/layers/webos/<release>`). The table sits apart from `guest/layers/`: the host reads it,
@@ -54,12 +55,12 @@ firmware and its European board is the VM's `broadcast = "dvb"` choice
 ([board profiles](../../user/board-profiles.md)).
 
 `guest/targets/o22-queue.toml`, W22O on webOS 26: its own partition map and NVM disk sizes over the
-queue release, the LG V4L2 scaler's panel and the stopped DE histogram:
+queue release, LG's V4L2 scaler (in the board's panel's pixels) and the stopped DE histogram:
 
 ```toml
 models = ["W22O"]
 bring_up = ["W22O"]
-lg_scaler = [3840, 2160]
+lg_scaler = true
 de_histogram = true
 
 [release]
@@ -67,6 +68,15 @@ base = "queue"
 nvm_disks = { nvram = "8M", eeprom = "32K" }
 partmap = "o22-ponytail"
 ```
+
+A target may take several firmware lines of its chip and release, each a model code of its
+`models`. Where a line's firmware differs from the target's own in release keys, such as its
+partition map or pak names, the target file says so in `[lines.<code>]`: those keys replace the
+target's release row for a firmware of that model code (`targets.release(target, fw)`, by
+`targets.firmware_code`), and any other firmware keeps the target's row. A line's own retail board
+is a `model_boards` entry of the SoC with `firmware = ["<code>"]` ([board
+profiles](../../user/board-profiles.md)). A line's map is built from that firmware's own partition
+table, never assembled from guesses.
 
 A target that has never booted says `tested = false`; without the key a target is tested, and
 `tested = true` is refused as redundant. An untested target is built and shipped in
@@ -82,6 +92,112 @@ boot)". Remove the line once the target passes `scripts/regress --headless`.
 a fresh state, as a set of it does at its first setup (W24G spacebuns' google-home-controller
 switches sdx to its QA2 server, and eula-service reboots). `scripts/regress` follows that one restart
 and fails a target on any other ("Regression runs" in `docs/dev/guides/build.md`).
+
+## Capabilities
+
+A target file's `[capabilities]` gives the state of each capability on that target:
+
+| Key | What |
+|---|---|
+| `tuner.atsc`, `tuner.dvb`, `tuner.arib` | live TV through our tuner on a board of that standard (`arib` is Japan's ISDB-T) |
+| `soundbar.cec`, `soundbar.earc` | a sound bar over that bus |
+| `mic` | LG's far-field microphone |
+| `gles` | the OpenGL ES version the TV's own apps get |
+| `capture.screen` | the system screenshot API: captureservice's one-shot of the blended screen and of video only |
+| `capture.vt` | libvtcapture's video frame capture, which apps use |
+| `capture.histogram` | libvtcapture's histogram calls |
+| `media.audio`, `media.web`, `media.smp`, `media.ndl1`, `media.ndl2`, `media.esplayer`, `media.lgnc` | a media API playing: the audio step, `<video>` and Media Source with H.264, StarfishMediaAPIs, and the direct APIs of the ndl step |
+
+Each is in one of four states (`targets.STATES`; people read them as `targets.STATE_TEXT` says):
+
+| State | Words | Meaning |
+|---|---|---|
+| `works` | works | a `scripts/regress` run saw it work; its lane failing is a regression |
+| `unimplemented` | not implemented in beanjar yet | the firmware has it, our stand-in for its hardware is missing; carries a one-line `reason` |
+| `unsupported` | not supported on this model | no component of the firmware can do it; carries one-line `evidence` |
+| `unknown` | not checked yet | never written: a key the file leaves out |
+
+```toml
+[capabilities]
+tuner.atsc = "works"
+tuner.arib = { state = "unimplemented", reason = "the second ARIB frontend's BML carousel is not fed" }
+soundbar.cec = "works"
+mic = "works"
+gles = { state = "works", version = "3.2" }
+capture.histogram = { state = "unsupported", evidence = "libvtcapture's VtHistogram::initHistogram returns 7 unconditionally (screen-capture-webos 1.0.0-54) and nothing loads a histogram library" }
+media.audio = "works"
+```
+
+The loader holds the states to these rules, each refused with the file and the key
+(`o22-queue.toml: capabilities.mic: ...`): a key of `CAPABILITY_KEYS` (a bare `tuner` names no
+standard); `"works"` or a table with `state`, never `"unknown"`; `unimplemented` with its `reason`
+and `unsupported` with its `evidence`, one line of at most 240 characters and nothing else (an
+issue link is refused); `gles`'s `works` with its `version`, the chip's (`soc/<chip>.toml` `gles`);
+no `works` on a target that has never booted (`tested = false`; `bring_up` may hold any state); and
+`works` only with the wiring that makes it possible: `tuner.<s>` the `dtv_soc` module and a board of
+standard `s` (a chip without `broadcast_boards` boots its one board for any), `soundbar.cec`
+lgemu's `cec=1`, `soundbar.earc` its `earc=1`, `mic` the SoC's `mic_wired`. States live in the
+target file only: nothing is inherited from the SoC, the release or `[lines.*]` rows, because the
+evidence is per chip and release.
+
+An `unimplemented` state's issue is in the private tracker; its link is kept beside the tests, in
+`tests/unit/gaps/gap-issues.toml` (`[<target>] "<key>" = "<url>"`), which is never published or
+packaged. `tests/unit/gaps/test_gap_issues.py` holds the two together, and `scripts/regress` prints
+the link in its Gaps where the file is there, else the reason. `tests/unit/regress/test_tv_expect_states.py`
+holds the states to the expected table (`tests/regress/tv-expect`): `works` where the table says the
+firmware has none of it, or `unsupported` where it says it has it, is a mistake in one of them.
+
+The chip's OpenGL ES version is stated once, `gles = "3.2"` in `soc/<chip>.toml` (or its `base`'s),
+the version the chip's firmware GL library prints, cited in a comment beside it. The gl layer's
+build caps the guest's Mesa at it (`/usr/share/beanjar/gles-version`, read through `vm-launcher
+config GLES`), and it is every webOS target's version (`targets.gles`); NetCast, SimpleSmart and
+the test guest, whose builds have no gl layer, have none. The `gles` state says whether a run has
+seen it: `works` names it, and `tests/unit/gl/test_gles_version.py` checks the two agree.
+
+### What a VM presents
+
+The tuner, the sound bar buses and the microphone are presentable: a VM is given the host side
+that makes one usable (the tuner's `webos.tuner` port and antenna helper, `io tuner`; `io soundbar
+attach` on that bus; the microphone's `webos.mic` port and lgemu's `mic=1`, `io mic play`; the
+viewer's buttons) when three things hold (`firmware/capability.py`):
+
+- its board is wired for it, a fact of the SoC row: `dtv_soc` among the modules, lgemu's `cec=1`
+  or `earc=1`, `mic_wired`;
+- its retail model's hardware fact (below) is not `no` (the sound bar's CEC has none);
+- the target's state is `works` or `unknown`; the tuner's key is `tuner.<the board's standard>`.
+
+`unsupported`, `unimplemented` and a model's `no` hide it. A VM's `try_capabilities` presents an
+`unimplemented` one anyway, to try it (`scripts/regress --try-gaps`); it is refused for
+`unsupported`, a model's `no` and an unwired one. Each launch works it
+out once (`qemu.plan`'s `presented`, which gives lgemu's `mic=1`, the ports and the antenna helper)
+and records it in `RUN_DIR/capabilities.json` (`presented`, `model`, `broadcast`); the `io`
+commands and the viewer read that while the VM runs (`capability.vm_presents`), and refuse in words
+(`does not present the built-in microphone: mic: not implemented in beanjar yet: <reason>; to try
+it: beanjar config set NAME try_capabilities=mic`). The boot manifests of
+`tests/unit/launch/data/boot-conf/` hold that the conversion to states changed nothing a VM is given.
+
+### Model hardware
+
+`model/<RETAIL MODEL>.toml`, named by a board's `modelName=` (the board a VM boots: its chosen
+`model`, else the board of its broadcast standard, `targets.board_retail_model`), says what that
+retail model has: `mic`, `tuner` and `earc`, each `{ has = "yes" | "no", source = "<one line>" }`.
+`unknown` is never written: a missing key or file is unknown. `base` takes another model's facts,
+its own keys replacing them whole (the US and Japanese C2, `OLED55C2PUA` and `OLED55C2PJA`, are the
+global C2's hardware, `OLED55C21LA`). `tests/unit/manager/test_targets.py` checks that every file
+names some board's `modelName=`.
+
+### target list and show
+
+`beanjar target list` (`--sort=release` for LG's release order, `--reverse`) has a row per webOS target (`--include-non-webos` adds the NetCast, SimpleSmart and test-guest ones):
+its boot state (`never booted`, `tested = false`; `in bring-up`, any of its models in `bring_up`,
+named when only some are; `passes`), then TUNER (the standards that work, else the best state's
+cell), CEC, EARC, MIC, GLES (`works 3.2`, or the state's cell and the chip's version: `? (3.2)`),
+MEDIA (the media APIs that work, else a cell) and CAPTURE (the capture kinds that work: `screen`,
+`vt`, `histogram`; else a cell), the cells `works`, `missing` (`unimplemented`), `-` (`unsupported`)
+and `?` (`unknown`), which the legend under the table says in words. `show` has a line per key in words with its reason, evidence or version, then each board
+with its retail model's hardware facts and what a VM on it presents. `--json` (the stable form) has
+every key with its `state` (and `reason`, `evidence` or `version`), the file's key names and
+`unknown` explicit, `gles_version`, and `boards`; the private issue link is never in it.
 
 To add a target, add `<chip>-<release>.toml` with its `models`; add `soc/<chip>.toml` or
 `release/<release>.toml` for a new chip or release, preferably as a `base` of the closest one

@@ -207,7 +207,7 @@ Enforcement is below mitmweb, in the inner namespace, beside the loopback and LA
   | `eula` (POST), `deviceinfo` (terms withdrawal), `serverstatus/status` | 200 `{}` (the last for its `X-Server-Time`) |
   | `acrconfig` | 404: no ACR configuration, so no ACR |
   | `getConfig` on LG's other hosts (smartConfig) | sdx's own default, `smartConfigVer` 0.0, no items |
-  | anything else | 404 `{}`, logged as `unknown` |
+  | anything else | 404 `text/plain` that echoes the request (`Mocked result`, the request line, every request header; no body), logged as `unknown` |
 
   `services` has `loggingStatus` with `normal_log`, `crash_log` and `crash_log_nosyslog` all
   `switch` `off` and the whitelist not updated (`updateYn` `N`), so uploadd schedules no upload

@@ -1,0 +1,82 @@
+# The partition map of the "wee" lines C22L (HE_DTV_C22L_AFAAATAA, on W22L's k8ap-mullet) and C22P
+# (HE_DTV_C22P_AFADATAA, on W22P's k8lp-mullet), 04.56.55 mullet-mirima. As for W22L and W22P
+# (partmap/mullet.toml, whose comment says how it is assembled), no table ships: the only one is
+# see-init's stale bootstrap table (37 slots, byte-identical to the references'), and no pak or
+# program holds a partmap_info or a list of the later slots' names (searched: every file of every
+# pak). So it is mullet's assembled map, the same order, offsets and sizes rules, moved to these
+# firmwares' own pins (their 00-partinfo fstabs): p14 cert, p30 otncabi, p31 otycabi, p32 fonts,
+# p34 license as W22L's; p37 /mnt/platform-plugins (new: no pak provides it, so the slot is
+# unbacked, as on partmap/k8lpn2-ombre.toml), p54 uhdcp, p61 db8, p62 cmn_data, p63 apps (W22L's
+# 50, 57, 58, 59). Four slots are not mullet's: platform-plugins at p37, where mullet's order has
+# its second bank's rootfs (that bank follows it, one slot on), and three fillers at p51 to p53,
+# "unknown", unused slots of ours that only the pins force (uhdcp at p54 after the shift of one).
+# The fillers' real names and the exact positions of the four extra slots in LG's table are
+# unknown; nothing in the guest reads or mounts a filler.
+
+header = { pak = "rootfs", path = "/usr/sbin/see-init" }
+reserved = { size = 0x1B800000, used = 0, valid = 0, flags = 1 }
+parts = [
+    { name = "secureboot", size = 0x100000, filename = "secureboot.bin", flags = 3 },
+    { name = "partinfo", size = 0x40000, filename = "PART.INFO", sw_ver = 0x75, flags = 3 },
+    { name = "mapbak", size = 0x40000, filename = "PART.INFO", sw_ver = 0x75, used = 0, flags = 1 },
+    { name = "boot", size = { pak = "boot" }, filename = "boot.bin", flags = 3 },
+    { name = "boot", size = { pak = "boot" }, filename = "boot.bin", used = 0, flags = 1 },
+    { name = "swue", size = 0x1400000, filename = "swue.squashfs", flags = 3 },
+    { name = "swue", size = 0x1400000, filename = "swue.squashfs", used = 0, flags = 1 },
+    { name = "emergency", size = 0x40000, flags = 1 },
+    { name = "crc32info", size = 0x40000, filename = "CRC32.INFO", flags = 3 },
+    { name = "macadr", size = 0x40000, valid = 0, flags = 5 },
+    { name = "env_nvm", size = 0x40000, flags = 5 },
+    { name = "widevine", size = 0x80000, filename = "widevine.squashfs", flags = 5 },
+    { name = "idfile", size = 0x80000, filename = "idfile.squashfs", flags = 5 },
+    { name = "cert", size = 0x80000, filename = "cert.squashfs", flags = 5 },  # p14
+    { name = "authcxt", size = 0x600000, used = 0, valid = 0, flags = 5 },
+    { name = "nvram", size = 0x600000, flags = 5 },
+    { name = "cfginfo", size = 0x40000, filename = "CFG.INFO", flags = 2 },
+    { name = "lginit", size = 0x80000, filename = "lginit.squashfs", flags = 34 },
+    { name = "sestore", size = 0x80000, flags = 5 },  # p19
+    { name = "wossestore", size = 0x100000, flags = 5 },  # p20
+    { name = "kernel", size = { pak = "kernel" }, filename = "kernel.lzo", flags = 3 },
+    { name = "kernel", size = { pak = "kernel" }, filename = "kernel.lzo", used = 0, flags = 1 },
+    { name = "sedata", size = 0x80000, filename = "sedata.dat", flags = 3 },  # p23
+    { name = "sedata", size = 0x80000, filename = "sedata.dat", used = 0, flags = 1 },
+    { name = "logo", size = 0x80000, filename = "logo.img", flags = 2 },
+    { name = "lgapp", size = 0xE00000, filename = "lgapp.lz4", flags = 2 },
+    { name = "rootfs", size = { pak = "rootfs" }, filename = "rootfs.squashfs", flags = 2 },
+    { name = "bspfw", size = { pak = "bspfw" }, filename = "bspfw.bin", flags = 2 },
+    { name = "bsppart", size = { pak = "bsppart" }, filename = "bsp.squashfs", flags = 2 },
+    { name = "otncabi", size = { pak = "otncabi-global" }, filename = "otncabi.squashfs", flags = 2 },  # p30
+    { name = "otycabi", size = { pak = "otycabi-global" }, filename = "otycabi.squashfs", flags = 2 },  # p31
+    { name = "fonts", size = { pak = "fonts-global" }, filename = "fonts.squashfs", flags = 2 },  # p32
+    { name = "tzfw", size = { pak = "tzfw" }, filename = "tzfw.bin", flags = 2 },
+    { name = "license", size = { pak = "license" }, filename = "license.squashfs", flags = 2 },  # p34
+    { name = "intmicom", size = { pak = "intmicom" }, filename = "internalpm.bin", flags = 2 },
+    { name = "lgapp", size = 0xE00000, filename = "lgapp.lz4", used = 0, flags = 0 },
+    { name = "platform-plugins", size = 0x100000, used = 0, valid = 0, flags = 0 },  # p37, unbacked: no pak
+    { name = "rootfs", size = { pak = "rootfs" }, filename = "rootfs.squashfs", used = 0, flags = 0 },
+    { name = "bspfw", size = { pak = "bspfw" }, filename = "bspfw.bin", used = 0, flags = 0 },
+    { name = "bsppart", size = { pak = "bsppart" }, filename = "bsp.squashfs", used = 0, flags = 0 },
+    { name = "otncabi", size = { pak = "otncabi-global" }, filename = "otncabi.squashfs", used = 0, flags = 0 },
+    { name = "otycabi", size = { pak = "otycabi-global" }, filename = "otycabi.squashfs", used = 0, flags = 0 },
+    { name = "fonts", size = { pak = "fonts-global" }, filename = "fonts.squashfs", used = 0, flags = 0 },
+    { name = "tzfw", size = { pak = "tzfw" }, filename = "tzfw.bin", used = 0, flags = 0 },
+    { name = "license", size = { pak = "license" }, filename = "license.squashfs", used = 0, flags = 0 },
+    { name = "intmicom", size = { pak = "intmicom" }, filename = "internalpm.bin", used = 0, flags = 0 },
+    { name = "dbboot", size = 0x400000, flags = 16 },
+    { name = "lginit", size = 0x80000, filename = "lginit.squashfs", used = 0, flags = 32 },
+    { name = "wovdb", size = 0x100000, flags = 16 },
+    { name = "wovbin", size = 0x100000, flags = 16 },
+    { name = "unknown", size = 0x100000, used = 0, valid = 0, flags = 0 },  # p51, a filler
+    { name = "unknown", size = 0x100000, used = 0, valid = 0, flags = 0 },  # p52, a filler
+    { name = "unknown", size = 0x100000, used = 0, valid = 0, flags = 0 },  # p53, a filler
+    { name = "uhdcp", size = { disk = "uhdcp" }, flags = 16 },  # p54
+    { name = "profdata", size = 0x80000, flags = 16 },
+    { name = "efs", size = 0x25800000, flags = 16 },
+    { name = "hib", size = 0x4000000, flags = 16 },
+    { name = "apphib", size = 0x12C00000, flags = 16 },
+    { name = "dump", size = 0xA00000, flags = 16 },
+    { name = "hist", size = 0x80000, valid = 0, flags = 16 },
+    { name = "db8", size = { disk = "db8" }, flags = 16 },  # p61
+    { name = "cmn_data", size = { disk = "cmn_data" }, flags = 16 },  # p62
+    { name = "apps", size = { disk = "appstore" }, flags = 16 },  # p63
+]

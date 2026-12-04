@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The status bar (beanjar_ui/viewer/statusbar.py): CPU, GPU,
-// memory, Disk and Network indicators on the right. Nothing takes keyboard focus.
+// memory, Disk and Network indicators on the right, and left of them the USB, Sound and Tuner
+// buttons (devices_ui.py; each a menu button whose popover opens upward, shown where the board has
+// the hardware). For a VM on another host only the link field shows (link.py). Nothing takes
+// keyboard focus.
 using Gtk 4.0;
 
 template $ViewerStatusBar: Gtk.Box {
@@ -15,6 +18,56 @@ template $ViewerStatusBar: Gtk.Box {
 
   Gtk.Box {
     hexpand: true;
+  }
+
+  Gtk.Box devices_box {
+    visible: false;
+
+    Gtk.MenuButton usb_button {
+      icon-name: "drive-harddisk-usb-symbolic";
+      direction: up;
+      focusable: false;
+      visible: false;
+      tooltip-text: "USB devices";
+      css-classes: [
+        "field",
+        "device",
+      ];
+
+      popover: Gtk.Popover usb_popover {};
+    }
+
+    Gtk.MenuButton sound_button {
+      icon-name: "audio-speakers-symbolic";
+      direction: up;
+      focusable: false;
+      visible: false;
+      tooltip-text: "Sound: the TV's volume, the sound bar and the microphone";
+      css-classes: [
+        "field",
+        "device",
+      ];
+
+      popover: Gtk.Popover sound_popover {};
+    }
+
+    Gtk.MenuButton tuner_button {
+      icon-name: "tuner-symbolic";
+      direction: up;
+      focusable: false;
+      visible: false;
+      tooltip-text: "Tuner: the antenna's channels and lineup";
+      css-classes: [
+        "field",
+        "device",
+      ];
+
+      popover: Gtk.Popover tuner_popover {};
+    }
+  }
+
+  $ViewerStatusField link {
+    visible: false;
   }
 
   $ViewerStatusField cpu {}

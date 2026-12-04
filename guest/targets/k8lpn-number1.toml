@@ -1,6 +1,21 @@
 models = ["W23P"]
-bring_up = ["W23P"]
 v4l2_capture = true
+
+# Media APIs seen passing on W23P firmware, scripts/regress --tv --media, the current judges:
+# - audio and smp in run media-m1 on the Raspberry Pi (KVM) (smp re-judged offline from the run's evidence with the current judges).
+# - ndl2 in run pi-lgnc-ndl2b on the Raspberry Pi (KVM), after b23ec5f6: no silence runs, its sound heard whole.
+# - web: H.264 with <video> and Media Source in run media-m1 on the Raspberry Pi (KVM), judged before the loosening in df1acb87, 61b26fa6 and feba7d46.
+[capabilities]
+media.audio = "works"
+media.web = "works"
+media.ndl2 = "works"
+capture.histogram = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libvtcapture.so.1.0.0 exports no vtCapture_initHistogram (screen-capture-webos 1.0.0-48-r5)" }
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+tuner.atsc = "works"
+tuner.dvb = { state = "unimplemented", reason = "the board's Asia-Pacific country group finds no services in the DVB lineup and Live TV starts no video decoder" }
+media.smp = "works"
 
 # W23P retains W22P's global pak and state pins; fonts loses its suffix.
 [release]

@@ -1,6 +1,24 @@
-models = ["W22H"]
-bring_up = ["W22H"]
+models = ["W22H", "C22H"]
+bring_up = ["W22H", "C22H"]
 v4l2_capture = true
+
+# Media APIs seen passing on W22H firmware, scripts/regress --tv --media, the current judges:
+# - audio and smp in run media-m1 on the Raspberry Pi (KVM) (smp re-judged offline from the run's evidence with the current judges).
+# - ndl2 in runs i453-fix1 and i453-fix2 on the Raspberry Pi (KVM), after b23ec5f6: no silence runs, 10 of 10 seconds heard.
+# - web: H.264 with <video> and Media Source in run media-m1 on the Raspberry Pi (KVM), judged before the loosening in df1acb87, 61b26fa6 and feba7d46.
+# No tuner: W22H mullet 04.60.85 has the W22P shape (the lock names in legacy-broadcast-atsc, 2.1,
+# atsc_dtv_soc.ko with 0b 13 02, libdvbfrontend W22P's), but no set of its tuner files is identical
+# to a working board's, so soc/k8hp.toml keeps the chip without dtv_soc.
+[capabilities]
+media.audio = "works"
+media.web = "works"
+media.ndl2 = "works"
+capture.histogram = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libvtcapture.so.1.0.0 exports no vtCapture_initHistogram (screen-capture-webos 1.0.0-46-r5)" }
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+soundbar.earc = "works"
+media.smp = "works"
 
 # W22H's stock state pins differ from W22P/L: no hist slot. Its global firmwares (AFADATAA,
 # AFABATPU) name the paks -global as W22P's do; its Japanese ones (AFADJAAA, AFABJAPU) name the
@@ -8,3 +26,7 @@ v4l2_capture = true
 [release]
 base = "mullet"
 partmap = "k8hp-mullet"
+
+# C22H, the "wee" line: its own partition pins (partmap/c22h-mullet.toml says how)
+[lines.C22H]
+partmap = "c22h-mullet"

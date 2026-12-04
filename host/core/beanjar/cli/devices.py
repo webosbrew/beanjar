@@ -218,8 +218,6 @@ def remote_tuner(a, host, name):
             antenna.drop_streams(mirror, recorded, list(recorded) if channels is None else channels)
         antenna.save_map(mirror, [], recorded)
         data = remote.call_json(host, uri, ["io", "tuner", verb, remote.own(name), *words])
-        if not isinstance(data, dict) or "feed_socket" not in data:
-            raise remote.HostError(host, "its beanjar io tuner has no feeds: update it")
         data.pop("warnings", None)
         if not any(c["mapped"] for c in data["channels"]):
             antenna.stop_feed(host, name)
@@ -237,8 +235,8 @@ def remote_tuner(a, host, name):
     return emit(a, data, tuner_text(f"{host}/{name}", data))
 
 
-def usb_attach_usage(a, remote_host=None):
-    """io usb attach's argument checks, here or before it goes to remote_host."""
+def usb_attach_usage(a):
+    """io usb attach's argument checks, here or before it goes to a remote host."""
     if sum(map(bool, (a.image, a.device, a.camera))) > 1:
         raise Usage("io usb attach: one of --image, --device or --camera")
     if a.readonly and not a.image:
@@ -247,11 +245,13 @@ def usb_attach_usage(a, remote_host=None):
         raise Usage("io usb attach: --sudo goes with --device")
     if a.pattern and not a.camera:
         raise Usage("io usb attach: --pattern goes with --camera")
-    if remote_host and a.image and not os.path.isabs(a.image):
-        raise Usage(
-            f"io usb attach {remote_host}/...: --image is a path on {remote_host}, the image is not "
-            f"copied; give it absolute ({a.image!r})"
-        )
+    if a.pattern:
+        from ..devices import usb
+
+        if a.pattern not in usb.PATTERNS:
+            raise Usage(
+                f"io usb attach: invalid --pattern {a.pattern!r}: " + ", ".join(usb.PATTERNS)
+            )
 
 
 def cmd_usb_attach(lib, a):
@@ -347,9 +347,12 @@ def plug_usb(lib, a, host=None):
 
 
 def gamepad_controls(a):
-    """io usb gamepad press's controls, checked here, also before they go to another host."""
+    """io usb gamepad press's controls and --hold, checked here, also before they go to another
+    host: a usage error, as any option's value out of its range."""
     from ..devices import gamepad
 
+    if a.hold is not None and not 0.001 <= a.hold <= gamepad.HOLD_MAX:
+        raise Usage(f"io usb gamepad press: --hold: from 1ms to {gamepad.HOLD_MAX:g}s")
     try:
         return gamepad.check_controls(a.controls)
     except gamepad.Error as e:
@@ -461,7 +464,8 @@ def register(cli):
     )
     antenna = group(
         "tuner",
-        "the antenna of a set with our tuner: its lineup (the built-in one of its board's broadcast "
+        "the antenna of a VM given our tuner (its board wired for it, its state not "
+        "unsupported or unimplemented: beanjar target show): its lineup (the built-in one of its board's broadcast "
         "standard: US ATSC channels on the air and on cable, a Japanese ISDB-T one on an ARIB board, "
         "European DVB-T and DVB-C ones on a DVB board; or the VM's own: lineup set), its physical "
         "channels and what the set is tuned to (list); map RF... to put "
@@ -578,8 +582,9 @@ def register(cli):
     s.add_argument(
         "--image",
         metavar="FILE",
-        help="a raw disk image on the VM's host, the stick's medium (for HOST/NAME an absolute "
-        "path there: it is not copied); the guest writes to it unless --readonly",
+        help="a raw disk image, the stick's medium; the guest writes to it unless --readonly. For "
+        "HOST/NAME it is a file of this machine, copied to the VM's folder on the host (a copy: "
+        "changes stay there, and it is removed by io usb detach; at most 64 GiB)",
     )
     s.add_argument("--readonly", action="store_true", help="with --image: open the image read-only")
     s.add_argument(
@@ -611,10 +616,11 @@ def register(cli):
         g,
         "detach",
         "remove the VM's USB device ID (a usb-redir device or a stick): the guest sees it "
-        "unplugged; a stick's image is released",
+        "unplugged; a stick's image is released (a copy made by attach --image for a VM on another "
+        "host is removed)",
         cmd_usb_detach,
     )
-    vm_name(s)
+    vm_name(s, "usb-detach")
     s.add_argument("id", metavar="ID")
     s = command(
         g,
@@ -701,8 +707,9 @@ def register(cli):
         "a sound bar on the set's HDMI ARC input: on its CEC bus an audio system that answers the "
         "ARC handshake, System Audio Mode and the TV's request for its audio formats (short audio "
         "descriptors), and on its eARC transmitter an eARC receiver with the same formats, as a "
-        "bar plugged in and switched on; on a running VM whose board has either of ours (CEC: the "
-        "O22 family, the lm21 boards; eARC: the K8 family and O22's), gone when the VM or its "
+        "bar plugged in and switched on; on a running VM given either of ours (CEC: the "
+        "O22 family, the lm21 boards; eARC: the K8 family and O22's; each unless its state is "
+        "unsupported or unimplemented: beanjar target show), gone when the VM or its "
         "guest restarts (not a setting). The TV uses CEC with its HDMI-CEC (SIMPLINK) setting on "
         "and eARC with eARC Support on; with that off, or with an ARC-only bar, it turns ARC on "
         "over CEC",
@@ -755,8 +762,9 @@ def register(cli):
     g = group(
         "mic",
         'the sound around a set with LG\'s built-in far-field microphone (the one "Hey LG" '
-        "wakes), which such a model always has: it hears silence but for the sound files played "
-        "to it, at real time, as its capture card records them",
+        "wakes), on a VM given it (a board wired for it, a model not without one, its state not "
+        "unsupported or unimplemented: beanjar target show): it hears silence but for the sound "
+        "files played to it, at real time, as its capture card records them",
         under=io,
         dest="verb",
     )

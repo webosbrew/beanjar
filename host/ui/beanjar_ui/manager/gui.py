@@ -22,9 +22,22 @@ beanjar) as a Gio.Subprocess and stream its output, so the main loop never block
 that extracts a .epk or copies a firmware into the VM's folder (python3 -m beanjar.vm.create, with a
 progress dialog over New VM; one that does neither is made at once).
 
+The VMs of the other registered hosts follow this machine's in the list, one section per host
+(hosts.py): their rows come from `beanjar list --host H --json` run in a thread every 10 s and after
+an action, a host that does not answer is a warning line under its name, and their actions are the
+CLI with HOST/NAME as Operation subprocesses. Nothing of this machine's library is read for them.
+
+A search bar over the list (Ctrl+F, or typing into it) and the header's filter menu (Machine, State)
+narrow it (filters.py, a Gtk.FilterListModel between the store and the list); a selected VM they
+hide is deselected and selected again when it shows.
+
 The viewer is a separate process (beanjar-viewer, run/viewer.pid), as with the CLI's `view`: the
 viewer's core handles signals and SDL audio process-wide, so one embedded in this window would
 take the manager down with it and allow only one viewer per manager.
+
+Whatever the window reads of the library, the core and the CLI, and the threads, timers and file
+monitors it runs on, it asks through one Backend (backend.py), so that the unit tests can give it a
+scripted one (tests/lib/fakebackend.py).
 
 The window's and dialogs' layouts are host/ui/data/manager/*.blp, as templates (widgets.py); this is
 what they do.
@@ -35,7 +48,6 @@ import codecs
 import os
 import signal
 import sys
-import threading
 import time
 import traceback
 
@@ -43,40 +55,35 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from beanjar import base, paths  # noqa: E402
+from beanjar import base  # noqa: E402
 from beanjar.base import OFF, RUNNING, STARTING, Error  # noqa: E402
-from beanjar.board import nvm  # noqa: E402
 from beanjar.board import prepare as board_prepare  # noqa: E402
-from beanjar.devices import rotation  # noqa: E402
 from beanjar.display import gpu  # noqa: E402
-from beanjar.firmware import (  # noqa: E402
-    install,
-    probe,  # noqa: E402
-    targets,
-)
+from beanjar.firmware import targets  # noqa: E402
 from beanjar.firmware.install import fmt_size  # noqa: E402
-from beanjar.runtime import capacity, hostprocs, lifecycle, poweroff, vmunits  # noqa: E402
-from beanjar.vm import create
+from beanjar.runtime import poweroff, vmunits  # noqa: E402
 from beanjar.vm import library as vm_library  # noqa: E402
 from beanjar.vm import settings as vm_settings
 from beanjar.vm.library import Library  # noqa: E402
-from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk  # noqa: E402
 
 from .. import no_display  # noqa: E402
-from . import header, picture, summary_facts  # noqa: E402
+from . import filters, header, hosts, picture, summary_facts  # noqa: E402
+from .backend import BROKEN, Backend  # noqa: E402
+from .hosts import fmt_mem, fw_label  # noqa: E402
 
-PKG_PARENT = os.path.dirname(os.path.dirname(os.path.abspath(vm_library.__file__)))  # beanjar's
 TAIL_BYTES = 24 * 1024
 QMP_EVERY = 5  # ticks between QMP cross-checks
 CONSOLE_COALESCE_MS = 500  # a console monitor's events within this are one read (one redraw)
-BROKEN = "Error"  # the phase of a VM whose vm.toml does not read
 
 
 class VMItem(GObject.Object):
     """A VM of the list; its row (widgets.VMRow) shows these properties. phase: core's state, or
     Starting while a start runs; state: its text (with QMP's detail); fw: the firmware's name,
     specs: the platform (VM.platform_title), the firmware shortened (fw_label), memory and CPUs;
-    activity: uptime and CPU% while it runs."""
+    activity: uptime and CPU% while it runs. A VM of another host (host) is named HOST/NAME and
+    has its rows from hosts.row_props; a host that has none, or does not answer, has one item of
+    kind "note", whose specs is the line."""
 
     __gtype_name__ = "BeanjarVMItem"
     name = GObject.Property(type=str, default="")
@@ -84,65 +91,15 @@ class VMItem(GObject.Object):
     state = GObject.Property(type=str, default="")
     fw = GObject.Property(type=str, default="")
     specs = GObject.Property(type=str, default="")
+    platform = GObject.Property(type=str, default="")  # "webOS 23": what the search matches
     activity = GObject.Property(type=str, default="")
     viewer = GObject.Property(type=bool, default=False)
+    host = GObject.Property(type=str, default="")  # a registered host's name; "" is this machine
+    kind = GObject.Property(type=str, default="vm")  # "note": a host's line (why it has no rows)
 
     def set(self, key, value):
         if self.get_property(key) != value:
             self.set_property(key, value)
-
-
-class Operation:
-    """The CLI (or module, e.g. beanjar.vm.create) as a Gio.Subprocess; on_line(line) per output line,
-    on_done(exit status)."""
-
-    def __init__(self, library, args, on_line, on_done, module="beanjar"):
-        self.on_line, self.on_done = on_line, on_done
-        launcher = Gio.SubprocessLauncher.new(
-            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE
-        )
-        path = os.environ.get("PYTHONPATH")
-        launcher.setenv("PYTHONPATH", PKG_PARENT + (os.pathsep + path if path else ""), True)
-        launcher.setenv("PYTHONUNBUFFERED", "1", True)
-        self.argv = [
-            sys.executable,
-            "-m",
-            module,
-            "--library",
-            library.root,
-            *(["--repo", library.known_repo] if library.known_repo else []),
-            *args,
-        ]
-        self.proc = launcher.spawnv(self.argv)
-        self.stream = Gio.DataInputStream.new(self.proc.get_stdout_pipe())
-        self.rc = None
-        self._read()
-
-    def _read(self):
-        self.stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self._got)
-
-    def _got(self, stream, res):
-        try:
-            line, _n = stream.read_line_finish_utf8(res)
-        except GLib.Error:
-            line = None
-        if line is None:
-            self.proc.wait_async(None, self._exited)
-            return
-        self.on_line(line)
-        self._read()
-
-    def _exited(self, proc, res):
-        try:
-            proc.wait_finish(res)
-        except GLib.Error:
-            pass
-        self.rc = proc.get_exit_status() if proc.get_if_exited() else 128 + proc.get_term_sig()
-        self.on_done(self.rc)
-
-    def cancel(self):
-        if self.rc is None:
-            self.proc.send_signal(signal.SIGTERM)
 
 
 def log_append(view, text, clear=False):
@@ -155,33 +112,15 @@ def log_append(view, text, clear=False):
     buf.insert_with_tags(buf.get_end_iter(), text, tag)
 
 
-def fw_label(fw):
-    """A firmware as the list shows it: an imported one's name (<version>-<...>_DTV_<platform>_<...>,
-    as epk2extract names it) as "<platform> <version>", anything else (a directory) as its name."""
-    version, _sep, rest = fw.partition("-")
-    parts = rest.split("_")
-    if "DTV" in parts[:-1] and version.replace(".", "").isdigit():
-        return f"{parts[parts.index('DTV') + 1]} {version}"
-    return fw
-
-
-def untested_suffix(fw_dir):
+def untested_suffix(untested):
     """ " (not tested yet: may not boot)" after a firmware whose target has never booted
-    (targets.tested), "" otherwise or if its target cannot be told."""
-    try:
-        target = probe.firmware_target(fw_dir)
-    except ValueError:
-        return ""
-    return "" if targets.tested(target) else f" ({targets.UNTESTED})"
+    (Backend.firmware_untested), "" otherwise."""
+    return f" ({targets.UNTESTED})" if untested else ""
 
 
 def widgets_phase(phase, widgets):
     """The state dot's style class for phase, as the VM list's rows colour it."""
     return widgets.VMRow.PHASE_CLASS.get(phase, "dimmed")
-
-
-def fmt_mem(mib):
-    return f"{mib // 1024} GiB" if mib >= 1024 and mib % 1024 == 0 else f"{mib} MiB"
 
 
 def dropdown(d, options, value=None):
@@ -198,56 +137,6 @@ def dropdown_value(d):
 
 
 home_path = vm_library.home_path
-
-
-def elsewhere_rows(lib, units):
-    """The VMs up in beanjar.slice that are not lib's, as `beanjar list --all` finds them (units: a
-    vmunits.vm_units() snapshot): another library's (a development library's) VM, with its library, or
-    a unit of another RUN_DIR (a regress target's), with that directory. Each a dict: key, name,
-    state, address, where (the library or run directory, ~ shortened), tooltip, and library (the
-    core.Library a Stop goes to; None for a unit of no library). Asks systemd: off the main loop."""
-    from beanjar.cli.vms import unit_row
-
-    shown = set()
-    for vm in lib.vms():
-        shown |= {vmunits.vm_unit_name(vm.dir), vm.unit_name(), f"webOS VM {vm.run_dir}"}
-    rows = []
-    for unit, props in sorted(units.items()):
-        if unit in shown or props.get("Description") in shown:
-            continue
-        vm = vm_library.unit_vm(props)
-        if vm is not None:
-            try:
-                st, detail = vm.state(units=units)
-                address = vm.lan_address() or vm.address() or ""
-            except Error as e:
-                st, detail, address = BROKEN, str(e), ""
-            rows.append(
-                {
-                    "key": unit,
-                    "name": vm.name,
-                    "state": st + (f" ({detail})" if detail else ""),
-                    "address": address,
-                    "where": home_path(vm.library.root),
-                    "tooltip": f"{vm.name} of the library {vm.library.root} (unit {unit})",
-                    "library": vm.library,
-                }
-            )
-            continue
-        r = unit_row(unit, props)
-        rows.append(
-            {
-                "key": unit,
-                "name": r["name"],
-                "state": r["state"],
-                "address": r["lan_address"] or r["address"] or "",
-                "where": home_path(r["run_dir"]) if r["run_dir"] else unit,
-                "tooltip": f"unit {unit}"
-                + (f", run directory {r['run_dir']}" if r["run_dir"] else ""),
-                "library": None,
-            }
-        )
-    return rows
 
 
 # The window's actions (win.<key>): what they run, and their keyboard shortcuts.
@@ -267,7 +156,7 @@ SUMMARY = (
     ("state", "State"),
     ("platform", "Platform"),
     ("fw", "Firmware"),
-    ("mem", "Memory (MiB)"),
+    ("mem", "Memory"),
     ("gpu", "GPU"),
     ("smp", "CPUs"),
     ("free_page_reporting", "Free page reporting"),
@@ -288,12 +177,13 @@ SUMMARY = (
 
 
 class Manager:
-    def __init__(self, app, library, open_folders=True):
+    def __init__(self, app, library=None, open_folders=True, backend=None):
+        """The window of library (a beanjar.vm.library.Library) through Backend, or of backend."""
         from . import widgets  # the templates: imported after main()'s --ui-dir
 
         self.widgets = widgets
         self.app = app
-        self.lib = library
+        self.backend = backend if backend is not None else Backend(library)
         self.open_folders = open_folders
         self.ops = {}  # VM name -> Operation (start/stop/wipe/unview)
         self.create_op = None  # the New VM being made (python3 -m beanjar.vm.create)
@@ -305,7 +195,7 @@ class Manager:
         self.cpu = {}  # VM name -> (ticks, monotonic)
         self.cpu_text = {}  # VM name -> its last CPU% ("58%"), as its row shows it
         self.gpu = {}  # VM name -> (QEMU pid, its gpu.Sampler, its last status)
-        self.watches = {}  # key -> (path, its stat signature, Gio.FileMonitor)
+        self.watches = {}  # key -> (path, its stat signature, its monitor: Backend.watch_dir)
         self.console_monitor = None
         self.console_path = None
         self.console_sig = None  # console.log's (dev, ino, size, mtime) when last read
@@ -325,7 +215,19 @@ class Manager:
         self.dialog = None
         self.messages = []  # every toast's text, the last one last
         self.refresh_pending = False
+        self.filter = filters.Filter()  # the list's search and filters; this session's only
+        self.hidden_selection = None  # the selected VM a filter hides, selected again when it shows
+        self.filter_hosts = None  # the hosts the filter menu was built for
         self.states = {}  # VM name -> (state, detail, QEMU pid, viewer pid)
+        # the VMs of the other registered hosts (hosts.py): keyed HOST/NAME, from the CLI
+        self.hosts = []  # the registered hosts' names, in the order they are listed
+        self.host_results = {}  # host -> its last hosts.HostRows
+        self.remote_rows = {}  # HOST/NAME -> its row of `beanjar list --json`
+        self.remote_show = {}  # HOST/NAME -> its `beanjar show --json`, the selected one's
+        self.want_select = None  # a remote VM to select once the hosts list it (after a rename)
+        self.remote_polling = False  # the thread asking the hosts is running
+        self.remote_again = False  # ask again as soon as it is done (an action finished)
+        self.show_pending = set()  # keys whose show is being asked
 
         from . import ui
 
@@ -334,17 +236,24 @@ class Manager:
         self.win = self.widgets.ManagerWindow(application=app)
         self.store = Gio.ListStore(item_type=VMItem)
         self.vm_list = self.win.vm_list
-        self.vm_list.bind_model(self.store, self.widgets.VMRow)
+        # the rows are the store's items that the search and filters pass (filters.py): a
+        # Gtk.FilterListModel, so a change of the filter adds and removes only the rows that differ
+        self.match = Gtk.CustomFilter.new(lambda item: filters.visible(self.filter, item))
+        self.shown = Gtk.FilterListModel(model=self.store, filter=self.match)
+        self.vm_list.bind_model(self.shown, self.widgets.VMRow)
         self.vm_list.connect("row-selected", lambda *_: self.selection_changed())
+        self.vm_list.set_header_func(self._section_header)
         self.last_index = 0  # the selected row's, for the one to select after it goes
         self.win.on_secondary_click = lambda row, x, y: self.context_menu(row.item.name, x, y)
         self.win.on_activate = self.activate
         self.vm_menu = Gtk.PopoverMenu.new_from_model(self.win.vm_context_menu)
-        self.vm_menu.set_parent(self.vm_list)
+        # on the scrolled window, not the list: a popover inside the viewport takes the focus when it
+        # opens and the viewport scrolls to it, to the list's top, leaving the menu at its corner
+        self.vm_menu.set_parent(self.vm_list.get_ancestor(Gtk.ScrolledWindow))
         self.vm_menu.set_has_arrow(False)
         self.vm_menu.set_halign(Gtk.Align.START)
         home = os.path.expanduser("~")
-        root = self.lib.root
+        root = self.backend.root
         # the library's path: the title's tooltip, so a narrow window does not cut the title
         self.win.window_title.set_tooltip_text(
             "~" + root[len(home) :] if root.startswith(home + os.sep) else root
@@ -364,6 +273,7 @@ class Manager:
             "rename": self.rename,
             "clone": self.clone,
             "settings": self.settings,
+            "screenshot": self.screenshot,
             "logs": self.open_logs,
             "folder": self.open_vm_folder,
             "delete": self.delete,
@@ -387,10 +297,11 @@ class Manager:
         self.actions["settings-page"] = action
         # The reconnect option: its state is read from the library's config before it is
         # connected, so start-up does not write it.
+        self.setup_filters(app)
         self.reconnect = Gio.SimpleAction.new_stateful(
             "auto-reconnect",
             None,
-            GLib.Variant.new_boolean(bool(self.lib.config.get("auto_reconnect", True))),
+            GLib.Variant.new_boolean(bool(self.backend.option("auto_reconnect", True))),
         )
         self.reconnect.connect("change-state", self._reconnect_changed)
         self.win.add_action(self.reconnect)
@@ -413,9 +324,11 @@ class Manager:
         self.summary_view.inspector_slot.append(self.inspector)
         # the TV picture: `beanjar screenshot` in a thread (picture.Pictures)
         self.pictures = picture.Pictures(
-            lambda name, words: picture.beanjar_argv(self.lib, name, words),
-            self._rotation,
-            env=picture.cli_env(PKG_PARENT),
+            self.backend.screenshot_argv,
+            self.backend.rotation,
+            env=self.backend.cli_env(),
+            run=self.backend.screenshot_run,
+            thread=self.backend.thread,
         )
         self.pictures.connect("changed", lambda _p, name: self.update_picture(name))
         self.summary_view.picture.on_click = lambda: self.guard(self.picture_clicked)
@@ -428,25 +341,18 @@ class Manager:
         self.details.set_visible_child_name("summary")
 
         # Viewers and VMs already running are found from their pidfiles.
-        for vm in self.lib.vms():
+        for vm in self.backend.vms():
             if vm.viewer_pid() and vm.pid():
                 self.want_viewer[vm.name] = vm.pid()
         self.safe_refresh(qmp=True)
         self._poll()
-        self.timer = GLib.timeout_add(1000, self._tick)
+        self.poll_hosts()
+        self.timer = self.backend.timeout(1000, self._tick)
         self.win.connect("close-request", self._closing)
 
     # -- helpers --
-    def _monitor(self, path, cb):
-        try:
-            m = Gio.File.new_for_path(path).monitor(Gio.FileMonitorFlags.NONE, None)
-        except GLib.Error:
-            return None
-        m.connect("changed", lambda *_: cb())
-        return m
-
     def _watch(self, key, path):
-        """A Gio.FileMonitor on directory path, queueing a refresh; armed again when path is made
+        """A monitor on directory path (Backend.watch_dir), queueing a refresh; armed again when path is made
         anew (a monitor follows the inode it was armed on, which a removed directory takes with it).
         A directory that is not there has none: its parent's monitor sees it come."""
         try:
@@ -461,28 +367,12 @@ class Manager:
             w[2].cancel()
         m = None
         if sig is not None:
-            try:
-                m = Gio.File.new_for_path(path).monitor_directory(
-                    Gio.FileMonitorFlags.WATCH_MOVES, None
-                )
-                m.connect("changed", self._changed, key)
-            except GLib.Error:
-                m = None
+            m = self.backend.watch_dir(path, lambda gone, key=key: self._changed(key, gone))
         self.watches[key] = (path, sig, m)
 
-    def _changed(self, _monitor, file, _other, event, key):
+    def _changed(self, key, gone):
         # the directory itself removed or moved away: its monitor is spent; the refresh arms another
-        if (
-            event
-            in (
-                Gio.FileMonitorEvent.DELETED,
-                Gio.FileMonitorEvent.MOVED_OUT,
-                Gio.FileMonitorEvent.UNMOUNTED,
-            )
-            and file is not None
-            and key in self.watches
-            and file.get_path() == self.watches[key][0]
-        ):
+        if gone and key in self.watches:
             w = self.watches.pop(key)
             if w[2] is not None:
                 w[2].cancel()
@@ -503,9 +393,9 @@ class Manager:
             traceback.print_exception(exc, file=sys.stderr)
 
     def _closing(self, _win):
-        GLib.source_remove(self.timer)
+        self.backend.cancel(self.timer)
         if self.console_pending is not None:
-            GLib.source_remove(self.console_pending)
+            self.backend.cancel(self.console_pending)
             self.console_pending = None
         self.inspector.closed = True
         if self.create_op:  # a New VM being made is cancelled: it leaves nothing
@@ -536,9 +426,11 @@ class Manager:
 
     def context_menu(self, name, x, y):
         """The list's context menu (vm_menu) for VM name, at (x, y) of the list."""
-        self.select(name)
+        if not self.select(name):  # a host's note is no VM
+            return
+        _, at = self.vm_list.compute_point(self.vm_menu.get_parent(), Graphene.Point().init(x, y))
         rect = Gdk.Rectangle()
-        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+        rect.x, rect.y, rect.width, rect.height = int(at.x), int(at.y), 1, 1
         self.vm_menu.set_pointing_to(rect)
         self.vm_menu.popup()
 
@@ -548,22 +440,212 @@ class Manager:
         return row.item.name if row else None
 
     def select(self, name):
+        item = self.item_named(name)
+        if item is None:
+            return False
+        if not filters.visible(self.filter, item):
+            self.clear_filters()  # asked for by name (a new or renamed VM): show it
+        row = self.find_row(name)
+        if row is None or not row.get_selectable():  # a host's note is no VM
+            return False
+        self.vm_list.select_row(row)
+        return True
+
+    def item_named(self, name):
         for i in range(self.store.get_n_items()):
             if self.store.get_item(i).name == name:
-                self.vm_list.select_row(self.vm_list.get_row_at_index(i))
-                return True
-        return False
+                return self.store.get_item(i)
+        return None
+
+    def find_row(self, name):
+        """The row of the VM name, None if it is not in the list or the filters hide it."""
+        for i in range(self.shown.get_n_items()):
+            if self.shown.get_item(i).name == name:
+                return self.vm_list.get_row_at_index(i)
+        return None
 
     def keep_selection(self):
-        """A VM stays selected: the one after a removed one (or the new last), the first at start."""
-        n = self.store.get_n_items()
-        if n and self.vm_list.get_selected_row() is None:
-            self.vm_list.select_row(self.vm_list.get_row_at_index(min(self.last_index, n - 1)))
+        """A VM stays selected: the one after a removed one (or the new last), the first at start;
+        a host's note (not a VM) is passed over (the filters' hidden rows are not in the list);
+        while a filter hides the selected VM nothing is selected (the Summary shows its empty
+        state)."""
+        n = self.shown.get_n_items()
+        if self.hidden_selection and self.item_named(self.hidden_selection) is None:
+            self.hidden_selection = None  # it is gone
+        if n and self.vm_list.get_selected_row() is None and not self.hidden_selection:
+            start = min(self.last_index, n - 1)
+            for i in [*range(start, n), *range(start - 1, -1, -1)]:
+                row = self.vm_list.get_row_at_index(i)
+                if row is not None and row.get_selectable():
+                    self.vm_list.select_row(row)
+                    return
+
+    # -- search and filters (filters.py) --
+    def setup_filters(self, app):
+        win = self.win
+        bar, entry = win.search_bar, win.search_entry
+        bar.connect_entry(entry)
+        bar.set_key_capture_widget(win)  # typing anywhere in the window starts a search
+        entry.connect("search-changed", self._search_changed)
+        bar.connect("notify::search-mode-enabled", self._search_mode)
+        win.clear_filters.connect("clicked", lambda _b: self.clear_filters())
+        action = Gio.SimpleAction.new("search", None)
+        action.connect("activate", lambda *_: self.open_search())
+        win.add_action(action)
+        app.set_accels_for_action("win.search", ["<Control>f"])
+        for key, attr in (("filter-machine", "machine"), ("filter-state", "state")):
+            action = Gio.SimpleAction.new_stateful(
+                key, GLib.VariantType.new("s"), GLib.Variant.new_string(getattr(self.filter, attr))
+            )
+            action.connect("activate", lambda a, v, attr=attr: self._filter_chosen(attr, v))
+            win.add_action(action)
+        # a filter that is set shows in the button, in the accent colour as libadwaita's links do
+        style = Gtk.CssProvider()
+        style.load_from_data(b"menubutton.filtering image { color: @accent_color; }")
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+        self.update_filter_menu()
+        self.update_filter_state()
+
+    def open_search(self):
+        self.win.split.set_show_sidebar(True)  # narrow: the list overlays the details
+        self.win.search_bar.set_search_mode(True)
+        self.win.search_entry.grab_focus()
+
+    def _search_changed(self, entry):
+        if entry.get_text() != self.filter.query:
+            self.filter.query = entry.get_text()
+            self.apply_filter()
+
+    def _search_mode(self, bar, _pspec):
+        if not bar.get_search_mode():  # Escape closes it and clears the search
+            self.win.search_entry.set_text("")
+
+    def _filter_chosen(self, attr, value):
+        setattr(self.filter, attr, value.get_string())
+        self.win.lookup_action("filter-" + attr).set_state(value)
+        self.apply_filter()
+
+    def clear_filters(self):
+        self.filter.clear()
+        self.win.search_entry.set_text("")
+        self.win.search_bar.set_search_mode(False)
+        for key, attr in (("filter-machine", "machine"), ("filter-state", "state")):
+            self.win.lookup_action(key).set_state(
+                GLib.Variant.new_string(getattr(self.filter, attr))
+            )
+        self.apply_filter()
+
+    def update_filter_menu(self):
+        """The filter button's menu: Machine (only once a host is registered; All, This machine,
+        each host) and State, radio items of the stateful actions win.filter-*."""
+
+        def section(title, action, choices):
+            menu = Gio.Menu()
+            for value, label in choices:
+                item = Gio.MenuItem.new(label, None)
+                item.set_action_and_target_value(action, GLib.Variant.new_string(value))
+                menu.append_item(item)
+            root.append_section(title, menu)
+
+        root = Gio.Menu()
+        if self.hosts:
+            section(
+                "Machine",
+                "win.filter-machine",
+                [(filters.ALL, "All"), (filters.LOCAL, "This machine")]
+                + [(h, h) for h in self.hosts],
+            )
+        section("State", "win.filter-state", filters.STATES)
+        self.win.filter_button.set_menu_model(root)
+        self.filter_hosts = list(self.hosts)
+
+    def apply_filter(self):
+        """The list under the search and filters, without making its rows anew: the selected VM
+        stays selected while it shows; one that is hidden is deselected (the Summary shows its
+        empty state) and selected again when it shows."""
+        before = self.selected()
+        self.match.changed(Gtk.FilterChange.DIFFERENT)
+        if not self.selected():
+            # the model makes anew the rows from the first to the last that changed, so the
+            # selected one may have been made anew too: select it again if it shows
+            want = before or self.hidden_selection
+            row = self.find_row(want) if want else None
+            if row is not None:
+                self.vm_list.select_row(row)  # selection_changed ends the hidden selection
+            elif before:
+                self.hidden_selection = before
+                self.selection_changed()
+        self.update_filter_state()
+
+    def update_filter_state(self):
+        """Whatever the filters hide is said: the button is accented, "N of M VMs" is under the
+        search, and a list with nothing left is the "No VMs Match" page."""
+        win, f = self.win, self.filter
+        entries = [self.store.get_item(i) for i in range(self.store.get_n_items())]
+        shown, total = filters.counts(f, entries)
+        button = win.filter_button
+        if f.narrowed:
+            button.add_css_class("filtering")
+        else:
+            button.remove_css_class("filtering")
+        button.set_tooltip_text("Filter VMs (a filter is set)" if f.narrowed else "Filter VMs")
+        button.update_property(
+            [Gtk.AccessibleProperty.LABEL],
+            ["Filter VMs, a filter is set" if f.narrowed else "Filter VMs"],
+        )
+        win.filter_summary.set_visible(f.active and total > 0)
+        win.filter_summary.set_text(f"{shown} of {total} VMs")
+        # a down host that the Machine choice names keeps its warning line: not an empty list
+        warned = any(
+            e.kind == "note" and e.host == f.machine and filters.visible(f, e) for e in entries
+        )
+        empty = f.active and total > 0 and shown == 0 and not warned
+        win.list_stack.set_visible_child_name("nomatch" if empty else "list")
+        if empty:
+            parts = []
+            if f.query.strip():
+                parts.append(f"search \u201c{f.query.strip()}\u201d")
+            if f.machine != filters.ALL:
+                parts.append(
+                    "machine " + ("this machine" if f.machine == filters.LOCAL else f.machine)
+                )
+            if f.state != filters.ALL:
+                parts.append("state " + dict(filters.STATES)[f.state].lower())
+            win.nomatch.set_description("No VM fits " + ", ".join(parts) + ".")
+
+    @staticmethod
+    def is_remote(name):
+        """Whether list key name is a VM of another host (HOST/NAME)."""
+        return bool(name) and "/" in name
+
+    def local_count(self):
+        """The items of this machine's VMs, which come first in the store."""
+        n = 0
+        while n < self.store.get_n_items() and not self.store.get_item(n).host:
+            n += 1
+        return n
+
+    def _section_header(self, row, before):
+        """The list's section headers: this machine's VMs (named once a host is registered) and
+        each host's, by the host's name."""
+        host = row.item.host
+        if (before is not None and before.item.host == host) or not self.hosts:
+            row.set_header(None)
+            return
+        label = row.get_header()
+        if not isinstance(label, Gtk.Label):
+            label = Gtk.Label(xalign=0, margin_top=10, margin_bottom=4, margin_start=12)
+            label.add_css_class("heading")
+            label.add_css_class("dimmed")
+            row.set_header(label)
+        label.set_text(host or "This machine")
 
     def queue_refresh(self):
         if not self.refresh_pending:
             self.refresh_pending = True
-            GLib.timeout_add(100, self._queued)
+            self.backend.timeout(100, self._queued)
 
     def _queued(self):
         self.refresh_pending = False
@@ -598,6 +680,8 @@ class Manager:
         except Exception as e:  # noqa: BLE001
             self.log_error("the picture", e)
         self._poll()
+        if self.tick % hosts.REFRESH_S == 0:
+            self.poll_hosts()
         return True
 
     def safe_refresh(self, qmp=False):
@@ -611,40 +695,25 @@ class Manager:
         """A snapshot of what systemd knows, taken off the main loop (a thread; one at a time): the
         VMs' units (vmunits.vm_units), the selected VM's admission (the machine's max_running,
         core.running_refusal, then capacity.admission, which asks the units of the library's VMs) and
-        the VMs running elsewhere (elsewhere_rows); _polled takes it."""
+        the VMs running elsewhere (elsewhere_rows): Backend.poll; _polled takes it."""
         if self.polling:
             return
         self.polling = True
         name = self.selected()
         name = (
             name
-            if name and self.states.get(name, (OFF,))[0] == OFF and name not in self.broken
+            if name
+            and not self.is_remote(name)
+            and self.states.get(name, (OFF,))[0] == OFF
+            and name not in self.broken
             else None
         )
-        lib = self.lib
+        backend = self.backend
 
         def work():
-            result = {}
-            try:
-                units = vmunits.vm_units()
-                result["units"] = units
-                if name:
-                    try:
-                        vm = lib.vm(name)
-                        result["blocked"] = {
-                            name: vm_library.running_refusal(
-                                name, vm.run_dir, vmunits.vm_unit_name(vm.dir), units=units
-                            )
-                            or capacity.admission(vm)
-                        }
-                    except Exception:  # noqa: BLE001 - a VM that does not read cannot start anyway
-                        result["blocked"] = {}
-                result["elsewhere"] = elsewhere_rows(lib, units)
-            except Exception as e:  # noqa: BLE001
-                result["error"] = e
-            GLib.idle_add(self._polled, result)
+            GLib.idle_add(self._polled, backend.poll(name))
 
-        threading.Thread(target=work, name="beanjar-gui-units", daemon=True).start()
+        self.backend.thread("beanjar-gui-units", work)
 
     def _polled(self, result):
         self.polling = False
@@ -674,34 +743,46 @@ class Manager:
         return False
 
     def refresh(self, qmp=False):
-        names = self.lib.names()
-        for i in reversed(range(self.store.get_n_items())):
+        names = self.backend.names()
+        for i in reversed(range(self.local_count())):
             if self.store.get_item(i).name not in names:
                 self.store.remove(i)
-        have = {self.store.get_item(i).name for i in range(self.store.get_n_items())}
+        have = {self.store.get_item(i).name for i in range(self.local_count())}
         for n in names:
             if n not in have:
                 pos = sum(1 for h in have if h < n)
                 self.store.insert(pos, VMItem(name=n))
                 have.add(n)
         self._unwatch({"vms"} | {(k, n) for n in names for k in ("vm", "run")})
-        self._watch("vms", self.lib.vms_dir)
+        self._watch("vms", self.backend.vms_dir)
         old, self.states, self.broken = self.states, {}, {}
-        for i in range(self.store.get_n_items()):
+        for i in range(self.local_count()):
             item = self.store.get_item(i)
-            vm = vm_library.VM(
-                self.lib, item.name
-            )  # not lib.vm: its vm.toml may go while this runs
+            vm = self.backend.vm(item.name)  # not lib.vm: its vm.toml may go while this runs
             self._watch(("vm", item.name), vm.dir)
             self._watch(("run", item.name), vm.run_dir)
             try:
                 self._refresh_vm(item, vm, old, qmp)
             except Exception as e:  # noqa: BLE001 - one VM must not take the others with it
                 self._broken(item, vm, e)
+        self.refilter()
         self.keep_selection()
         self.update_empty()
         self.update_actions()
         self.update_details()
+
+    def refilter(self):
+        """After the rows changed (a VM's state, the hosts' answers): apply the filters again."""
+        if self.filter.reset_machine_if_gone(self.hosts):
+            self.win.lookup_action("filter-machine").set_state(
+                GLib.Variant.new_string(self.filter.machine)
+            )
+        if self.filter_hosts != self.hosts:
+            self.update_filter_menu()
+        if self.filter.active or self.hidden_selection:
+            self.apply_filter()
+        else:
+            self.update_filter_state()
 
     def _refresh_vm(self, item, vm, old, qmp):
         st, detail = vm.state(qmp=qmp, units=self.units)
@@ -713,11 +794,12 @@ class Manager:
         c = vm.config
         fw = vm.firmware_name()
         smp = int(c.get("smp", 0) or 0)
+        platform = vm.platform_title()
         specs = " · ".join(
             filter(
                 None,
                 (
-                    vm.platform_title(),
+                    platform,
                     fw_label(fw),
                     fmt_mem(vm.mem() or 0),
                     f"{smp} CPU{'s' if smp != 1 else ''}",
@@ -730,6 +812,7 @@ class Manager:
         item.set("state", phase + (f" ({detail})" if detail else ""))
         item.set("fw", fw)
         item.set("specs", specs)
+        item.set("platform", platform)
         self._activity(item, pid)
         item.set("viewer", bool(vpid))
         self._reconnect(vm, st, pid, vpid)
@@ -746,7 +829,7 @@ class Manager:
         activity = [
             v
             for v in (
-                vm_library.fmt_duration(hostprocs.uptime_of(pid)) if pid else "",
+                vm_library.fmt_duration(self.backend.uptime(pid)) if pid else "",
                 cpu and f"{cpu} CPU",
                 headline is not None and f"{headline:.0f}% GPU",
             )
@@ -757,14 +840,14 @@ class Manager:
     def _live_tiles(self, pid, cpu, headline):
         """The selected running VM's Uptime, CPU and Memory tiles: what its row shows each second,
         and QEMU's resident memory on the host (with the GPU's use, when known)."""
-        mem = capacity.rss_mib(pid)
+        mem = self.backend.rss_mib(pid)
         self.summary_view.set_tiles(
             {
-                "time": ("Uptime", vm_library.fmt_duration(hostprocs.uptime_of(pid)) or "—", ""),
+                "time": ("Uptime", vm_library.fmt_duration(self.backend.uptime(pid)) or "—", ""),
                 "cpu": ("CPU", cpu or "—", ""),
                 "memory": (
                     "Memory",
-                    summary_facts.fmt_gib(mem) if mem else "—",
+                    fmt_mem(mem) if mem else "—",
                     "on host" + (f" · GPU {headline:.0f}%" if headline is not None else ""),
                 ),
             }
@@ -772,7 +855,7 @@ class Manager:
 
     def _activities(self):
         """Each row's activity, from the QEMU pids the last refresh found."""
-        for i in range(self.store.get_n_items()):
+        for i in range(self.local_count()):
             item = self.store.get_item(i)
             st = self.states.get(item.name)
             if st and st[2] and item.name not in self.broken:
@@ -842,6 +925,243 @@ class Manager:
             f"{r['name']} is a VM of another library, {r['library'].root}.",
         )
 
+    # -- the VMs of other hosts --
+    def poll_hosts(self):
+        """Ask the registered hosts for their VMs (`beanjar list --host H --json`, each in turn),
+        off the main loop and one round at a time; a host's rows are shown as soon as it answers.
+        A round asked for while one runs follows it at once."""
+        if self.remote_polling:
+            self.remote_again = True
+            return
+        self.remote_polling = True
+        self.remote_again = False
+        backend = self.backend
+
+        def work():
+            try:
+                names = backend.hosts()
+            except Exception as e:  # noqa: BLE001 - a config that does not read: no hosts
+                GLib.idle_add(self._hosts_done, e)
+                return
+            GLib.idle_add(self._hosts_known, names)
+            for host in names:
+                GLib.idle_add(self._host_answered, backend.fetch_host(host))
+            GLib.idle_add(self._hosts_done, None)
+
+        self.backend.thread("beanjar-gui-hosts", work)
+
+    def _hosts_known(self, names):
+        self.hosts = names
+        self.host_results = {h: r for h, r in self.host_results.items() if h in names}
+        self.guarded(self.apply_remote, "the hosts' VMs")
+        return False
+
+    def _host_answered(self, answer):
+        self.host_results[answer.host] = answer
+        self.guarded(self.apply_remote, "the hosts' VMs")
+        return False
+
+    def _hosts_done(self, error):
+        self.remote_polling = False
+        if error is not None:
+            self.hosts = []
+            self.host_results = {}
+            self.log_error("the registered hosts", error)
+            self.guarded(self.apply_remote, "the hosts' VMs")
+        key = self.selected()
+        if self.is_remote(key):
+            self.show_async(key)
+        if self.remote_again:
+            self.poll_hosts()
+        return False
+
+    def guarded(self, fn, what):
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001 - the timer must outlive any of it
+            self.log_error(what, e)
+
+    def viewer_of(self, key):
+        """The pid of this machine's open viewer of remote VM key, or None."""
+        return self.backend.remote_viewer_pid(key)
+
+    def apply_remote(self):
+        """The list's tail from what the hosts answered (hosts.entries): the items in place where
+        the same VMs are there, else the tail made anew with the selection kept."""
+        tail = hosts.entries(list(self.host_results.values()), self.hosts)
+        first = self.local_count()
+        want = [e["key"] for e in tail]
+        have = [self.store.get_item(i).name for i in range(first, self.store.get_n_items())]
+        selected = self.selected()
+        if have != want:
+            old = {
+                self.store.get_item(i).name: self.store.get_item(i)
+                for i in range(first, len(have) + first)
+            }
+            items = [
+                old.get(e["key"]) or VMItem(name=e["key"], host=e["host"], kind=e["kind"])
+                for e in tail
+            ]
+            self.store.splice(first, len(have), items)
+        self.remote_rows = {e["key"]: e["row"] for e in tail if e["kind"] == "vm"}
+        for i, e in enumerate(tail):
+            item = self.store.get_item(first + i)
+            if e["kind"] == "note":
+                item.set("specs", e["text"])
+                item.set("phase", "Error" if e.get("warning") else "Off")
+                continue
+            props = hosts.row_props(e["row"])
+            op = self.ops.get(e["key"])
+            if op and op[0] == "start" and props["phase"] == OFF:
+                props["phase"] = STARTING
+                props["state"] = STARTING
+            props["viewer"] = bool(self.viewer_of(e["key"]))
+            for k, v in props.items():
+                item.set(k, v)
+        self.refilter()
+        self.vm_list.invalidate_headers()
+        wanted = self.want_select
+        if wanted in want:
+            self.want_select = None
+            self.select(wanted)
+        elif selected in want and self.selected() != selected:
+            self.select(selected)
+        self.keep_selection()
+        self.update_empty()
+        self.update_actions()
+        if self.is_remote(self.selected()):
+            self.update_details()
+
+    def show_async(self, key):
+        """`beanjar show KEY --json` for the Summary, in a thread (one per VM at a time)."""
+        if key in self.show_pending:
+            return
+        self.show_pending.add(key)
+        backend = self.backend
+
+        def work():
+            GLib.idle_add(self._shown, key, backend.fetch_show(key))
+
+        self.backend.thread("beanjar-gui-show", work)
+
+    def _shown(self, key, data):
+        self.show_pending.discard(key)
+        if data is not None:
+            self.remote_show[key] = data
+            if self.selected() == key:
+                self.guarded(self.update_details, "the Summary")
+        return False
+
+    def run_remote(self, key, kind, args, done=None):
+        """An action of remote VM key: the CLI with HOST/NAME as the other operations run it, and
+        the hosts asked again when it is done."""
+
+        def finished(rc):
+            self.poll_hosts()
+            return done(rc) if done else None
+
+        self.run(key, kind, args, done=finished)
+
+    def run_chain(self, key, kind, commands, saved):
+        """The CLI commands one after the other (a failure ends the chain); saved: the toast when
+        all of them are done."""
+        first, rest = commands[0], commands[1:]
+
+        def done(rc):
+            if rc != 0:
+                return None
+            if rest:
+                self.run_chain(key, kind, rest, saved)
+            else:
+                self.say(saved)
+            return True
+
+        self.run_remote(key, kind, first, done=done)
+
+    def _update_actions_remote(self, name):
+        """update_actions for a VM of another host: what its CLI row says; no local files."""
+        row = self.remote_rows.get(name)
+        st = (row or {}).get("state") or OFF
+        pid = (row or {}).get("pid")
+        vpid = self.viewer_of(name) if row else None
+        busy = name in self.ops
+        off = row is not None and st == OFF and not busy
+        running = row is not None and st in (STARTING, RUNNING) and not busy
+        dbus = row is not None and row.get("display") == "dbus"
+        sens = {k: False for k in self.actions}
+        sens.update(
+            {
+                "new": self.create_op is None,
+                "start": off,
+                "start-connect": off and dbus,
+                "start-reason": off,
+                "shutdown": running,
+                "unplug": running,
+                "connect": dbus and pid is not None and not vpid and not busy,
+                "disconnect": vpid is not None and not busy,
+                "rename": off,
+                "settings": off,
+                "settings-page": off,
+                "delete": off,
+                "screenshot": row is not None and st == RUNNING and not busy,
+                "about": True,
+                "quit": True,
+                "show-output": True,
+            }
+        )
+        for k, on in sens.items():
+            if self.actions[k].get_enabled() != on:
+                self.actions[k].set_enabled(on)
+        self.update_header(
+            header.slot(
+                st if row is not None else None,
+                self.ops[name][0] if busy else None,
+                None,
+                pid is not None,
+                vpid is not None,
+                (row or {}).get("display") or "dbus",
+            )
+        )
+        self.summary_view.set_edit_tooltip(
+            "Shut down to change settings" if row is not None and st != OFF else "Settings…"
+        )
+        self.win.vm_menu_button.set_sensitive(True)
+        self.win.busy.set_visible(
+            bool(self.ops) or self.create_op is not None or self.prepare_op is not None
+        )
+        self.vm_title.set_text(name)
+
+    def _update_details_remote(self, name):
+        """The Summary of a VM of another host: what `list` and `show` give (hosts.summary); the
+        tiles, the picture, the inspector and the files are of this machine's VMs only."""
+        view = self.summary_view
+        self.inspector.refresh(None)
+        self.vnc_panel.refresh(None)
+        view.set_remote(True)
+        row = self.remote_rows.get(name)
+        self._set_console(None)
+        view.set_problem(None)
+        self.update_picture()
+        if row is None:
+            self.summary_values = {}
+            view.update({})
+            return
+        host = hosts.split_key(name)[0]
+        s = hosts.summary(host, row, self.remote_show.get(name))
+        self.summary_values = {**s["values"], "state": s["state"]}
+        view.update(
+            s["values"],
+            tv=s["tv"],
+            source=s["source"],
+            layers=s["layers"],
+            reason=s["reason"],
+            tags=s["tags"],
+            shown=s["shown"],
+        )
+        failed = self.failures.get(name)
+        if failed:
+            view.set_problem(summary_facts.problem(failed=failed))
+
     def update_empty(self):
         """The status page while the library has no VMs (and none runs elsewhere), with New VM."""
         if self.store.get_n_items() or self.elsewhere:
@@ -853,7 +1173,7 @@ class Manager:
         self.win.stack.set_visible_child_name("empty")
 
     def _cpu(self, name, pid):
-        t = hostprocs.proc_times(pid) if pid else None
+        t = self.backend.cpu_seconds(pid) if pid else None
         if t is None:
             self.cpu.pop(name, None)
             return ""
@@ -862,10 +1182,10 @@ class Manager:
         if prev and prev[2] == pid and now - prev[1] < 0.2:
             # a refresh just after the tick's sample: keep that one (an empty CPU% flickers)
             return self.cpu_text.get(name, "")
-        self.cpu[name] = (t[0], now, pid)
+        self.cpu[name] = (t, now, pid)
         if not prev or prev[2] != pid:
             return ""
-        pct = (t[0] - prev[0]) / os.sysconf("SC_CLK_TCK") / (now - prev[1]) * 100
+        pct = (t - prev[0]) / (now - prev[1]) * 100
         return f"{pct:.0f}%"
 
     def _gpu(self, name, pid):
@@ -876,7 +1196,7 @@ class Manager:
         sampler = (
             current[1]
             if current and current[0] == pid
-            else gpu.Sampler(pid, vm_library.VM(self.lib, name).config.get("layers"))
+            else self.backend.gpu_sampler(pid, self.backend.vm(name).config.get("layers"))
         )
         value = sampler.sample()
         self.gpu[name] = (pid, sampler, value)
@@ -896,7 +1216,7 @@ class Manager:
             del self.want_viewer[vm.name]
         elif pid and st == RUNNING and self.auto_reconnect() and vm.name not in self.ops:
             try:
-                self.lib.view(vm.name)
+                self.backend.view(vm.name)
                 self.want_viewer[vm.name] = pid
                 self.say(f"{vm.name}: viewer reconnected")
             except Error as e:
@@ -905,8 +1225,11 @@ class Manager:
 
     def update_actions(self):
         name = self.selected()
+        if self.is_remote(name):
+            self._update_actions_remote(name)
+            return
         st, detail, pid, vpid = self.states.get(name, (OFF, "", None, None))
-        vm = vm_library.VM(self.lib, name) if name else None
+        vm = self.backend.vm(name) if name else None
         if name in self.broken:  # it does not read: only what does not need its settings
             vm = None
         busy = name in self.ops
@@ -936,6 +1259,7 @@ class Manager:
             "logs": name is not None,
             "folder": name is not None,
             "delete": name is not None and (off or name in self.broken and not pid),
+            "screenshot": vm is not None and st == RUNNING and not busy,
         }
         for k, on in sens.items():
             if self.actions[k].get_enabled() != on:
@@ -981,15 +1305,19 @@ class Manager:
 
     def update_details(self):
         name = self.selected()
+        self.summary_view.set_remote(self.is_remote(name))
+        if self.is_remote(name):
+            self._update_details_remote(name)
+            return
         try:  # the selected VM's traffic inspector, a card of its summary
             self.inspector.refresh(
-                vm_library.VM(self.lib, name) if name and name not in self.broken else None
+                self.backend.vm(name) if name and name not in self.broken else None
             )
         except Exception as e:  # noqa: BLE001
             self.log_error("the inspector", e)
         try:  # and its VNC server, while beanjar vnc serves it
             self.vnc_panel.refresh(
-                vm_library.VM(self.lib, name) if name and name not in self.broken else None
+                self.backend.vm(name) if name and name not in self.broken else None
             )
         except Exception as e:  # noqa: BLE001
             self.log_error("the VNC panel", e)
@@ -1002,7 +1330,7 @@ class Manager:
             self.update_picture()
             self._set_console(None)
             return
-        vm = vm_library.VM(self.lib, name)
+        vm = self.backend.vm(name)
         st, detail, pid, vpid = self.states.get(name, (OFF, "", None, None))
         if name in self.broken:
             self.summary_values = {"state": f"{BROKEN}: {self.broken[name]}", "directory": vm.dir}
@@ -1042,7 +1370,7 @@ class Manager:
             + (f", viewer pid {vpid}" if vpid else "")
         )
         fw_dir = vm.firmware_dir()
-        fw_found = bool(probe.root_pak(fw_dir))
+        fw_found = self.backend.firmware_found(fw_dir)
         if not fw_found:
             values["fw"] = f"{fw_dir} (not found)"
         elif vm.firmware_external():
@@ -1104,7 +1432,7 @@ class Manager:
         displayed["address"] = with_ports(values["address"]) if values["address"] else ""
         displayed["lan_address"] = with_ports(lan) if lan else values["lan_address"]
         unit = vm.unit_name() if pid else None
-        restarts = lifecycle.restarts(vm.run_dir) if pid else 0
+        restarts = self.backend.restarts(vm) if pid else 0
         displayed.update(
             directory=home_path(vm.dir),  # ~ shortened; the tooltip has the full path
             logs=home_path(vm.logs_dir),
@@ -1127,7 +1455,7 @@ class Manager:
         source = "External firmware" if vm.firmware_external() else "Managed firmware"
         if not fw_found:
             source = "Firmware missing"
-        elif self._untested(fw_dir):
+        elif self.backend.firmware_untested(fw_dir):
             source += " · not tested yet"
         view.update(
             displayed,
@@ -1175,33 +1503,13 @@ class Manager:
                 return item.phase
         return None
 
-    @staticmethod
-    def _last_run_tile(vm):
+    def _last_run_tile(self, vm):
         """The Last run tile: when its console log or QEMU's output was last written."""
-        when = summary_facts.last_run(vm.logs_dir)
+        when = self.backend.last_run(vm)
         caption = "" if when is None else time.strftime("%Y-%m-%d %H:%M", time.localtime(when))
         return ("Last run", summary_facts.relative_time(when), caption)
 
-    @staticmethod
-    def _untested(fw_dir):
-        try:
-            return not targets.tested(probe.firmware_target(fw_dir))
-        except ValueError:
-            return False
-
     # -- the TV picture --
-    def _rotation(self, name, live):
-        """How far VM name's picture turns (a worker thread's): a portrait model's guest's last
-        rotation report while it runs (live), the angle its set was left at when it is off."""
-        try:
-            vm = vm_library.VM(self.lib, name)
-            if not vm.portrait():
-                return 0
-            angle = rotation.status(vm).get("rotation" if live else "saved")
-        except Exception:  # noqa: BLE001 - no turn is the safe answer
-            return 0
-        return angle if angle in (90, 180, 270) else 0
-
     def update_picture(self, changed=None):
         """The selected VM's picture: taken anew (Pictures.update) at most every 5 s while it runs,
         the Summary is shown, the window active and no viewer open; its last kept one when it is
@@ -1210,7 +1518,7 @@ class Manager:
         if changed is not None and changed != name:
             return
         view = self.summary_view.picture
-        if not name or name in self.broken:
+        if not name or name in self.broken or self.is_remote(name):
             view.show("none", None)
             view.set_action(None)
             return
@@ -1249,9 +1557,7 @@ class Manager:
         """Bring VM name's open viewer (pid vpid) to the front: SIGUSR1, which it presents its
         window on (viewer/main.py); a viewer that does not catch it (an older one) is not sent it,
         since SIGUSR1 would end it."""
-        if hostprocs.catches_signal(vpid, signal.SIGUSR1):
-            os.kill(vpid, signal.SIGUSR1)
-        else:
+        if not self.backend.present_viewer(vpid):
             self.say(f"{name}: the viewer is already open (pid {vpid})")
 
     def summary_text(self):
@@ -1263,13 +1569,15 @@ class Manager:
             self.console_path = path
             if self.console_monitor is not None:
                 self.console_monitor.cancel()
-            self.console_monitor = self._monitor(path, self._console_changed) if path else None
+            self.console_monitor = (
+                self.backend.watch_file(path, self._console_changed) if path else None
+            )
             self._update_console()
 
     def _console_changed(self):
         """The console's monitor: one read for a burst of events (a guest writing line by line)."""
         if self.console_pending is None:
-            self.console_pending = GLib.timeout_add(CONSOLE_COALESCE_MS, self._console_due)
+            self.console_pending = self.backend.timeout(CONSOLE_COALESCE_MS, self._console_due)
 
     def _console_due(self):
         self.console_pending = None
@@ -1345,8 +1653,12 @@ class Manager:
         row = self.vm_list.get_selected_row()
         if row is not None:
             self.last_index = row.get_index()
+            self.hidden_selection = None
         self.update_actions()
         self.update_details()
+        key = self.selected()
+        if self.is_remote(key):
+            self.show_async(key)
 
     def say(self, text, output=False):
         """A toast; output: with a button that shows the Output page."""
@@ -1358,7 +1670,7 @@ class Manager:
         self.win.toasts.add_toast(toast)
 
     def save_option(self, key, value):
-        self.lib.set_option(key, value)
+        self.backend.set_option(key, value)
 
     def guard(self, cb):
         try:
@@ -1387,7 +1699,7 @@ class Manager:
             self.ops.pop(name, None)
             line(f"[exit {rc}]")
             # the Summary's banner names a failed start or stop until the next one succeeds
-            if kind in summary_facts.FAILED_KINDS and library in (None, self.lib):
+            if kind in summary_facts.FAILED_KINDS and self.backend.is_own(library):
                 if rc:
                     self.failures[name] = (kind, rc)
                 else:
@@ -1400,9 +1712,11 @@ class Manager:
                     output=rc != 0,
                 )
             self.refresh()
+            self.guarded(self.apply_remote, "the hosts' VMs")
 
-        self.ops[name] = (kind, Operation(library or self.lib, args, line, finished))
+        self.ops[name] = (kind, self.backend.run(args, line, finished, library=library))
         self.refresh()
+        self.guarded(self.apply_remote, "the hosts' VMs")
 
     # -- actions --
     def start(self):
@@ -1410,16 +1724,22 @@ class Manager:
 
     def warn_mitm(self, name):
         """Say so when a mode=mitm VM will start without its traffic inspector (mitmtool.py)."""
-        from beanjar.network import mitmtool
-
-        c = self.lib.vm(name).config
+        c = self.backend.existing_vm(name).config
         if vm_settings.guest_net(c.get("link"), c.get("mode")) == "mitm":
-            tool = mitmtool.check()
+            tool = self.backend.mitm_tool()
             if not tool.usable:
                 self.say(f"{name}: the traffic inspector will be off: {tool.problem}")
 
     def start_vm(self, name, reason=None, then=None):
         """Start VM name (`beanjar start`, with --reason: why it runs); then(), once it started."""
+        if self.is_remote(name):
+            self.run_remote(
+                name,
+                "start",
+                hosts.action_args("start", name, *(["--reason", reason] if reason else [])),
+                done=(lambda rc: then() if rc == 0 else None) if then else None,
+            )
+            return
         self.warn_mitm(name)
         self.run(
             name,
@@ -1459,11 +1779,67 @@ class Manager:
         return form
 
     def shutdown(self):
-        return self.shut_down(self.selected(), self.lib, self.selected())
+        if self.is_remote(self.selected()):
+            return self.shut_down_remote(self.selected())
+        return self.shut_down(self.selected(), None, self.selected())
 
     def unplug(self):
         """Unplug…: the Shut Down dialog with Unplug chosen."""
-        return self.shut_down(self.selected(), self.lib, self.selected(), unplug=True)
+        if self.is_remote(self.selected()):
+            return self.shut_down_remote(self.selected(), unplug=True)
+        return self.shut_down(self.selected(), None, self.selected(), unplug=True)
+
+    def shut_down_remote(self, key, unplug=False):
+        """Shut Down… of a VM of another host: the same two choices, `beanjar stop HOST/NAME`
+        (which falls back to a sync where the guest cannot take the signal) or `--unplug`. The
+        VM's reason, if it runs for one, is in the dialog: it is the confirmation --force needs."""
+        reason = (self.remote_rows.get(key) or {}).get("reason") or {}
+        note = f"It runs for: {reason['text']}." if reason.get("text") else ""
+
+        def ok(form):
+            args = ["--unplug"] if form.fields["unplug"].get_active() else []
+            self.run_remote(
+                key,
+                "unplug" if args else "shut down",
+                hosts.action_args("stop", key, *args, "--force"),
+            )
+
+        form = self.widgets.Confirm(
+            f"Shut Down {key}?",
+            " ".join(filter(None, (note, "How should the VM stop?"))),
+            "_Shut Down",
+            ok,
+            destructive=False,
+            on_error=self.say,
+        )
+        form.add_radio(
+            "signal",
+            "Send power-off signal",
+            "webOS powers the TV off, and the VM stops by itself",
+            active=True,
+        )
+        form.add_radio(
+            "unplug",
+            "Unplug (may lose data)",
+            "Kills the VM at once, as a TV losing its power: what webOS has not written to its "
+            "disks is lost",
+        )
+
+        def chosen(*_):
+            unplug_on = form.fields["unplug"].get_active()
+            form.set_response_appearance(
+                "ok",
+                Adw.ResponseAppearance.DESTRUCTIVE
+                if unplug_on
+                else Adw.ResponseAppearance.SUGGESTED,
+            )
+            form.set_response_label("ok", "_Unplug" if unplug_on else "_Shut Down")
+
+        form.fields["unplug"].connect("toggled", chosen)
+        if unplug:
+            form.fields["unplug"].set_active(True)
+        self.show(form)
+        return form
 
     def shut_down(self, name, library, key, note=None, unplug=False):
         """Shut Down… (after VirtualBox's close dialog): the power-off signal (`beanjar stop
@@ -1474,7 +1850,7 @@ class Manager:
         instead. A signal the VM has not powered off on in time, or that webOS refused, offers
         Unplug or waiting again (stop_timed_out). A VM running for a reason (VM.reason) has it in
         the dialog, which is the confirmation stop --force asks for."""
-        vm = vm_library.VM(library, name)
+        vm = self.backend.vm(name, library)
         try:
             why = vm.power_off_refusal()
         except Exception as e:  # noqa: BLE001
@@ -1537,10 +1913,10 @@ class Manager:
         """A `stop --no-fallback` that did not stop the VM: one that has the signal and has not
         powered off in time can be waited for again, or unplugged; one that could not take it
         (it changed since the dialog asked) can be shut down as stop does without it."""
-        vm = vm_library.VM(library, name)
+        vm = self.backend.vm(name, library)
         if not vm.pid():
             return None
-        sent = base.read_pid(vm.power_off_file) == vm.pid()
+        sent = self.backend.power_off_sent(vm)
         d = Adw.AlertDialog(
             heading=f"{name} Has Not Powered Off",
             body=(
@@ -1581,8 +1957,16 @@ class Manager:
         self.connect_vm(self.selected())
 
     def connect_vm(self, name):
-        pid = self.lib.view(name)
-        self.want_viewer[name] = self.lib.vm(name).pid()
+        if self.is_remote(name):  # the viewer opens on this machine, over the host's pipes
+            self.run_remote(
+                name,
+                "connect",
+                hosts.action_args("viewer open", name),
+                done=lambda rc: (self.say(f"{name}: viewer opened"), True)[1] if rc == 0 else None,
+            )
+            return
+        pid = self.backend.view(name)
+        self.want_viewer[name] = self.backend.existing_vm(name).pid()
         self.say(f"{name}: viewer opened (pid {pid})")
         self.refresh()
 
@@ -1594,11 +1978,10 @@ class Manager:
     def wipe(self):
         name = self.selected()
         try:
-            target = self.lib.vm(name).target()
+            state_parts, settings_parts = self.backend.wipe_parts(name)
         except Error as e:
             self.say(f"{name}: {e}")
             return
-        state_parts, settings_parts = targets.state_parts(target), targets.settings_parts(target)
 
         def ok(form):
             parts = [p for p in state_parts if form.fields[p].get_active()]
@@ -1645,10 +2028,23 @@ class Manager:
         """Rename (beanjar rename): the VM, off, under another name; Library.rename refuses a
         front end still open or a name taken, shown in a toast."""
         name = self.selected()
+        remote = self.is_remote(name)
 
         def ok(form):
             new = form.fields["name"].get_text().strip()
-            vm = self.lib.rename(name, new)
+            if remote:
+                host, old = hosts.split_key(name)
+
+                def done(rc):
+                    if rc == 0:
+                        self.want_select = hosts.key_of(host, new)
+                        self.say(f"{name} renamed to {hosts.key_of(host, new)}")
+                        return True
+                    return None
+
+                self.run_remote(name, "rename", hosts.action_args("rename", name, new), done=done)
+                return
+            vm = self.backend.rename(name, new)
             self.refresh()
             self.select(vm.name)
             lan = vm.lan_hostname()
@@ -1666,12 +2062,14 @@ class Manager:
             destructive=False,
             on_error=self.say,
         )
-        entry = form.add_entry("name", "Name", name)
+        current = hosts.split_key(name)[1]
+        entry = form.add_entry("name", "Name", current)
         entry.connect(
             "changed",
             lambda e: form.set_response_enabled(
                 "ok",
-                bool(base.NAME_RE.fullmatch(e.get_text().strip())) and e.get_text().strip() != name,
+                bool(base.NAME_RE.fullmatch(e.get_text().strip()))
+                and e.get_text().strip() != current,
             ),
         )
         form.set_response_enabled("ok", False)
@@ -1703,7 +2101,7 @@ class Manager:
             destructive=False,
             on_error=self.say,
         )
-        taken = {vm.name for vm in self.lib.vms()}
+        taken = {vm.name for vm in self.backend.vms()}
         entry = form.add_entry("name", "Name", self.clone_name(name, taken))
         entry.connect(
             "changed",
@@ -1738,14 +2136,9 @@ class Manager:
         if cfg.get("mem"):
             f["mem"].set_value(int(cfg["mem"]))
         elif not new:
-            self._model_mem(form, self.lib.vm(cfg["name"]).mem())
+            self._model_mem(form, self.backend.existing_vm(cfg["name"]).mem())
         else:  # until a firmware names its model: the largest model's, as a placeholder
-            f["mem"].set_value(
-                max(
-                    filter(None, map(self._board_ram, targets.all_targets())),
-                    default=f["mem"].get_value(),
-                )
-            )
+            f["mem"].set_value(self.backend.largest_board_ram() or f["mem"].get_value())
             self._model_mem(form, None)
         form.mem_initial = int(f["mem"].get_value())
         f["smp"].set_value(int(cfg.get("smp", 4)))
@@ -1768,7 +2161,7 @@ class Manager:
         dropdown(f["display"], vm_settings.DISPLAYS, cfg.get("display", "dbus"))
         dropdown(f["audio"], vm_settings.AUDIOS, cfg.get("audio", "dbus"))
         if not new:
-            form.show_model_key(self.lib.vm(cfg["name"]).has_model_key())
+            form.show_model_key(self.backend.existing_vm(cfg["name"]).has_model_key())
         form.on_browse = lambda row: self.browse(form, row)
         form.on_browse_model_key = lambda: self.browse_model_key(form)
         form.on_change = lambda: self._fw_hints(form)
@@ -1784,14 +2177,15 @@ class Manager:
         form.own_fw = None
         if new:
             sources = [
-                (fw_label(n) + untested_suffix(d), "place", d) for n, d in create.collection()
+                (fw_label(n) + untested_suffix(self.backend.firmware_untested(d)), "place", d)
+                for n, d in self.backend.collection()
             ]
             sources += [("Firmware File (.epk)…", "epk", None), ("Directory…", "dir", None)]
         else:
             sources = []
-            if probe.root_pak(os.path.join(vm_dir, install.OWN_FW)):
-                m = install.manifest(os.path.join(vm_dir, install.OWN_FW)) or {}
-                form.own_fw = m.get("name", install.OWN_FW)
+            own = self.backend.own_firmware(vm_dir)
+            if own is not None:
+                form.own_fw = own
                 sources.append((f"In the VM's Folder: {fw_label(form.own_fw)}", "own", ""))
             sources.append(("Directory in Place…", "dir", None))
         form.sources = sources
@@ -1816,13 +2210,6 @@ class Manager:
         elif kind == "epk":
             value = f["epk"].get_text().strip()
         return kind, value
-
-    def _board_ram(self, target):
-        """The RAM of target's model in the library's checkout (nvm.board_ram), None if it cannot say."""
-        try:
-            return nvm.board_ram(target, paths.Tree(self.lib.repo))
-        except (Error, targets.Error, OSError):  # no checkout known: it cannot say
-            return None
 
     @staticmethod
     def _model_mem(form, mib):
@@ -1851,12 +2238,8 @@ class Manager:
         if form.name_group.get_visible():
             target = None
             if kind in ("dir", "place") and value:
-                try:
-                    if install.has_root(value):
-                        target = install.target_of(value)
-                except Error:
-                    pass
-            self._model_mem(form, self._board_ram(target) if target else None)
+                target = self.backend.firmware_target(value)
+            self._model_mem(form, self.backend.board_ram(target) if target else None)
         new = form.name_group.get_visible()
         f["fwdir"].set_visible(kind == "dir")
         f["epk"].set_visible(kind == "epk")
@@ -1872,15 +2255,7 @@ class Manager:
         f["fw"].set_subtitle(
             full if full and fw_label(full) != full else ""
         )  # the name the label shortens
-        try:
-            sp = create.space(
-                self.lib,
-                fw=value,
-                vm_dir=form.vm_dir,
-                place=place,
-            )
-        except OSError:
-            sp = {}
+        sp = self.backend.space(value, form.vm_dir, place)
         free = f"{fmt_size(sp['free'])} free in the library" if sp.get("free") is not None else ""
         size = fmt_size(sp["paks"]) if "paks" in sp else None
         if kind == "epk":
@@ -1954,10 +2329,12 @@ class Manager:
         target of the VM name (Settings), or of the default firmware (New VM); the source layers
         only if that target is not known."""
         try:
-            target = self.lib.vm(name).target() if name else paths.Tree(self.lib.repo).target()
+            target = (
+                self.backend.existing_vm(name).target() if name else self.backend.default_target()
+            )
         except (Error, ValueError):
             target = None
-        avail = self.lib.layers(target)
+        avail = self.backend.layers(target)
 
         def line(name):
             base, _at, version = name.partition("@")
@@ -2037,16 +2414,15 @@ class Manager:
     def new_vm(self):
         def ok(form):
             name = form.fields["name"].get_text().strip()
-            create.check_name(self.lib, name)
             v = self._form_values(form)
             if v["display"] != "dbus" and v["audio"] == "dbus":
                 v["audio"] = "none"
-            plan = create.check(self.lib, name, **v)
-            if create.slow(self.lib, plan):
+            plan = self.backend.create_plan(name, **v)
+            if self.backend.create_slow(plan):
                 self.create_async(form, name, v, plan["epk"])
                 return self.widgets.STAY
             line = self.output_start(f"new VM {name}", show=False)
-            self.lib.create(name, out=line, **v)
+            self.backend.create(name, line, **v)
             self.created(name)
 
         self.show(self._vm_form("New VM", "_Create", {}, ok, True))
@@ -2106,8 +2482,8 @@ class Manager:
             self.say(win.head.get_text())
             self.refresh()
 
-        self.create_op = win.operation = Operation(
-            self.lib, args, line, done, module="beanjar.vm.create"
+        self.create_op = win.operation = self.backend.run(
+            args, line, done, module="beanjar.vm.create"
         )
         self.progress = win
         self.show(win)
@@ -2151,8 +2527,8 @@ class Manager:
                 self.say(f"{name}: settings saved, board data not prepared")
             self.update_actions()
 
-        self.prepare_op = win.operation = Operation(
-            self.lib, ["prepare", name, "--if-stale"], line, done
+        self.prepare_op = win.operation = self.backend.run(
+            ["prepare", name, "--if-stale"], line, done
         )
         self.progress = win
         self.show(win)
@@ -2161,24 +2537,27 @@ class Manager:
     def settings(self, page=None):
         """Settings…, at page (a VMForm page, or "identity": the Network page's Identity group)."""
         name = self.selected()
-        vm = self.lib.vm(name)
+        if self.is_remote(name):
+            self.settings_remote(name)
+            return None
+        vm = self.backend.existing_vm(name)
         cfg = dict(vm.config, name=name, dir=vm.dir)
 
         def ok(form):
             v = self._form_values(form)
             change, path = form.model_key_change or (None, None)
             if change == "install":
-                vm_library.read_model_key(path)  # refused before anything is saved
-            before = dict(self.lib.vm(name).config)
-            self.lib.configure(name, prepare=False, **v)
+                self.backend.read_model_key(path)  # refused before anything is saved
+            before = dict(self.backend.existing_vm(name).config)
+            self.backend.configure(name, **v)
             if change:
-                self.lib.set_model_key(name, path)  # as `beanjar key model set` (None: unset)
+                self.backend.set_model_key(name, path)  # as `beanjar key model set` (None: unset)
             self.refresh()
             saved = f"{name}: settings saved" + {
                 "install": ", model key installed",
                 "clear": ", model key cleared",
             }.get(change, "")
-            after = self.lib.vm(name).config
+            after = self.backend.existing_vm(name).config
             if any(before.get(k) != after.get(k) for k in board_prepare.BOARD_SETTINGS):
                 # its board data comes from what changed: worked out in the background
                 self.prepare_async(form, name, saved)
@@ -2195,11 +2574,76 @@ class Manager:
         self.show(form)
         return form
 
+    def settings_remote(self, key):
+        """Settings… of a VM of another host: the settings `config show` and `config set HOST/NAME`
+        take (hosts.SETTINGS_KEYS), read in a thread, saved with the CLI."""
+        backend = self.backend
+
+        def work():
+            GLib.idle_add(self._settings_read, key, backend.fetch_config(key))
+
+        self.backend.thread("beanjar-gui-config", work)
+
+    def _settings_read(self, key, config):
+        if config is None:
+            self.say(f"{key}: its settings could not be read (the host does not answer?)")
+            return False
+        before = hosts.settings_text(config)
+
+        def ok(form):
+            after = {k: form.fields[k].get_text() for k, _t in hosts.SETTINGS_KEYS}
+            commands = hosts.settings_commands(key, before, after)
+            if commands:
+                self.run_chain(key, "settings", commands, f"{key}: settings saved")
+
+        form = self.widgets.Confirm(
+            f"Settings of {key}",
+            "The settings of a VM on another host that the command line changes; the others "
+            "are changed on that host. An empty value is the default. Settings change while "
+            "the VM is off.",
+            "_Save",
+            ok,
+            destructive=False,
+            on_error=self.say,
+        )
+        for k, title in hosts.SETTINGS_KEYS:
+            form.add_entry(k, title, before[k])
+        self.show(form)
+        return False
+
+    def screenshot(self):
+        """Take Screenshot: the running VM's picture as a PNG in the Pictures folder
+        (`beanjar screenshot NAME FILE`; for a VM of another host the host sends it)."""
+        key = self.selected()
+        folder = GLib.get_user_special_dir(
+            GLib.UserDirectory.DIRECTORY_PICTURES
+        ) or os.path.expanduser("~")
+        path = os.path.join(
+            folder, f"beanjar-{key.replace('/', '-')}-{time.strftime('%Y%m%d-%H%M%S')}.png"
+        )
+
+        def done(rc):
+            if rc == 0:
+                self.say(f"Screenshot saved to {home_path(path)}")
+                return True
+            return None
+
+        run = self.run_remote if self.is_remote(key) else self.run
+        run(key, "screenshot", ["screenshot", key, path], done=done)
+
     def delete(self):
         name = self.selected()
 
         def really():
-            self.lib.delete(name)
+            if self.is_remote(name):
+                self.run_remote(
+                    name,
+                    "delete",
+                    hosts.action_args("delete", name),
+                    done=lambda rc: (self.say(f"Deleted {name}"), True)[1] if rc == 0 else None,
+                )
+                return
+            self.backend.delete(name)
             self.say(f"Deleted {name}")
             self.refresh()
 
@@ -2218,12 +2662,12 @@ class Manager:
                 raise Error(f"Could not open folder: {exc.message}") from exc
 
     def open_vm_folder(self):
-        vm = self.lib.vm(self.selected())
+        vm = self.backend.existing_vm(self.selected())
         self.open_folder(vm.dir)
         self.say(f"VM folder: {vm.dir}")
 
     def open_logs(self):
-        vm = self.lib.vm(self.selected())
+        vm = self.backend.existing_vm(self.selected())
         os.makedirs(vm.logs_dir, exist_ok=True)
         self.open_folder(vm.logs_dir)
         self.say(f"Logs: {vm.logs_dir}")
@@ -2234,15 +2678,10 @@ class Manager:
         )
 
     def about(self):
+        from .. import about
         from . import ui
 
-        about = Adw.AboutDialog(
-            application_name="Beanjar",
-            application_icon=ui.APP_ID,
-            comments="Runs webOS TV firmware in QEMU virtual machines: creates them from "
-            "firmware files, starts, stops, wipes and views them.",
-        )
-        self.show(about)
+        self.show(about.dialog(ui.APP_ID))
 
     def show(self, dialog):
         self.dialog = dialog

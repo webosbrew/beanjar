@@ -183,16 +183,21 @@ def turn(pixbuf, angle):
 class Pictures(GObject.Object):
     """The selected VM's pictures, per VM; changed(name) when one has a new picture. command(name,
     words): the beanjar argv for a screenshot (the manager's: its library, its checkout);
-    rotation(name, live): the angle to turn by (0, 90, 180, 270). Both run in a worker thread."""
+    rotation(name, live): the angle to turn by (0, 90, 180, 270). Both run in a worker thread
+    (thread(name, work), a daemon thread's by default); run: subprocess.run, or a stand-in."""
 
     __gtype_name__ = "BeanjarPictures"
     __gsignals__ = {"changed": (GObject.SignalFlags.RUN_FIRST, None, (str,))}
 
-    def __init__(self, command, rotation, env=None):
+    def __init__(self, command, rotation, env=None, run=subprocess.run, thread=None):
         super().__init__()
         self.command = command
         self.rotation = rotation
         self.env = env
+        self.run = run
+        self.thread = thread or (
+            lambda name, work: threading.Thread(target=work, name=name, daemon=True).start()
+        )
         self.entries = {}
         self.runs = 0  # screenshots started (the tests)
 
@@ -242,7 +247,7 @@ class Pictures(GObject.Object):
         def work():
             pixbuf, error = None, None
             try:
-                p = subprocess.run(
+                p = self.run(
                     argv,
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
@@ -262,7 +267,7 @@ class Pictures(GObject.Object):
                 error = f"{type(exc).__name__}: {exc}"
             GLib.idle_add(self._fetched, name, generation, pixbuf, error)
 
-        threading.Thread(target=work, name="beanjar-gui-picture", daemon=True).start()
+        self.thread("beanjar-gui-picture", work)
 
     def _fetched(self, name, generation, pixbuf, error):
         e = self.entries.get(name)
@@ -282,7 +287,7 @@ class Pictures(GObject.Object):
 
 
 def beanjar_argv(library, name, words):
-    """The argv of `beanjar --library L [--repo R] screenshot NAME - WORDS` (as gui.Operation
+    """The argv of `beanjar --library L [--repo R] screenshot NAME - WORDS` (as backend.Operation
     runs the CLI: this Python, the package beside the manager's)."""
     return [
         sys.executable,

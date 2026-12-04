@@ -9,17 +9,20 @@ four flat quadrants), and judged here against what a real set measured
 
   layout   every preset's block count (16, 16, 16, 14), the blocks' indices in order, and each
            block's sample total (the same in R, G and B) the C2's own (TOTALS)
-  picture  every block's R, G and B bins exactly the picture's, counted over the C2's region map
-           (REGIONS) on its 160 x 90 sample grid (one point per 12 x 12 UI pixels): the quadrants'
-           edges lie on the grid, so no point mixes two colours; the VM counts the plain sRGB codes
-           (no gamut conversion, as lgemu's capture-histogram.c says), and in the run that checked
-           it on o22-ponytail flat pictures were bin for bin identical to the screenshot
+  picture  every block's R, G and B bins exactly the picture's after LG's colour conversion
+           (lg_rgb), counted over the C2's region map (REGIONS) on its 160 x 90 sample grid (one
+           point per 12 x 12 UI pixels): the quadrants' edges lie on the grid, so no point mixes
+           two colours in the picture; the conversion is the one in the doc's "The LG algorithm":
+           a BT.709 limited-range truncating encode, NV12 chroma from each 2 x 2 block's top-left
+           sample, LG's integer BT.601 decode. Grey 128 so lands in bin 127 and red in 232, 0, 1,
+           and a point at a colour edge inside a 2 x 2 block takes its neighbour's chroma
 
 The probe reads the presets in PRESET_ORDER, each once its layout has arrived (block 0's total the
 preset's), and ends on preset 0, the driver's state at boot.
 """
 
 import re
+from fractions import Fraction
 
 COLS, ROWS, PITCH = 160, 90, 12  # the sample grid, in UI pixels of a 1920 x 1080 page
 BLOCK_COUNT = (16, 16, 16, 14)
@@ -132,10 +135,44 @@ def picture_cells(pat):
     return out
 
 
+def _encode(rgb):
+    """(Y, Cb, Cr) of an sRGB triple: BT.709 limited range (Y 16..235, Cb and Cr 16..240),
+    truncated to 8 bits, in exact fractions so that 255 stays 235."""
+    r, g, b = (Fraction(v) for v in rgb)
+    kr, kb = Fraction(2126, 10000), Fraction(722, 10000)
+    y = kr * r + (1 - kr - kb) * g + kb * b
+    return (
+        int(16 + Fraction(219, 255) * y),
+        int(128 + Fraction(112, 255) * (b - y) / (1 - kb)),
+        int(128 + Fraction(112, 255) * (r - y) / (1 - kr)),
+    )
+
+
+def _clamp(v):
+    return max(0, min(255, v))
+
+
+def lg_rgb(pic):
+    """{(col, row): (r, g, b)} of a {(col, row): (r, g, b)} picture as LG's analysis sees it: each
+    sample encoded, the chroma of each 2 x 2 block taken from its top-left sample, then decoded as
+    BT.601 limited range in integers."""
+    yuv = {k: _encode(v) for k, v in pic.items()}
+    out = {}
+    for (c, r), (y, _, _) in yuv.items():
+        _, cb, cr = yuv[(c & ~1, r & ~1)]
+        u, v, yy = cb - 128, cr - 128, 298 * (y - 16)
+        out[(c, r)] = (
+            _clamp((yy + 409 * v + 128) >> 8),
+            _clamp((yy - 100 * u - 208 * v + 128) >> 8),
+            _clamp((yy + 516 * u + 128) >> 8),
+        )
+    return out
+
+
 def expected(pat, preset):
-    """[(index, total, [{bin: count} for R, G, B])] of a preset: the picture counted over the region
-    map."""
-    pic = picture_cells(pat)
+    """[(index, total, [{bin: count} for R, G, B])] of a preset: the picture through lg_rgb,
+    counted over the region map."""
+    pic = lg_rgb(picture_cells(pat))
     out = []
     for i, rect in enumerate(REGIONS[preset]):
         c0, c1, r0, r1 = cells(rect)
@@ -249,7 +286,7 @@ def judge(text, pat):
             "FAIL" if bad_pic else "PASS",
             f"{len(bad_pic)} block channels differ: " + "; ".join(bad_pic[:4])
             if bad_pic
-            else f"{n_blocks} blocks x R, G, B: every bin the picture's on the C2's region map",
+            else f"{n_blocks} blocks x R, G, B: every bin the LG-converted picture's on the C2's region map",
         ),
     ]
     return out

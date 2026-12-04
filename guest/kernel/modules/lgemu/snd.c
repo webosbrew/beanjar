@@ -1,14 +1,16 @@
 // SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 // SPDX-License-Identifier: GPL-2.0-only
-/* The board's sound engine after the PCM: the master (OSD) volume and the speaker mute, as one
- * playback gain on the guest's sound card (kernel patch 0008, virtsnd_set_playback_gain).
+/* The board's sound engine after the PCM: the master (OSD) volume and the speaker mute, kept and
+ * reported, never applied to the guest's sound card: the card's PCM stays at full scale, and the
+ * player on the host (the viewers, beanjar-vnc) is the amplifier that applies them
+ * (docs/dev/architecture/viewer-audio.md).
  *
  * On an LG set PulseAudio's pcm_output (hw:0,6) feeds the SoC's sound engine, which applies the
  * OSD volume (LG's sound-engine function 9, "LGSE FN009": the level from the model's volume
  * curve, main byte dB + 127 and low byte 1/16 dB, 0x7F00 at volume 100, 0 silence) and the
  * speaker mute. The firmware sets them its own way per SoC; each stand-in that receives them
  * passes them here, so every target has the one volume model:
- *   - lg115x.ko: KADP's sound-engine call on the audio master, /dev/lg/amst0 (H13, M14, M16P);
+ *   - lg115x.ko: KADP's sound-engine call on the audio master, /dev/lg/amst0 (H13 to O18);
  *   - mstar-utopia.ko: the AUDIO module's ADVSOUND parameter of the kernel-mode Utopia (M2);
  *   - rtk.ko: the audio CPU's LGSE FN009 RPC (K5LP);
  *   - the card's own LG control elements, when snd_ctls=1 (webOS 5 and 6's audio adaptation
@@ -17,12 +19,11 @@
  * lgemu_snd_osd_level() and lgemu_snd_speaker_mute() are the stand-ins' entry points; what the
  * firmware selects for the other outputs is kept below (lgemu_snd_out_set, /proc/lgemu/sound_out).
  *
- * The host decodes the media streams' sound itself (include/webos-media.h), past this card, so the
- * same gain goes to it as well: /dev/lgemu-sound gives a line of text at each change, "level=0x7f00
- * mute=0 gain=65536" (the level as the firmware set it, the speaker mute, the gain in Q16 the card
- * applies, 0 when muted). A file's first read has the state as it is; the next waits for a change.
- * The initramfs's pump (guest/initramfs/src/virtio-sound.c) copies the lines to the webos.sound
- * port, and the viewer applies the last one to the media audio.
+ * /dev/lgemu-sound gives a line of text at each change, "level=0x7f00 mute=0 gain=65536" (the level
+ * as the firmware set it, the speaker mute, the level's gain in Q16, 0 when muted or at level 0). A
+ * file's first read has the state as it is; the next waits for a change. The initramfs's pump
+ * (guest/initramfs/src/virtio-sound.c) copies the lines to the webos.sound port, and the player
+ * applies the last one to the guest's sound and the media audio it decodes on the host.
  */
 #define pr_fmt(fmt) KBUILD_MODNAME ": snd: " fmt
 #include <linux/kernel.h>
@@ -42,11 +43,14 @@
 #include "lgemu.h"
 #include "lgemu-drv.h"
 
-void virtsnd_set_playback_gain(u32 q16); /* kernel patch 0008 (sound/virtio) */
-
 static bool snd_ctls;
 module_param(snd_ctls, bool, 0444);
 MODULE_PARM_DESC(snd_ctls, "Add the LG control elements (LGSE Var Fn009, Mute Output) to card 0");
+
+static bool adec_ctls;
+module_param(adec_ctls, bool, 0444);
+MODULE_PARM_DESC(adec_ctls, "Add the audio decoders' control elements (Adec Codec, Start, Stop and "
+                            "Adec0 to Adec3 Info) to card 0, with snd_ctls");
 
 #define LEVEL_UNITY 0x7F00u
 
@@ -55,7 +59,7 @@ static u32 osd_level = LEVEL_UNITY; /* unity until the firmware sets its volume 
 static bool speaker_mute;
 static u32 fn009[2] = {LEVEL_UNITY, 100}, mute_output[2];
 static struct snd_card *card;
-/* the gain the card applies, and the change it came with for /dev/lgemu-sound (1: the default) */
+/* the gain the player applies, and the change it came with for /dev/lgemu-sound (1: the default) */
 static u32 gain = 0x10000, changes = 1;
 static DECLARE_WAIT_QUEUE_HEAD(readers);
 
@@ -93,7 +97,6 @@ static void apply(void)
     u32 n = attenuation(osd_level);
 
     gain = mute ? 0 : gain_q16(osd_level);
-    virtsnd_set_playback_gain(gain);
     WRITE_ONCE(changes, changes + 1);
     wake_up_interruptible(&readers);
     pr_info("level 0x%04x (-%u.%04u dB)%s\n", osd_level & 0xffff, n / 16, n % 16 * 625,
@@ -144,6 +147,13 @@ static int ctl_get(struct snd_kcontrol *k, struct snd_ctl_elem_value *v)
     return 0;
 }
 
+/* "Mute Output"'s first value names one output (libumi's getMuteOutputType, a single bit per
+ * output): 1 is the TV speaker, the others the outputs the card does not have (2 external speaker
+ * and optical, 0x10 headphone and line out, 0x20 ARC, ...). Only the speaker's mute is the
+ * card's: W24G 02.68.80 mutes the headphone output (0x10) at start-up, which left the speaker
+ * muted. */
+#define MUTE_OUTPUT_TV_SPEAKER 1
+
 static int ctl_put(struct snd_kcontrol *k, struct snd_ctl_elem_value *v)
 {
     u32 *vals = (u32 *)k->private_value;
@@ -156,7 +166,7 @@ static int ctl_put(struct snd_kcontrol *k, struct snd_ctl_elem_value *v)
     mutex_unlock(&lock);
     if (vals == fn009)
         lgemu_snd_osd_level(vals[0]);
-    else
+    else if (vals[0] == MUTE_OUTPUT_TV_SPEAKER)
         lgemu_snd_speaker_mute(vals[1] != 0);
     return changed;
 }
@@ -386,6 +396,122 @@ static struct snd_kcontrol_new ctls[] = {
      .private_value = (unsigned long)mute_output},
 };
 
+/* ---- the audio decoders' control elements (adec_ctls) ----
+ *
+ * W24G 02.68.80's broadcast audio drives LG's decoder through nyxAdec.module's ALSA elements:
+ * "Adec Codec" [port, codec] and then "Adec Start" [port] when a channel's audio starts, "Adec
+ * Stop" [port] when it stops (the port the first value, element index 0). Every 100 ms the service
+ * reads "Adec<port> Info" (22 integers) and waits for word 3, the codec decoded, to be a known one:
+ * after 15 reads of 0 it calls the audio bad (the codec "unknown" to audiod) and about 27 s later
+ * stops and starts the audio again, a gap in the sound. The decoding is the host's (the tuner's
+ * audio filter feeds it, dtv_soc.ko), so a started port reports the codec it was set to, in the
+ * firmware's own numbering (MPEG 32, AC3 16, AAC 25 ...), as word 3 and as word 4 (the source's
+ * codec); a stopped one reports 0. The other words (stereo mode at word 9 and the rest) stay 0.
+ * Writes to the elements a decoder has but this does not use (Adec Open, Connect ...) fail
+ * without the service minding. */
+#define ADEC_PORTS 4
+#define ADEC_INFO  22
+
+static long adec_codec[ADEC_PORTS];
+static bool adec_running[ADEC_PORTS];
+
+enum { ADEC_CODEC, ADEC_START, ADEC_STOP };
+
+static int adec_set_info(struct snd_kcontrol *k, struct snd_ctl_elem_info *info)
+{
+    info->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
+    info->count = 2;
+    info->value.integer.min = 0;
+    info->value.integer.max = 0x7fffffff;
+    return 0;
+}
+
+static int adec_set_get(struct snd_kcontrol *k, struct snd_ctl_elem_value *v)
+{
+    v->value.integer.value[0] = 0;
+    v->value.integer.value[1] = 0;
+    return 0;
+}
+
+static int adec_set_put(struct snd_kcontrol *k, struct snd_ctl_elem_value *v)
+{
+    long port = v->value.integer.value[0];
+
+    if (port < 0 || port >= ADEC_PORTS)
+        return -EINVAL;
+    mutex_lock(&lock);
+    switch (k->private_value) {
+    case ADEC_CODEC:
+        adec_codec[port] = v->value.integer.value[1];
+        break;
+    case ADEC_START:
+        adec_running[port] = true;
+        break;
+    case ADEC_STOP:
+        adec_running[port] = false;
+        break;
+    }
+    mutex_unlock(&lock);
+    return 1;
+}
+
+static int adec_info_info(struct snd_kcontrol *k, struct snd_ctl_elem_info *info)
+{
+    info->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
+    info->count = ADEC_INFO;
+    info->value.integer.min = 0;
+    info->value.integer.max = 0x7fffffff;
+    return 0;
+}
+
+static int adec_info_get(struct snd_kcontrol *k, struct snd_ctl_elem_value *v)
+{
+    long codec;
+
+    mutex_lock(&lock);
+    codec = adec_running[k->private_value] ? adec_codec[k->private_value] : 0;
+    mutex_unlock(&lock);
+    memset(v->value.integer.value, 0, ADEC_INFO * sizeof(v->value.integer.value[0]));
+    v->value.integer.value[3] = codec;
+    v->value.integer.value[4] = codec;
+    return 0;
+}
+
+static int add_adec(void)
+{
+    static const char *const set_names[] = {"Adec Codec", "Adec Start", "Adec Stop"};
+    static const char *const info_names[ADEC_PORTS] = {"Adec0 Info", "Adec1 Info", "Adec2 Info",
+                                                       "Adec3 Info"};
+    int err;
+
+    for (size_t i = 0; i < ARRAY_SIZE(set_names); i++) {
+        struct snd_kcontrol_new k = {.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
+                                     .name = set_names[i],
+                                     .info = adec_set_info,
+                                     .get = adec_set_get,
+                                     .put = adec_set_put,
+                                     .private_value = i};
+
+        err = snd_ctl_add(card, snd_ctl_new1(&k, NULL));
+        if (err)
+            return err;
+    }
+    for (size_t i = 0; i < ADEC_PORTS; i++) {
+        struct snd_kcontrol_new k = {.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
+                                     .name = info_names[i],
+                                     .access = SNDRV_CTL_ELEM_ACCESS_READ |
+                                               SNDRV_CTL_ELEM_ACCESS_VOLATILE,
+                                     .info = adec_info_info,
+                                     .get = adec_info_get,
+                                     .private_value = i};
+
+        err = snd_ctl_add(card, snd_ctl_new1(&k, NULL));
+        if (err)
+            return err;
+    }
+    return 0;
+}
+
 static int add_kept(void)
 {
     for (size_t i = 0; i < ARRAY_SIZE(kept_names); i++) {
@@ -508,6 +634,13 @@ int lgemu_snd_init(void)
         pr_err("cannot add the sound output's elements (%d)\n", err);
     pr_info("card 0: LG control elements %s, %s and %zu of the sound output\n", ctls[0].name,
             ctls[1].name, ARRAY_SIZE(kept_names));
+    if (adec_ctls) {
+        err = add_adec();
+        if (err)
+            pr_err("cannot add the audio decoders' elements (%d)\n", err);
+        else
+            pr_info("card 0: the audio decoders' elements Adec Codec, Start, Stop, Adec0-3 Info\n");
+    }
     return 0;
 }
 
@@ -535,5 +668,4 @@ void lgemu_snd_exit(void)
     if (sound_registered)
         misc_deregister(&sound_device);
     sound_registered = false;
-    virtsnd_set_playback_gain(0x10000);
 }

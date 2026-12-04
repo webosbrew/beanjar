@@ -1,25 +1,34 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The OpenGL ES cap: every chip states its TV's version, and the guest Mesa patch's reader and
-minimum (guest/layers/gl/patches/mesa/0005-*), built from the patch's own lines over a fake file."""
+"""The OpenGL ES cap: every chip states its TV's version (its soc table's gles), every webOS target
+claims it, and the guest Mesa patch's reader and minimum (guest/layers/gl/patches/mesa/0005-*),
+built from the patch's own lines over a fake file."""
 
 import pathlib
-import re
 import subprocess
+import sys
 
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "host/core"))
+
+from beanjar.firmware import targets  # noqa: E402
+
 SOC = ROOT / "guest/layers/soc"
 PATCH = ROOT / "guest/layers/gl/patches/mesa/0005-mesa-gles-version-at-most-the-tv-s.patch"
-VERSIONS = ("2.0", "3.0", "3.1", "3.2")
 # The chips below ES 3.2: their firmware's GL library prints that version (the soc tables cite it)
 BELOW_32 = {
     "h13": "3.0",
+    "h15": "3.0",
     "k2l": "3.1",
     "k2lp": "3.1",
+    "lm14a": "2.0",
+    "lm14alite": "2.0",
     "lm15u": "3.0",
+    "m16": "3.1",
+    "m16lite": "3.1",
     "m14": "2.0",
     "m2": "2.0",
     "m2r": "2.0",
@@ -29,21 +38,36 @@ BELOW_32 = {
 }
 
 
-def chip_versions():
-    out = {}
-    for table in sorted(SOC.glob("*/meson.build")):
-        found = re.findall(r"^gl_es_version = '([^']*)'$", table.read_text(), re.MULTILINE)
-        out[table.parent.name] = found
-    return out
+def soc_layer_chips():
+    """The chips with a soc layer (guest/layers/soc/<chip>/meson.build)."""
+    return sorted(t.parent.name for t in SOC.glob("*/meson.build"))
 
 
-def test_every_chip_states_one_version():
-    versions = chip_versions()
-    assert versions
-    for chip, found in versions.items():
-        assert len(found) == 1, f"{chip}: gl_es_version stated {len(found)} times"
-        assert found[0] in VERSIONS, chip
-        assert found[0] == BELOW_32.get(chip, "3.2"), chip
+def test_every_chip_states_its_version():
+    # its soc table's gles (guest/targets/soc/<chip>.toml), or its table's base's
+    chips = soc_layer_chips()
+    assert len(chips) > 40
+    for chip in chips:
+        assert targets.SOCS[chip].gles == BELOW_32.get(chip, "3.2"), chip
+
+
+def test_soc_layers_state_no_version():
+    # the soc table is the one place: the gl layer reads it there (vm-launcher config GLES)
+    for chip in soc_layer_chips():
+        assert "gl_es_version" not in (SOC / chip / "meson.build").read_text(), chip
+
+
+def test_every_webos_target_claims_its_chip():
+    """A target's version is its chip's (targets.gles); a gles state that works names the same."""
+    for target in targets.all_targets():
+        version = targets.gles(target)
+        c = targets.capability(target, "gles")
+        if target[1] not in targets.WEBOS_ORDER:
+            # NetCast, SimpleSmart, the test guest: no gl layer, no version
+            assert version is None and c.state != "works", target
+            continue
+        assert version == targets.soc(target).gles, target
+        assert c.version in (None, version), f"{target}: its gles {c.version} is not its chip's"
 
 
 def test_netcast45_states_es2():

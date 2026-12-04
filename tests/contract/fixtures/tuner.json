@@ -1,0 +1,28 @@
+{
+  "note": "beanjar io tuner VERB local/NAME ... --fed --json on the host (cli/devices.py): read by cli/devices.py remote_tuner (feed_socket, channels, connected)",
+  "sample": {
+    "name": "tv",
+    "tuner": false,
+    "broadcast": "atsc",
+    "lineup": "built-in",
+    "channels": [
+      {
+        "channel": "7",
+        "center_hz": 177000000,
+        "delsys": 11,
+        "mapped": false,
+        "services": [
+          "7.1 BJ7",
+          "7.2 BJ7-2"
+        ],
+        "stream": null
+      }
+    ],
+    "tuned_hz": null,
+    "tuned_delsys": null,
+    "sent_packets": 0,
+    "connected": false,
+    "fed": false,
+    "feed_socket": "/srv/beanjar/vms/tv/run/tuner-feed.sock"
+  }
+}

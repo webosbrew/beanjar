@@ -1,6 +1,24 @@
 models = ["W21K"]
-lg_scaler = [3840, 2160]
+# The scaler's regions are in the board's panel (targets.vsc_panel): W21K's default board, the
+# 65QNED99UPA, is 8K (hwopt digit 3 = 3, panelResolution 8K), and LG's video sink sets full screen
+# as 0,0 7680x4320.
+lg_scaler = true
 v4l2_capture = true
+
+# Media APIs seen passing on W21K firmware, scripts/regress --tv --media, the current judges:
+# - audio in run media-m1 on the Raspberry Pi (KVM).
+# - H.264 with <video> and Media Source, smp and ndl2 in run e60n-a5 on a ROCK Pi 4 (KVM).
+[capabilities]
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.ndl2 = "works"
+capture.histogram = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libvtcapture.so.1.0.0 exports no vtCapture_initHistogram (screen-capture-webos 1.0.0-38.kcl4tv.1-r5)" }
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, lxboot.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, lxboot.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+soundbar.cec = "works"
+soundbar.earc = "works"
 
 # W21K kisscurl (03.70.25, "kisscurl-kolovesi" 6.6.0, HE_DTV_W21K_AFADATAA, the global build): as
 # W21O's (o20n-kisscurl.toml) on LG's E60N, with the same paks, kernel (4.4.84-229.kcl4tv.6) and

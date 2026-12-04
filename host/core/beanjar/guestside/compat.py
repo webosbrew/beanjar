@@ -13,6 +13,13 @@ The identities (host_identity, guest_identity: a version and the commit it was b
 `beanjar --version --json` reports; drift() compares two beanjars' (this one and another host's),
 and a host's beanjar with its guest payload, for the warnings of commands sent to another host and
 for the messages of refusals that skew explains. A difference warns; it never refuses.
+
+PROTOCOL is what two beanjars on two hosts must share (docs/dev/architecture/manager.md, "The
+protocol between hosts"): one number for everything that crosses hosts (the argv and --json output of the forwarded
+commands, the pipes' request lines, headers and lines, the run/ sockets ssh -W opens, io mic play's
+stdin, the USB image upload path). `beanjar --version --json` reports it; a command for another
+host's VM is refused when that host's number is another (access/remote.py, check_protocol).
+tests/contract pins each of those interfaces: a change to one is a change to PROTOCOL.
 """
 
 import functools
@@ -25,6 +32,10 @@ from .. import semver
 from ..firmware import targets
 
 MODINFO_CACHE = "modinfo-params.json"
+
+# The cross-host protocol (above): bumped, with tests/contract/manifest.json, in the commit that
+# changes any interface tests/contract pins.
+PROTOCOL = 4
 
 
 class Error(Exception):
@@ -191,13 +202,13 @@ def guest_fix(host, ident, installed):
 
 def drift(own, other, host):
     """What differs between this beanjar (own: `beanjar --version --json`'s object) and host's
-    (other: the same, from an older beanjar perhaps only {"name", "version"}), and between host's
-    beanjar and its own guest payload: a list of {"host", "package", "found", "expected", "fix"}
-    (found and expected {"version", "commit"}), empty when they agree or cannot be compared."""
+    (other: the same, None when it could not be asked), and between host's beanjar and its own
+    guest payload: a list of {"host", "package", "found", "expected", "fix"} (found and expected
+    {"version", "commit"}), empty when they agree or other is None."""
     found = []
-    if not isinstance(other, dict) or not isinstance(other.get("version"), str):
+    if other is None:
         return found  # nothing to compare with
-    theirs = {"version": other.get("version"), "commit": other.get("commit")}
+    theirs = {"version": other["version"], "commit": other["commit"]}
     if isinstance(own, dict) and not same_build(own, theirs):
         source = other.get("source")
         found.append(
@@ -211,8 +222,8 @@ def drift(own, other, host):
                 else package_fix(host, own.get("version")),
             }
         )
-    guest = other.get("guest")
-    if isinstance(guest, dict) and guest.get("version") not in (None, "unknown"):
+    guest = other["guest"]
+    if guest["version"] != "unknown":
         if not same_build(guest, theirs):
             found.append(
                 {

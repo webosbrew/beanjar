@@ -148,9 +148,9 @@ def host_firmware(name):
 def isolate():
     """Keep the host out of the test: the VMs running on it (core.vm_units sees only this process's
     units: BEANJAR_UNITS), the user's linger (BEANJAR_LINGER=0: core.linger leaves it) and the
-    machine's settings, max_running (XDG_CONFIG_HOME: an empty directory of the test's own, removed
-    at exit), its firmware collections kept in HOST_FIRMWARE_DIRS first. Subprocesses get these
-    from os.environ."""
+    machine's settings, max_running (XDG_CONFIG_HOME: a directory of the test's own, removed at
+    exit, with reset_config's config.toml), its firmware collections kept in HOST_FIRMWARE_DIRS
+    first. Subprocesses get these from os.environ."""
     from beanjar.runtime import hostconfig
 
     if not HOST_FIRMWARE_DIRS:
@@ -163,11 +163,23 @@ def isolate():
     config = tempfile.mkdtemp(prefix="beanjar-config-")
     os.environ["XDG_CONFIG_HOME"] = config
     atexit.register(shutil.rmtree, config, ignore_errors=True)
+    reset_config()
+
+
+def reset_config():
+    """The isolated config.toml (isolate) as it starts: firmware_dirs = [], so that no test sees
+    the default collection, /srv/beanjar/firmware, of this machine; a test that needs the real one
+    reads HOST_FIRMWARE_DIRS. A test that changes the file calls this when it ends."""
+    from beanjar.runtime import hostconfig
+
+    hostconfig.write_global_config({"firmware_dirs": []})
 
 
 def install(cleanup=None):
     """Isolate the test from the host (isolate), sweep the stale units, and stop ours (after
-    cleanup(), if given) at exit and on a signal."""
+    cleanup(), if given) at exit and on a signal. Returns a function that puts the signal handlers
+    back as they were: a test fixture calls it as it ends, so that the tests after it (a
+    KeyboardInterrupt of their own) do not get this exit."""
     isolate()
     stop([n for n, d in units().items() if _stale(n, d)])
     stop_slices(ours_only=False)
@@ -190,5 +202,10 @@ def install(cleanup=None):
         at_exit()
         os._exit(128 + sig)
 
-    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        signal.signal(s, on_signal)
+    old = {s: signal.signal(s, on_signal) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
+
+    def restore():
+        for s, h in old.items():
+            signal.signal(s, h)
+
+    return restore

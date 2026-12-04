@@ -1,7 +1,37 @@
-models = ["W20L"]
+# W20P, W20Z, C20L and C20P are firmware lines of the chip with W20L's GPIO and I2C tables and
+# device nodes, each on its own board (soc/k6lp.toml's model_boards). W20Z is LG's HU810P projector:
+# its micom's NTC sensors are answered (soc/k6lp.toml's firmware_params.W20Z), without which its
+# fancontroller powers it off about 108 s into the boot. C20L and C20P have their own partition
+# pins ([lines] below).
+models = ["W20L", "W20P", "W20Z", "C20L", "C20P"]
 v4l2_capture = true
+
+# What scripts/regress --tv has seen this target do on the Raspberry Pi (KVM): ES 3.0 on the Pi's V3D under the TV's 3.2.
+[capabilities]
+gles = { state = "works", version = "3.2" }
+capture.histogram = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libvtcapture.so.1.0.0 exports no vtCapture_initHistogram (screen-capture-webos 1.0.0-29.jcl4tvmr.4-r4)" }
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bspfw.pak, bsppart-arib.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-arib.pak, otycabi-arib.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/liblgncopenapi.so.2.4.0 loads libjson-c.so.2, which the firmware does not ship" }
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.ndl2 = "works"
+# tuner.arib: map, scan, watch and the BML page (d and the blue key) pass on W20L's Japanese board on
+# the Raspberry Pi (KVM) in run k6-arib-2 (2026-12-03); tracks is an ATSC item.
+tuner.arib = "works"
+# tuner.dvb: map, scan and watch pass on C20P's European board (04.60.95, country DEU) on the
+# Raspberry Pi (KVM) in run k6-c20p-1 (2026-12-03); tracks and bml are ATSC and ARIB items.
+tuner.dvb = "works"
 
 # W20L ignores builtin M-RCU motion until the native cursor-on event.
 [release]
 base = "jhericurl"
 pointer_wakeup = true
+
+# C20L and C20P, K6LP's "wee" lines: their own partition pins (partmap/c20-jhericurl.toml says how)
+[lines.C20L]
+partmap = "c20-jhericurl"
+
+[lines.C20P]
+partmap = "c20-jhericurl"

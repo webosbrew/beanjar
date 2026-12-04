@@ -29,6 +29,7 @@ import time
 
 TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(TOP, "host", "core"))
+from beanjar import base
 from beanjar.guestside import share
 
 
@@ -168,7 +169,7 @@ def main():
                 print(f"result=fail\nhost.error=no results within {a.timeout:g} s")
                 return 2
             if os.path.isfile(os.path.join(out, "input-ready")):
-                keys_sent += qmp_keys(os.path.join(run, "qmp.sock"))
+                keys_sent += qmp_keys(base.sock_path(run, "qmp.sock"))
                 time.sleep(0.5)
             else:
                 time.sleep(0.2)

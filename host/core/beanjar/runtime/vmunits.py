@@ -80,6 +80,9 @@ def unit_show(unit):
 # ROOT_SLICE itself (unit_slice). A tag has no '-': systemd reads each '-' of a slice's name as a
 # level of the tree.
 UNIT_PREFIX = "beanjar-vm-"
+# A VM's beanjar-vnc, when the VM runs as a unit: a unit of its own beside it, in its slice
+# (vnc_unit_name, Library.vnc), which vm_units does not count as a VM.
+VNC_UNIT_PREFIX = "beanjar-vnc-"
 
 
 ROOT_SLICE = "beanjar.slice"
@@ -98,6 +101,11 @@ def vm_unit_name(vm_dir):
     vm_dir = os.path.abspath(vm_dir)
     name = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(vm_dir))
     return f"{UNIT_PREFIX}{library_tag(os.path.dirname(os.path.dirname(vm_dir)))}-{name}"
+
+
+def vnc_unit_name(unit):
+    """The unit of the beanjar-vnc of the VM whose unit is unit: beanjar-vnc-<tag>-<name>."""
+    return VNC_UNIT_PREFIX + unit.removesuffix(".service").removeprefix(UNIT_PREFIX)
 
 
 def regress_unit_name(iid):
@@ -203,14 +211,20 @@ VM_UNIT_PROPS = ("Id", "Slice", "Description", "ActiveState", "SubState", "MainP
 
 def vm_units():
     """{unit name: its VM_UNIT_PROPS} of every service up in ROOT_SLICE's tree, whatever library
-    (or none: the regress harness's, a UNIT of another name) it is of. BEANJAR_UNITS, a regular
+    (or none: the regress harness's, a UNIT of another name) it is of, but a VM's beanjar-vnc
+    (VNC_UNIT_PREFIX). BEANJAR_UNITS, a regular
     expression, keeps only the units whose name it matches: the tests' own, not the host's other VMs."""
     rc, out = systemctl("list-units", "--plain", "--no-legend", "--all", "--type=service")
     only = re.compile(os.environ["BEANJAR_UNITS"]) if os.environ.get("BEANJAR_UNITS") else None
     up = []
     for line in out.splitlines() if rc == 0 else []:
         f = line.split(None, 4)  # UNIT LOAD ACTIVE SUB DESCRIPTION
-        if len(f) >= 4 and f[2] in UNIT_UP and (only is None or only.match(f[0])):
+        if (
+            len(f) >= 4
+            and f[2] in UNIT_UP
+            and not f[0].startswith(VNC_UNIT_PREFIX)
+            and (only is None or only.match(f[0]))
+        ):
             up.append(f[0])
     if not up:
         return {}

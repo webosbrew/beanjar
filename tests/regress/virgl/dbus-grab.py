@@ -220,13 +220,20 @@ def args():
     p.add_argument("out", help="the PNG to write")
     p.add_argument("wait", nargs="?", type=float, default=3, help="seconds to collect scanouts (3)")
     a = p.parse_args()
+    top = os.path.dirname(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+    )
+    sys.path.insert(0, os.path.join(top, "host", "core"))
+    from beanjar import base
+
     if a.dir:
-        a.bus = "unix:path=" + os.path.join(os.path.abspath(a.dir), "run", "dbus.sock")
-    elif not a.bus:
-        top = os.path.dirname(
-            os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+        a.bus = "unix:path=" + base.sock_path(
+            os.path.join(os.path.abspath(a.dir), "run"), "dbus.sock"
         )
-        a.bus = "unix:path=" + os.path.join(top, os.environ.get("RUN_DIR") or "build", "dbus.sock")
+    elif not a.bus:
+        a.bus = "unix:path=" + base.sock_path(
+            os.path.join(top, os.environ.get("RUN_DIR") or "build"), "dbus.sock"
+        )
     return a
 
 

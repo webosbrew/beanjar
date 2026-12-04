@@ -23,13 +23,27 @@
 # libdile_crypto: DILE_CRYPTO_ReadMskToSecureStore reads the model secret through bsppart's
 # libhal_crypto and the KCPU's secure store, which the emulator does not have; the shim answers
 # that read, as on K5LP.
+# libhal_vdec_direct, libhal_audio_direct: bsppart's direct decoder and audio output (no SONAME;
+# their users NEED libhal_vdec_direct.so and libhal_audio_direct.so), under the rootfs's stock
+# libdile_vdec_direct and libdile_audio_direct, which LGNC's DIRECTVIDEO/DIRECTAUDIO and NDL
+# DirectMedia's first API open, as K5LP's; stock they reach the video CPU by RPC and the audio DSP,
+# which the emulator does not have: the shims send both streams to the host (src/libhal_direct).
+# W16P's (K2LP) have the same files, its libdile_vdec_direct without the callback pair. The two
+# releases' audio HAL numbers its outputs ADEC0, ADEC1, MIXER0 to MIXER7 as 0 to 9 (its own enum
+# printer; HAL_AUDIO_DIRECT_Start takes index - 2 as the mixer, libdile_audio_direct refuses an
+# index above 9), not W19P's 0, 1, 4 to 11.
+hal_audio_direct_mixer0 = 2
 hal_stock = {
   'libdile_gal': ['libdile_gal.so.1', 'libdile_gal.so.1.0.2', []],
   'libdile_crypto': ['libdile_crypto.so.0', 'libdile_crypto.so.0.1.1', []],
+  'libhal_vdec_direct': ['libhal_vdec_direct.so', 'libhal_vdec_direct.so.1.0.0', ['libhal_vdec_direct.so.1'], 'bsppart'],
+  'libhal_audio_direct': ['libhal_audio_direct.so', 'libhal_audio_direct.so.1.0.0', ['libhal_audio_direct.so.1'], 'bsppart'],
 }
-# No media elements yet: W17P's GStreamer (dreadlocks2's) has no Realtek element set here.
-gst_plugin_dir = ''
-gst_elements = ''
+# Where the media elements (guest/layers/soc/src/video) go: the stock plugins' directory, and which:
+# Realtek's gst-omx decoders (libgstomx.so, by gstomx.conf's sections), dvovideosink (in
+# libgstdirectvo.so) and rtkalsasink, against W17P's GStreamer 1.8.0 and GLib 2.40 (K2LP: W16P's).
+gst_plugin_dir = 'usr/lib/gstreamer-1.0'
+gst_elements = 'rtk-k3lp'
 # The emulator's frame buffers in tvservice's physical memory (guest/layers/common/hal-common/physmem.c):
 # 64 MiB from here, above the PAs rtk.ko hands out (RBUS at 0x18000000, the DCUs 0x20000000 to
 # 0x60000000: targets.py), as K5LP's. Only the libdile_vt shim allocates there, which k3lp does
@@ -45,7 +59,3 @@ gl_standard_abi = true
 
 # this chip's part of the soc layer, after its base's (guest/layers/soc/meson.build)
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
-# The OpenGL ES version of the chip's GPU (gl_es_version), at most which the gl layer's Mesa
-# gives a context: W17P 06.10.75: libGLESv2.so.2.0 prints "OpenGL ES 3.2 build 1.6@3956470"
-# (PowerVR Rogue GE7800)
-gl_es_version = '3.2'

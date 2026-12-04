@@ -2,6 +2,16 @@
 # VSC rectangles use panel coordinates; VT capture uses the graphic plane.
 
 base = "k8lp"
+# The C22L line (LG's "wee" profile of this chip's firmware, HE_DTV_C22L_AFAAATAA) boots its own board
+# (targets.firmware_model): no retail model is known (neither the models DB nor the firmware names
+# one), so the board is the firmware's own default, named for its model code (board-c22l-dvb.cmdline
+# says how).
+model_boards = { "C22L" = { broadcast = "dvb", board = "/etc/emulator/board-c22l-dvb.cmdline", firmware = ["C22L"] } }
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W22L 04.60.90: libGLESv2_PVR_MESA.so prints "OpenGL ES 3.2 build 1.15@5986747"
+# (PowerVR Rogue BXE-4-32)
+gles = "3.2"
 
 # gpio_usb_vbus and gpio_level: the USB ports' power switches and overcurrent inputs
 # (soc/k6lp.toml says how they were read)
@@ -52,3 +62,8 @@ params = [
     "answers=0x80:6401,0x5d:01000000",
     "atv=2",
 ]
+
+# C22L's board (board-c22l-dvb.cmdline): a UD panel with a 1920x1080 graphic plane, its U-Boot's
+# default line, not W22L's HD panel: the scaler's screen and the plane follow it
+[firmware_params.C22L]
+rtk = ["vt=vivtdev:1920:1080:60", "vsc_screen=3840,2160"]

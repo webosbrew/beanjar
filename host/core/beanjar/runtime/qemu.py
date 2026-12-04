@@ -72,6 +72,10 @@ Environment (both):
             board's RMM country group (countries.check), else refused; the per-VM layer's
             etc/emulator/country, which the guest's emulator-country sets through LG's settings
             once per value. Default: none, the board's own
+  TRY_CAPABILITIES  capabilities to present though their state is unimplemented, comma-separated
+            (vm.toml's hardware.try_capabilities; capability.PRESENTABLE: tuner, soundbar.cec,
+            soundbar.earc, mic): to try one (scripts/regress --try-gaps). Refused for one the board
+            is not wired for, whose model has none, or that is unsupported (capability.py)
   MEM, SMP  the TV's RAM in MiB (default: the firmware's model's DDR, its board.cmdline's
             hwopt=: nvm.board_ram) / CPUs (default 4). A qemu-user start gives the guest more
             (-m: vm.settings.guest_ram_mib, the TV's and qemu-user's overhead) and a swap disk in
@@ -156,7 +160,8 @@ Environment (both):
             none, off): per machine below
   CONSOLE_SOCK  the serial console on this unix socket instead of stdio; CONSOLE_LOG records it
   WEBOS_LOG, QEMU_PIDFILE, QMP_SOCK, VIEWER_QMP_SOCK, CURSOR_SOCK, VIDEO_SOCK, IR_SOCK, MEDIA_SOCK,
-  CAPTURE_SOCK, DBUS_ADDR  runtime files (default under RUN_DIR, WEBOS_LOG under LOG_DIR; both use managed VM directories)
+  CAPTURE_SOCK, DBUS_ADDR  runtime files (default: QEMU_PIDFILE under RUN_DIR, the sockets in its socket
+            directory, base.sock_dir; WEBOS_LOG under LOG_DIR; both use managed VM directories)
   LIFECYCLE_SOCK  unit.run's listening socket (lifecycle.py): QEMU connects a QMP monitor to it and
             runs with -action reboot=shutdown, so a guest restart ends it; unset (a foreground run),
             QEMU resets in place
@@ -168,7 +173,7 @@ tcg only:
             (also under KVM when the userland resolves to qemu-user: time_scale)
   TCG_CPU (default max,pauth=off), TCG_THREADS (single, multi), TCG_TB_SIZE
   DISPLAY_BACKEND  none (default: no GPU), or a virgl GPU rendered by the host's GL on RENDERNODE
-            (default tcg_rendernode(): the first /dev/dri/renderD*, else surfaceless, which only
+            (default tcg_rendernode(): the boot GPU's /dev/dri/renderD*, else the first, else surfaceless, which only
             the vendored QEMU supports; the host build builds it where this is surfaceless):
             egl-headless, or dbus (-display dbus,gl=on at DBUS_ADDR, for the viewer). On WSL2 (/dev/dxg)
             GALLIUM_DRIVER defaults to d3d12 on the surfaceless display.
@@ -195,13 +200,13 @@ import stat
 import subprocess
 import sys
 
-from .. import paths
+from .. import base, paths
 from ..access import guestshell
 from ..board import nvm, partmap, prepare
 from ..devices import ir_relay, mic
 from ..display import capture_relay
 from ..firmware import cache as firmware_cache
-from ..firmware import lz4p, probe, targets
+from ..firmware import capability, lz4p, probe, targets
 from ..guestside import layerimage, layermeta, share
 from ..tuner import antenna
 from ..vm import keys, settings
@@ -240,10 +245,16 @@ def qemu_side(media_dir, path):
     return os.path.join(media_dir, "qemu-" + os.path.basename(path))
 
 
+# The card's PCM to the viewer in 10 ms D-Bus writes (nsamples=441). nsamples is also the mixing
+# engine's whole buffer, and QEMU's audio timer re-arms at now + timer-period after each run, so
+# with the default 10 ms period every tick comes late and can move at most 441 frames: the card
+# played at about 0.87 of real time (a ROCK Pi 4, 20 s of PCM: 22.9 to 23.0 s with paplay, 22.6 s
+# with aplay on the hw PCM), and a sink synced to the clock dropped what fell behind. A 5 ms period
+# keeps the writes and leaves room to catch up: 20.1 s.
 DBUS_AUDIO = (
     "-audiodev",
     "dbus,id=snd0,out.mixing-engine=on,out.fixed-settings=on,out.frequency=44100,"
-    "out.channels=2,out.format=s16,nsamples=441",
+    "out.channels=2,out.format=s16,nsamples=441,timer-period=5000",
     "-device",
     "virtio-sound-pci,audiodev=snd0,streams=1",
 )
@@ -353,6 +364,10 @@ class Plan:
         ) = None
         self.broadcast = None  # the board's broadcast standard (targets.board_broadcast)
         self.model = None  # MODEL: the retail model whose board it boots (targets.board_model)
+        # the retail model whose hardware it has (targets.board_retail_model: model, else its board's
+        # modelName=), and the capabilities it presents (capability.presented, with TRY_CAPABILITIES)
+        self.retail_model = None
+        self.presented = frozenset()
         self.country = None  # COUNTRY, checked against the board's (countries.check)
         # USERLAND: "native" or "qemu-user" as resolved (vm.settings.resolve_userland), with
         # qemu_arm the interpreter the guest gets; GUEST_KERNEL: "arm64" or "x86-64", whose
@@ -495,6 +510,15 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
         p.broadcast = targets.board_broadcast(p.target, fw, env.get("BROADCAST"), p.model)
     except targets.Error as e:
         raise Error(f"BROADCAST: {e}") from None
+    # what the VM presents (capability.py): its board's wiring, its retail model's hardware, the
+    # target's states, and TRY_CAPABILITIES (vm.toml's hardware.try_capabilities), worked out once
+    p.retail_model = targets.board_retail_model(tree, p.target, p.broadcast, p.model)
+    try:
+        tried = capability.parse_tried(env.get("TRY_CAPABILITIES"))
+        capability.check_tried(p.target, tried, p.retail_model, p.broadcast)
+    except targets.Error as e:
+        raise Error(f"TRY_CAPABILITIES: {e}") from None
+    p.presented = capability.presented(p.target, p.retail_model, p.broadcast, tried)
     if env.get("COUNTRY"):
         from ..board import countries
 
@@ -1066,8 +1090,9 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
 
     # the guest's shares (share.py: its runtime tree only), input, the virtio serial ports, the
     # status bar's and the control QMP
+    sockdir = base.sock_dir(p.run_dir)
     socks = {
-        k: _get(env, k, os.path.join(p.run_dir, v))
+        k: _get(env, k, os.path.join(sockdir if v != "qemu.pid" else p.run_dir, v))
         for k, v in (
             ("CURSOR_SOCK", "cursor.sock"),
             ("VIDEO_SOCK", "video.sock"),
@@ -1130,10 +1155,12 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
     if refusal:
         raise Error(refusal)
     media_dir = os.path.join(p.run_dir, MEDIA_DIR)
-    guest_video = qemu_side(media_dir, socks["VIDEO_SOCK"]) if hub else socks["VIDEO_SOCK"]
-    guest_media = qemu_side(media_dir, socks["MEDIA_SOCK"]) if hub else socks["MEDIA_SOCK"]
+    # QEMU's own sockets for the hub's ports are in the hub's directory among the VM's sockets
+    qemu_dir = os.path.join(sockdir, MEDIA_DIR)
+    guest_video = qemu_side(qemu_dir, socks["VIDEO_SOCK"]) if hub else socks["VIDEO_SOCK"]
+    guest_media = qemu_side(qemu_dir, socks["MEDIA_SOCK"]) if hub else socks["MEDIA_SOCK"]
     if hub:
-        p.hub_dirs = [media_dir]
+        p.hub_dirs = [media_dir, qemu_dir]
         p.hub_viewers = [(socks["VIDEO_SOCK"], "stream")] + [
             (f"{socks['MEDIA_SOCK']}-{n}.sock", "seqpacket") for n in range(MEDIA_PORTS)
         ]
@@ -1179,20 +1206,21 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
     )
     # `beanjar shell` (guestshell.py): the relay, started by the launcher on RUN_DIR's shell.sock,
     # holds QEMU's socket for the port; the guest's agent (virtio-shell.c) serves it
-    shell_qemu = os.path.join(p.run_dir, guestshell.QEMU_NAME)
+    shell_qemu = os.path.join(sockdir, guestshell.QEMU_NAME)
     devices += [
         "-chardev",
         f"socket,id=shell,path={shell_qemu},server=on,wait=off",
         "-device",
         "virtserialport,chardev=shell,name=webos.shell",
     ]
-    p.shell_relay = (os.path.join(p.run_dir, guestshell.SOCK), shell_qemu)
-    # the antenna of a board with our tuner (dtv_soc): the host's tuner (antenna.py, started by the
-    # launcher) connects to RUN_DIR's tuner.sock, the guest's pump (virtio-tuner.c) to the port
-    if antenna.has_tuner(p.target):
+    p.shell_relay = (os.path.join(sockdir, guestshell.SOCK), shell_qemu)
+    # the antenna of a VM that presents the tuner (capability.py: dtv_soc, the model, the state): the
+    # host's tuner (antenna.py, started by the launcher) connects to RUN_DIR's tuner.sock, the
+    # guest's pump (virtio-tuner.c) to the port
+    if "tuner" in p.presented:
         devices += [
             "-chardev",
-            f"socket,id=tuner,path={os.path.join(p.run_dir, antenna.SOCK)},server=on,wait=off",
+            f"socket,id=tuner,path={os.path.join(sockdir, antenna.SOCK)},server=on,wait=off",
             "-device",
             "virtserialport,chardev=tuner,name=webos.tuner",
         ]
@@ -1210,9 +1238,10 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
             "virtserialport,chardev=capture,name=webos.capture",
         ]
         p.capture_relay = (socks["CAPTURE_SOCK"], qemu_capture, None)
-    # a model with LG's far-field microphone (targets.Soc.mic), always: what it hears, from `beanjar io
-    # mic play` (mic.py) on RUN_DIR's mic.sock to the guest's pump (virtio-mic.c) and lgemu's card
-    if targets.soc(p.target).mic:
+    # a VM that presents LG's far-field microphone (capability.py: Soc.mic_wired, the model, the
+    # state): what it hears, from `beanjar io mic play` (mic.py) on RUN_DIR's mic.sock to the
+    # guest's pump (virtio-mic.c) and lgemu's card (mic=1, the same rule)
+    if "mic" in p.presented:
         devices += [
             "-chardev",
             f"socket,id=mic,path={mic.sock_path(p.run_dir)},server=on,wait=off",
@@ -1245,10 +1274,11 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
         "-device",
         "virtserialport,chardev=micom,name=webos.micom",
     ]
-    # the master volume and speaker mute the firmware sets (the gain lgemu.ko's snd.c gives the
-    # guest's sound card), a line at each change, which the guest's sound pump writes
-    # (guest/initramfs/src/virtio-sound.c) and the viewer core applies to the media audio it plays
-    # (host/viewer/core/sound-status.c); beside qemu.pid, QEMU truncates it at each start
+    # the master volume and speaker mute the firmware sets (lgemu.ko's snd.c keeps them; the
+    # guest's sound card plays at full scale), a line at each change, which the guest's sound pump
+    # writes (guest/initramfs/src/virtio-sound.c) and the viewer core applies to the guest's sound
+    # and the media audio it plays (host/viewer/core/sound-status.c); beside qemu.pid, QEMU
+    # truncates it at each start
     devices += [
         "-chardev",
         f"file,id=sound,path={os.path.join(os.path.dirname(socks['QEMU_PIDFILE']), 'sound-status')}",
@@ -1274,12 +1304,17 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
         "-device",
         "virtserialport,chardev=memory,name=webos.memory",
     ]
+    # the media ports on a virtio-serial-pci of their own: a device's control receive queue has 32
+    # entries and QEMU spends one per port at boot (PORT_ADD) plus more per connected port
+    # (PORT_NAME, PORT_OPEN); with all ports on one device the last lose PORT_OPEN and stay down.
+    # The guest finds ports by name, so the bus does not matter to it.
+    devices += ["-device", "virtio-serial-pci,id=mediaser"]
     for n in range(MEDIA_PORTS):
         devices += [
             "-chardev",
             f"socket,id=media{n},path={guest_media}-{n}.sock,server=on,wait=off",
             "-device",
-            f"virtserialport,chardev=media{n},name=webos.media.{n}",
+            f"virtserialport,bus=mediaser.0,chardev=media{n},name=webos.media.{n}",
         ]
     # the media pool (include/webos-media.h, "The pool"): pictures the host decodes for the guest go
     # here instead of through the ports. QEMU's stock ivshmem-doorbell (one MSI-X vector), whose
@@ -1400,7 +1435,9 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
     if targets.soc(p.target).touch:
         gpu[1] += f",id={GPU_ID}"
     display_backend = env.get("DISPLAY_BACKEND") or ("egl-headless" if accel == "kvm" else "none")
-    dbus_addr = _get(env, "DBUS_ADDR", f"unix:path={os.path.join(p.run_dir, 'dbus.sock')}")
+    dbus_addr = _get(
+        env, "DBUS_ADDR", f"unix:path={os.path.join(base.sock_dir(p.run_dir), 'dbus.sock')}"
+    )
     if guest_kernel == "x86-64":
         qemu, qemu_args = tree.qemu_x86_64(env)
         if not qemu:
@@ -1475,7 +1512,9 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
         # virgl in QEMU's vhost-user-gpu backend, its own process (docs/dev/architecture/gpu-process.md):
         # the same device to the guest, at the same resolution and id. The backend maps the guest's
         # RAM to read its buffers, so the RAM is a shared memfd.
-        p.gpu_socket = os.path.join(env.get("RUNTIME_DIRECTORY") or p.run_dir, GPU_SOCK)
+        p.gpu_socket = os.path.join(
+            env.get("RUNTIME_DIRECTORY") or base.sock_dir(p.run_dir), GPU_SOCK
+        )
         p.gpu_backend_argv = [gpu_backend(env, qemu, tree), "--virgl", f"--render-node={node}"]
         gpu[1] = gpu[1].replace("virtio-gpu-gl-pci,", "vhost-user-gpu-pci,chardev=vgpu,", 1)
         gpu = ["-chardev", f"socket,id=vgpu,path={p.gpu_socket}", *gpu]
@@ -1713,11 +1752,25 @@ def is_vgem(node):
     return os.path.basename(dev) == "vgem"
 
 
-def first_rendernode():
-    for n in sorted(glob.glob("/dev/dri/renderD*")):
-        if is_char(n) and not is_vgem(n):
+def is_boot_vga(node, sysfs="/sys/class/drm"):
+    """Whether a render node belongs to the boot VGA GPU, the one that drives the console and
+    usually the monitors (its device's boot_vga reads 1). Hosts without the file (ARM SoCs, WSL) say no."""
+    try:
+        with open(f"{sysfs}/{os.path.basename(node)}/device/boot_vga") as f:
+            return f.read().strip() == "1"
+    except OSError:
+        return False
+
+
+def first_rendernode(sysfs="/sys/class/drm"):
+    """The render node virgl takes by default: the non-vgem node of the boot VGA GPU, so the viewer
+    (on the display GPU) can import QEMU's dma-bufs on a host with a second GPU; where no node says
+    boot_vga (headless boards, ARM SoCs, WSL), the first non-vgem node in sorted order; else None."""
+    nodes = [n for n in sorted(glob.glob("/dev/dri/renderD*")) if is_char(n) and not is_vgem(n)]
+    for n in nodes:
+        if is_boot_vga(n, sysfs):
             return n
-    return None
+    return nodes[0] if nodes else None
 
 
 # Host GPU drivers that convert integer vertex data to float when the shader's input is a float:
@@ -1798,8 +1851,9 @@ def gl_renderer_line(node, env):
     one named). Without eglinfo, or for a render node GBM would not pick, it says so."""
     if node == "surfaceless":
         platform_args, platform_env = ["-p", "surfaceless"], {"EGL_PLATFORM": "surfaceless"}
-    elif node == first_rendernode():
-        # eglinfo's GBM platform opens the first render node, as does QEMU's default
+    elif node == first_rendernode() == first_rendernode(sysfs=os.devnull):
+        # eglinfo's GBM platform opens the first render node: the probe is only right where that is
+        # also QEMU's node (not a boot GPU further down the list)
         platform_args, platform_env = ["-p", "gbm"], {}
     else:
         return f"gl renderer: not probed (render node {node})"
@@ -1822,9 +1876,8 @@ def gl_renderer_line(node, env):
 
 
 def tcg_rendernode(env=os.environ):
-    """The render node of a TCG VM's virgl display: RENDERNODE, else the first /dev/dri/renderD*
-    that is not vgem's,
-    else "surfaceless", which only the vendored QEMU (build/qemu, beanjar-qemu) has
+    """The render node of a TCG VM's virgl display: RENDERNODE, else first_rendernode() (the boot
+    VGA GPU's /dev/dri/renderD*, else the first one; never vgem's), else "surfaceless", which only the vendored QEMU (build/qemu, beanjar-qemu) has
     (`host/scripts/vm-launcher config RENDERNODE` prints it)."""
     return env.get("RENDERNODE") or first_rendernode() or "surfaceless"
 

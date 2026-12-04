@@ -18,6 +18,11 @@
 
 board_cmdline = "/etc/emulator/board.cmdline"
 
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W15M 04.06.75: libGLESv2.so.2.0 prints "OpenGL ES 2.0 build 1.10@2605106"
+# (PowerVR SGX 543MP)
+gles = "2.0"
+
 [[modules]]
 name = "lg115x"
 params = [

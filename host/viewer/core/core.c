@@ -16,6 +16,7 @@
 #include "pace.h"
 #include "disable.h"
 #include "sound-status.h"
+#include "remote.h"
 #include <errno.h>
 #include "../../../include/webos-ir.h"
 #include <EGL/egl.h>
@@ -70,9 +71,11 @@ static const char listener_xml[] =
 struct wv {
     /* options */
     char *addr, *cursor_path, *video_path, *ir_path, *media_prefix, *hwdec, *audio_wav, *media_wav;
-    char *sound_path;
-    /* the TV's master volume for the media mix (sound-status.h) */
+    char *sound_path, *tv_mode_path;
+    /* the TV's master volume and speaker mute for the guest's sound and the media mix, and whether
+     * its level applies (sound-status.h); tv_mode: "tv-volume" (-1: the VM's, run/tv-volume) */
     struct sound_status sound;
+    int tv_mode;
     int no_audio, sdl_audio, no_media, media_latency, headless, media_silent, media_mute;
     double media_volume;
     /* callbacks */
@@ -119,7 +122,10 @@ struct wv {
     /* no-cursor: the front end shows LG's cursor itself (wv_cursor); cursor_key is what
      * cursor_serial last counted */
     int no_cursor;
-    int no_ir;   /* no-ir: the IR socket is not opened (the capture sink sends no keys) */
+    int no_ir; /* no-ir: the IR socket is not opened (the capture sink sends no keys) */
+    /* front-end: wv_start serves org.beanjar.Display1 (screenshot_start) as wv_attach does, for
+     * the headless viewer, which polls on its own (beanjar remote and screenshot through it) */
+    int front_end;
     int standby; /* wv_standby: the TV is in standby, LG's cursor is not shown */
     /* the output rate (docs/dev/architecture/viewer.md, "Output rate"): panel_hz the board's panel
      * (vm-info.toml's panel_hz, else 60), output_hz the pictures a second the front end makes
@@ -199,6 +205,12 @@ struct wv {
     wv_callback shot_fn;
     void *shot_data;
     GQueue shots;
+    /* a VM on another host (remote.h): the sockets of its pipes (remote-video, -audio, -rfb,
+     * -input; -1 none), the bitrate asked for, the latency probe's period; wake_pending: the
+     * threads' wake-up is queued on the main loop */
+    struct remote *remote;
+    int remote_fd[4], remote_bitrate, remote_probe, remote_turn;
+    volatile gint wake_pending;
 };
 struct shot {
     char *path;
@@ -260,11 +272,16 @@ struct wv *wv_new(void)
     v->ir_bus_held = -1;
     v->media_latency = -1;
     v->media_volume = 1.0;
+    v->tv_mode = -1;
+    audio_tv_gain(&v->audio, SOUND_UNITY);
     v->capture.fd = -1;
     v->display = EGL_NO_DISPLAY;
     v->context = EGL_NO_CONTEXT;
     v->panel_hz = PANEL_HZ_DEFAULT;
     v->output_hz = -1; /* the panel's */
+    for (int i = 0; i < 4; i++)
+        v->remote_fd[i] = -1;
+    v->remote_turn = -1;
     return v;
 }
 /* "hide-planes": "none", or a comma-separated list of "video", "ui" and "cursor"; -1 if bad. */
@@ -321,6 +338,7 @@ int wv_option(struct wv *v, const char *name, const char *value)
         {"media-mute", &v->media_mute},
         {"no-cursor", &v->no_cursor},
         {"no-ir", &v->no_ir},
+        {"front-end", &v->front_end},
     };
     for (size_t i = 0; i < G_N_ELEMENTS(strings); i++)
         if (!strcmp(name, strings[i].name)) {
@@ -350,8 +368,34 @@ int wv_option(struct wv *v, const char *name, const char *value)
         v->output_hz = hz;
         return 0;
     }
+    static const char *const remote_fds[] = {"remote-video", "remote-audio", "remote-rfb",
+                                             "remote-input"};
+    for (int i = 0; i < 4; i++)
+        if (!strcmp(name, remote_fds[i]) && value) {
+            char tail;
+            int fd;
+            if (sscanf(value, "%d%c", &fd, &tail) != 1 || fd < 0)
+                return -1;
+            v->remote_fd[i] = fd;
+            return 0;
+        }
+    if ((!strcmp(name, "remote-bitrate") || !strcmp(name, "remote-probe")) && value) {
+        char tail;
+        int n;
+        if (sscanf(value, "%d%c", &n, &tail) != 1 || n < 0 || n > 100000)
+            return -1;
+        *(name[7] == 'b' ? &v->remote_bitrate : &v->remote_probe) = n;
+        return 0;
+    }
     if (!strcmp(name, "media-latency") && value) {
         v->media_latency = atoi(value);
+        return 0;
+    }
+    if (!strcmp(name, "tv-volume") && value) {
+        int mode = sound_mode_parse(value, strlen(value));
+        if (mode < 0)
+            return -1;
+        v->tv_mode = mode;
         return 0;
     }
     if (!strcmp(name, "media-volume") && value) {
@@ -633,8 +677,11 @@ static void draw(struct wv *v, int dw, int dh, int primary)
     }
     v->dirty = 0;
     if (primary) { /* a picture of the output: the next one is paced from it */
-        pace_mark(&v->pace, g_get_monotonic_time());
+        gint64 now = g_get_monotonic_time();
+        pace_mark(&v->pace, now);
         v->pictures++;
+        if (v->remote)
+            remote_drawn(v->remote, now);
     }
 }
 static void turn_drop(struct wv *v)
@@ -747,9 +794,15 @@ int wv_picture(struct wv *v, int *x, int *y, int *w, int *h)
     return v->valid;
 }
 static void changed(struct wv *v);
+static int remote_point(struct wv *v, int *x, int *y);
+void wv_pointer_turn(struct wv *v, int degrees)
+{
+    v->input.turn = ((degrees % 360 + 360) % 360) / 90;
+}
 void wv_turn(struct wv *v, int degrees)
 {
     int turn = ((degrees % 360 + 360) % 360) / 90;
+    wv_pointer_turn(v, degrees);
     if (turn == v->turn)
         return;
     v->turn = turn;
@@ -806,7 +859,9 @@ static int capture_fenced(struct wv *v, int fenced)
      * fence signals. The local GPU copy also allows safe redraws on resize/expose after QEMU
      * reuses it; later draws from the cache follow the copy in this context. */
     int fd = fenced ? fence_fd(v) : -1;
-    if (fd < 0)
+    /* a remote picture's texture is the core's own, drawn again only by this context: no wait
+     * (on Mesa's d3d12 a glFinish here took up to half a second while nothing else was drawn) */
+    if (fd < 0 && !v->remote)
         glFinish();
     /* The flag holds the first error since the last check, which may be any draw's (a media
      * frame's) rather than this copy's. One picture gone wrong must not end the viewer: log the
@@ -1447,6 +1502,16 @@ static char **vm_info_lines(const char *dir)
     g_free(path);
     return lines;
 }
+/* Where the launcher's run files are, from the directory of the bus socket (and the other
+ * sockets): the VM's run directory, which that directory links as run/, else that directory. */
+static char *run_files_dir(const char *dir)
+{
+    char *run = g_build_filename(dir, "run", NULL);
+    if (g_file_test(run, G_FILE_TEST_IS_SYMLINK))
+        return run;
+    g_free(run);
+    return g_strdup(dir);
+}
 /* A launch without the media helper (MEDIAHUB=0, or none built) has decoding off: its
  * vm-info.toml says media = "off", and the viewer then runs as with --no-media, the video
  * windows checkerboards. */
@@ -1475,8 +1540,47 @@ static int vm_info_int(const char *dir, const char *key)
     g_strfreev(lines);
     return value;
 }
+static gboolean remote_woken(gpointer data);
+/* From the remote's threads: the main loop polls at once (a picture waits, or the stream ended) */
+static void remote_wake(void *data)
+{
+    struct wv *v = data;
+    if (g_atomic_int_compare_and_exchange(&v->wake_pending, 0, 1))
+        g_idle_add_full(G_PRIORITY_HIGH_IDLE, remote_woken, v, NULL);
+}
+/* wv_start for a VM on another host (remote.h): none of the display's sockets, the picture and the
+ * rest from the host's pipes. Unpaced: pictures come at the rate the host composes them, and the
+ * front end's frame clock paces its drawing. */
+static void remote_start(struct wv *v)
+{
+    graphics(v);
+    v->cursor.fd = v->video.fd = -1; /* never opened: closed as such */
+    if (v->output_hz < 0)
+        v->output_hz = 0;
+    pace_set(&v->pace, v->output_hz);
+    struct remote_config rc = {.video_fd = v->remote_fd[0],
+                               .audio_fd = v->no_audio ? -1 : v->remote_fd[1],
+                               .rfb_fd = v->remote_fd[2],
+                               .input_fd = v->remote_fd[3],
+                               .bitrate = v->remote_bitrate,
+                               .hwdec = v->hwdec,
+                               .probe_ms = v->remote_probe,
+                               .wake = remote_wake,
+                               .data = v};
+    if (v->no_audio && v->remote_fd[1] >= 0)
+        close(v->remote_fd[1]);
+    v->remote = remote_open(&rc);
+    if (!v->remote)
+        die("no picture from the other host");
+}
+static void screenshot_start(struct wv *v);
 void wv_start(struct wv *v)
 {
+    if (v->remote_fd[0] >= 0) {
+        SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+        remote_start(v);
+        return;
+    }
     if (!v->addr)
         die("supply a bus address");
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
@@ -1513,14 +1617,18 @@ void wv_start(struct wv *v)
         default_ir = g_build_filename(dir, "ir.sock", NULL);
         default_media = g_build_filename(dir, "media", NULL);
         default_capture = g_build_filename(dir, "capture.sock", NULL);
-        v->restarting = g_build_filename(dir, "restarting", NULL);
+        /* the launcher's run files are in the run directory, which the socket directory links as
+         * run/ (beanjar.base make_sock_dir); the sockets are here */
+        char *run = run_files_dir(dir);
+        v->restarting = g_build_filename(run, "restarting", NULL);
         /* A launch without the media helper (MEDIAHUB=0, or none built) has decoding off: its
          * vm-info.toml says media = "off" (host/core/beanjar/runtime/launch.py), and the viewer
          * then runs as with --no-media, the video windows checkerboards. */
-        if (!v->media_prefix && !v->no_media && vm_info_media_off(dir)) {
+        if (!v->media_prefix && !v->no_media && vm_info_media_off(run)) {
             v->no_media = 1;
             fprintf(stderr, "media: decoding off (the launch runs no media helper)\n");
         }
+        g_free(run);
         g_free(dir);
         g_free(buspath);
     }
@@ -1531,11 +1639,14 @@ void wv_start(struct wv *v)
         if (comma)
             *comma = 0;
         char *dir = g_path_get_dirname(buspath);
+        char *run = run_files_dir(dir);
         if (!v->sound_path)
-            v->sound_path = g_build_filename(dir, "sound-status", NULL);
-        int hz = vm_info_int(dir, "panel_hz");
+            v->sound_path = g_build_filename(run, "sound-status", NULL);
+        v->tv_mode_path = g_build_filename(run, "tv-volume", NULL);
+        int hz = vm_info_int(run, "panel_hz");
         if (hz > 0)
             v->panel_hz = hz;
+        g_free(run);
         g_free(dir);
         g_free(buspath);
     }
@@ -1560,11 +1671,15 @@ void wv_start(struct wv *v)
                                   .mute = v->media_mute,
                                   .external_clock = v->sink != NULL};
         v->video.media = media_open(&mc);
-        /* the TV's master volume and speaker mute, as the guest's sound card applies them */
-        sound_status_init(&v->sound, v->sound_path);
-        if (sound_status_poll(&v->sound, g_get_monotonic_time()))
-            media_tv_gain(v->video.media, v->sound.gain);
     }
+    /* the TV's master volume and speaker mute, which this player applies to the guest's sound and
+     * the media mix (the guest's card plays at full scale), in the VM's mode or tv-volume's */
+    sound_status_init(&v->sound, v->sound_path, v->tv_mode_path);
+    if (v->tv_mode >= 0)
+        sound_status_mode(&v->sound, v->tv_mode, 1);
+    sound_status_poll(&v->sound, g_get_monotonic_time());
+    media_tv_gain(v->video.media, v->sound.out);
+    audio_tv_gain(&v->audio, v->sound.out);
     g_free(default_cursor);
     g_free(default_video);
     g_free(default_ir);
@@ -1576,6 +1691,20 @@ void wv_start(struct wv *v)
     if (v->sink)
         v->pcm = pcm_out_start(v->video.media, v->sink, v->sink_data, v->sink_wanted);
     start_audio(v);
+    if (v->front_end)
+        screenshot_start(v);
+}
+int wv_tv_volume(struct wv *v, int mode)
+{
+    if (mode == SOUND_FOLLOW || mode == SOUND_IGNORE) {
+        /* pinned only by tv-volume; a front end's choice still follows the file's next change */
+        sound_status_mode(&v->sound, mode, v->tv_mode >= 0);
+        if (sound_status_poll(&v->sound, g_get_monotonic_time())) {
+            media_tv_gain(v->video.media, v->sound.out);
+            audio_tv_gain(&v->audio, v->sound.out);
+        }
+    }
+    return v->sound.mode;
 }
 void wv_audio_sink(struct wv *v, wv_audio_fn fn, void *data)
 {
@@ -1644,9 +1773,41 @@ static void disable_poll(struct wv *v)
     touch(v);
     input_release(&v->input);
 }
+/* wv_poll for a VM on another host: its newest picture into the source texture and copied into
+ * the cache as a scanout's is, the pointer's move sent, the guest's rotation followed. */
+static void remote_poll(struct wv *v)
+{
+    int w, h;
+    if (remote_picture(v->remote, v->source_tex, &w, &h)) {
+        size(v, (unsigned)w, (unsigned)h);
+        v->y0_top = 1; /* drawn by GL: the picture's top row is the texture's last */
+        v->dma = 0;
+        capture(v);
+    }
+    remote_flush(v->remote);
+    int turn = remote_rotation(v->remote);
+    if (turn >= 0 && turn != v->remote_turn) {
+        v->remote_turn = turn;
+        /* the picture turned as the set's panel shows it (beanjar.devices.rotation.picture_turn) */
+        wv_turn(v, (360 - turn) % 360);
+        remote_turned(v->remote, turn % 360 != 0);
+    }
+    const char *ended = remote_ended(v->remote);
+    if (ended && !v->quit) {
+        fprintf(stderr, "remote: %s\n", ended);
+        v->quit = 1;
+    }
+}
 int wv_poll(struct wv *v)
 {
     current(v);
+    if (v->remote) {
+        remote_poll(v);
+        if (signalled)
+            v->quit = 1;
+        int due = v->dirty && !pace_wait(&v->pace, g_get_monotonic_time());
+        return (due ? 1 : 0) | (v->quit ? 2 : 0);
+    }
     disable_poll(v);
     /* no-cursor: only what the front end's cursor shows is a change, not libim's moves */
     if (cursor_poll(&v->cursor) && (!v->no_cursor || cursor_count(v)))
@@ -1655,8 +1816,10 @@ int wv_poll(struct wv *v)
         touch(v);
     if (media_update(v->video.media))
         touch(v);
-    if (v->video.media && sound_status_poll(&v->sound, g_get_monotonic_time()))
-        media_tv_gain(v->video.media, v->sound.gain);
+    if (sound_status_poll(&v->sound, g_get_monotonic_time())) {
+        media_tv_gain(v->video.media, v->sound.out);
+        audio_tv_gain(&v->audio, v->sound.out);
+    }
     capture_poll(&v->capture, capture_render_frame, v);
     reconnect_poll(v);
     if (signalled)
@@ -1678,6 +1841,14 @@ static gboolean tick(gpointer data)
     }
     return G_SOURCE_CONTINUE;
 }
+static gboolean remote_woken(gpointer data)
+{
+    struct wv *v = data;
+    g_atomic_int_set(&v->wake_pending, 0);
+    if (v->remote)
+        tick(v);
+    return G_SOURCE_REMOVE;
+}
 /* org.beanjar.Display1 on the VM's bus, served by the front end that owns the display (the GTK
  * viewer or beanjar-vnc), on the main loop. The name is requested without queueing: one front end
  * serves a VM.
@@ -1686,7 +1857,8 @@ static gboolean tick(gpointer data)
  * - Ir(code, down): a TV remote button edge, LG's IR data code (0 to 255) or a Japanese remote's
  *   extended code (0xDB00 | N, include/webos-ir.h WEBOS_IR_EXT), as wv_ir: one button is
  *   down at a time, a press of another releases it. A button a client holds is released when that
- *   client leaves the bus (beanjar remote pipe, docs/dev/architecture/web-viewer.md).
+ *   client leaves the bus (beanjar remote pipe, docs/dev/architecture/web-viewer.md). An edge the
+ *   front end could not send (no connection to ir.sock) is the error Error.NotSent.
  * - Pointer(x, y, buttons): the tablet to x, y in the guest's display (scanout) pixels, then the
  *   buttons to the mask (bit 0 left, 1 middle, 2 right), as a VNC pointer event: the edges are what
  *   changed. Buttons a client holds are released when it leaves the bus (beanjar remote click).
@@ -1728,6 +1900,7 @@ static void ir_owner_gone(GDBusConnection *conn, const gchar *name, gpointer dat
     v->ir_bus_held = -1;
     ir_unwatch(v);
 }
+static int send_ir(struct wv *v, unsigned code, int down);
 static void ir_call(struct wv *v, const char *sender, GVariant *params, GDBusMethodInvocation *call)
 {
     guint code;
@@ -1749,7 +1922,14 @@ static void ir_call(struct wv *v, const char *sender, GVariant *params, GDBusMet
         v->ir_bus_held = (int)code;
     } else if (v->ir_bus_held == (int)code)
         v->ir_bus_held = -1;
-    wv_ir(v, code, down);
+    if (send_ir(v, code, down) < 0) {
+        if (down && v->ir_bus_held == (int)code)
+            v->ir_bus_held = -1;
+        g_dbus_method_invocation_return_dbus_error(
+            call, SCREENSHOT_NAME ".Error.NotSent",
+            "the key was not sent: this front end has no connection to the VM's ir.sock");
+        return;
+    }
     g_dbus_method_invocation_return_value(call, NULL);
 }
 static void ptr_unwatch(struct wv *v)
@@ -1857,8 +2037,33 @@ static void touch_call(struct wv *v, const char *sender, GVariant *params,
 }
 void wv_touch(struct wv *v, unsigned kind, unsigned slot, int x, int y)
 {
+    if (v->remote) {
+        unturn(v, &x, &y);
+        if (!remote_point(v, &x, &y) && kind == INPUT_TOUCH_BEGIN)
+            return; /* a begin outside the picture, as input_touch */
+        remote_touch(v->remote, kind, slot, x, y);
+        return;
+    }
     unturn(v, &x, &y);
     input_touch(&v->input, kind, slot, x, y);
+}
+int wv_display_size(struct wv *v, unsigned *width, unsigned *height)
+{
+    if (v->input.width < 1 || v->input.height < 1)
+        return 0;
+    *width = (unsigned)v->input.width;
+    *height = (unsigned)v->input.height;
+    return 1;
+}
+void wv_pointer_abs(struct wv *v, unsigned x, unsigned y, unsigned buttons)
+{
+    input_abs(&v->input, x, y);
+    for (unsigned b = 0; b < 3; b++)
+        input_button_edge(&v->input, b, !!(buttons & (1u << b)));
+}
+void wv_touch_abs(struct wv *v, unsigned kind, unsigned slot, unsigned x, unsigned y)
+{
+    input_touch_abs(&v->input, kind, slot, x, y);
 }
 static void screenshot_call(GDBusConnection *conn, const gchar *sender, const gchar *path,
                             const gchar *iface, const gchar *name, GVariant *params,
@@ -2002,29 +2207,73 @@ static int evdev_ir(unsigned evdev)
     }
     return -1;
 }
+/* A point of the area (logical, unturned) in the remote's picture, the stream's pixels: 1 when it
+ * is inside the picture; clamped to its edge either way. */
+static int remote_point(struct wv *v, int *x, int *y)
+{
+    struct rect r = v->input.viewport;
+    if (r.w <= 0 || r.h <= 0 || v->width <= 0)
+        return 0;
+    int inside = *x >= r.x && *x < r.x + r.w && *y >= r.y && *y < r.y + r.h;
+    long px = (long)(*x - r.x) * v->width / r.w, py = (long)(*y - r.y) * v->height / r.h;
+    *x = (int)(px < 0 ? 0 : px >= v->width ? v->width - 1 : px);
+    *y = (int)(py < 0 ? 0 : py >= v->height ? v->height - 1 : py);
+    return inside;
+}
 int wv_key_evdev(struct wv *v, unsigned evdev, int down)
 {
     int code = evdev_ir(evdev);
     if (code >= 0) {
-        ir_button(&v->ir, (unsigned)code, down);
+        if (v->remote)
+            remote_ir(v->remote, (unsigned)code, down);
+        else
+            ir_button(&v->ir, (unsigned)code, down);
         return 1;
     }
     unsigned q = input_evdev_qnum(evdev);
-    if (q)
+    if (q && v->remote)
+        remote_key(v->remote, q, down);
+    else if (q)
         input_key(&v->input, q, down);
     return q != 0;
 }
+/* wv_ir's edge: -1 when it was not sent (no connection to ir.sock) */
+static int send_ir(struct wv *v, unsigned code, int down)
+{
+    if (v->remote) {
+        remote_ir(v->remote, code, down);
+        return 0;
+    }
+    return ir_button(&v->ir, code, down);
+}
 void wv_ir(struct wv *v, unsigned code, int down)
 {
-    ir_button(&v->ir, code, down);
+    send_ir(v, code, down);
 }
 void wv_local_key(struct wv *v, unsigned code, int down)
 {
+    if (v->remote) { /* remote pipe has no line for the set's own keys */
+        static int said;
+        if (down && !said++)
+            fprintf(stderr, "remote: the set's own keys are not sent to a VM on another host\n");
+        return;
+    }
     ir_local_key(&v->ir, code, down);
 }
 void wv_motion(struct wv *v, int x, int y)
 {
     unturn(v, &x, &y);
+    if (v->remote) {
+        /* as the local tablet: moves inside the picture, clamped to its edge while a button is
+         * held; LG's cursor is in the picture the host composes */
+        v->pointer_present = 1;
+        v->cursor.local_x = x;
+        v->cursor.local_y = y;
+        v->cursor.inside = remote_point(v, &x, &y);
+        if (v->cursor.inside || remote_buttons_held(v->remote))
+            remote_motion(v->remote, x, y);
+        return;
+    }
     input_position(&v->input, x, y);
     struct rect r = v->input.viewport;
     v->pointer_present = 1;
@@ -2039,6 +2288,8 @@ void wv_motion(struct wv *v, int x, int y)
 void wv_leave(struct wv *v)
 {
     v->pointer_present = v->cursor.inside = 0;
+    if (v->remote)
+        return;
     if (v->no_cursor)
         return;
     touch(v);
@@ -2047,14 +2298,32 @@ void wv_leave(struct wv *v)
 void wv_button(struct wv *v, unsigned button, int down, int x, int y)
 {
     unturn(v, &x, &y);
+    if (v->remote) {
+        unsigned held = remote_buttons_held(v->remote);
+        if (button > 2 || (down && !remote_point(v, &x, &y)))
+            return; /* a press in the black bars, as input_button */
+        remote_point(v, &x, &y);
+        remote_motion(v->remote, x, y);
+        remote_flush(v->remote);
+        remote_buttons(v->remote, down ? held | 1u << button : held & ~(1u << button));
+        return;
+    }
     input_button(&v->input, button, down, x, y);
 }
 void wv_wheel(struct wv *v, int steps)
 {
+    if (v->remote) {
+        remote_wheel(v->remote, steps);
+        return;
+    }
     input_wheel(&v->input, steps);
 }
 void wv_release(struct wv *v)
 {
+    if (v->remote) {
+        remote_release(v->remote);
+        return;
+    }
     input_release(&v->input);
     ir_release(&v->ir);
 }
@@ -2098,6 +2367,7 @@ long wv_counter(struct wv *v, const char *name)
         {"input_calls", v->input.calls},
         {"input_errors", v->input.errors},
         {"input_pending", v->input.pending},
+        {"input_coalesced", v->input.coalesced},
         {"ir_sent", v->ir.sent},
         {"ir_errors", v->ir.errors},
         {"valid", v->valid},
@@ -2124,7 +2394,7 @@ long wv_counter(struct wv *v, const char *name)
     for (size_t i = 0; i < G_N_ELEMENTS(counters); i++)
         if (!strcmp(name, counters[i].name))
             return counters[i].value;
-    return -1;
+    return v->remote ? remote_counter(v->remote, name) : -1;
 }
 static int write_ppm(const char *path, int w, int h)
 {
@@ -2371,6 +2641,12 @@ int wv_finish(struct wv *v, const char *extra)
         v->source = 0;
     }
     replies_flush(v);
+    if (v->remote) {
+        current(v);
+        remote_close(v->remote); /* its threads joined: nothing wakes the loop for v any more */
+        v->remote = NULL;
+        g_source_remove_by_user_data(v);
+    }
     while (!g_queue_is_empty(&v->shots))
         wv_screenshot_reply(v, 1);
     ir_unwatch(v);
@@ -2390,10 +2666,11 @@ int wv_finish(struct wv *v, const char *extra)
     }
     fprintf(stderr,
             "frames=%u fenced=%u imports=%u maps=%u skipped=%u cursor_draws=%u input_calls=%u"
-            " input_errors=%u ir_sent=%u ir_errors=%u pictures=%lu output_hz=%d%s\n",
+            " input_errors=%u input_coalesced=%u ir_sent=%u ir_errors=%u pictures=%lu"
+            " output_hz=%d%s\n",
             v->frames, v->fenced, v->imports, v->maps, v->skipped, v->cursor_draws, v->input.calls,
-            v->input.errors, v->ir.sent, v->ir.errors, v->pictures, v->output_hz,
-            extra ? extra : "");
+            v->input.errors, v->input.coalesced, v->ir.sent, v->ir.errors, v->pictures,
+            v->output_hz, extra ? extra : "");
     int failed = !v->frames || v->input.errors || v->input.pending;
     current(v);
     audio_close(&v->audio);
@@ -2440,6 +2717,7 @@ int wv_finish(struct wv *v, const char *extra)
     g_free(v->audio_wav);
     g_free(v->media_wav);
     g_free(v->sound_path);
+    g_free(v->tv_mode_path);
     g_free(v);
     return failed;
 }

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """ViewerPane (ui/pane.blp): the TV view over the status bar, embeddable (e.g.
 in the manager). The remote is a separate window (remote_window.RemoteWindow),
-made when first shown. The window around the pane gives it its controls
+made at each show and destroyed at each hide. The window around the pane gives it its controls
 (attach): the Remote toggle, the remote's keys, a toast overlay for say(),
 and on_fullscreen (F11)."""
 
@@ -24,7 +24,7 @@ from .elements_layer import ElementsLayer  # noqa: E402
 from .keys import HOME_KEYS  # noqa: E402
 from .remote import LAYOUTS, RemotePanel, find  # noqa: E402
 from .remote_window import RemoteWindow  # noqa: E402
-from .stats import Stats, front_led, panel_off  # noqa: E402
+from .stats import RemoteStats, Stats, front_led, panel_off  # noqa: E402
 from .statusbar import StatusBar  # noqa: E402
 from .view import TvView  # noqa: E402
 
@@ -52,8 +52,8 @@ def _css(data):
 
 @ui.template("pane")
 class ViewerPane(Gtk.Box):
-    """The TV view over the status bar; the remote is a separate window (RemoteWindow), made when
-    first shown. core: a beanjar_ui.viewer.core.Core with its options set; stats_dir: where qemu.pid
+    """The TV view over the status bar; the remote is a separate window (RemoteWindow), made at each
+    show and destroyed at each hide. core: a beanjar_ui.viewer.core.Core with its options set; stats_dir: where qemu.pid
     and viewer-qmp.sock are (None: no stats); remote: show the remote's window once mapped;
     statusbar: show the bar; remote_layout: the initial remote; firmware_layout: the firmware's normal remote,
     limiting choices to it and the service remote and determining the header keys.
@@ -75,6 +75,8 @@ class ViewerPane(Gtk.Box):
         touch=False,
         portrait=False,
         vm_name=None,
+        link_host=None,
+        remote_devices=None,
     ):
         super().__init__()
         _css(CSS)
@@ -96,7 +98,11 @@ class ViewerPane(Gtk.Box):
         self.remote = RemotePanel(send=self.ir, layout=remote_layout)
         self.home_code = self.system_layout.keys[find("HOME", self.system_layout)].code
         self.remote_ever_shown = False
+        # The remote's window is built at each show and destroyed at each hide, so what must
+        # outlive it is kept here: the panel (self.remote, with the chosen layout), the place the
+        # last window was closed at (X11; None: next to the TV window), remote_ever_shown.
         self.remote_window = None
+        self.remote_position = None
         # the Elements layer (More > Show planes > Elements): screen recognition over the picture
         self.elements = ElementsLayer(
             core, self.view, say=self.say, turned=lambda: self.rotation != 0
@@ -107,10 +113,24 @@ class ViewerPane(Gtk.Box):
         self.append(self.picture_overlay)
         self.standby = False  # the SoC suspended (QMP's standby chardev)
         self.picture_off = False  # the panel off: that, or the micom's warm standby
-        self.stats = (
-            Stats(stats_dir, self._stats_changed, self._standby_changed) if stats_dir else None
-        )
-        self.bar = StatusBar(self.stats) if statusbar else None
+        # a VM on another host (link_host): the numbers come from its `status pipe`
+        # (remote_vm.StatusFeed, started by the window's owner; the fields stay hidden until the
+        # first line), and the bar has the link field (link.py), fed the core's counters once a second
+        if stats_dir:
+            self.stats = Stats(stats_dir, self._stats_changed, self._standby_changed)
+        elif link_host and statusbar:
+            self.stats = RemoteStats(self._stats_changed, self._standby_changed)
+        else:
+            self.stats = None
+        self.link_host = link_host
+        self.remote_devices = remote_devices  # (name, devices.Capabilities) of that VM
+        self.link = None
+        self.bar = StatusBar(self.stats, link_host) if statusbar else None
+        if link_host and self.bar:
+            from .link import Link
+
+            self.link = Link()
+            GLib.timeout_add_seconds(1, self._link_tick)
         if self.bar:
             self.append(self.bar)
         self._start_remote = remote
@@ -127,13 +147,20 @@ class ViewerPane(Gtk.Box):
         # a set that turns to portrait (vm-info.toml's portrait): the guest's rotation setting as
         # it reports it (run/rotation, beanjar/devices/rotation.py), the picture turned to match; rotate()
         # turns the set through `beanjar sensor set rotate` where the VM is a library's (vm_name)
+        self.sockets = (
+            stats_dir  # the VM's run directory: where the device buttons find the library
+        )
         self.run_dir = stats_dir if portrait else None
         self.vm_name = vm_name
+        # a VM on another host that turns: its rotation as beanjar-vnc's remote socket reports it
+        # ("rotation N", which the core follows itself: remote_counter's remote_rotation), Rotate
+        # through `beanjar sensor set rotate HOST/NAME`
+        self.remote_portrait = bool(portrait and link_host and remote_devices)
         self.rotation = 0
         self.rotating = None  # the beanjar sensor set rotate in progress
         self.on_turned = None  # the window's: the picture turned to portrait (True) or back
         self.on_rotation = None  # the window's: the guest's rotation angle, at each change
-        if self.run_dir:
+        if self.run_dir or self.remote_portrait:
             GLib.timeout_add(500, self._rotation_poll)
 
     def attach(self, remote_toggle=None, keys=None, toasts=None, on_fullscreen=None):
@@ -221,7 +248,10 @@ class ViewerPane(Gtk.Box):
             return False
         from beanjar.devices import rotation
 
-        angle = rotation.current(self.run_dir) or 0
+        if self.remote_portrait:
+            angle = max(self.core.counter("remote_rotation") or 0, 0)  # -1: none said yet
+        else:
+            angle = rotation.current(self.run_dir) or 0
         if angle != self.rotation:
             self.rotation = angle
             if self.on_rotation:
@@ -234,8 +264,9 @@ class ViewerPane(Gtk.Box):
         return True
 
     def can_rotate(self):
-        """Whether rotate() can turn the set: a library VM that turns to portrait."""
-        return bool(self.run_dir and self.vm_name)
+        """Whether rotate() can turn the set: a library VM, or one on another host, that turns to
+        portrait."""
+        return bool(self.run_dir and self.vm_name) or self.remote_portrait
 
     def rotate_target(self):
         """The angle Rotate goes to: portrait (270) from landscape, landscape (0) from any other."""
@@ -247,28 +278,21 @@ class ViewerPane(Gtk.Box):
         if not self.can_rotate() or self.rotating:
             return
 
-        from .stats import CORE
+        from . import devices
 
-        library = os.path.dirname(os.path.dirname(os.path.dirname(self.run_dir)))
         angle = self.rotate_target()
         launcher = Gio.SubprocessLauncher.new(
             Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_PIPE
         )
-        path = os.environ.get("PYTHONPATH")
-        launcher.setenv("PYTHONPATH", CORE + (os.pathsep + path if path else ""), True)
-        argv = [
-            sys.executable,
-            "-m",
-            "beanjar",
-            "--library",
-            library,
-            "sensor",
-            "set",
-            "rotate",
-            self.vm_name,
-        ]
+        launcher.setenv("PYTHONPATH", devices.python_path(), True)
+        if self.remote_portrait:  # HOST/NAME, through the manager's shared connection
+            cli = devices.Cli(None, self.remote_devices[0], self.link_host)
+        else:
+            library = os.path.dirname(os.path.dirname(os.path.dirname(self.run_dir)))
+            cli = devices.Cli(library, self.vm_name)
+        argv = cli.argv(["sensor", "set", "rotate"], [str(angle)], json_out=False)
         try:
-            self.rotating = launcher.spawnv(argv + [str(angle)])
+            self.rotating = launcher.spawnv(argv)
         except GLib.Error as e:
             self.say(f"Rotate failed: {e.message}")
             return
@@ -287,6 +311,16 @@ class ViewerPane(Gtk.Box):
         self.rotating.communicate_utf8_async(None, None, done)
 
     # ---- standby ----
+    def _link_tick(self):
+        if self._finished is not None:
+            return False
+        from .link import COUNTERS
+
+        counters = {name: self.core.counter(f"remote_{name}") for name in COUNTERS}
+        self.link.feed(GLib.get_monotonic_time() / 1e6, counters)
+        self.bar.update_link(self.link.reading())
+        return True
+
     def _stats_changed(self):
         if self.bar:
             self.bar.update()
@@ -320,20 +354,28 @@ class ViewerPane(Gtk.Box):
         self.show_remote(not self.remote_shown())
 
     def show_remote(self, show):
-        if self._finished is None and show != self.remote_shown():
+        """The remote's window shown (built if there is none; a minimized one is presented) or
+        closed. The window is destroyed when hidden, never just hidden: GTK 4 then keeps the
+        wl_surface of a hidden window and WSLg leaves a stale window on the desktop."""
+        if self._finished is None:
             if show:
                 if self.remote_window is None:
                     self.remote_window = RemoteWindow(self)
-                    # Kept above the TV window: an unrelated toplevel goes behind it at the
-                    # first click on the picture and looks hidden while it is still shown.
-                    root = self.get_root()
-                    if isinstance(root, Gtk.Window):
-                        self.remote_window.set_transient_for(root)
                 self.remote_ever_shown = True
                 self.remote_window.present()
             else:
-                self.remote.release()
-                self.remote_window.set_visible(False)
+                self.close_remote()
+        self.sync_remote_toggle()
+
+    def close_remote(self):
+        """Closes the remote's window (the Remote toggle off, Escape, its close control or request):
+        what is held is released, the window's place is kept for the next one (X11), the window is
+        destroyed and the reference dropped, and the toggle follows. Nothing if there is none."""
+        window, self.remote_window = self.remote_window, None
+        if window is not None:
+            self.remote.release()
+            self.remote_position = window.position() or self.remote_position
+            window.dispose_window()
         self.sync_remote_toggle()
 
     _syncing = False
@@ -417,8 +459,5 @@ class ViewerPane(Gtk.Box):
         self.view.make_current()
         self._finished = self.core.finish(extra)
         self.view.stopped()
-        if self.remote_window:
-            self.remote_window.set_child(None)
-            self.remote_window.destroy()
-            self.remote_window = None
+        self.close_remote()
         return self._finished

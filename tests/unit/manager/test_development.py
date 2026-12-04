@@ -83,6 +83,27 @@ def test_real_config_preparation_and_reuse(dev):
         assert development.prepare(env, dev.tree) == resolved
 
 
+def test_prepare_into_a_folder_made_before_its_vm_toml(dev):
+    """The regress runner links the VM's run/ before the first start: the folder is there, with
+    files in it and no vm.toml; prepare makes the VM in it and keeps those files."""
+    firmware = dev.root / "firmware"
+    firmware.mkdir()
+    (firmware / "manifest.toml").write_text('chip="h13"\nrelease="afro"\n')
+    board = dev.repo / "guest/layers/soc/h13/rootfs/etc/emulator/board.cmdline"
+    board.parent.mkdir(parents=True)
+    board.write_text("ethaddr=02:11:22:33:44:55 serialNum=TEST123\n")
+    env = dict(dev.env, FW=str(firmware), NET_LINK="nat", NET_MODE="direct")
+    kept = Path(dev.directory) / "run" / "keep"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("x")
+    Path(dev.library).mkdir(exist_ok=True)
+    with mock.patch.object(qemu, "default_accel", return_value="tcg"):
+        development.prepare(env, dev.tree)
+    assert (Path(dev.directory) / "vm.toml").is_file()
+    assert kept.read_text() == "x"
+    assert not [p for p in Path(dev.library).iterdir() if p.name.startswith(".new-dev-")]
+
+
 def test_empty_setting_overrides_the_stored_one(dev):
     """A caller that gives a setting empty (scripts/regress's lanes, LAUNCHER_DEFAULTED) gets the
     launcher's default, not what the VM's vm.toml kept from the run that made it."""

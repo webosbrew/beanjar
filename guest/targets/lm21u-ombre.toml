@@ -3,8 +3,19 @@
 # W21U, the same chip's 2021 OLED, NANO and QNED TV line, is not
 # the StanbyME's firmware and has no target.
 models = ["N21D"]
-lg_scaler = [1920, 1080]
+lg_scaler = true
 v4l2_capture = true
+
+[capabilities]
+capture.histogram = { state = "unsupported", evidence = "libvtcapture's VtHistogram::initHistogram returns 7 unconditionally (screen-capture-webos 1.0.0-54.obr4tv.1) and nothing loads a histogram library" }
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, boot.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+gles = { state = "works", version = "3.2" }
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.ndl2 = "works"
 
 # N21D on webOS 24 (ombre-okapi): the StanbyME as a UK set from that firmware's own tables, and
 # W22A's widened mmapger: its libkadaptor's MAdp_SYS_GetMMAP reads 40-byte records of ids 0..120

@@ -558,8 +558,18 @@ gint64 media_running_time(const GstSegment *segment, GstClockTime ts)
 /* A sink with sync off (LG's player factory turns it off on both sinks of NDL DirectMedia, whose
  * apps pass timestamps in units of their own): the stock sinks then show a frame and play a sample
  * as it comes. Video goes without a time, which the host shows at once. Audio, which the host
- * places by time, starts at its arrival in running time and each buffer follows the one before,
- * unless it comes later than that (an underrun). */
+ * places by time, starts UNTIMED_AUDIO_LATENCY after its arrival in running time and each buffer
+ * follows the one before, unless it comes later than that (an underrun).
+ *
+ * The latency stands for the stock sink's device buffer, which a sample written as it comes waits
+ * in: one segment (latency-time, 10 ms on every rtkalsasink) to the whole buffer (buffer-time,
+ * 200 ms, the latency the sink reports). Stamped at its arrival, a sample came due before the
+ * host had it, and an app feeding in real time (an NDL v2 app's PCM, 21 ms a unit) left the
+ * host's queue empty a few times a second, a drop-out of 1 to 4 ms each. The host needs
+ * its output period (10 ms headless, 21 ms through SDL) and the arrival jitter (9 ms measured)
+ * ahead: 40 ms. Untimed video is shown once the host has decoded it, already 20 to 30 ms after
+ * the sound stamped at arrival (K8HP, NDL v2), so it stays as it is. */
+#define UNTIMED_AUDIO_LATENCY (40 * GST_MSECOND)
 static void untimed_locked(struct media_port *p, GstBaseSink *sink, GstBuffer *buf,
                            struct webos_media_buffer *b)
 {
@@ -574,7 +584,7 @@ static void untimed_locked(struct media_port *p, GstBaseSink *sink, GstBuffer *b
         p->untimed_next = WEBOS_MEDIA_NONE;
         return;
     }
-    now -= base;
+    now += UNTIMED_AUDIO_LATENCY - base;
     b->pts = p->untimed_next != WEBOS_MEDIA_NONE && p->untimed_next > now ? p->untimed_next : now;
     if (p->bytes_per_second > 0)
         duration = (gint64)gst_buffer_get_size(buf) * GST_SECOND / p->bytes_per_second;

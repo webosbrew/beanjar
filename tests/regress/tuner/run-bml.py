@@ -47,6 +47,9 @@ sys.path.insert(
 
 from beanjar.tuner import lineup
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+import hostshell  # noqa: E402
+
 BEANJAR = os.environ.get("BEANJAR", "beanjar")
 LIVETV = "com.webos.app.livetv"
 # the page as a 1280x720 screenshot shows it: the panel is 960x540's y 360..540
@@ -93,22 +96,8 @@ def env():
 
 
 def luna(name, uri, payload, timeout=60):
-    r = subprocess.run(
-        [
-            BEANJAR,
-            "ares-shell",
-            "--root",
-            "-d",
-            name,
-            "-r",
-            f"luna-send -n 1 -w 30000 {uri} '{json.dumps(payload)}'",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        env=env(),
-        stdin=subprocess.DEVNULL,
-        check=False,
+    r = hostshell.shell(
+        BEANJAR, name, f"luna-send -n 1 -w 30000 {uri} '{json.dumps(payload)}'", timeout, env()
     )
     try:
         return json.loads(r.stdout.strip().splitlines()[-1])
@@ -127,9 +116,13 @@ def launch(name):
 
 
 def press(name, key):
-    subprocess.run(
-        [BEANJAR, "remote", "press", name, key], capture_output=True, env=env(), check=True
+    r = subprocess.run(
+        [BEANJAR, "remote", "press", name, key], capture_output=True, text=True, env=env()
     )
+    if r.returncode:
+        raise hostshell.HostCommandError(
+            f"remote press {key} exited {r.returncode}: {r.stderr.strip()[-300:]}"
+        )
 
 
 def shot(name, path):
@@ -309,4 +302,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(hostshell.guarded(main))

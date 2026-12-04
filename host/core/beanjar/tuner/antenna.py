@@ -9,7 +9,8 @@ the board's broadcast standard, builtin-lineups/atsc.toml, arib.toml or dvb.toml
 them) and
 those of the user's streams, which of them are mapped and what the set is tuned to; `beanjar io
 tuner map NAME RF...` and `unmap NAME RF...|all` change the map, which is kept in the VM's state
-(tuner.json) for its next starts. An RF is named by its channel number, or C and the number on
+(tuner.json) for its next starts; while the VM runs, in the state its feeder reads (map_state: a run
+with STATE=none has a fresh one of its own). An RF is named by its channel number, or C and the number on
 cable ("7", "C78": tuner.band), and each has its centre frequency and delivery system: a US air
 channel 8VSB, a US cable one QAM annex B, so air 7 and cable C7, both on 177 MHz, are two RFs. A mapped channel's stream is made (Lineup.make, into the cache's
 tuner/) when it is mapped; `map NAME RF --stream FILE` instead copies a transport stream of the
@@ -69,6 +70,7 @@ STATE = "tuner.json"
 STATUS = "tuner-status.json"
 SOCK = "tuner.sock"
 FEED_SOCK = "tuner-feed.sock"  # in RUN_DIR: where a generator elsewhere connects
+STATE_RECORD = "tuner-state"  # in RUN_DIR: the state directory the running feeder reads (map_state)
 TICK = 0.02  # seconds between sends
 TOLERANCE_HZ = 1_000_000  # dtv_soc.c's LOCK_TOLERANCE_HZ
 SYS_ISDBT, SYS_ATSC = band.SYS_ISDBT, band.SYS_ATSC
@@ -444,6 +446,20 @@ class RecordedStream(Stream):
 # ---- the map, kept in the VM's state ----
 
 
+def map_state(vm):
+    """The state directory that holds the VM's map, its own lineup and the user's streams: while it
+    runs, the one its feeder reads (RUN_DIR's tuner-state, which the feeder writes at its start and
+    removes at its end), else the VM's state. They differ for a run with STATE=none, whose state is
+    the run's own fresh one (lifecycle.fresh_state): a map set during that run goes there and ends
+    with it, as the rest of that state does."""
+    try:
+        with open(os.path.join(vm.run_dir, STATE_RECORD)) as f:
+            d = f.read().strip()
+    except OSError:
+        return vm.state_dir
+    return d if d and os.path.isdir(d) else vm.state_dir
+
+
 def mapped(state_dir):
     """The physical channels mapped for the VM ("7", "C78"), air before cable, by number."""
     try:
@@ -496,7 +512,7 @@ def prune_cache(tree, library):
     built-in lineups and of the own lineup of any VM of the library (or its mirror of a VM on
     another host) stay; those of a lineup no one has any more (an edited or reset one) are removed,
     and made again if a lineup of that content comes back. The names removed."""
-    dirs = [vm.state_dir for vm in library.vms()]
+    dirs = [map_state(vm) for vm in library.vms()]
     remote = os.path.join(library.root, "remote")
     try:
         dirs += [
@@ -524,6 +540,22 @@ def has_tuner(target):
     return any(m.name == "dtv_soc" for m in targets.soc(target).modules)
 
 
+def presents_tuner(vm):
+    """(bool, why): whether the VM presents the tuner (capability.vm_presents)."""
+    from ..firmware import capability
+
+    return capability.vm_presents(vm, "tuner")
+
+
+def need_tuner(vm):
+    """Error unless the VM presents the tuner, saying why not (capability.refusal)."""
+    from ..firmware import capability
+
+    ok, why = presents_tuner(vm)
+    if not ok:
+        raise Error(capability.refusal(vm.name, "tuner", why, vm.target(), vm_broadcast(vm)))
+
+
 def vm_broadcast(vm):
     """The broadcast standard of the VM's board (targets.board_broadcast), None if it names none or
     cannot be worked out."""
@@ -547,18 +579,19 @@ def status(vm):
     "feed_socket"} of the VM: the lineup in effect (lineup: "own" or "built-in") on its board's
     broadcast, and the channels of the user's streams (stream: the file's name, else None); fed
     while a generator elsewhere feeds it, feed_socket where one connects."""
+    state = map_state(vm)
     st = {}
     try:
         with open(os.path.join(vm.run_dir, STATUS)) as f:
             st = json.load(f)
     except (OSError, ValueError):
         pass
-    on = mapped(vm.state_dir)
-    lu = vm_lineup(vm.state_dir, vm_broadcast(vm))
-    recorded = streams(vm.state_dir)
+    on = mapped(state)
+    lu = vm_lineup(state, vm_broadcast(vm))
+    recorded = streams(state)
     return {
         "name": vm.name,
-        "tuner": has_tuner(vm.target()),
+        "tuner": presents_tuner(vm)[0],
         "broadcast": lu.name,
         "lineup": "own" if lu.own else "built-in",
         "channels": [
@@ -577,7 +610,7 @@ def status(vm):
         "sent_packets": st.get("sent_packets", 0),
         "connected": st.get("connected", False),
         "fed": st.get("fed", False),
-        "feed_socket": os.path.join(vm.run_dir, FEED_SOCK),
+        "feed_socket": base.sock_path(vm.run_dir, FEED_SOCK),
     }
 
 
@@ -636,10 +669,10 @@ def change(vm, tree, add=(), remove=(), clear=False, fed=False, stream=None):
     "warnings". stream: add's one channel plays this file instead (copied into the VM's state; with
     fed, the file's name: a feed on another machine plays it); a channel mapped without one goes
     back to the lineup's stream. Unmapping a stream's channel removes its file."""
-    if not has_tuner(vm.target()):
-        raise Error(f"VM {vm.name}: its board has no tuner of ours (no dtv_soc)")
-    lu = vm_lineup(vm.state_dir, vm_broadcast(vm))
-    recorded = streams(vm.state_dir)
+    state = map_state(vm)
+    need_tuner(vm)
+    lu = vm_lineup(state, vm_broadcast(vm))
+    recorded = streams(state)
     warnings = []
     if stream is not None:
         if len(add) != 1:
@@ -651,37 +684,39 @@ def change(vm, tree, add=(), remove=(), clear=False, fed=False, stream=None):
         else:
             rec = inspect_stream(stream, lu, ch)
             warnings = rec["warnings"]
-            rec = put_stream(vm.state_dir, ch, stream, rec)
-        drop_streams(vm.state_dir, recorded, [ch])
+            rec = put_stream(state, ch, stream, rec)
+        drop_streams(state, recorded, [ch])
         recorded[ch] = rec
     else:
         check_channels(add, lu)
         check_channels(remove, lu, recorded)
         if not fed:
             make(cache_dir(tree), add, MAKE_HINT, lu)
-        recorded = drop_streams(vm.state_dir, recorded, list(add))
-    channels = [] if clear else mapped(vm.state_dir)
+        recorded = drop_streams(state, recorded, list(add))
+    channels = [] if clear else mapped(state)
     gone = list(recorded) if clear else [c for c in remove if c in recorded]
-    recorded = drop_streams(vm.state_dir, recorded, gone)
+    recorded = drop_streams(state, recorded, gone)
     channels = [c for c in channels if c not in remove] + list(add)
-    save_map(vm.state_dir, channels, recorded)
+    save_map(state, channels, recorded)
     return status(vm) | {"warnings": warnings}
 
 
 def prune(vm, lu):
     """Unmaps the channels that neither lu nor a user's stream has; the ones unmapped."""
-    recorded = streams(vm.state_dir)
-    on = mapped(vm.state_dir)
+    state = map_state(vm)
+    recorded = streams(state)
+    on = mapped(state)
     keep = [c for c in on if c in lu.channels or c in recorded]
     if keep != on:
-        save_map(vm.state_dir, keep)
+        save_map(state, keep)
     return [c for c in on if c not in keep]
 
 
 def lineup_show(vm):
     """{"name", "broadcast", "lineup": "own"|"built-in", "file", "text", "values"} of the lineup
     in effect."""
-    lu = vm_lineup(vm.state_dir, vm_broadcast(vm))
+    state = map_state(vm)
+    lu = vm_lineup(state, vm_broadcast(vm))
     spec = lu.spec
     return {
         "name": vm.name,
@@ -698,14 +733,14 @@ def lineup_set(vm, tree, path, text=None, fed=False):
     its mapped channels (unless fed), then copies it and the files it names into the VM's state, for
     its next starts; the lineup shown after, with "unmapped": the channels it lacks, unmapped.
     fed: only the file; a feed on another machine has its files and makes its streams."""
-    if not has_tuner(vm.target()):
-        raise Error(f"VM {vm.name}: its board has no tuner of ours (no dtv_soc)")
+    state = map_state(vm)
+    need_tuner(vm)
     board = vm_broadcast(vm)
     broadcast = lineup(board).name
-    dest = os.path.join(vm.state_dir, LINEUP_DIR)
+    dest = os.path.join(state, LINEUP_DIR)
     if fed:
         spec = tuner_lineup.parse(text, path, os.getcwd(), broadcast, check_files=False)
-        os.makedirs(vm.state_dir, exist_ok=True)
+        os.makedirs(state, exist_ok=True)
         tmp = dest + ".new"
         shutil.rmtree(tmp, ignore_errors=True)
         os.makedirs(tmp)
@@ -721,13 +756,13 @@ def lineup_set(vm, tree, path, text=None, fed=False):
             if text is None
             else tuner_lineup.parse(text, path, os.getcwd(), broadcast)
         )
-        recorded = streams(vm.state_dir)
+        recorded = streams(state)
         new = from_spec(spec)
-        wanted = [c for c in mapped(vm.state_dir) if c in new.channels and c not in recorded]
+        wanted = [c for c in mapped(state) if c in new.channels and c not in recorded]
         make(cache_dir(tree), wanted, MAKE_HINT, new)
-        os.makedirs(vm.state_dir, exist_ok=True)
+        os.makedirs(state, exist_ok=True)
         tuner_lineup.install(path, dest, broadcast, text)
-    unmapped = prune(vm, vm_lineup(vm.state_dir, board))
+    unmapped = prune(vm, vm_lineup(state, board))
     prune_cache(tree, vm.library)
     return lineup_show(vm) | {"unmapped": unmapped}
 
@@ -735,8 +770,9 @@ def lineup_set(vm, tree, path, text=None, fed=False):
 def lineup_reset(vm, tree):
     """Back to the built-in lineup: the own one removed (and its streams from the cache, if no other
     VM has that lineup); the lineup shown after, with "unmapped"."""
-    shutil.rmtree(os.path.join(vm.state_dir, LINEUP_DIR), ignore_errors=True)
-    lu = vm_lineup(vm.state_dir, vm_broadcast(vm))
+    state = map_state(vm)
+    shutil.rmtree(os.path.join(state, LINEUP_DIR), ignore_errors=True)
+    lu = vm_lineup(state, vm_broadcast(vm))
     unmapped = prune(vm, lu)
     prune_cache(tree, vm.library)
     return lineup_show(vm) | {"unmapped": unmapped}
@@ -906,7 +942,7 @@ class Tuner:
 
     def listen(self, path=None):
         """Listens for feeds on RUN_DIR's tuner-feed.sock (or path), in a thread."""
-        path = path or os.path.join(self.run_dir, FEED_SOCK)
+        path = path or base.sock_path(self.run_dir, FEED_SOCK)
         try:
             os.unlink(path)
         except FileNotFoundError:
@@ -1078,7 +1114,11 @@ def main(argv):
         return feed_main(argv[1:])
     pid, run_dir, state_dir, cache = int(argv[0]), argv[1], argv[2], argv[3]
     tuner = Tuner(run_dir, state_dir, cache, argv[4] if len(argv) > 4 and argv[4] else None)
-    path = os.path.join(run_dir, SOCK)
+    record = os.path.join(run_dir, STATE_RECORD)  # where beanjar sets the map (map_state)
+    with open(record + ".tmp", "w") as f:
+        f.write(os.path.abspath(state_dir) + "\n")
+    os.replace(record + ".tmp", record)
+    path = base.sock_path(run_dir, SOCK)
     try:
         feeds_at = tuner.listen()
     except OSError as e:
@@ -1100,10 +1140,11 @@ def main(argv):
     finally:
         if tuner.listener is not None:
             tuner.listener.close()
-        try:
-            os.unlink(os.path.join(run_dir, FEED_SOCK))
-        except OSError:
-            pass
+        for path in (base.sock_path(run_dir, FEED_SOCK), os.path.join(run_dir, STATE_RECORD)):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
     tuner.log("QEMU ended")
     return 0
 
@@ -1174,9 +1215,7 @@ def feed_session(sock, player, log, on_status=None, wait=FEED_WAIT, content=None
     except OSError as e:
         log(f"connection: {e}")
     if not heard.is_set():
-        raise Error(
-            "the tuner closed the connection: the VM is not running, or its beanjar has no feeds (update it)"
-        )
+        raise Error("the tuner closed the connection: the VM is not running")
     return sent[0]
 
 

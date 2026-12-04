@@ -521,7 +521,7 @@ def parse(text, source, base, broadcast=None, check_files=True):
         w.fail("broadcast", f"{b!r}: {', '.join(BROADCASTS)}")
     if broadcast is not None and b != broadcast:
         raise Error(f"{source}: the lineup is {b}, the board's broadcast standard is {broadcast}")
-    common = ("broadcast", "video", "audio", "loop_seconds", "rf")
+    common = ("broadcast", "video", "audio", "loop_seconds", "rf", "codes")
     own = {"atsc": ("timezone",), "dvb": ("timezone", "country"), "arib": ()}[b]
     _keys(w, "", data, ("broadcast", "rf"), common[1:] + own)
     out = {"broadcast": b, **_av(w, data, b)}
@@ -558,11 +558,41 @@ def parse(text, source, base, broadcast=None, check_files=True):
             _unique(w, "rf", [s["lcn"] for rf in out["rf"] if rf["system"] == system
                               for s in rf["services"]], f"DVB-{system.upper()} lcn")  # fmt: skip
         _unique(w, "rf", [(rf["onid"], rf["tsid"]) for rf in out["rf"]], "onid and tsid")
+    out["codes"] = _bool(w, "codes", data.get("codes", False))
+    _codes(out)
     out["source"] = source
     out["base"] = base
     out["text"] = text
     out["key"] = _key(out, check_files)
     return out
+
+
+def stream_name(lu, rf, s):
+    """The name of a service in its pictures' QR codes (beanjar/mediacode.py): its channel number as
+    the set shows it, which is unique in the lineup: ATSC 7.1 (on cable c7.1), DVB its logical
+    channel number (on DVB-C c10), ARIB its three-digit number (the remote key times ten plus its
+    number in the TS plus one)."""
+    b = lu["broadcast"]
+    if b == "atsc":
+        return f"{'c' if rf['medium'] == 'cable' else ''}{s['major']}.{s['minor']}"
+    if b == "dvb":
+        return f"{'c' if rf['system'] == 'c' else ''}{s['lcn']}"
+    return f"{rf['remote_key'] * 10 + (s['service_id'] & 7) + 1:03d}"
+
+
+def _codes(lu):
+    """With codes = true, each service's "code", the stream name its QR codes carry, and each sound
+    track's "code", the number its DTMF sends: 1, 2, ... over the lineup's tracks in order, to 99
+    (a track past that has None). Without, no "code" keys: the lineup is as it was."""
+    if not lu["codes"]:
+        return
+    n = 0
+    for rf in lu["rf"]:
+        for s in rf["services"]:
+            s["code"] = stream_name(lu, rf, s)
+            for t in s["sound"]:
+                n += 1
+                t["code"] = n if n <= 99 else None
 
 
 def load(path, broadcast=None, check_files=True):

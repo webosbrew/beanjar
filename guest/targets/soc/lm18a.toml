@@ -17,10 +17,12 @@
 # 0xa2000008), so M3's power-on pair reads 1333 MHz here; the chip's real clock is not in the
 # firmware. MAdp_SYS_UsePM51 is "return 0" (no PM51 strap read: the micom is RELEASE.cfg's external
 # MICOM_NEC). The efuse trigger and the PQ SRAM strobes are M3's (same code).
-# Not set here: the AUDIO decoders M3 has (adv_fn009, snd_*). W18A's commands are 51:254 (ADVSOUND
-# SetParam2), 51:92 (SPDIF_SetMode), 51:226 (SYSTEM_Control), 51:203 (SetAudioParam2) and 8:496:4
-# (ARC), but ADVSOUND's and SetAudioParam2's arguments are packed differently (the parameter name
-# inline at +8, the type at +5), which the module's decoders do not read.
+# AUDIO is module 51. The OSD volume (adv_fn009) is ADVSOUND SetParam2, 51:254, whose argument is
+# packed with the parameter's name inline (libkadaptor 0x366bbc: index u32 at +1, count u16 at +5,
+# the name's 64 bytes at +8, the values' pointer at +0x48): ":inline". The user mute is volume 0
+# there, as on M3. Not set here: M3's snd_* decoders. SPDIF_SetMode 51:92, SYSTEM_Control 51:226
+# and the ARC 8:496:4 have M3's layouts; SetAudioParam2 51:203 is packed (decoder u32 at +1, type
+# at +5, value at +9), which snd_param2 does not read.
 # The I2C map (libdile_i2c, "170628" as M3's but 23 rows): MICOM 6/0x52, NVM 3/0xA0, the
 # amplifiers 3/0x54 and 0x56; DILE_I2C opens /dev/i2c-0 to -6. The GPIO map (libdile_gpio 170816):
 # the highest line 148 (PCM_RESET), the USB switches' overcurrent inputs USB2_OCD 85 and USB3_OCD 77
@@ -41,6 +43,10 @@ inputs = [1, 2, 3, 4, 1, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 4, 3, 2, 1, 0, 0
 lgemu = [
     "i2c_buses=0,1,2,3,4,5,6", "i2c_dev=micom:6:0x29,nvm:3:0x50,amp:3:0x2a,amp:3:0x2b",
 ]
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa gives a
+# context: bsppart's libmali.so.0.1 (Mali-G51, Bifrost r6p0) prints "OpenGL ES 3.2 v1.r6p0-01rel0"
+gles = "3.2"
 
 [[modules]]
 name = "mstar-utopia"
@@ -66,10 +72,14 @@ params = [
     "xc_window=20,50,48,236,238,185",
     "pnl_area=70,71,72,73",
     "xc_r2bytemsk=202",
+    "adv_fn009=51:254:LGSE_FN_009_VARIABLES:inline",
     "reg_init=0x1f200000:0x10cc0:0x78d5,0x1f200000:0x10cc2:0x29,0x1f200000:0x3448:0xc00",
     "reg_autoclear=0x1f000000:0x2050:0x2000,0x1f000000:0x132382:0x100,0x1f000000:0x13a382:0x100",
     "gpio_lines=149",
     "gpio_level=85:1,77:1",
+    # MStar's secure video path TA behind lgemu.ko's /dev/tee0 (svp-ta.c): W18A's board HAL sets its
+    # mute flag at every video disconnect and does not check that the session opened
+    "svp_ta=1",
 ]
 
 [[modules]]

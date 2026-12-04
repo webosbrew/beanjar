@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* The board's master volume and speaker mute, lgemu.ko -> webos.sound, in the arm64 initramfs.
  *
- * The guest's sound card applies the volume and mute the firmware sets as its playback gain
- * (guest/kernel/modules/lgemu/snd.c); the media streams' sound is decoded on the host, past the
- * card, so the viewer applies the same gain to it. A kernel cannot write a virtio port (the port's
+ * The guest's sound card plays at full scale: lgemu.ko (guest/kernel/modules/lgemu/snd.c) keeps the
+ * volume and mute the firmware sets, and the player on the host applies them to the card's sound
+ * and to the media audio it decodes itself. A kernel cannot write a virtio port (the port's
  * file has no write_iter), so this pump copies each line /dev/lgemu-sound gives ("level=0x7f00
  * mute=0 gain=65536", the first at once, then one at each change) to the webos.sound port, whose
  * host side is the file sound-status beside qemu.pid. A line the port cannot take now is written

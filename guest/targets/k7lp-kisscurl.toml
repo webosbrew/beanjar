@@ -8,3 +8,19 @@
 models = ["W21P", "W21Z"]
 bring_up = ["W21Z"]
 v4l2_capture = true
+
+# What scripts/regress --tv has seen this target do on the Raspberry Pi (KVM): ES 3.0 on the Pi's V3D under the TV's 3.2.
+[capabilities]
+capture.screen = "works"
+capture.vt = "works"
+tuner.atsc = "works"
+tuner.dvb = "works"
+gles = { state = "works", version = "3.2" }
+capture.histogram = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libvtcapture.so.1.0.0 exports no vtCapture_initHistogram (screen-capture-webos 1.0.0-38.kcl4tv.1-r5)" }
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.ndl2 = "works"

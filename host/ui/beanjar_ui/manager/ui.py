@@ -78,9 +78,16 @@ def app_icon_dir():
     out = tempfile.mkdtemp(prefix="beanjar-icon.")
     atexit.register(shutil.rmtree, out, True)
     icon = "/usr/share/icons/hicolor/scalable/apps/" + APP_ID + ".svg"
+    data = os.path.join(TOP, "host", "ui", "data")
     os.symlink(
-        icon if os.path.isfile(icon) else os.path.join(TOP, "host", "ui", "data", "icon.svg"),
+        icon if os.path.isfile(icon) else os.path.join(data, "icon.svg"),
         os.path.join(out, APP_ID + ".svg"),
+    )
+    # the symbolic icons the theme lacks (the filter button's funnel), as the bundle has them
+    actions = os.path.join(out, "hicolor", "scalable", "actions")
+    os.makedirs(actions)
+    os.symlink(
+        os.path.join(data, "funnel-symbolic.svg"), os.path.join(actions, "funnel-symbolic.svg")
     )
     return out
 

@@ -132,8 +132,8 @@ firmware collections, `firmware_dirs`):
     build/viewer/beanjar-viewer unix:path=$PWD/build/instances/ss/dbus.sock --no-media
 
 then HOME on the viewer's remote (its keyboard's Super key), or
-`tests/regress/ir-key.py --sock build/instances/ss/ir.sock 0x7c` with no viewer attached
-(`ir.sock` takes one client). `targets.BRING_UP` keeps SS1A out of `scripts/regress`'s default set:
+`tests/regress/ir-key.py --sock build/instances/ss/ir.sock 0x7c` (beside a viewer, if one is
+attached: `ir.sock` takes several clients). `targets.BRING_UP` keeps SS1A out of `scripts/regress`'s default set:
 its checks are webOS's.
 
 ## Bring-up notes

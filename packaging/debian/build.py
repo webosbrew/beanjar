@@ -28,6 +28,46 @@ PREFIX = Path("usr/lib/beanjar")
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc")
 # Debian architecture -> ELF e_machine
 ELF_MACHINE = {"arm64": 183, "amd64": 62}
+MULTIARCH = {"arm64": "aarch64-linux-gnu", "amd64": "x86_64-linux-gnu"}
+# glx-diversions (Debian with the NVIDIA driver) moves libEGL and libGLESv2 here
+MESA_DIVERTED = Path("/usr/lib/mesa-diverted")
+
+
+def diverted_libdirs(arch, base=MESA_DIVERTED):
+    """The diverted multiarch directory of arch, as a tuple, where this machine has one."""
+    path = base / MULTIARCH[arch]
+    return (path,) if path.is_dir() else ()
+
+
+def diverted_shlibs(directories, arch, info=Path("/var/lib/dpkg/info")):
+    """The shlibs lines of the packages that own the libraries diverted to directories. dpkg-shlibdeps
+    names a library's package from the path it found it at, and a diverted path has no owner, so
+    those libraries would add no dependency (libegl1, libgles2) without these lines."""
+    packages = set()
+    for directory in directories:
+        for lib in sorted(directory.glob("*.so.*")):
+            original = f"/usr/lib/{directory.name}/{lib.name}"
+            out = subprocess.run(
+                ["dpkg-query", "-S", original],
+                capture_output=True,
+                text=True,
+                env=dict(os.environ, LC_ALL="C"),
+            ).stdout
+            packages |= {
+                m
+                for m in re.findall(
+                    r"^([a-z0-9][a-z0-9+.-]*(?::\w+)?): " + re.escape(original) + "$", out, re.M
+                )
+            }
+    lines = []
+    for package in sorted(packages):
+        for name in (package, f"{package}:{arch}"):
+            if (info / f"{name}.shlibs").is_file():
+                lines.append((info / f"{name}.shlibs").read_text())
+                break
+    return "".join(lines)
+
+
 BUILD_ARCH = None  # this machine's Debian architecture (main)
 
 
@@ -150,6 +190,13 @@ def host_dependencies(version, libs, identity):
         f"dbus-daemon, slirp4netns, iproute2, openssh-client, openssl, {QEMU_DEPENDS}, qemu-user, bubblewrap, "
         f"ca-certificates, squashfs-tools, busybox, libcap2-bin, mesa-utils, {CAMERA_DEPENDS}, {libs}"
     )
+
+
+def host_recommends(version):
+    """The beanjar package's Recommends: the desktop, the system ffmpeg that io mic play
+    decodes with and the tuner streams (io tuner map) are encoded with, and qrencode, which draws
+    the codes in their pictures (beanjar/mediacode.py)."""
+    return f"beanjar-ui (= {version}), ffmpeg, qrencode"
 
 
 def copy(src, dst):
@@ -379,14 +426,24 @@ def native_dependencies(root, arch, libdirs=(), private=()):
             Path(work) / "debian/control",
             "Source: beanjar\nSection: misc\nPriority: optional\nMaintainer: Mariotaku <git@mariotaku.me>\n\nPackage: beanjar\nArchitecture: any\nDescription: Beanjar runtime\n",
         )
+        diverted = diverted_libdirs(arch)
+        shlibs = diverted_shlibs(diverted, arch) if diverted else ""
+        if shlibs:
+            write(Path(work) / "diverted.shlibs", shlibs)
         output = subprocess.check_output(
             [
                 "dpkg-shlibdeps",
                 "-O",
                 "--ignore-missing-info",
+                *(["-L" + str(Path(work) / "diverted.shlibs")] if shlibs else []),
                 *[
                     "-l" + str(p)
-                    for p in sorted({p.parent for p in elfs} | set(libdirs) | set(private))
+                    for p in sorted(
+                        {p.parent for p in elfs}
+                        | set(libdirs)
+                        | set(private)
+                        | set(diverted_libdirs(arch))
+                    )
                 ],
                 *["-e" + str(p) for p in elfs],
             ],
@@ -989,7 +1046,7 @@ def main():
             arch,
             host_dependencies(version, libs, identity),
             "Beanjar TV firmware VMs: the core, its command line and the host runtime",
-            recommends=f"beanjar-ui (= {version})",
+            recommends=host_recommends(version),
             # the experimental x86-64 guest kernel (guest lane, amd64 hosts only): never pulled in
             suggests="beanjar-guest-x86-64" if arch == "amd64" else None,
         )

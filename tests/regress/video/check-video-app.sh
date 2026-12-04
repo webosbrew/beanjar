@@ -55,7 +55,7 @@ sleep "$WAIT"
 mkdir -p "$OUT"
 # --no-media: the window keeps the milestone 1 pattern, which check-hole.py looks for (decoded
 # pictures there are tests/regress/video/check-media.sh's)
-"$TOP/build/viewer/beanjar-viewer" "unix:path=$TOP/build/dbus.sock" --headless --seconds 4 --size 960x540 \
+"$TOP/build/viewer/beanjar-viewer" "unix:path=$(readlink -f $TOP/build/sockets)/dbus.sock" --headless --seconds 4 --size 960x540 \
 	--no-audio --no-media --screenshot "$OUT/shot.ppm" --osd-alpha > "$OUT/viewer.log" 2>&1
 grep -E '^video:' "$OUT/viewer.log" | tail -n 3
 grep -q "SHOWN.*window=320,180 960x540" "$OUT/viewer.log" && pass "viewer: context shown at 320,180 960x540" ||

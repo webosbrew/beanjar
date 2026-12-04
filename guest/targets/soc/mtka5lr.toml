@@ -6,6 +6,11 @@ board_cmdline = "/etc/emulator/board.cmdline"
 # W15L's RELEASE.cfg: nContinentIdx 50 ("DE"), LANG_COUNTRY_EU, HWSETTING_EU (as soc/m2.toml)
 continent = [50, 24, 0]
 
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W15L 03.31.00: libmali.so.0.1 is "mali450-r5p0-linux-webos-ump-gles11-gles20"
+# (Mali Utgard: OpenGL ES 2.0)
+gles = "2.0"
+
 # mtk: MediaTek's kernel drivers under libmtal (kdrv_mtk5882.ko's /dev/mtal, /dev/cb, /dev/kmem2,
 # the fbm_* windows and the media nodes). i2c: the board's devices on MTAL's SIF (I2C) buses,
 # device:channel:slave (8-bit address): W15L's RELEASE.cfg "[i2c]MICOM:3:0x52:0", "[i2c]NVM:1:0xA0:1"

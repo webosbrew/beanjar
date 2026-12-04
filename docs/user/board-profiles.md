@@ -67,7 +67,13 @@ beanjar config unset tv1 model
 The value is the retail model name; the chip's soc file lists the models it has a board of
 (`model_boards`, `guest/targets/soc/<chip>.toml`), and any other is refused with that list. The
 model's board decides the broadcast standard: a `broadcast` of another standard, or a firmware of
-another, is refused. `unset` returns to the board of the broadcast standard. As with `broadcast`,
+another, is refused. `unset` returns to the board of the broadcast standard. A firmware line that
+boots on another line's target (a model code of the target's `models` other than the chip's own)
+has boards of its own, marked with `firmware = ["CODE"]` in `model_boards`: its VMs boot them
+without a `model` setting, the one of the firmware's standard (or of `broadcast` for a global
+firmware), and no other firmware can take them. An entry may also set the board's own
+`continent` and `inputs` (the EEPROM's area and input ports) and `amp_i2c` (its amplifier's I2C
+slave on an MStar chip) where they differ from the chip's. As with `broadcast`,
 change it only with fresh TV state (`beanjar wipe <vm>`): the EEPROM's factory records were made for
 the old board.
 
@@ -107,9 +113,9 @@ and `country` is refused there: `the country setting needs webOS 5 or later`.
 What the VM does with it is what a set of that country has:
 
 - A new TV state (a new VM, or after `beanjar wipe`) gets the country in the EEPROM, the
-  lowlevelstorage factory DB's `countryName`, as a factory programs it. devicereset copies it into
-  the settings country at every boot, and the normal layer's first-use replay takes the smart
-  service country and the time zone from it.
+  lowlevelstorage factory DB's `countryName`, as a factory programs it, and as the default country
+  the firmware gives a new state, so the TV's first country is that one and no other. The normal
+  layer's first-use replay takes the smart service country and the time zone from it.
 - A state that has another country gets it at the next start through LG's settings, as the
   settings app changes it (`emulator-country`): the settings country, which devicereset writes
   back to lowlevelstorage, the smart service country where first use has stored one, and the time
@@ -173,17 +179,31 @@ line, is not the StanbyME's firmware and has no board here.
 
 M16P lite's board (`m16plite-dreadlocks2`, W17M 06.10.55) is a 43UJ6300-UA, a US set (ATSC, countryGrp 2, continent 10): W17M's only OTA ID in the collection is the ATSC build (AFADATAA), which ships on US, Canadian, Latin American, Philippine and Korean models, so it has one board. Its RELEASE.cfg is a Korean SJ85, so the region values are the US group's of the same tables (`host/tools/research/model-config.py` with `--set szCountryGroupCode=US`); its DDR is the straps' default 1.5 GB, as W17H's board.
 
+H15's board (`h15-beehive`, W15H 04.06.30) is a 55UF950V, a European set (DVB, countryGrp 4, continent 50): the only W15H build held is the European DVB one (AFADABAA), whose models are the 55 and 65 inch UF950V, UF950T, UF9500 and UF9509. Its RELEASE.cfg is the UF95 series' factory default, so the tool options are those with the model's inch and tool type (`host/tools/research/model-config.py`). Its lxboot fixes the DDR at 3 GB and reads 11 straps (region, panel, FRC chip, tuner); the straps of a real 55UF950V are not in the firmware, so `modelopt=` gives a UD panel with an URSA9 FRC chip, the one RELEASE.cfg names a DDC address for: tvservice refuses the screen mute of a UD panel without an FRC chip.
+
+M16's board (`m16-dreadlocks`, W16M 05.70.45) is a 65UH9500, a US set (ATSC, countryGrp 2, continent 10): the models DB lists it for W16M's ATSC build (AFADATAA), the one this target boots, so it has one board. Its RELEASE.cfg is a Korean UH66 (BOARD_M16_ATSC_KR), so the region values are the US group's of the same tables (`host/tools/research/model-config.py` with `--set szCountryGroupCode=US`) and the rest the UH66's defaults with the model's inch and tool type (one NTP7515 amplifier). Its bootloader's straps are not in the firmware: `modelopt=` gives the kernel's 1.5 GB DDR and the M16 with its F16 FRC chip, as RELEASE.cfg's FRC on a UD panel.
+
+M16 lite's board (`m16lite-dreadlocks`, W16N 05.70.45) is a 55UH6550, a US set (ATSC, countryGrp 2, continent 10), which the models DB lists only for W16N's ATSC build (AFADATAA), with US and Canadian markets. W16N's RELEASE.cfg is W16M's file, so its board takes the same tables and choices as M16's, with the model's inch and tool type.
+
 M16PP's board (`m16pp-goldilocks`, W18H 05.50.70) is a 55SK8000PUA, a US set (ATSC, countryGrp 2, continent 10): the collection has W18H's ATSC build (AFADATAA), whose OTA ID the models DB lists for US and Canadian models, so it has one board. Its RELEASE.cfg is a Korean SK85, so the region values are the US group's of the same tables (`host/tools/research/model-config.py` with `--set szCountryGroupCode=US`). Its lxboot reads the 16 model-option straps from a SAR ADC and has no strap tables the tool reads, so `modelopt=` is derived by hand from the bootloader's strap meanings (DDR 1.5 GB, a UD FRC V-by-One panel); `board.cmdline` says which strap is which.
+
+M16PP's hotel line H18M (02.00.70) boots its own board on `m16pp-goldilocks`: no retail model is known for it, so its model name is the firmware's blank-set default (WEBOS4.0), and the region is its RELEASE.cfg's Korean one. Its commercial lxboot prints 18 straps and a 24-digit `hwopt=` whose digits 18 to 21 are the commercial fields its tvconfig-gen reads, and adds `commercial=y`; its kernel's security-engine regions and its KADP's BE ioctl numbers differ from W18H's (`firmware_params`). Its fstab names an appstore partition (p57) its partition table lacks: the stock boot falls back to the apps partition.
 
 M16PP lite's board (`m16pplite-goldilocks`, W18M 05.50.60) is a 43UK6300PJF, a Japanese set (ARIB, countryGrp 18, continent 5): the only W18M build held is the ARIB one (AFADJAAA), which the models DB lists for Japanese models only, so it has one board. Its RELEASE.cfg is a Korean SK85, so the region values are the JP group's of the same tables; the tuner column (S and dual) is the JP row's first, since the retail strap is not in the firmware; `modelopt=` is M16PP's.
 
 M16P3's board (`m16p3-goldilocks2`, W19H 05.50.00) is a 55SM9000PUA, a US set (ATSC, countryGrp 2, continent 10): W19H's builds in the EPK archive are ATSC (AFADATAA) and ARIB; the models DB lists the ATSC OTA ID for US, Canadian and Mexican models, so it has one board, the US one. Its RELEASE.cfg is a Korean SM85, so the region values are the US group's of the same tables (`host/tools/research/model-config.py` with `--set szCountryGroupCode=US`). Its lxboot prints six ToolOpt words; its strap tables were not decoded, and since the kernel reads only the panel straps, `modelopt=` is M16PP's.
+
+O18's goldilocks board (`o18-goldilocks`, W18O 05.50.70) is an OLED65C8PUA, a US set (ATSC, countryGrp 2, continent 10): W18O's ATSC build (AFABATAA) is the one the models DB lists for the US OLED C8, E8 and W8 models, so it has one board. Its RELEASE.cfg is a Korean 55" C8, the model's series, with the region values of the US group (`host/tools/research/model-config.py` with `--set szCountryGroupCode=US`); it boots `board-goldilocks.cmdline` of the O18 layer, beside W19O's. Its lxboot is W18H's version and prints 9 ToolOpt words; its kernel reads no model-option straps by default and keeps DDR 3 GB, so `modelopt=` is M16PP's and hwopt's DDR digit says 3 GB. `chip=O18A0`, as W19O's.
 
 O18's board (`o18-goldilocks2`, W19O 05.50.00) is an OLED65C9PUA, a US set (ATSC, countryGrp 2, continent 10): W19O's builds in the EPK archive are ATSC (AFABATAA) and ARIB; the models DB lists the ATSC OTA ID for US and Canadian OLED C9, E9 and W9 models, so it has one board, the US one. Its RELEASE.cfg is a Korean 65" C9, the model's series, with the region values of the US group (`host/tools/research/model-config.py` with `--set szCountryGroupCode=US`); its DDR is 3 GB, the only size W19O's lxboot knows. Its kernel reads no model-option straps; `modelopt=` is M16P3's.
 
 O18K's board (`o18k-goldilocks2`, W19K 05.50.00) is a 75SM9970PUA, the US 8K NanoCell the models DB lists for W19K's ATSC OTA ID (AFADATAA, US and Canada), so it has one board. W19K's RELEASE.cfg is W19O's file, a Korean 65" C9, so only the model's inch, tool type and direct LED backlight replace its values (`host/tools/research/model-config.py` with `--set eBackLightType=BL_DIRECT_L`); the 8K path (hwopt's FRC type, the Realtek codec host) is not chosen, so it runs as a UHD set.
 
 M2R's board (`m2r-dreadlocks2`, W17R 06.10.60) is a 43LJ5500-UA, a US set (ATSC, countryGrp 2, continent 10): W17R's only OTA ID in the collection is the ATSC build (AFAAATAA), which ships on US, Canadian, Latin American, Philippine and Korean models, so it has one board. Its RELEASE.cfg is a Korean LJ61, so the region values are the US group's of the same tables (`host/tools/research/model-config.py` with `--set szCountryGroupCode=US`), and its DDR is 1.25 GB, as M2's board.
+
+M2R's projectors W17X (03.00.09, PF50KG) and W17Z (03.00.21, PF50KS), both DVB builds, boot their own boards on `m2r-dreadlocks2` (`model_boards` with `firmware`): the tool types in their RELEASE.cfg are those retail names, and the values are the tool's from each firmware's own tables without `--set`, so the region is each firmware's own (W17Z continent 50 "DE"; W17X continent 80 "AU" with the EU country group, as its RELEASE.cfg has it). Their MBoot, a projector build, prints `hwopt=` from constants, which the boards repeat.
+
+M2's projector W16Z (03.00.29) boots its own board on `m2-dreadlocks`: no retail model is known for it, so its model name is the firmware's blank-set default (WEBOS3); the region is its RELEASE.cfg's Korean one on its ATSC paks, and its amplifier, a TAS5780, sits at its own I2C address (`amp_i2c`). Its MBoot prints `modelopt=` and `hwopt=` from constants.
 
 K2L's board (`k2l-dreadlocks`, W16K 05.70.55, Realtek RTD2999L) is a 55UH7650, a US set (ATSC, countryGrp 2, continent 10): the models DB lists it for W16K's ATSC build (AFADATAA), whose other models (55UH7700, 49UH7700, 60UH7700) also run its DVB and ARIB builds, so it has one board. Its RELEASE.cfg is W16P's file (a Korean UH78), so the region values are the US group's and the rest the UH78's defaults with the model's inch and tool type, as K2LP's; its micom and EEPROM are on I2C buses 2 and 1 by the same channel map.
 
@@ -194,6 +214,8 @@ K3LP's board (`k3lp-dreadlocks2`, W17P 06.10.75, Realtek RTD2871F) is a 43UJ651V
 M3R's board (`m3r-goldilocks2`, W19R 05.40.97) is a 43LM5700PUA, a US set (ATSC, countryGrp 2, continent 10): W19R's only OTA ID in the collection is the ATSC build (AFAAATAA), which ships on US, Canadian and Mexican models, so it has one board. Its RELEASE.cfg is a Korean LM63, so the region values are the US group's of the same tables (`host/tools/research/model-config.py` with `--set szCountryGroupCode=US`).
 
 LM18A's board (`lm18a-goldilocks`, W18A 05.50.70) is a 43UK6300PUE, a US set (ATSC, countryGrp 2, continent 10): the only W18A build held is the ATSC one (AFADATAA), which the models DB lists for US models (UK6200 to UK7700), so it has one board. Its RELEASE.cfg is a Korean UK75, so the region values are the US group's of the same tables (`host/tools/research/model-config.py` with `--set szCountryGroupCode=US`). Its MBoot reads `modelopt=` from six SAR ADC levels and three GPIO pins, not M3's strap loop, so `modelopt=` and `hwopt=` are derived by hand from the bootloader's decoder (a UD V-by-One panel, the internal demodulator, no EWBS); `board.cmdline` says which level is which.
+
+O20's board (`o20-jhericurl`, W20O 04.74.00) is an OLED65CXPUA, the US 65" CX (ATSC, countryGrp 2): W20O's ATSC build (AFABATAA) is the one the models DB lists for the US CX and GX models. Its line comes from the firmware's own generators (`host/tools/research/model-config.py`, VALIDATE "W20O"): a V-by-One UHD OLED panel at 120 Hz, a 1920x1080 graphic plane, DDR 3 GB (the lower of the two sizes its lxboot knows), and lowlevelstorage's default ToolOpt with the CX's tool type and 65". Its generator has the US at hwopt country digit 2, not O20N's 5. `chip=O20A0`, as O20N's.
 
 O20N's board (`o20n-kisscurl`, W21O 03.70.05) is an OLED65G1PUA, the US 65" G1 (ATSC, countryGrp 2): W21O's global build (AFABATAA) is the one the models DB lists for the US C1 and G1 models, so it boots the US board. Its line comes from the firmware's own generators (`host/tools/research/model-config.py`, VALIDATE "W21O"): a V-by-One UHD OLED panel at 120 Hz, a 1920x1080 graphic plane, DDR 3 GB (the lower of the two sizes its lxboot knows), and lowlevelstorage's default ToolOpt with the G1's tool type and 65". `chip=O20A0` is lxboot's form ("O20" and a revision); A0 is a virtual revision.
 
@@ -222,3 +244,13 @@ European board's line with three region values changed, each read from that firm
 `tvregion=ATSC` where the bootloader prints one. The US model is one the models DB lists for the
 OTA ID whose series the firmware's tables name.
 The W21P, W22L, W22P and W23L US boards were reproduced field for field from their firmware's tables.
+
+## A model's hardware
+
+What a retail model has beyond the board line, the far-field microphone, a tuner, eARC, is that model's
+own fact, in `guest/targets/model/<model name>.toml`, named by the board's `modelName=`: `mic = { has =
+"yes", source = "..." }`, the source naming where it is shown (a service manual). A model without a
+file, or without a key in it, is unknown. A model of the same hardware takes another's facts with
+`base` (the US and Japanese C2 take the global C2's). Beanjar gives a VM the microphone, the tuner
+or a sound bar bus only where the model's fact is not `no` (`beanjar target show CHIP-RELEASE` lists
+each board's facts and what a VM on it presents; `docs/dev/architecture/firmware-targets.md`).

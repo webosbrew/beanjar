@@ -5,3 +5,8 @@
 # webos_tv.ko and atsc_dtv_soc.ko are K8LPN queue's byte for byte.
 
 base = "k8lpn"
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W24P 33.20.23: libGLESv2_PVR_MESA.so prints "OpenGL ES 3.2 build 1.15@5986747";
+# 33.31.61 and 43.22.76 "OpenGL ES 3.2 build 24.1@6525005" (PowerVR BXE-4-32)
+gles = "3.2"

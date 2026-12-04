@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Stand-in for beanjar-viewer in the manager tests: records its arguments, runs until SIGTERM."""
+"""Stand-in for beanjar-viewer in the manager tests: records its arguments, runs until SIGTERM.
+As the real one, with --headless it execs the headless viewer in place, when FAKE_VIEWER_HEADLESS
+names one (the build's viewer-headless: a screenshot without a front end); without, it is the
+stand-in for that too."""
 
+import os
 import signal
 import sys
 import time
 
+headless = os.environ.get("FAKE_VIEWER_HEADLESS")
+if headless and "--headless" in sys.argv[1:]:
+    os.execv(headless, [headless, *sys.argv[1:]])
 print("fake viewer", *sys.argv[1:], flush=True)
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 while True:

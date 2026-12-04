@@ -23,12 +23,11 @@ import hashlib
 import json
 import os
 import shutil
-import subprocess
 from datetime import datetime
 from xml.sax.saxutils import escape, quoteattr
 
 from .band import jp_uhf_hz
-from .mux import FF_PID0, JST, TOT_PID, Error, crc32_mpeg, ff_remap
+from .mux import FF_PID0, JST, TOT_PID, Error, cache_lock, crc32_mpeg, ff_remap, run_tool
 
 MUX_RATE = 5_000_000  # bits a second
 VERSION = 9  # of the generator: part of a stream's key (stream_key)
@@ -336,43 +335,50 @@ def carousel(mod):
     }
 
 
-def _run(cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if r.returncode:
-        raise Error(f"{' '.join(cmd[:2])} failed: {(r.stderr or r.stdout).strip()[-400:]}")
-
-
 def _make_loop(lu, rf, path):
     """The A/V loop: each service's picture and sound, MPEG-2 video and AAC (ADTS) audio; with more
     than one service a program each, so each video carries its own PCR."""
+    from ..mediacode import scratch_dir
     from .mux import av_inputs, ff_programs
 
     v, a, dur = lu["video"], lu["audio"], lu["loop_seconds"]
     vb = str(v["bitrate"])
-    inputs, maps = av_inputs(rf["services"], v, dur, lambda s: s["name"])
-    progs = ff_programs(rf["services"]) if len(rf["services"]) > 1 else []
-    _run(
-        ["ffmpeg", "-v", "error", "-y"]
-        + inputs
-        + maps
-        + progs
-        + ["-c:v", "mpeg2video", "-b:v", vb, "-minrate", vb, "-maxrate", vb, "-bufsize", "1835008"]
-        + [
-            "-g",
-            "15",
-            "-bf",
-            "2",
-            "-pix_fmt",
-            "yuv420p",
-            "-flags",
-            "+cgop",
-            "-sc_threshold",
-            "1000000000",
-        ]
-        + ["-c:a", "aac", "-b:a", str(a["bitrate"]), "-ar", "48000", "-ac", "2"]
-        + ["-f", "mpegts", "-mpegts_start_pid", str(FF_PID0), "-pcr_period", "40"]
-        + ["-muxrate", str(MUX_RATE), path]
-    )
+    with scratch_dir(path) as tmp:
+        inputs, maps = av_inputs(rf["services"], v, dur, lambda s: s["name"], tmp)
+        progs = ff_programs(rf["services"]) if len(rf["services"]) > 1 else []
+        run_tool(
+            ["ffmpeg", "-v", "error", "-y"]
+            + inputs
+            + maps
+            + progs
+            + [
+                "-c:v",
+                "mpeg2video",
+                "-b:v",
+                vb,
+                "-minrate",
+                vb,
+                "-maxrate",
+                vb,
+                "-bufsize",
+                "1835008",
+            ]
+            + [
+                "-g",
+                "15",
+                "-bf",
+                "2",
+                "-pix_fmt",
+                "yuv420p",
+                "-flags",
+                "+cgop",
+                "-sc_threshold",
+                "1000000000",
+            ]
+            + ["-c:a", "aac", "-b:a", str(a["bitrate"]), "-ar", "48000", "-ac", "2"]
+            + ["-f", "mpegts", "-mpegts_start_pid", str(FF_PID0), "-pcr_period", "40"]
+            + ["-muxrate", str(MUX_RATE), path]
+        )
 
 
 def _tsp(lu, rf, d, loop, out, now, modules):
@@ -403,7 +409,7 @@ def _tsp(lu, rf, d, loop, out, now, modules):
     for i, m in enumerate(modules):
         if m is not None:
             a += inject(data_pid(i), [(f"dii{i}.bin", 500), (f"ddb{i}.bin", 250)])
-    _run(a + ["-O", "file", out])
+    run_tool(a + ["-O", "file", out])
 
 
 def tools():
@@ -468,13 +474,17 @@ def make_cached(cache, lu, ch, now):
     path = stream_path(cache, lu, ch, now)
     if os.path.exists(path):
         return path
-    os.makedirs(cache, exist_ok=True)
-    make(path + ".tmp", lu, ch, now)
-    os.replace(path + ".tmp", path)
-    for name in os.listdir(cache):
-        if (
-            name.startswith(f"isdbt{ch.zfill(2)}-{lu['key'][:8]}-")
-            and os.path.join(cache, name) != path
-        ):
-            os.unlink(os.path.join(cache, name))
+    prefix = f"isdbt{ch.zfill(2)}-{lu['key'][:8]}-"
+    with cache_lock(cache, prefix):
+        if os.path.exists(path):
+            return path
+        make(path + ".tmp", lu, ch, now)
+        os.replace(path + ".tmp", path)
+        for name in os.listdir(cache):
+            if (
+                name.startswith(prefix)
+                and name.endswith(".ts")
+                and os.path.join(cache, name) != path
+            ):
+                os.unlink(os.path.join(cache, name))
     return path

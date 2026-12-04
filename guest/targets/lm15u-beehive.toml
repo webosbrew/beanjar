@@ -2,3 +2,18 @@
 # beehive-biscayne, W15M's userland over a W16R-like MStar Utopia2K vendor side. Only a European
 # DVB build exists (HE_DTV_W15U_AFADABAA). docs/research/lm15u-bringup-study.md.
 models = ["W15U"]
+
+# Media APIs seen passing on W15U firmware, scripts/regress --tv --media, the current judges:
+# - audio in run media-m1b on the Raspberry Pi (KVM).
+# - H.264 with <video> and Media Source and esplayer in run lm15u-panel-1 on a ROCK Pi 4 (KVM); not lgnc, which failed there.
+# - lgnc in run media-fill-1 on a ROCK Pi 4 (KVM); the ES player decoded but showed nothing there.
+[capabilities]
+media.audio = "works"
+media.web = "works"
+media.esplayer = "works"
+capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }
+media.smp = "works"
+media.lgnc = "works"
+media.ndl1 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+media.ndl2 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }

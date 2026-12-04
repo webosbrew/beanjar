@@ -24,6 +24,37 @@ re-checked when its step is implemented.
   `option/supportQuickStart` is no settings key (errorKey), and tvpower's `/power/getPowerState` and
   `/power2/getPowerState` report `Active` and `ACTIVE`/`active` while on (read 2026-10-26).
 
+- **Suspend or cold is decided at tvpowerd's Request Suspend** (W22O 43.21.89, read 2026-12-04).
+  tvpowerd asks its suspend clients (`registerSuspendRequest`); one `ack:false` makes the next sub
+  state "cold" and the set powers off. The ones seen nacking:
+  - qbd (inside tvpowerd) while first use is not finished (`/var/luna/preferences/ran-firstuse`
+    missing), in store mode, or without `quickStartMode` "on" in `/var/luna/preferences/option`.
+  - lowlevelstorage once a "snap" item (one the snapshot image depends on) was written after its
+    init: it asks for a new snapshot image and nacks every suspend until it restarts. On a blank
+    EEPROM panelcontroller wrote the panel DB's `panelMakerCode` (88, 'X') over the default 0 at the
+    first boot, so the first power-off of every new state went cold. The factory image now carries
+    the value (`host/core/beanjar/board/lls.py`, item 8).
+- **An OLED waits in Active Standby first.** eplmanager holds the set there 60 s for its Off-RS
+  (`setWarmForOffrs`); without a panel it then sends `powerOff` reason `pnwashFailOff`, and only
+  then may tvpowerd suspend: W22O reaches the SoC's suspend 66 to 73 s after POWER.
+- **W20O 04.74.00 stays in Active Standby at the first power-off of a fresh state** (read
+  2026-12-04 on the ROCK Pi, tvpowerd at debug). Not the OLED: eplmanager NACKs Request Active
+  Standby there. audiod ACKs it to play its power-off sound, because it set `tvPowerSound` "on"
+  for the US earlier in that boot (`_settingTVpowerSoundCallback`). After the sound it mutes the
+  active sound output and the previous one, and calls tvpower `powerOff` only if the last mute's
+  reply is true (`_responseGetPowerActiveStandbyMuteCallBack`, no retry or timeout). On a first
+  boot the previous output is empty: `MasterVolumeInfo::setPreviousSoundOutput` skips the change
+  from no output to `tv_external_speaker`. libumi's `umiTVAudio::setPowerStateMute` rejects an
+  empty `soundOutput` (no resource id), audiooutputd answers error 20, audiod logs "ReturnValue
+  received as False", and tvpowerd waits out its 4-hour forced-off timer. The same state's second
+  boot reads the previous output from `/var/luna/preferences/sound`, finds `tvPowerSound` "off",
+  NACKs, and suspends about 1 s after POWER. W22O's libumi accepts the empty output.
+  The same failed mute sometimes shows with no Active Standby: audiod's false reply, then tvpowerd
+  restarts the set (Reboot, reason quickStart) about 9 s after POWER (seen 2026-12-04, two runs of
+  five). The regress standby step recognizes both from audiod's log (the empty-output mute and its
+  false reply, with the set not suspending), power-cycles the VM keeping its state (or takes the
+  firmware's own restart) and tests the standby on the second boot.
+
 ## What our stack offers
 
 - **QEMU 10's arm64 `virt` machine** has no PSCI `SYSTEM_SUSPEND` and refuses `system_wakeup`, so a

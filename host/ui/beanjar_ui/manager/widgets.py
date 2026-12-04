@@ -24,6 +24,13 @@ class ManagerWindow(Adw.ApplicationWindow):
     window_title = Gtk.Template.Child()
     busy = Gtk.Template.Child()
     sidebar_button = Gtk.Template.Child()
+    filter_button = Gtk.Template.Child()
+    search_bar = Gtk.Template.Child()
+    search_entry = Gtk.Template.Child()
+    filter_summary = Gtk.Template.Child()
+    list_stack = Gtk.Template.Child()
+    nomatch = Gtk.Template.Child()
+    clear_filters = Gtk.Template.Child()
     new_button = Gtk.Template.Child()
     stack = Gtk.Template.Child()
     empty = Gtk.Template.Child()
@@ -93,6 +100,20 @@ class VMRow(Gtk.ListBoxRow):
         super().__init__()
         self.item = item
         sync = GObject.BindingFlags.SYNC_CREATE
+        if item.kind == "note":  # a host's line: why it has no VMs; not a VM, so not selectable
+            self.set_selectable(False)
+            self.set_activatable(False)
+            self.icon.set_from_icon_name("dialog-warning-symbolic")
+            self.icon.set_pixel_size(16)
+            for widget in (self.specs, self.dot, self.state, self.activity, self.viewer):
+                widget.set_visible(False)
+            self.title.remove_css_class("heading")
+            self.title.add_css_class("dimmed")
+            item.bind_property("specs", self.title, "label", sync)
+            item.bind_property("specs", self.title, "tooltip-text", sync)
+            item.connect("notify::phase", lambda *_: self._note())
+            self._note()
+            return
         for prop, widget, target in (
             ("name", self.title, "label"),
             ("specs", self.specs, "label"),
@@ -101,10 +122,16 @@ class VMRow(Gtk.ListBoxRow):
             ("activity", self.activity, "label"),
             ("viewer", self.viewer, "visible"),
         ):
-            item.bind_property(prop, widget, target, sync)
+            if prop == "name" and item.host:  # under its host's header: the name alone
+                item.bind_property(prop, widget, target, sync, lambda _b, v: v.partition("/")[2])
+            else:
+                item.bind_property(prop, widget, target, sync)
         item.bind_property("activity", self.activity, "visible", sync, lambda _b, v: bool(v))
         item.connect("notify::phase", lambda *_: self._phase())
         self._phase()
+
+    def _note(self):
+        self.icon.set_visible(self.item.phase == "Error")
 
     def _phase(self):
         cls = self.PHASE_CLASS.get(self.item.phase, "dimmed")
@@ -604,7 +631,7 @@ class VMForm(_Submit, Adw.Dialog):
 @ui.template("progress")
 class ProgressDialog(Adw.Dialog):
     """A New VM's progress (ui/progress.blp). operation: the running python3 -m beanjar.vm.create (a
-    gui.Operation), None once it has ended (finished()): until then Cancel and closing the dialog
+    backend.Operation), None once it has ended (finished()): until then Cancel and closing the dialog
     cancel it."""
 
     __gtype_name__ = "ManagerProgressDialog"

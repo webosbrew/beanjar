@@ -1,0 +1,6 @@
+# Emulator: no Mali kernel modules (the rootfs's umplock.ko, ump.ko and mali_kbase.ko, the Mali-400
+# driver despite its name, built for LG's 3.10 kernel). Kept as a no-op task because surface-manager
+# starts on "stopped gpu-libs".
+script
+	echo "[Upstart Job: $UPSTART_JOB] emulator: no Mali driver"
+end script

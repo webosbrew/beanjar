@@ -26,6 +26,11 @@ lgemu = [
 light_bus = 5
 thermal = true
 
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W21P 03.70.25: libmali.so.0.17.0 prints "OpenGL ES 3.2 v1.r17p0-01rel0" (the DDK's
+# level; the fitted part is not named)
+gles = "3.2"
+
 # gpio_usb_vbus and gpio_level: the USB ports' power switches and overcurrent inputs
 # (soc/k6lp.toml says how they were read)
 # gpio_tach: W21Z's (the HU710P projector's) fan tachometers, GPIO_RD_FAN1..6_TACH of its

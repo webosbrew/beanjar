@@ -1,0 +1,40 @@
+models = ["W20O"]
+lg_scaler = true
+v4l2_capture = true
+
+[capabilities]
+capture.histogram = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libvtcapture.so.1.0.0 exports no vtCapture_initHistogram (screen-capture-webos 1.0.0-29.jcl4tvmr.4-r4)" }
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, bsppart-atsc.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, lxboot.pak, otncabi-atsc.pak, otycabi-atsc.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/liblgncopenapi.so.2.4.0 loads libjson-c.so.2, which the firmware does not ship" }
+soundbar.cec = "works"
+gles = { state = "works", version = "3.2" }
+media.audio = "works"
+# media.web, media.smp, media.ndl2: every item passes on the Raspberry Pi (KVM) in run t480-o20-4
+# (2026-12-03), with the board's fb1, the elements built for W20O's GStreamer 1.14 and its VAL's
+# VDO route (S_CTRL on video28) taken by lgemu's scaler.
+media.web = "works"
+media.smp = "works"
+media.ndl2 = "works"
+
+# W20O jhericurl (04.74.00, "jhericurl-jimna" 5.6.2, HE_DTV_W20O_AFABATAA, the ATSC build): the
+# release's paks and services on LG's O20. Its paks are -atsc (bsppart-atsc, otncabi-atsc,
+# otycabi-atsc; jhericurl's -arib names are renamed to them), but its fstabs and jails pin O22's
+# partitions as W21O's do (p14 cert, p29 otncabi, p30 otycabi, p31 fonts, p33 license, p49 uhdcp,
+# p54 db8, p55 cmn_data, p56 appstore; jail nodes p19, p20, p23) and its see-init carries the same
+# stale bootstrap table, so the map is O22's assembled one with the regional pak names
+# (partmap/o20-jhericurl.toml). HAL_VT captures through V4L2 at /dev/video60 and the HAL opens the
+# scaler's nodes (video30-33), as O20N's. Its kernel (4.4.84-219.jcl4tvmr.6, modules.builtin) has
+# W21O's USB and filesystem drivers less exfat and joydev. No pointer wakeup: its product.env does
+# not set WEBOS_CURSOR_VISIBLE_EVENT, which kisscurl's does.
+[release]
+base = "jhericurl"
+peripherals = [
+    "sit",
+    "usbhid", "uhid", "input-leds", "hid-axff", "hid-dr", "hid-logitech",
+    "hid-microsoft", "hid-pl", "hid-sony", "hid-playstation", "hid-zpff", "xpad", "uvcvideo",
+    "usb-storage", "sd_mod", "vfat", "ntfs3", "fuse", "nls_cp437", "nls_ascii", "nls_utf8",
+    "snd-usb-audio", "cdc-acm", "ftdi_sio", "pl2303", "option", "sierra", "lgfs",
+]
+nvm_disks = { nvram = "8M", eeprom = "32K" }
+partmap = "o20-jhericurl"

@@ -19,6 +19,7 @@ from . import (
     settings,
     shell,
     snapshot,
+    targets,
     vms,
 )
 from .common import Parser, Usage, parser_class
@@ -253,6 +254,7 @@ REGISTER = (
     sensors.register,
     devices.register,
     mitm.register,
+    targets.register,
 )
 
 

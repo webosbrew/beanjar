@@ -18,6 +18,23 @@ DISPLAYS = ("dbus", "egl-headless", "none")
 AUDIOS = ("dbus", "none", "off")
 
 
+# tv_volume (vm.toml's audio.tv_volume): whether the player (the viewers, beanjar-vnc) applies the
+# TV's volume level, or only its speaker mute; not a launcher variable but the players', which they
+# follow while the VM runs through the run directory's TV_VOLUME_FILE (write_tv_volume), so it
+# changes whether the VM runs or not (docs/dev/architecture/viewer-audio.md)
+TV_VOLUMES = ("follow", "ignore")
+DEFAULT_TV_VOLUME = "follow"
+TV_VOLUME_FILE = "tv-volume"
+
+
+def write_tv_volume(run_dir, mode):
+    """RUN_DIR/tv-volume: mode (TV_VOLUMES) for the VM's players, replaced in one step."""
+    path = os.path.join(run_dir, TV_VOLUME_FILE)
+    with open(path + ".tmp", "w") as f:
+        f.write(f"{mode}\n")
+    os.replace(path + ".tmp", path)
+
+
 # gpu (qemu.py GPU_DEVICE): vhost-user-gpu runs the GPU in its own process; auto is vhost-user-gpu on
 # ARM hosts with a render node, else virtio-gpu-gl; docs/dev/architecture/gpu-process.md
 GPUS = ("auto", "vhost-user-gpu", "virtio-gpu-gl")
@@ -314,6 +331,7 @@ SETTINGS = {
     "userland": "USERLAND",
     "guest_kernel": "GUEST_KERNEL",
     "hwdec": "MEDIA_HWDEC",
+    "try_capabilities": "TRY_CAPABILITIES",
     "debug_mode": "DEBUG_MODE",
     "updatable": "UPDATABLE",
     "layers": "LAYERS",
@@ -438,6 +456,15 @@ SETTING_HELP = {
             "in the VM's state (one it updated itself to) stays when the layer's is older"
         ),
         None,
+    ),
+    "try_capabilities": (
+        "KEY,...",
+        "none",
+        "present these capabilities though the target's state of them is unimplemented, to try "
+        "them: tuner, soundbar.cec, soundbar.earc, mic (empty for none); refused for one the "
+        "board is not wired for, whose retail model has none, or that is unsupported; one the VM "
+        "presents anyway is accepted and changes nothing (beanjar target show)",
+        "none",
     ),
     "link": ("|".join(LINKS), config.DEFAULTS["link"], "where the NIC is attached", None),
     "mode": (
@@ -667,6 +694,7 @@ def validate(cfg, saved=False):
         ("guest_kernel", GUEST_KERNELS),
         ("hwdec", HWDECS),
         ("debug_mode", tuple(DEBUG_MODES)),
+        ("tv_volume", TV_VOLUMES),
     )
     for key, allowed in checks:
         if key in cfg and cfg[key] not in allowed:

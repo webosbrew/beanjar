@@ -1,4 +1,5 @@
-models = ["W17R"]
+models = ["W17R", "W17X", "W17Z"]
+bring_up = ["W17X", "W17Z"]
 
 # W17R dreadlocks2 (06.10.60, HE_DTV_W17R_AFAAATAA, the ATSC build): dreadlocks2's paks (named
 # -atsc, which the release's -dvb names resolve to) and EEPROM layout, with three differences of
@@ -65,3 +66,16 @@ apps = "appstore"
 bsppart = "bsppart"
 license = "license"
 wossestore = "wossestore"
+
+# Media APIs seen passing on W17R firmware, scripts/regress --tv --media, the current judges:
+# - audio, web, smp, ndl1 and lgnc in run pre5-media-a4 on a ROCK Pi 4 (KVM).
+[capabilities]
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.ndl1 = "works"
+media.lgnc = "works"
+capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture.so.1 in rootfs.pak, boot.pak, bsppart.pak, fonts.pak, license.pak, otncabi-atsc.pak, otycabi-atsc.pak, smartkey.pak, tvservice-atsc.pak" }
+capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }
+media.ndl2 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectMediaLoad, NDL_DirectMediaUnload" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bsppart.pak, fonts.pak, license.pak, otncabi-atsc.pak, otycabi-atsc.pak, smartkey.pak, tvservice-atsc.pak" }

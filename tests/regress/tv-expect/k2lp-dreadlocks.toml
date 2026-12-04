@@ -181,12 +181,11 @@ tas = []
 [audio]
 alsa_hw = { device = "hw:0,6", present = true, source = "rootfs.pak:/etc/pulse/system.pa: pcm_output is module-alsa-sink device=hw:0,6; player rootfs.pak:/usr/bin/aplay" }
 api = { present = true, source = "com.webos.audio by usr/share/ls2/roles/prv/com.webos.audio.json, usr/share/ls2/roles/pub/com.webos.audio.json -> /usr/sbin/audiod; getVolume, setMuted, volumeUp, volumeDown in rootfs.pak:/usr/sbin/audiod (and 5 libraries of the firmware they NEED); player rootfs.pak:/usr/bin/pacat" }
-aplay = { present = true, source = "rootfs.pak:/etc/asound.conf: pcm.!default type pulse, device pdefaultapp; player rootfs.pak:/usr/bin/aplay" }
 readback = { source = "no master/getVolume in the firmware (no usr/share/luna-service2/api-permissions.d/com.webos.service.audio.api.json)", uri = "luna://com.webos.audio/getVolume" }
 service = "luna://com.webos.audio"
 webaudio = { level_db = 0.0, level_source = "rootfs.pak:/usr/lib/libcbe.so names no LG device for its ALSA output (pdefaultapp, at 0 dB as pcm_output)", present = true, source = "rootfs.pak:/usr/lib/libcbe.so names AudioContext" }
 
-[decode]
+[web]
 "file.av1" = { present = false, source = "no [omxav1dec] in rootfs.pak:/etc/xdg/gstomx.conf; rootfs.pak:/etc/xdg/gstomx.conf [omxopusdec]; but rootfs.pak:/etc/umediaserver/device_codec_capability_config.json lists no OPUS or Opus" }
 "file.h264" = { present = true, source = "rootfs.pak:/usr/lib/gstreamer-1.0/libgstisomp4.so; rootfs.pak:/etc/xdg/gstomx.conf [omxh264dec]; rootfs.pak:/etc/umediaserver/device_codec_capability_config.json lists H.264; rootfs.pak:/etc/xdg/gstomx.conf [omxaacdec]; rootfs.pak:/etc/umediaserver/device_codec_capability_config.json lists AAC" }
 "file.hevc" = { present = true, source = "rootfs.pak:/usr/lib/gstreamer-1.0/libgstisomp4.so; rootfs.pak:/etc/xdg/gstomx.conf [omxh265dec]; rootfs.pak:/etc/umediaserver/device_codec_capability_config.json lists HEVC; rootfs.pak:/etc/xdg/gstomx.conf [omxaacdec]; rootfs.pak:/etc/umediaserver/device_codec_capability_config.json lists AAC" }
@@ -206,6 +205,31 @@ source = "rootfs.pak:/usr/lib/libplayerAPIs.so.1.0.0 exports all 8 StarfishMedia
 [histogram]
 present = false
 source = "no usr/lib/libvtcapture.so.1 in rootfs.pak, bsppart.pak, fonts.pak, license.pak, otncabi-atsc.pak, otycabi-atsc.pak, smartkey.pak, tvservice-atsc.pak"
+
+[ndl]
+esplayer = { present = true, source = "rootfs.pak:/usr/lib/libndl-directmedia2.so.1.0.0 exports all 8 NDL Esplayer symbols the app looks up" }
+lgnc = { present = true, source = "rootfs.pak:/usr/lib/liblgncopenapi.so.2.3.0 exports all 10 LGNC DIRECTVIDEO/DIRECTAUDIO symbols the app looks up" }
+ndl1 = { present = false, source = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, bsppart.pak, fonts.pak, license.pak, otncabi-atsc.pak, otycabi-atsc.pak, smartkey.pak, tvservice-atsc.pak" }
+ndl2 = { present = false, source = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, bsppart.pak, fonts.pak, license.pak, otncabi-atsc.pak, otycabi-atsc.pak, smartkey.pak, tvservice-atsc.pak" }
+
+[media_files]
+default_sink = { audio = "rtkalsasink", video = "dvovideosink" }
+gstcool = "rootfs.pak:/etc/gst/gstcool.conf"
+picks = { audio_dec = "omxaacdec", audio_sink = "rtkalsasink", video_dec = "omxh264dec", video_sink = "dvovideosink" }
+stock = [
+    { path = "usr/lib/gstreamer-1.0/libgstdirectvo.so", sinks = ["dvovideosink"] },
+    { path = "usr/lib/gstreamer-1.0/libgstomx.so" },
+    { path = "usr/lib/gstreamer-1.0/libgstrtkalsa.so", sinks = ["rtkalsasink"] },
+]
+
+[screensaver]
+gate = true
+screenmanager = false
+source = "rootfs.pak:/usr/palm/applications/com.webos.app.inputcommon/qml/Model/DisplayVideoModel.qml: closeScreenSaver ends a saver with turnOnScreen unless isScreenSaverRequested() (requestScreenSaver, isDmostScreenSaver)"
+
+[standby]
+lginput2_prepare_suspend = true
+source = "rootfs.pak:/usr/sbin/lginput2 has no xpa_power_registerPrepareSuspendSubscribe and xpa_wbs_gap_responseBtPrepareSuspendDone"
 
 [sources]
 absent-by-design-no-3de9f0 = "absent by design: no Wi-Fi/BT hardware (out of scope) (otycabi-atsc.pak:/usr/lib/nyx/modules/nyxDeviceInfoMain.module runs hcitool, which the firmware does not have)"

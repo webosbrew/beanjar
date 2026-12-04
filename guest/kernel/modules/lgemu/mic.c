@@ -29,7 +29,8 @@
  * its own rate (linear interpolation), channel i from the air's channel i, and silence where none
  * was sent.
  *
- *   mic  the board's model has the microphone (targets.Soc.mic, a fact of its hardware): register
+ *   mic  the VM presents the microphone (the host's capability rule: the board wired for it, its
+ *        model not without one, the target's state works or unknown): register
  *        the card and /dev/lgemu-mic; i2c.c's micom then reports the microphone (0x16) and its
  *        switch (0x67), and without it reports none, as a set without one */
 #define pr_fmt(fmt) KBUILD_MODNAME ": mic: " fmt

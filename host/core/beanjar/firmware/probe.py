@@ -17,8 +17,8 @@ from ..runtime import hostconfig
 
 FW_NAME = "05.06.10.01-HE_DTV_WT1H_AFAAABAA"
 MODEL_RE = re.compile(
-    r"_(?:DTV|LCD|PJT|MNT)_([A-Za-z0-9]+)_"
-)  # webOS's _DTV_, SimpleSmart's _LCD_, projectors' _PJT_, monitors' _MNT_
+    r"_(?:DTV|LCD|PJT|MNT|IDD)_([A-Za-z0-9]+)_"
+)  # webOS's _DTV_, SimpleSmart's _LCD_, projectors' _PJT_, monitors' _MNT_, hotel sets' _IDD_
 MANIFEST = "manifest.toml"
 
 
@@ -143,12 +143,12 @@ def rootfs_entries(fw_dir, directories):
             if os.path.isdir(os.path.join(root, d))
             for n in os.listdir(os.path.join(root, d))
         )
-    src, offset = os.path.join(fw_dir, "rootfs.pak"), 0
+    src, offset = root_pak(fw_dir) or os.path.join(fw_dir, "rootfs.pak"), 0
     logical = superpak.images(fw_dir)
     if logical:
         src, offset, _size = logical["rootfs"]
     if not os.path.isfile(src):
-        raise ValueError(f"{fw_dir}: no rootfs.pak or super.pak rootfs")
+        raise ValueError(f"{fw_dir}: no rootfs.pak, root.pak or super.pak rootfs")
     r = subprocess.run(
         ["unsquashfs", "-ls", "-d", "", "-o", str(offset), src],
         stdout=subprocess.PIPE,
@@ -164,7 +164,7 @@ def rootfs_entries(fw_dir, directories):
 
 
 def rootfs_has(fw_dir, path):
-    """Whether fw_dir's stock rootfs image (rootfs.pak, or super.pak's logical rootfs) has path (in
+    """Whether fw_dir's stock rootfs image (rootfs.pak, root.pak on NetCast and SimpleSmart, or super.pak's logical rootfs) has path (in
     the root, with or without a leading "/"), by unsquashfs's listing of that one path. ValueError
     without an image unsquashfs can list."""
     import subprocess
@@ -174,12 +174,12 @@ def rootfs_has(fw_dir, path):
     root = expanded_image(fw_dir)
     if root:
         return os.path.lexists(os.path.join(root, path.strip("/")))
-    src, offset = os.path.join(fw_dir, "rootfs.pak"), 0
+    src, offset = root_pak(fw_dir) or os.path.join(fw_dir, "rootfs.pak"), 0
     logical = superpak.images(fw_dir)
     if logical:
         src, offset, _size = logical["rootfs"]
     if not os.path.isfile(src):
-        raise ValueError(f"{fw_dir}: no rootfs.pak or super.pak rootfs")
+        raise ValueError(f"{fw_dir}: no rootfs.pak, root.pak or super.pak rootfs")
     path = path.strip("/")
     r = subprocess.run(
         ["unsquashfs", "-l", "-no-wildcards", "-d", "", "-o", str(offset), src, path],

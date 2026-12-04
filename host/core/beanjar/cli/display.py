@@ -263,11 +263,22 @@ def register(cli):
     from ..display import screensaver
 
     g = group("viewer", "the viewer window (display dbus)")
-    s = command(g, "open", "open the viewer", cmd_viewer_open)
-    vm_name(s, "viewer")
-    s.add_argument("args", nargs=argparse.REMAINDER, help="viewer options, e.g. --remote")
-    s = command(g, "close", "close the viewer", cmd_viewer_close)
-    vm_name(s, "viewer")
+    s = command(
+        g,
+        "open",
+        "open the viewer; for HOST/NAME, on this machine, with the picture, sound and input "
+        "through that host's pipes over ssh (it starts the VM's beanjar-vnc there if needed)",
+        cmd_viewer_open,
+    )
+    vm_name(s, "viewer-open")
+    s.add_argument(
+        "args",
+        nargs=argparse.REMAINDER,
+        help="viewer options, e.g. --remote; for HOST/NAME also --bitrate KBITS (the H.264 "
+        "stream's cap, 100 to 50000)",
+    )
+    s = command(g, "close", "close the viewer (for HOST/NAME: this machine's)", cmd_viewer_close)
+    vm_name(s, "viewer-close")
 
     g = group("vnc", "the TV picture over VNC (beanjar-vnc)")
     s = command(

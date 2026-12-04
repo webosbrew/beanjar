@@ -24,6 +24,7 @@ void free_frames(struct stream *s)
     }
     s->ahead = s->atail = NULL;
     s->aqueued = 0;
+    s->aend = NONE;
 }
 
 void report(struct stream *s, const char *why)
@@ -39,14 +40,17 @@ void report(struct stream *s, const char *why)
     else
         fprintf(stderr,
                 "present %d audio session=%u%s: frames=%llu slip avg=%.1f max=%.1f ms resyncs=%u "
-                "nudges=%u underruns=%u\n",
+                "nudges=%u underruns=%u lead avg=%.1f min=%.1f ms late=%u gaps=%u (%.1f ms)\n",
                 s->index, s->session, why, s->audio_frames,
                 s->aslip_n ? s->aslip_sum / s->aslip_n : 0, s->aslip_max, s->resyncs, s->nudges,
-                s->underruns);
+                s->underruns, s->alead_n ? s->alead_sum / s->alead_n : 0,
+                s->alead_n ? s->alead_min : 0, s->alate, s->agaps, s->agap_sum);
     s->late_sum = s->late_max = 0;
     s->late_n = 0;
     s->aslip_sum = s->aslip_max = 0;
     s->aslip_n = 0;
+    s->alead_sum = s->alead_min = 0;
+    s->alead_n = 0;
 }
 
 static void update_snapshot(struct stream *s, const struct host_media_message *msg)
@@ -57,6 +61,9 @@ static void update_snapshot(struct stream *s, const struct host_media_message *m
         s->received = s->shown = s->picked = s->late_drops = s->reported_packets = 0;
         s->audio_frames = 0;
         s->resyncs = s->nudges = s->underruns = 0;
+        s->alead_sum = s->alead_min = s->agap_sum = 0;
+        s->alead_n = s->alate = s->agaps = 0;
+        s->aend = NONE;
         s->pts_first = s->pts_last = NONE;
         s->late_sum = s->late_max = s->aslip_sum = s->aslip_max = 0;
         s->late_n = s->aslip_n = 0;
@@ -77,6 +84,27 @@ static void update_snapshot(struct stream *s, const struct host_media_message *m
     s->clock_delta = msg->clock_delta;
     s->offset.cur = s->offset.prev = msg->offset;
     s->offset.start = s->have_delta ? 1 : 0;
+}
+
+/* A PCM chunk received (s->lock held): its lead over the time it comes due, and any gap after
+ * the one before in the stream's own times. */
+static void arrival(struct stream *s, int64_t rt, int64_t duration)
+{
+    int64_t due = due_rt(s, mono_ns() + s->m->latency_ns);
+    if (due != NONE) {
+        double lead = (rt - due) / 1e6;
+        if (!s->alead_n || lead < s->alead_min)
+            s->alead_min = lead;
+        s->alead_sum += lead;
+        s->alead_n++;
+        if (lead < 0)
+            s->alate++;
+    }
+    if (s->aend != NONE && rt - s->aend > 500000) {
+        s->agaps++;
+        s->agap_sum += (rt - s->aend) / 1e6;
+    }
+    s->aend = rt + duration;
 }
 
 void *reader(void *arg)
@@ -180,6 +208,7 @@ void *reader(void *arg)
                         s->atail = c;
                         s->aqueued += duration;
                         s->received++;
+                        arrival(s, c->rt, duration);
                     }
                 }
             }

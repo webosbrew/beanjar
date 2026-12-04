@@ -50,7 +50,8 @@ SINK_PIDFILE = "capture-sink.pid"
 # no sink is started, so that the front end finds the display's sockets free
 SINK_HOLD = "capture-sink.hold"
 SINK_LOG = "capture-sink.log"
-FRONT_ENDS = (("viewer.pid", "beanjar-viewer"), ("vnc.pid", "beanjar-vnc"))
+# (pidfile, its process's names): a headless viewer is viewer-headless, exec'd by beanjar-viewer
+FRONT_ENDS = (("viewer.pid", ("beanjar-viewer", "viewer-headless")), ("vnc.pid", ("beanjar-vnc",)))
 
 MAGIC = 0x50414357  # WEBOS_CAPTURE_MAGIC
 VIDEO, OSD = 2, 4  # the modes, WEBOS_CAPTURE_VIDEO to _OSD
@@ -290,9 +291,9 @@ class Relay:
             return True
         if alive(base.read_pid(os.path.join(self.run_dir, SINK_HOLD)) or 0):
             return True
-        for name, comm in FRONT_ENDS:
+        for name, comms in FRONT_ENDS:
             pid = base.read_pid(os.path.join(self.run_dir, name))
-            if pid and base.proc_alive(pid, comm):
+            if pid and base.proc_alive(pid, *comms):
                 return True
         return False
 

@@ -690,6 +690,17 @@ async def check_thumbnails(session, url, tmp):
         if r.status != 200:
             fail(f"thumbnail eligibility list: {r.status}")
     lists_before = log_lines(os.path.join(tmp, "calls.log")).count("list --json")
+    # and keeps supplying it, every ten seconds as index.js polls: the previews' 15 s reuse of the
+    # list outlasts these checks only on a fast machine
+    polls = []
+
+    async def poll():
+        while True:
+            await asyncio.sleep(10)
+            async with session.get(f"{url}/api/vms") as r:
+                polls.append(time.monotonic())
+
+    poller = asyncio.create_task(poll())
 
     def captures():
         return [
@@ -804,9 +815,12 @@ async def check_thumbnails(session, url, tmp):
         for path in (hold, animate, refuse):
             if os.path.exists(path):
                 os.unlink(path)
+    poller.cancel()
     lists_after = log_lines(os.path.join(tmp, "calls.log")).count("list --json")
-    if lists_after != lists_before:
-        fail(f"previews ran extra manager lists: {lists_after - lists_before}")
+    if lists_after - lists_before > len(polls):
+        fail(f"previews ran extra manager lists: {lists_after - lists_before - len(polls)}")
+    if polls:  # the next list is a new one, not the poll's (vm_rows keeps one for 3 s)
+        await asyncio.sleep(max(0, polls[-1] + 3.5 - time.monotonic()))
     # A new list's ineligible state takes precedence over a previously cached PNG.
     state = os.path.join(tmp, "state-local-tv")
     with open(state, "w") as f:

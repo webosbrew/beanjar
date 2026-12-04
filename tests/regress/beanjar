@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+# This checkout's beanjar CLI, which the hand-run checks (tests/regress/tuner/run-scan.py, ...) are given
+# as BEANJAR: a regress run tests the commit it synced, never the beanjar a package installed on the host.
+TOP=$(cd "$(dirname "$0")/../.." && pwd)
+PYTHONPATH="$TOP/host/core${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m beanjar "$@"

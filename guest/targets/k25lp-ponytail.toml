@@ -1,7 +1,19 @@
 models = ["W25P"]
-bring_up = ["W25P"]
-tested = false
 v4l2_capture = true
+
+[capabilities]
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi.pak, otycabi.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi.pak, otycabi.pak, tzfw.pak" }
+tuner.atsc = "works"
+tuner.dvb = "works"
+soundbar.earc = "works"
+gles = { state = "works", version = "3.2" }
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.ndl2 = "works"
+capture.histogram = "works"
 
 # W25P ponytail-papikonda (33.31.61) has W24P's super.pak images (no region suffixes) and every
 # fstab and jail pin of W24P ponytail: K8LPN2's paks and partition map.

@@ -202,12 +202,11 @@ tas = [
 [audio]
 alsa_hw = { device = "hw:0,6", present = true, source = "rootfs.pak:/etc/pulse/system.pa: pcm_output is module-alsa-sink device=hw:0,6; player rootfs.pak:/usr/bin/aplay" }
 api = { present = true, source = "com.webos.audio by usr/share/luna-service2/roles.d/com.webos.service.audio.role.json, usr/share/luna-service2/services.d/com.webos.service.audio.service -> /usr/sbin/audiod; getVolume, setMuted, volumeUp, volumeDown in rootfs.pak:/usr/sbin/audiod (and 8 libraries of the firmware they NEED); player rootfs.pak:/usr/bin/pacat" }
-aplay = { present = true, source = "rootfs.pak:/etc/asound.conf: pcm.!default type pulse, device pdefaultapp; player rootfs.pak:/usr/bin/aplay" }
 readback = { source = "rootfs.pak:/usr/share/luna-service2/api-permissions.d/com.webos.service.audio.api.json lists master/getVolume", uri = "luna://com.webos.service.audio/master/getVolume" }
 service = "luna://com.webos.audio"
 webaudio = { level_db = -8.08, level_source = "rootfs.pak:/usr/lib/libcbe.so's ALSA output opens feedback; rootfs.pak:/etc/asound.conf: pcm.feedback is pulse pfeedback; audiod's policy level of pfeedback 80: -8.08 dB (rootfs.pak:/usr/lib/pulse-9.0/modules/module-palm-policy.so dB table at file offset 0x68c4, level 80)", present = true, source = "rootfs.pak:/usr/lib/libcbe.so names AudioContext" }
 
-[decode]
+[web]
 "file.av1" = { present = false, source = "rootfs.pak:/etc/xdg/gstomx.conf [omxopusdec]; but rootfs.pak:/etc/umediaserver/device_codec_capability_config.json lists no OPUS or Opus" }
 "file.h264" = { present = true, source = "rootfs.pak:/usr/lib/gstreamer-1.0/libgstisomp4.so; rootfs.pak:/etc/xdg/gstomx.conf [omxh264dec]; rootfs.pak:/etc/umediaserver/device_codec_capability_config.json lists H.264; rootfs.pak:/etc/xdg/gstomx.conf [omxaacdec]; rootfs.pak:/etc/umediaserver/device_codec_capability_config.json lists AAC" }
 "file.hevc" = { present = true, source = "rootfs.pak:/usr/lib/gstreamer-1.0/libgstisomp4.so; rootfs.pak:/etc/xdg/gstomx.conf [omxhevcdec]; rootfs.pak:/etc/umediaserver/device_codec_capability_config.json lists HEVC; rootfs.pak:/etc/xdg/gstomx.conf [omxaacdec]; rootfs.pak:/etc/umediaserver/device_codec_capability_config.json lists AAC" }
@@ -227,6 +226,31 @@ source = "rootfs.pak:/usr/lib/libplayerAPIs.so.1.0.0 exports all 8 StarfishMedia
 [histogram]
 present = false
 source = "rootfs.pak:/usr/lib/libvtcapture.so.1.0.0 exports no vtCapture_initHistogram (screen-capture-webos 1.0.0-38.kcl4tv.1-r5)"
+
+[ndl]
+esplayer = { present = false, source = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, bsppart.pak, fonts.pak, license.pak, otncabi-global.pak, otycabi-global.pak, partinfo.pak" }
+lgnc = { present = false, source = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, bsppart.pak, fonts.pak, license.pak, otncabi-global.pak, otycabi-global.pak, partinfo.pak" }
+ndl1 = { missing = ["NDL_DirectVideoOpen", "NDL_DirectVideoSetCallback", "NDL_DirectVideoPlayWithCallback", "NDL_DirectVideoClose", "NDL_DirectAudioOpen", "NDL_DirectAudioClose"], present = false, source = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+ndl2 = { present = true, source = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports all 9 NDL DirectMedia v2 symbols the app looks up" }
+
+[media_files]
+default_sink = { audio = "omxaudiopassthroughsink", video = "mvsink" }
+gstcool = "rootfs.pak:/etc/gst/gstcool.conf"
+picks = { audio_dec = "omxaacdec", audio_sink = "omxaudiopassthroughsink", video_dec = "omxh264dec", video_sink = "mvsink" }
+stock = [
+    { path = "usr/lib/gstreamer-1.0/libgstmasink.so" },
+    { path = "usr/lib/gstreamer-1.0/libgstmvsink.so", ranks = { mvsink = 256 }, sinks = ["mvsink"] },
+    { path = "usr/lib/gstreamer-1.0/libgstomx.so", ranks = { omxaudiosink = 256, omxflacdec = 290, omxlpcmdec = 290 }, sinks = ["omxaudiopassthroughsink"] },
+]
+
+[screensaver]
+gate = true
+screenmanager = true
+source = "rootfs.pak:/usr/palm/applications/com.webos.app.inputcommon/qml/Model/DisplayVideoModel.qml: closeScreenSaver ends a saver with turnOnScreen unless isScreenSaverRequested() (requestScreenSaver, isHybridScreenSaver, isDmostScreenSaver); rootfs.pak:/usr/sbin/screenmanager ends a Screen Saver with tvpower's turnOnScreen when a full-screen window plays (\"full screen playing\")"
+
+[standby]
+lginput2_prepare_suspend = true
+source = "rootfs.pak:/usr/sbin/lginput2: xpa_power_registerPrepareSuspendSubscribe is called from 0x26cd8, xpa_wbs_gap_responseBtPrepareSuspendDone is called from nowhere outside the callback"
 
 [sources]
 absent-by-design-no-db3b97 = "absent by design: no Wi-Fi/BT hardware (out of scope) (otycabi-global.pak:/usr/lib/nyx/modules/nyxDeviceInfoMain.module runs hcitool, which the firmware does not have)"

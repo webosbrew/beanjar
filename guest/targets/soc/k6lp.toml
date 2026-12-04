@@ -27,10 +27,25 @@
 # 0/0x54 and 0x56 (tuners on 1-2, FRC/OLED/PMIC/retimers on 2-4 have no device here).
 
 board_cmdline = "/etc/emulator/board.cmdline"
+# The chip's other firmware lines, each on its own board (targets.firmware_model), from its own
+# firmware's tables (each board file says how):
+# - W20P (HE_DTV_W20P_AFADATAA, the ATSC UHD board TV006_K6LP): 65UN7300PUF, the models DB's US
+#   model of that OTA ID.
+# - W20Z (HE_PJT_W20Z_AAAAAAAA, the CineBeam projector line): HU810PW-KR, the models DB's one model
+#   of that OTA ID (Korea, ATSC).
+# - C20L and C20P (the "wee" lines, ATSC FHD and DVB): no retail model is known (neither the models
+#   DB nor the firmware names one), so each board is the firmware's own default, named for its
+#   model code.
+model_boards = { "65UN7300PUF" = { broadcast = "atsc", board = "/etc/emulator/board-w20p-atsc.cmdline", firmware = ["W20P"] }, "HU810PW-KR" = { broadcast = "atsc", board = "/etc/emulator/board-w20z-atsc.cmdline", firmware = ["W20Z"] }, "C20L" = { broadcast = "atsc", board = "/etc/emulator/board-c20l-atsc.cmdline", firmware = ["C20L"] }, "C20P" = { broadcast = "dvb", board = "/etc/emulator/board-c20p-dvb.cmdline", firmware = ["C20P"] } }
 lgemu = [
     "i2c_buses=0,1,2,3,4,5", "i2c_dev=micom:0:0x29,nvm:4:0x50,amp:0:0x2a,amp:0:0x2b",
     "snd_ctls=1",
 ]
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W20L 04.63.25: libmali.so.1.0 prints "OpenGL ES 3.2 v1.r11p0-01rel0" (the DDK's
+# level; the fitted part is not named)
+gles = "3.2"
 
 # The USB ports' power switches. From webOS 5, LG's PDM plugin (libpdm-plugin's
 # socExternalUsbInit, called from TvPlugInImpl::init) turns the ports' 5 V on at its start, writing 1
@@ -84,8 +99,8 @@ params = [
     # the secondary screen's fb1, venusfb's second frame buffer: W20L's
     # product.env has the compositor open /dev/fb0:/dev/fb1, its extra
     # window on fb1 512x2160; without fb1 the QPA's screen has no native
-    # window and the compositor never draws
-    "vsc_screen=1920,1080",
+    # window and the compositor never draws. No vsc_screen: the board's
+    # panel's (targets.vsc_panel), W20L's FHD, W20P's UHD
     "gpio_level=152:1,80:1",
     "gpio_usb_vbus=151,81",
 ]
@@ -95,10 +110,15 @@ derived = "rpc-table"
 # platform device is wfm, legacy-broadcast opens adapter 0's frontend0 (the
 # satellite tuner, ISDB-S and ISDB-T) and frontend1 (ISDB-T; tv.hw's
 # supportDualTuner) through libudev's libdvbv5, and checks LIB version 2.0.0
-# (GET 0x68, its tu_current_version). Its lock check (GET 0x81) reads an
-# fe_status, 0 no lock; its post job (DIL_TU_TunePostJob) reads GET 0x80's
-# bytes as the milliseconds to the next step and finished (100, 1: zeros spin
-# the FE task) and then GET 0x5d's word as the lock state, 1 LOCK_FAIL
+# (GET 0x68, its tu_current_version). The private commands are K7LP's
+# (soc/k7lp.toml): the webOS 5 GPL dvbfrontend (JKHP 2.0, version 2.00.00) numbers
+# its DTV_EXT_* from DTV_MAX_COMMAND + 1 as KLP 1.0's 2.1 does, so GET 0x81 is the
+# lock's fe_status, 0x5d the tuned frequency (not a lock state), 0x56/0x55 the
+# special data, 0x71 the monitor, 0x80 the post job (100 ms, finished: zeros spin
+# the FE task), 0x60 and 0x61 strength and quality; only the version differs.
+# acas=1: the set's A-CAS card, which legacy-broadcast opens at
+# /dev/dvb/adapter0/acas0, as on O22's ARIB board (soc/o22.toml); the US and
+# European boards below have none
 [[modules]]
 name = "webos_tv"
 params = [
@@ -107,5 +127,48 @@ params = [
     "delsys=9+8,8",
     "version=2.0.0",
     "version_cmd=0x68",
-    "answers=0x80:6401,0x5d:01000000",
+    "answers=0x80:6401",
+    "freq_cmd=0x5d",
+    "status_cmd=0x81",
+    "monitor_cmd=0x71",
+    "specstore_cmd=0x56",
+    "speccheck_cmd=0x55",
+    "strength_cmd=0x60",
+    "quality_cmd=0x61",
+    "acas=1",
 ]
+
+# the frontends' signal, the demuxes and the video decoder (/dev/video20, which W20L's
+# legacy-broadcast opens as W21P's does), fed from the host's tuner (beanjar io tuner,
+# host/core/beanjar/tuner/antenna.py)
+[[modules]]
+name = "dtv_soc"
+
+# The US boards' tuner (W20P's legacy-broadcast-atsc): LG's ATSC internal demodulator
+# ATSC_DTV_SOC, whose systems are SYS_ATSC, LG's SYS_ATSC3 (19) and SYS_DVBC_ANNEX_B (W20P's
+# atsc_dtv_soc.ko .data+0xac: 0b 13 02, as W21P's), one digital frontend as on W21P's US board, and
+# the analog si2178b_atv at video minor 2; the frontend version check is W20L's (2.0.0)
+[broadcast_params.atsc]
+webos_tv = ["frontends=1", "delsys=11+19+2", "atv=2", "acas=0"]
+
+# The European boards' tuner (C20P): its dvb_dtv_soc.ko's data and its tuner modules are W20H's
+# (soc/k6hp.toml), and so are its webos_tv values
+[broadcast_params.dvb]
+# both frontends carry every DVB system: C20P 04.60.95 holds the same bytes as W20H (soc/k6hp.toml)
+webos_tv = ["frontends=2", "delsys=3+16+1+2+5+6+18,3+16+1+2+5+6+18", "atv=2", "acas=0"]
+
+# W20Z's (the HU810P projector's) own hardware, in its libdile_gpio and libdile_i2c (03.00.41):
+# - its fan tachometers, GPIO_RD_FAN1..4_TACH (128, 122, 124, 130), read as turning fans:
+#   fancontroller reads them through /sys/class/gpio where the model's supportFanControl is set;
+# - its DLP controller, libdile_i2c's DPP6421 row, /dev/i2c-3 at 8-bit 0x34 (7-bit 0x1a), the bus
+#   and address of W21Z's DPP6540 (lgemu's dlpc). panelcontroller's DPP routines wait for raw
+#   GPIO 137 (GPIO_RD_I2C_BUSY) to read 0, which it does;
+# - its micom's NTC sensors: fancontroller's mw_fan_setTemp reads micom 0x90 (12 bytes, levels of
+#   the ambient, LD1 and LD2 sensors in bytes 0-2) once a second, and mw_fan_checkAbnormal powers
+#   the set off ("hightemp") after 60 s of an ambient below -20.0 C, as an unanswered read's level 0
+#   is (-40.0 C). lgemu's fans= answers 0x90 with level 40 in every byte, 7.0 C in this firmware's
+#   table: inside both windows (ambient -20.0 to 43.0 C, LD -19.9 to 80.0 C). It also answers 0x8C
+#   with one tach byte per fan, which this fancontroller does not read (its tachs are the GPIOs).
+[firmware_params.W20Z]
+rtk = ["gpio_tach=128,122,124,130"]
+lgemu = ["i2c_dev=dlpc:3:0x1a", "fans=4"]

@@ -1,0 +1,9 @@
+{
+  "id": "com.example.ndlcheck",
+  "version": "1.0.0",
+  "vendor": "Beanjar",
+  "type": "native",
+  "main": "ndlcheck",
+  "title": "NDL Check",
+  "icon": "icon.png"
+}

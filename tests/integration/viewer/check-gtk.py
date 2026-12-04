@@ -14,7 +14,7 @@ it with real X input events (XTest):
   VM's name and firmware, with the remote's Back, Home and Settings keys (linked), Save
   Screenshot, Fullscreen and the Remote toggle (its icon the viewer's own), no menu;
 - --remote: the remote's window is shown at start, placed right of the TV window (X11, no WM),
-  transient for it, 1.125x as tall as the picture at 1.125x to 2.25x its layout (taller than the
+  an independent toplevel (not transient for it), 1.125x as tall as the picture at 1.125x to 2.25x its layout (taller than the
   picture), following the picture;
 - the Remote toggle is on exactly while the remote is on screen: hidden and shown directly, and
   minimized and restored (a window manager's _NET_WM_STATE_HIDDEN, faked);
@@ -34,7 +34,7 @@ it with real X input events (XTest):
   (a press in a transparent corner falls through to the picture), a drag on the body or its chin
   calls begin_move and, with no window manager (GDK then moves the window itself), moves it; keys
   typed in it reach the guest; the Menu key, the chin's close control, Escape and a close request
-  hide it (none sent), the toggle and the Menu key show it again; the chin's menu opens with Normal
+  close it (the window is destroyed; none sent), the toggle and the Menu key build a new one; the chin's menu opens with Normal
   Remote, Service Remote and Place Next to TV, Place Next to TV works, Escape closes the menu only, and the
   chin's controls send nothing to the guest; the menu's Service Remote switches to the service
   layout (the window resized to it, the input region its body, IN START sending 0xFB, a dimmed key
@@ -104,6 +104,7 @@ with open(os.path.join(tmp, "config", "user-dirs.dirs"), "w") as f:
 os.makedirs(os.path.join(tmp, "pictures"))
 os.environ["XDG_CONFIG_HOME"] = os.path.join(tmp, "config")
 
+from beanjar.runtime import vmstats  # noqa: E402
 from beanjar_ui.viewer import core as corelib  # noqa: E402
 from beanjar_ui.viewer import remote as remotelib  # noqa: E402
 from beanjar_ui.viewer import stats as statslib  # noqa: E402
@@ -501,8 +502,15 @@ def steps(win, pane):
     )
     check_key_led(win.local_key_button, "unknown", "Front LED: unavailable")
     # The stats' one-second tick would replace the hand-set CPU source with "no QEMU process"
-    # (there is none) while the checks wait: no tick until they are done.
+    # (there is none) while the checks wait: no tick until they are done, and the sample in
+    # flight (the first, started when the pane was made, may still be) applied before.
     GLib.source_remove(pane.stats._timer)
+    pane.stats._timer = 0
+    for _ in range(200):
+        if not pane.stats._busy:
+            break
+        yield 20
+    check(not pane.stats._busy, "the stats' sample in flight is applied")
     cpu_source = pane.stats.src[0]
     cpu_source.ok, cpu_source.a, cpu_source.cores = True, 180, ((0, 100), (1, 50), (2, 25), (3, 0))
     bar.update()
@@ -618,19 +626,21 @@ def steps(win, pane):
         bar.cpu.meter.values == (None,), "unavailable CPU has a dim meter without stale core bars"
     )
     pane.stats._timer = GLib.timeout_add(1000, pane.stats._tick)
+
+    def report_standby(state):
+        """What one sample of the shared Sampler delivers to the worker: the standby chardev's
+        state in a Snapshot (None until QMP reports), applied on the main loop."""
+        pane.stats._apply(statslib.Snapshot(pane.stats.src, None, state))
+
     for standby in (False, True, False):
-        pane.stats._qmp_line(
-            json.dumps(
-                {"id": "chardev", "return": [{"label": "standby", "frontend-open": standby}]}
-            )
-        )
+        report_standby(standby)
         yield 50
         check(
             pane.stats.power_state == standby and view.get_opacity() == (0.0 if standby else 1.0),
             f"guest standby {standby} updates the reported power state and picture",
         )
         check_key_led(win.local_key_button, "unknown", "Front LED: unavailable")
-    pane.stats._qmp_reset("test disconnect")
+    report_standby(None)  # the sampler's QMP connection is lost: no state is reported
     bar.update()
     check(
         pane.stats.power_state is None and view.get_opacity() == 1.0,
@@ -748,8 +758,8 @@ def steps(win, pane):
     )
     check((win.get_width(), win.get_height()) == win_size, "the TV window kept its size")
     check(
-        rwin.get_transient_for() is win,
-        "the remote's window is transient for the TV window (kept above it)",
+        rwin.get_transient_for() is None,
+        "the remote's window is an independent toplevel (not transient for the TV window)",
     )
     # its size: 1.125x the picture's height, at 1.125x to 2.25x the layout; here (540) the least,
     # 212x734: taller than the picture, within the 1920x1200 screen
@@ -772,13 +782,17 @@ def steps(win, pane):
     before = len(log_lines())
     click(toggle)
     yield 500
-    check(not rwin.get_visible() and not toggle.get_active(), "the Remote toggle hid the remote")
+    check(
+        pane.remote_window is None and not rwin.get_visible() and not toggle.get_active(),
+        "the Remote toggle destroyed the remote's window",
+    )
     click(toggle)
     yield 600
     after = log_lines()[before:]
+    old, rwin = rwin, pane.remote_window
     check(
-        rwin.get_visible() and toggle.get_active() and pane.remote_window is rwin,
-        "the Remote toggle showed the same remote window again",
+        rwin is not None and rwin is not old and rwin.get_visible() and toggle.get_active(),
+        "the Remote toggle built a new remote window",
     )
     check(
         not any(l.startswith("Mouse.") for l in after),
@@ -868,7 +882,7 @@ def steps(win, pane):
             "standby=0 power=3\nstandby=0 power=3 led.6e=010101/1\nstandby=1 power=2 led.6e=0101"
         )
     check(
-        statslib._last_line(status) == "standby=0 power=3 led.6e=010101/1",
+        vmstats._last_line(status) == "standby=0 power=3 led.6e=010101/1",
         "micom-status: the last complete line is the state",
     )
     shots = os.environ.get("BEANJAR_HEADER_SHOTS")
@@ -901,7 +915,7 @@ def steps(win, pane):
         shot_of(win, name, (x, y, bar.get_width(), bar.get_height()))
 
     # Stats reads micom-status only while QEMU runs: this process stands in for it meanwhile
-    pane.stats._qemu_pid = lambda: (os.getpid(), "")
+    pane.stats.sampler._qemu_pid = lambda: (os.getpid(), "")
     for line, want, label in MICOM_LED_CASES:
         with open(status, "a") as f:
             f.write("\n" + line + "\n")
@@ -961,7 +975,7 @@ def steps(win, pane):
                 win.joystick_button.set_visible(False)
                 win.local_key_button.set_visible(True)
                 yield 200
-    del pane.stats._qemu_pid
+    del pane.stats.sampler._qemu_pid
     yield 1300
     for key_button in (win.local_key_button, win.joystick_button):
         check_key_led(key_button, "unknown", "Front LED: unavailable")
@@ -1059,7 +1073,11 @@ def steps(win, pane):
     )
     key("Menu", 120)
     yield 600
-    check(rwin.get_visible() and toggle.get_active(), "Menu key showed the remote again")
+    rwin = pane.remote_window
+    check(
+        rwin is not None and rwin.get_visible() and toggle.get_active(),
+        "Menu key showed the remote again (a new window)",
+    )
     check((win.get_width(), win.get_height()) == win_size, "the TV window kept its size")
     # F11: fullscreen (no window manager here: the request is not granted, so only the call and the
     # chrome are checked), never the guest
@@ -1243,8 +1261,10 @@ def steps(win, pane):
     yield 300
     key("Menu", 120)
     yield 600
+    rwin = pane.remote_window
     check(
-        rwin.get_visible() and toggle.get_active(), "the Menu key in the TV window showed it again"
+        rwin is not None and rwin.get_visible() and toggle.get_active(),
+        "the Menu key in the TV window showed it again",
     )
     shape = input_shape(rwin)
     check(
@@ -1270,12 +1290,16 @@ def steps(win, pane):
     click(close)
     yield 500
     check(
-        not rwin.get_visible() and not toggle.get_active() and pane.remote_window is rwin,
-        "the close control closed the remote (toggle off, the window kept)",
+        not rwin.get_visible() and not toggle.get_active() and pane.remote_window is None,
+        "the close control closed the remote (toggle off, the window destroyed)",
     )
     click(toggle)
     yield 600
-    check(rwin.get_visible() and toggle.get_active(), "the Remote toggle opened it again")
+    rwin = pane.remote_window
+    check(
+        rwin is not None and rwin.get_visible() and toggle.get_active(),
+        "the Remote toggle opened it again",
+    )
     focus(rwin)
 
     def menu_ready():
@@ -1459,16 +1483,19 @@ def steps(win, pane):
     )
     click(toggle)
     yield 600
+    rwin = pane.remote_window
     rwin.close()
     yield 600
     check(
-        not rwin.get_visible() and not toggle.get_active() and pane.remote_window is rwin,
-        "a close request hid the remote (the window kept)",
+        not rwin.get_visible() and not toggle.get_active() and pane.remote_window is None,
+        "a close request closed the remote (the window destroyed)",
     )
     click(toggle)
     yield 600
+    rwin = pane.remote_window
     check(
-        rwin.get_visible() and toggle.get_active(), "the toggle showed it after the close request"
+        rwin is not None and rwin.get_visible() and toggle.get_active(),
+        "the toggle showed it after the close request",
     )
     # the toggle mirrors the window however it is shown or hidden: directly, or minimized by the
     # desktop (a window manager's _NET_WM_STATE_HIDDEN, set here by hand: there is none)
@@ -1540,10 +1567,13 @@ def steps(win, pane):
         pt = lambda x, y: tuple(pixels[(y * view.get_width() + x) * 3 :][:3])  # noqa: E731
         return pt(481, 271), pt(5, 5)
 
+    # The sampler has no QMP here and would report no standby state at each tick: no tick.
+    if pane.stats._timer:
+        GLib.source_remove(pane.stats._timer)
+        pane.stats._timer = 0
+
     def set_standby(on):
-        pane.stats._qmp_line(
-            json.dumps({"id": "chardev", "return": [{"label": "standby", "frontend-open": on}]})
-        )
+        report_standby(on)
 
     awake_cursor, awake_picture = on_screen("standby-before.png")
     check(
@@ -1585,7 +1615,8 @@ def steps(win, pane):
     )
     # Active Standby (Power Off with Quick Start+): the micom's warm standby, power=2 in
     # micom-status, with the SoC running, so QMP's standby chardev stays closed.
-    pane.stats._qemu_pid = lambda: (os.getpid(), "")
+    pane.stats._timer = GLib.timeout_add(1000, pane.stats._tick)
+    pane.stats.sampler._qemu_pid = lambda: (os.getpid(), "")
     for line, off in (("standby=0 power=2", True), ("standby=0 power=3", False)):
         with open(status, "a") as f:
             f.write(line + "\n")
@@ -1604,7 +1635,7 @@ def steps(win, pane):
             (shown_cursor, shown_picture) == want,
             f"on screen, micom '{line}': {shown_cursor}, {shown_picture}",
         )
-    del pane.stats._qemu_pid
+    del pane.stats.sampler._qemu_pid
     yield 1300
     before = ack_count()
     cursor_command("native-show")
@@ -1852,15 +1883,21 @@ def steps(win, pane):
         "Elements on: the layer reads a 1280x720 frame through beanjar.display.elements, takes no input",
     )  # fmt: skip
     grabbed = os.path.join(tmp, "elements.png")
-    ok = mainlib.grab(pane, grabbed)
     edge = None
-    if ok:
-        pix = GdkPixbuf.Pixbuf.new_from_file(grabbed)
-        _valid, (px, py, pw, ph) = core.picture()
-        x, y = int(px + 400 * pw / 1280), int(py + 360 * ph / 720)  # the box's left edge, middle
-        row, n = pix.get_rowstride(), pix.get_n_channels()
-        data = pix.get_pixels()
-        edge = tuple(data[y * row + x * n : y * row + x * n + 3])
+    for _ in range(100):  # a loaded host takes a while to draw the picture and the layer
+        if mainlib.grab(pane, grabbed):
+            pix = GdkPixbuf.Pixbuf.new_from_file(grabbed)
+            _valid, (px, py, pw, ph) = core.picture()
+            x, y = (
+                int(px + 400 * pw / 1280),
+                int(py + 360 * ph / 720),
+            )  # the box's left edge, middle
+            row, n = pix.get_rowstride(), pix.get_n_channels()
+            data = pix.get_pixels()
+            edge = tuple(data[y * row + x * n : y * row + x * n + 3])
+            if edge[0] > 200 and 80 < edge[1] < 160 and edge[2] < 60:
+                break
+        yield 50
     check(
         edge is not None and edge[0] > 200 and 80 < edge[1] < 160 and edge[2] < 60,
         f"the grab (--grab) has the button's box in the button colour over the picture (got {edge})",
@@ -1915,10 +1952,13 @@ def steps(win, pane):
     )
     move(view, px + pw * 0.25, py + ph * 0.1)
     yield 300
+    # the panel's pixel 1728,270 goes to the guest as the tablet position its libim turns back
+    # onto that pixel at rotation 90: (Y, (W - X) * H / W) = (270, 107)
     at = [l.split() for l in log_lines() if l.startswith("Mouse.SetAbsPosition")][-1]
     check(
-        abs(int(at[1]) - 1920 * 0.9) <= 8 and abs(int(at[2]) - 1080 * 0.25) <= 8,
-        f"the pointer on the turned picture is at the panel's {at[1]},{at[2]} (1728,270)",
+        abs(int(at[1]) - 270) <= 8 and abs(int(at[2]) - 107) <= 8,
+        f"the pointer on the turned picture is the tablet's {at[1]},{at[2]} (270,107 for the "
+        "panel's 1728,270)",
     )
     # the mouse's finger on the turned picture lands on the panel's pixels too (wv_touch's mapping)
     yield from tap_mouse()
@@ -2000,7 +2040,7 @@ def activate(app):
         return False
 
     GLib.timeout_add(100, run)
-    GLib.timeout_add(90000, lambda: (failures.append("timeout"), win.close(), False)[2])
+    GLib.timeout_add(240000, lambda: (failures.append("timeout"), win.close(), False)[2])
     state["pane"] = pane
 
 

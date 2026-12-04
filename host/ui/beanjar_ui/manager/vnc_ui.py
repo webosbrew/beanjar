@@ -7,7 +7,6 @@ details and credentials" with link lan "On this host" for this host's way in (it
 its password (always one, random per start unless BEANJAR_VNC_PASSWORD chose it, in the owner-only
 run/vnc.password) with Copy Password."""
 
-from beanjar.network import inspector
 from gi.repository import Gio, GLib, Gtk, Pango
 
 from .inspector_ui import detail_row, value_label
@@ -87,7 +86,7 @@ class Panel(Gtk.Box):
         if not info:
             self.secret = ""
             return
-        self.secret = inspector.read_password(info.get("password_file"))
+        self.secret = self.manager.backend.read_password(info.get("password_file"))
         self.status.set_text("Serving ·")
         self.status.set_tooltip_text(f"beanjar-vnc pid {info['pid']}")
         self.address.set_text(info["url"])

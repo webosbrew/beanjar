@@ -3,6 +3,7 @@
 source =
     @TOP@/host/core/beanjar
     @TOP@/host/ui/beanjar_ui
+    @TOP@/host/web/beanjar_web
 branch = true
 parallel = true
 # write the data on SIGTERM too (a test's terminate, the launcher's stop)

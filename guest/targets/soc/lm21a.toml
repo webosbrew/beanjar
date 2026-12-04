@@ -16,6 +16,10 @@ light_bus = 5
 thermal = true
 pointer_wakeup = true
 
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W21A 03.53.25: libmali.so.0.1 prints "OpenGL ES 3.2 v1.r23p0-01rel0.Bifrost-20230720.87cbbce"
+gles = "3.2"
+
 # W21A's KADP uses the same memory-driver majors and mmapger binary records.
 # The GPIO lines are rootfs libdile_gpio's (/sys/class/gpio, as W19P's; its gGPIMapTable and
 # gGPOMapTable, the highest 307, USB2_OCD; W22A's and W23A's are the same), the board with

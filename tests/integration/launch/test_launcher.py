@@ -152,9 +152,8 @@ class LaunchTest(unittest.TestCase):
             self.assertIn(f"Slice=beanjar-{tag}.slice", props.split())
             self.assertIn(f"/beanjar.slice/beanjar-{tag}.slice/{unit_name}.service", props)
             self.assertIn(unit_name, vmunits.vm_units())
-            # a directory without config.toml is no library (unit_vm makes none); with one, its VM
-            self.assertIsNone(library.unit_vm(vmunits.vm_units()[unit_name]))
-            library.Library(self.lib, repo=TOP)
+            # its VM, from the vms/ folder alone: a library needs no config.toml
+            self.assertFalse(os.path.exists(os.path.join(self.lib, "config.toml")))
             self.assertEqual(library.unit_vm(vmunits.vm_units()[unit_name]).dir, self.dir)
             # its resources: a lower CPU weight, and memory held to the VM's RAM and the headroom
             rc, props = vmunits.systemctl(

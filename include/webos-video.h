@@ -8,9 +8,9 @@
 #include <stdint.h>
 #endif
 /* Little-endian, fixed-size frames on the webos.video virtio-serial port (host side: QEMU
- * chardev socket build/video.sock). One writer per target, below LG's tvservice: on LG115x chips
- * the video scaler HAL of guest/layers/soc/src/libhal_lg115x/hal-video.c, on MStar chips the XC
- * scaler of mstar-utopia.ko through lgemu.ko's /dev/lgemu-video and the initramfs's pump
+ * chardev socket build/sockets/video.sock). One writer per target, below LG's tvservice: on LG115x
+ * chips the video scaler HAL of guest/layers/soc/src/libhal_lg115x/hal-video.c, on MStar chips the
+ * XC scaler of mstar-utopia.ko through lgemu.ko's /dev/lgemu-video and the initramfs's pump
  * (guest/initramfs/src/virtio-video.c). Every media or TV window tvservice sets up on the scaler is
  * a context, MAIN or SUB (videosinkmanager/connect opens and connects it,
  * tv.display/setDisplayWindow sets its output region, tv.avblock and tv.power/turnOffAv mute it).

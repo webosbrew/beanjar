@@ -30,6 +30,29 @@ continent = [10, 14, 5]
 # Its input ports, EXT_VIDEO_INPUT_ADJ and EXT_AUDIO_INPUT_ADJ of tvservice's gToolOptionDB, from
 # W17R's RELEASE.cfg (LJ61 defaults), read by host/tools/research/model-config.py
 inputs = [1, 2, 3, 4, 1, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 4, 3, 2, 1, 0, 0, 0, 0]
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W17R 06.10.60's bsppart Mali (Utgard, r6p1), "OpenGL ES 2.0" as M2's
+gles = "2.0"
+
+# The projectors W17X (PF50KG) and W17Z (PF50KS), DVB builds (firmware_model): their own boards
+# (board-w17x.cmdline, board-w17z.cmdline say where each value comes from) with their RELEASE.cfg's
+# area and input ports, read by host/tools/research/model-config.py: W17X nContinentIdx 80 ("AU",
+# LANG_COUNTRY_AJ 5, HWSETTING_EU 0: the firmware's own mix, AU being in AJ's RMM list, not EU's),
+# W17Z 50 ("DE", LANG_COUNTRY_EU 24, HWSETTING_EU 0). Their amplifier, AMP_DTA2010M_1AMP, is
+# RELEASE.cfg's "[i2c]DTA2010M:4:0x54", the chip's amp:0x0054.
+[model_boards.PF50KG]
+broadcast = "dvb"
+board = "/etc/emulator/board-w17x.cmdline"
+firmware = ["W17X"]
+continent = [80, 5, 0]
+inputs = [1, 2, 3, 4, 1, 0, 0, 0, 1, 2, 4, 0, 0, 0, 0, 4, 2, 0, 1, 1, 3, 2, 0, 0, 0, 0]
+
+[model_boards.PF50KS]
+broadcast = "dvb"
+board = "/etc/emulator/board-w17z.cmdline"
+firmware = ["W17Z"]
+continent = [50, 24, 0]
+inputs = [1, 2, 3, 4, 1, 0, 0, 0, 1, 2, 4, 0, 0, 0, 0, 4, 2, 0, 1, 1, 3, 2, 0, 0, 0, 0]
 
 [[modules]]
 name = "mstar-utopia"
@@ -67,3 +90,11 @@ name = "btmtk_usb"
 params = [
     "family=30",
 ]
+
+# The projectors' micom monitors their fans and NTC sensor as W16Z's (guest/targets/soc/m2.toml):
+# without an answer W17X's tvservice powered the set off, "reason:fan2", 50 s after boot.
+[firmware_params.W17X]
+lgemu = ["fans=2"]
+
+[firmware_params.W17Z]
+lgemu = ["fans=2"]

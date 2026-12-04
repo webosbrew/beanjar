@@ -1,6 +1,7 @@
 # Your own broadcast on the tuner
 
-A VM whose board has Beanjar's tuner (the boards whose SoC loads `dtv_soc`) gets an antenna:
+A VM given Beanjar's tuner (a board whose SoC loads `dtv_soc`, unless the tuner is marked not
+supported or not implemented for its firmware: `beanjar target show`) gets an antenna:
 physical channels with a signal, which the set scans and watches as off-air or cable TV. By
 default the antenna carries a small built-in lineup of the board's broadcast standard: three US
 ATSC channels on the air and one on cable, one Japanese ISDB-T channel with a BML data broadcast
@@ -12,7 +13,12 @@ your own broadcast in two ways:
   Beanjar makes the transport streams from it with TSDuck and ffmpeg.
 - a **transport stream** of yours (`.ts`) on one physical channel, played on a loop.
 
-Both are kept in the VM's state for its next starts. The commands:
+Both are kept in the VM's state for its next starts. The viewer's **Tuner** button (the antenna icon
+in its status bar, only on a VM given the tuner) does the same without the command line: it shows
+the lineup in use with **Set from file…** and **Back to built-in**, a switch per physical channel
+(including those of your own streams), **Map all** and **Unmap all**, **Add a recording** (a
+channel and a `.ts` file) and what the set is tuned to, read when it opens. Mapping makes
+streams, so it can take a while. The commands:
 
 ```sh
 beanjar io tuner list tv                        # the channels, which are mapped, what is tuned
@@ -223,6 +229,15 @@ symbol_rate = 6900000          # the default
 - `label`: whether the service's name (ATSC: `20.1 KBJR`; DVB: `1 Mein Kanal`) is drawn in the
   middle of the picture.
   Default `true` on a test pattern and `false` on an image or video of yours.
+- `codes = true`, at the top of the file beside `broadcast`: every service's picture carries a
+  QR code in its top left corner and every sound track DTMF tones at the start of each second, for
+  tests that check what plays rather than that something plays (`tests/regress/tuner/run-watch.py`
+  and `run-tracks.py`). The QR code reads `bj:<channel>:<frame>`, the channel as the set numbers
+  it (ATSC `7.1`, on cable `c78.1`; DVB its logical channel number, on DVB-C `c10`; ARIB its
+  three-digit number) and the frame counted from the loop's start; the tones are `*`, the track's
+  number (1, 2, ... over the lineup's tracks in order) in two digits, the second in two digits and
+  `#`. Making the streams then needs `qrencode`. Default `false`: the built-in lineups have no
+  codes.
 - `events`: the programme cycle, one event or more, each `title`, `minutes` and an optional
   `text`; it repeats from midnight (ATSC and DVB: in `timezone`; ARIB: Japan time). ATSC sends
   the guide of the next 12 hours, DVB of the next day, ARIB the present and following event.

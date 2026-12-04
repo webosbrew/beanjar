@@ -12,10 +12,10 @@
 # dreadlocks files it takes and the PmLog preload.
 # What goldilocks2 adds over goldilocks (22 jobs: tee-supplicant, home, fullhome, aiservice, voice,
 # airplay, alexa, mdnsd, xinetd, dpp, oled-epl, nudge, contentminer, ...; mount-readwrite's
-# partialview and webos-jail.sh) starts on its own signals and needs no override, except airplay-adaptor
-# (rootfs/etc/init/airplay-adaptor.override, manual: no MFi keys in the TEE, no Wi-Fi).
+# partialview and webos-jail.sh) starts on its own signals and needs no override, except airplay-adaptor,
+# whose override (manual: no MFi keys in the TEE, no Wi-Fi) is goldilocks' own: W18H ships the daemon too.
 # The table is goldilocks' too: wayland_server_compat false (W19P's Wayland server is 1.11, as
 # W18R's) and dile_gal_capability_bytes 76 (W19P's HAL_GAL_GetDeviceCapability clears 76 and
 # writes a byte at +72).
 
-webos_layer_args += ['--tree', meson.current_source_dir() / 'rootfs', '.']
+# Nothing of its own: the base adds everything.

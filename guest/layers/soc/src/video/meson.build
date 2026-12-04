@@ -8,8 +8,11 @@
 #     <gst_plugin_dir>/libgstlxvdecbin-1.0.so     "vdecsink"                       src/vdecsink.c
 #     <gst_plugin_dir>/libgstadecsink-1.0.so      "adecsink"                       src/adecsink.c
 #   lx (M16P: GStreamer 1.8.0, GLib 2.40; "Implemented: W17H's media elements"), lx-m16pp (M16PP:
-#   the same over W18H's GStreamer 1.12.0, GLib 2.48)
-#     <gst_plugin_dir>/libgstlxvideodec-1.0.so    "omx_lxvideodec", "lxvideodec"   src/lxvideodec.c
+#   the same over W18H's GStreamer 1.12.0, GLib 2.48), lx-m16 (M16: over W16M's GStreamer 1.2.4,
+#   GLib 2.40), lx-m16p3 (M16P3, O18, O18K: over W19H's GStreamer 1.14.1, GLib 2.48, the plugin files
+#   named without -1.0 and the audio as below), lx-h15 (H15: over W15H's GStreamer 1.2.4, GLib 2.34, the video decoder and sink
+#   together in <gst_plugin_dir>/libgstomx-1.0.so, plugin "omx", as W15H's own)
+#     <gst_plugin_dir>/libgstlxvideodec-1.0.so   "omx_lxvideodec", "lxvideodec"   src/lxvideodec.c
 #     <gst_plugin_dir>/libgstlxvideosink-1.0.so   "omx_lxvideosink", "lxvideosink" src/lxvideosink.c
 #     <gst_plugin_dir>/libgstaudiodec-1.0.so      "audio_dec"                      src/audiodec.c
 #     <gst_plugin_dir>/libgstaudiosink-1.0.so     "audio_sink"                     src/audiosink.c
@@ -24,13 +27,21 @@
 #     as mstar-m3, and gstomx.conf's "omxaudiopassthroughsink", which LM21's audio decoders feed;
 #     W22A and W23A have no masink (none staged there). Their registry is frozen as O22's.
 #   rtk-k5lp, rtk-k6lp, rtk-k7lp (W19P: GStreamer 1.14.1, GLib 2.48; W20L: 1.14.4, GLib 2.58;
-#   W21P: 1.16.2, GLib 2.58; "Implemented: Realtek's media elements")
+#   W21P: 1.16.2, GLib 2.58; "Implemented: Realtek's media elements"); rtk-k2lp, rtk-k3lp (W16P:
+#   1.2.4, W17P: 1.8.0, both GLib 2.40), whose video sink's plugin file is libgstdirectvo.so
 #     <gst_plugin_dir>/libgstomx.so               gstomx.conf's: "omxh264dec", ..., "omxaacdec", ...
 #                                                                                  src/rtkomx.c
 #     <gst_plugin_dir>/libgstdvo.so               "dvovideosink"                   src/dvosink.c
+#       (K2LP, K3LP: libgstdirectvo.so)
 #     <gst_plugin_dir>/libgstrtkalsa.so           "rtkalsasink"                    src/rtkalsa.c
 #     <gst_plugin_dir>/libgstrvscale.so           "rvscale" (where the firmware has it: K8)
 #                                                                                  src/rvscale.c
+#   mtk-mtka5lr (W15L: GStreamer 1.2.4, GLib 2.34; MediaTek's gst-omx, its sinks in the same plugin)
+#     <gst_plugin_dir>/libgstomx.so               gstomx.conf's: "omxmtkh264dec", ...,
+#                                                 "omxmtkaacdec", ..., "omxmtkvideosink",
+#                                                 "omxmtkaudiosink"                src/mtkomx.c
+#     libgstmtkaudiodecodebin.so stays stock: a bin that autoplugs the omxmtk* audio decoders by
+#     name (ours), with no hardware of its own, unranked by gstcool.conf (mediafiles.KEPT_STOCK)
 # The sinks of lx and mstar share essink.c, each plugin with its own copy of its abstract type.
 # gst_plugin_dir is the chip's: mnt/lg/res/lglib/gstreamer-1.0 on H13, usr/lib/gstreamer-1.0 on
 # the others. The files keep the stock names and directory (on the rootfs, not in the
@@ -51,8 +62,42 @@ gst_set = {
     'gstaudiodec-1.0': ['audiodec.c', 'esdec.c', 'mediaport.c'],
     'gstaudiosink-1.0': ['audiosink.c', 'essink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c']}},
 }
-# M16PP (W18H): M16P's elements over W18H's GStreamer 1.12.0, GLib 2.48
-gst_set += {'lx-m16pp': {'wrap': 'gstreamer112', 'glib': '2_48', 'args': [], 'plugins': gst_set['lx']['plugins']}}
+# M16 (W16M, W16N): M16P's elements over W16M's GStreamer 1.2.4, GLib 2.40
+gst_set += {'lx-m16': {'wrap': 'gstreamer', 'glib': '2_40', 'args': [], 'plugins': gst_set['lx']['plugins']}}
+# H15 (W15H): M16P's elements over W15H's GStreamer 1.2.4, GLib 2.34, the video decoder and sink
+# in one plugin file as the stock libgstomx-1.0.so (src/lxomx.c)
+gst_set += {'lx-h15': {'wrap': 'gstreamer', 'glib': '2_34', 'args': ['-DLX_OMX_BUNDLE'], 'plugins': {
+  'gstomx-1.0': ['lxomx.c', 'lxvideodec.c', 'lxvideosink.c', 'essink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c'],
+  'gstaudiodec-1.0': gst_set['lx']['plugins']['gstaudiodec-1.0'],
+  'gstaudiosink-1.0': gst_set['lx']['plugins']['gstaudiosink-1.0']}}}
+# M16PP (W18H, W18M): M16P's elements over W18H's GStreamer 1.12.0, GLib 2.48, and the audio
+# elements of the plugins W18H adds beside M16P's (LX_AUDIO_NEW, src/audiodec.c, audiosink.c):
+#     <gst_plugin_dir>/libgstaudiodec_new-1.0.so  "aac_audiodec", ...              src/audiodec.c
+#     <gst_plugin_dir>/libgstaudiosink_new-1.0.so "audiosink"                      src/audiosink.c
+# W18H's gstcool.conf ranks audio_dec and audio_sink 0, the per-codec decoders 290, and makes
+# audiosink the default audio sink: its pipelines use only the new ones.
+gst_set += {'lx-m16pp': {'wrap': 'gstreamer112', 'glib': '2_48', 'args': [],
+  'plugins': gst_set['lx']['plugins'] + {
+    'gstaudiodec_new-1.0': gst_set['lx']['plugins']['gstaudiodec-1.0'],
+    'gstaudiosink_new-1.0': gst_set['lx']['plugins']['gstaudiosink-1.0']},
+  'plugin_args': {'gstaudiodec_new-1.0': ['-DLX_AUDIO_NEW'], 'gstaudiosink_new-1.0': ['-DLX_AUDIO_NEW']}}}
+# M16P3 (W19H; W19O, W19K): M16P's video elements over W19H's GStreamer 1.14.1, GLib 2.48, under
+# the stock plugin files without the -1.0 suffix, with W19H's properties (LX_M16P3), and W18H's
+# new audio elements under the LX names (LX_AUDIO_LX, src/audiodec.c, audiosink.c):
+#     <gst_plugin_dir>/libgstlxvideodec.so       "omx_lxvideodec", "lxvideodec"   src/lxvideodec.c
+#     <gst_plugin_dir>/libgstlxvideosink.so      "omx_lxvideosink", "lxvideosink" src/lxvideosink.c
+#     <gst_plugin_dir>/libgstlxaudiodec.so       "aac_audiodec", ...              src/audiodec.c
+#     <gst_plugin_dir>/libgstlxaudiosink.so      "audiosink"                      src/audiosink.c
+# W19H's gstcool.conf is W18H's: the per-codec decoders 290, audiosink the default audio sink.
+# The stock lxvideodec also has dvbin (Dolby Vision), which is left out: no stream here has it.
+gst_set += {'lx-m16p3': {'wrap': 'gstreamer1141', 'glib': '2_48', 'args': ['-DLX_M16P3'],
+  'plugins': {
+    'gstlxvideodec': gst_set['lx']['plugins']['gstlxvideodec-1.0'],
+    'gstlxvideosink': gst_set['lx']['plugins']['gstlxvideosink-1.0'],
+    'gstlxaudiodec': gst_set['lx']['plugins']['gstaudiodec-1.0'],
+    'gstlxaudiosink': gst_set['lx']['plugins']['gstaudiosink-1.0']},
+  'plugin_args': {'gstlxaudiodec': ['-DLX_AUDIO_NEW', '-DLX_AUDIO_LX'],
+                  'gstlxaudiosink': ['-DLX_AUDIO_NEW', '-DLX_AUDIO_LX']}}}
 mstar_plugins = {
   'gstomx': ['omx.c', 'omxconf.c', 'essink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c'],
   'gstmvsink': ['mvsink.c', 'essink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c'],
@@ -65,7 +110,8 @@ gst_set += {
   # M3R (W19R): M3's elements over W19R's GStreamer 1.14.1, the same GLib 2.48
   'mstar-m3r': {'wrap': 'gstreamer1141', 'glib': '2_48', 'args': ['-DMSTAR_REL=18'], 'plugins': mstar_plugins},
   # LM15U (W15U): W16R's elements over W15U's GLib 2.34; no masink, as the stock libgstmasink.so
-  # fails to load there (it imports msil_audio_ErrorString, which no W15U library defines)
+  # fails to load there (it imports msil_audio_ErrorString, which no W15U library defines). LM14A
+  # (W15A, W15B) takes this set too: the same GStreamer, GLib, gstomx.conf and plugin files.
   'mstar-lm15u': {'wrap': 'gstreamer', 'glib': '2_34', 'args': ['-DMSTAR_REL=15'],
                   'plugins': {'gstomx': mstar_plugins['gstomx'], 'gstmvsink': mstar_plugins['gstmvsink']}},
 }
@@ -73,10 +119,20 @@ rtk_plugins = {
   'gstomx': ['rtkomx.c', 'omxconf.c', 'esdec.c', 'streaminfo.c', 'mediaport.c'],
   'gstdvo': ['dvosink.c', 'essink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c'],
   'gstrtkalsa': ['rtkalsa.c', 'essink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c']}
+rtk_directvo_plugins = {
+  'gstomx': rtk_plugins['gstomx'],
+  'gstdirectvo': rtk_plugins['gstdvo'],
+  'gstrtkalsa': rtk_plugins['gstrtkalsa']}
 gst_set += {
+  'rtk-k2lp': {'wrap': 'gstreamer', 'glib': '2_40', 'args': ['-DRTK_REL=16'], 'plugins': rtk_directvo_plugins},
+  'rtk-k3lp': {'wrap': 'gstreamer18', 'glib': '2_40', 'args': ['-DRTK_REL=17'], 'plugins': rtk_directvo_plugins},
   'rtk-k5lp': {'wrap': 'gstreamer1141', 'glib': '2_48', 'args': ['-DRTK_REL=19'], 'plugins': rtk_plugins},
   'rtk-k6lp': {'wrap': 'gstreamer1144', 'glib': '2_58', 'args': ['-DRTK_REL=20'], 'plugins': rtk_plugins},
   'rtk-k7lp': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DRTK_REL=21'], 'plugins': rtk_plugins},
+}
+gst_set += {
+  'mtk-mtka5lr': {'wrap': 'gstreamer', 'glib': '2_34', 'args': [], 'plugins': {
+    'gstomx': ['mtkomx.c', 'omxconf.c', 'essink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c']}},
 }
 #   lx-o22, lx-o22n, lx-o22n2, lx-o22-ponytail, lx-o22-queue (W22O mullet and number1, W23O, W24G,
 #   W22O ponytail and queue: GStreamer 1.18 to 1.24, held to GLib 2.58; clear H.264, HEVC, MPEG-2,
@@ -114,6 +170,23 @@ gst_set += {
   'lx-o22-queue-dts': {'wrap': 'gstreamer1162', 'glib': '2_58',
                        'args': ['-DO22N2_MEDIA', '-DLX_REL=26', '-DLX_DTS'],
                        'plugins': modern_lx, 'files': modern_lx_files},
+}
+#   lx-o20 (W21O and W21K kisscurl, O20N and E60N: GStreamer 1.16.2, GLib 2.58): the modern LX
+#   elements under the older LX names, LX_REL 21 (gst-inspect of W21K 03.70.25 under qemu-arm)
+#     <gst_plugin_dir>/libgstlxaudiodec.so       "aac_audiodec", ...              src/audiodec.c
+#     <gst_plugin_dir>/libgstlxaudiosink.so      "audiosink"                      src/audiosink.c
+gst_set += {
+  'lx-o20': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=21'],
+             'plugins': {'gstlxvideodec': modern_lx['gstlxvideodec'],
+                         'gstlxvideosink': modern_lx['gstlxvideosink'],
+                         'gstlxaudiodec': modern_lx['gstlgaudiodec'],
+                         'gstlxaudiosink': modern_lx['gstlgaudiosink']},
+             'files': modern_lx_files},
+}
+#   lx-o20-jhericurl (W20O jhericurl: GStreamer 1.14.4, GLib 2.58): lx-o20's elements against 1.14,
+#   which refuses a plugin built for 1.16 ("incompatible version (plugin: 1.16, gst: 1,14)")
+gst_set += {
+  'lx-o20-jhericurl': gst_set['lx-o20'] + {'wrap': 'gstreamer1144'},
 }
 mstar_lm21n_plugins = {'gstomx': mstar_plugins['gstomx'], 'gstmvsink': mstar_plugins['gstmvsink']}
 gst_set += {
@@ -163,7 +236,8 @@ foreach name, srcs : gst_set['plugins']
     paths += 'src' / f
   endforeach
   plugin = shared_module(name, files(paths), gst_headers,
-    c_args: video_args + ['-DESSINK_TYPE_NAME="EsSink-' + name.replace('.', '_') + '"'], link_args: video_link,
+    c_args: video_args + ['-DESSINK_TYPE_NAME="EsSink-' + name.replace('.', '_') + '"']
+      + gst_set.get('plugin_args', {}).get(name, []), link_args: video_link,
     link_depends: video_link_depends, dependencies: glib_headers)
   video_layer_args += ['--file', plugin, gst_plugin_dir / 'lib' + name + '.so', '755']
   # Realtek's gst-omx: the factories and ranks of the stock registration, read by the firmware's

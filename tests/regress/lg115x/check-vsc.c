@@ -28,6 +28,10 @@
 #define BLANK          0x00980923U
 #define VDO_CONNECT    0x00988e02U
 #define VDO_DISCONNECT 0x00988e03U
+#define VDO_PORT       0x00988e01U /* webOS 5's VAL (W20O): plain S_CTRL, value port or -1 */
+#define ADAPTIVE       0x00982908U
+#define RGB444         0x00982909U
+#define OCCUPY_SUB     0x00982910U
 
 static unsigned checks;
 #define CHECK(x)                                                                                   \
@@ -49,6 +53,13 @@ static void subscription(int fd, unsigned long cmd, uint32_t id)
 {
     uint32_t s[8] = {3, id};
     CHECK(ioctl(fd, cmd, s) == 0);
+}
+static int ctrl(int fd, unsigned long cmd, uint32_t id, uint32_t *value)
+{
+    uint32_t c[2] = {id, *value};
+    int ret = ioctl(fd, cmd, c);
+    *value = c[1];
+    return ret;
 }
 static void scalar(int fd, unsigned long cmd, uint32_t value)
 {
@@ -168,6 +179,37 @@ int main(void)
     CHECK(ext(vdo, S_EXT, VDO_CONNECT, (void *)1, 8) == -1 && errno == EFAULT);
     CHECK(ext(vdo, S_EXT, REGION, route, 8) == -1 && errno == EOPNOTSUPP);
     connected("MAIN", 1);
+    /* webOS 5's form on the same route: -1 disconnects, the port connects, G_CTRL reads it */
+    uint32_t v = 0xffffffff;
+    CHECK(ctrl(vdo, S_CTRL, VDO_PORT, &v) == 0);
+    connected("MAIN", 0);
+    v = 0;
+    CHECK(ctrl(vdo, G_CTRL, VDO_PORT, &v) == 0 && v == 0xffffffff);
+    v = 3;
+    CHECK(ctrl(vdo, S_CTRL, VDO_PORT, &v) == 0);
+    connected("MAIN", 1);
+    v = 0;
+    CHECK(ctrl(vdo, G_CTRL, VDO_PORT, &v) == 0 && v == 3);
+    CHECK(ext(vdo, G_EXT, VDO_CONNECT, rb, sizeof(rb)) == 0 && rb[0] == 0 && rb[1] == 3);
+    v = 256;
+    CHECK(ctrl(vdo, S_CTRL, VDO_PORT, &v) == -1 && errno == EINVAL);
+    v = 3;
+    CHECK(ctrl(vdo, S_CTRL, BLANK, &v) == -1 && errno == EOPNOTSUPP);
+    connected("MAIN", 1);
+    /* the window's adaptive-stream, RGB444 and sub-scaler controls are kept per window */
+    v = 1;
+    CHECK(ctrl(main, S_CTRL, RGB444, &v) == 0);
+    v = 0;
+    CHECK(ctrl(other, G_CTRL, RGB444, &v) == 0 && v == 1);
+    v = 7;
+    CHECK(ctrl(sub, G_CTRL, RGB444, &v) == 0 && v == 0);
+    v = 1;
+    CHECK(ctrl(main, S_CTRL, ADAPTIVE, &v) == 0);
+    v = 9;
+    CHECK(ctrl(main, G_CTRL, OCCUPY_SUB, &v) == 0 && v == 0);
+    v = 0;
+    CHECK(ctrl(main, S_CTRL, RGB444, &v) == 0);
+    CHECK(ctrl(main, S_CTRL, ADAPTIVE, &v) == 0);
     scalar(main, S_CTRL, 1);
     scalar(other, G_CTRL, 1);
     scalar(main, S_CTRL, 0);

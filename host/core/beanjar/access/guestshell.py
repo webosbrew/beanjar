@@ -23,6 +23,8 @@ import struct
 import sys
 import time
 
+from .. import base
+
 MAGIC = 0x4C485357  # WEBOS_SHELL_MAGIC, "WSHL"
 VERSION = 1
 MAX = 65536
@@ -534,6 +536,8 @@ HANDLED = (signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP, signal.
 # the command's own stdin made /dev/null in the guest, as this side's is: LG's luna-send quits
 # without its answer, status 0, when its stdin is a pipe already at its end (`true | luna-send`)
 NULL_STDIN = ["/bin/sh", "-c", 'exec "$@" </dev/null', "sh"]
+# webos-enter's first word for a command in the initramfs rather than in webOS
+INITRAMFS = "--initramfs"
 
 
 def stdin_empty(fd=0):
@@ -558,7 +562,13 @@ def stdin_empty(fd=0):
 def session_argv(argv, tty, empty):
     """The words to open: a command without a terminal whose stdin here is empty (stdin_empty) gets
     /dev/null there rather than a pipe closed at once; a login shell and a terminal stay as asked."""
-    return NULL_STDIN + list(argv) if argv and not tty and empty else argv
+    argv = list(argv)
+    if not argv or tty or not empty:
+        return argv
+    # webos-enter's own option stays first (the initramfs, guest/initramfs/rootfs/bin/webos-enter)
+    lead = argv[:1] if argv[0] == INITRAMFS else []
+    rest = argv[len(lead) :]
+    return lead + NULL_STDIN + rest if rest else argv
 
 
 def run(sock, argv, tty):
@@ -613,7 +623,7 @@ def local_socket(vm):
 
     if not vm.pid():
         raise Error(f"{vm.name} is not running")
-    path = os.path.join(vm.run_dir, SOCK)
+    path = base.sock_path(vm.run_dir, SOCK)
     if not os.path.exists(path):
         raise Error(
             f"{vm.name} has no shell relay: it was started by a beanjar that predates beanjar "
@@ -633,11 +643,9 @@ def remote_path(info):
     VM is not running there."""
     import posixpath
 
-    from .. import base
-
-    if not info.get("pid") or not info.get("dir"):
+    if not info.get("pid") or not info.get("socket_dir"):
         return None
-    return posixpath.join(info["dir"], base.RUN_DIR, SOCK)
+    return posixpath.join(info["socket_dir"], SOCK)
 
 
 def run_remote(host, name, argv, tty):

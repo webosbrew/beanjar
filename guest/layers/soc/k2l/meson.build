@@ -6,5 +6,3 @@
 # (Realtek's 3.10.19 kernel's modules).
 
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
-# W16K 05.70.55: the PowerVR Rogue G6110's "OpenGL ES 3.1 build 1.6@3626709", as W16P's
-gl_es_version = '3.1'

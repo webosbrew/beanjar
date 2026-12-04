@@ -1,0 +1,45 @@
+# LM14A lite (W15B, webOS 2.1 beehive-bighorn): LM14A's platform (guest/targets/soc/lm14a.toml says
+# where each of its values comes from) with W15B 03.20.65's own board, a 49UF640V
+# (guest/layers/soc/lm14alite/rootfs/etc/emulator/board.cmdline). W15B's MBoot prints W15A's
+# parameters in W15A's format, its RELEASE.cfg is W15A's (the I2C map, the NTP7515), its
+# tee/mmap.ini has W15A's MIU layout and record count, and its own libkadaptor.so.0.1.0 and
+# kdrv_lm14a.ko issue W15A's SYS_INFO, memory pool, AUDIO, HWI2C and GPIO numbers with the same MMAP
+# record ids and software I2C pads. What differs is XC's numbering, its later commands two or four
+# lower than W15A's (the window and register commands two): EnableMainWindow 242, DisableSubWindow
+# 244, EnableWindow 192, R2BYTEMSK 209.
+base = "lm14a"
+board_cmdline = "/etc/emulator/board.cmdline"
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W15B 03.20.65's libmali.so.0.1 (Mali Utgard: Mali-400 MP) prints "OpenGL ES
+# 2.0", "OpenGL ES GLSL ES 1.00"
+gles = "2.0"
+
+# LM14A's mstar-utopia parameters with W15B's XC numbering
+[[modules]]
+name = "mstar-utopia"
+params = [
+    "miu_interval=0x80000000",
+    "miu_len=0x40000000",
+    "miu0_bus=0x20000000",
+    "miu1_bus=0xa0000000",
+    "mmap_ids=88",
+    "mmap_slot=0x800000",
+    "mmap_len=11:0x1100000",
+    "lx_mem_id=1",
+    "lx_mem2_id=67",
+    "lx_mem2_bias=0x40000000",
+    "reg_init=0x1f200000:0x10cc0:0xb070,0x1f200000:0x10cc2:0x25,0x1f200000:0x3448:0xc00,0x1f000000:0x1e02:0x200",
+    """reg_autoclear=0x1f000000:0x2000:0x1,0x1f000000:0x204c:0x1,0x1f000000:0x1310e0:0x8,\
+        0x1f000000:0x131f04:0x8000,0x1f000000:0x132382:0x300,0x1f000000:0x1306c2:0x300,\
+        0x1f000000:0x132dc0:0x8,0x1f000000:0x1325f0:0x8""",
+    "i2c=micom:0x0052,nvm:0x03a0,tuner:0x05c0",
+    "utopia_gpio=1",
+    "gpio_i2c=amp:75:76:0x54",
+    "gpio_pad_level=113:1,114:1,39:1,40:1,41:1,42:1,45:1,46:1,212:1,211:1",
+    "adv_fn009=45:90:186",
+    "audio_info=45:2:2:101:62+0xa60000,63=0x20000",
+    "xc_window=19,52,50,242,244,192",
+    "xc_r2bytemsk=209",
+    "xc_riu=0x1f000000:0x130000",
+]

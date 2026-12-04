@@ -25,7 +25,10 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "host", "core"))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "tests", "lib"))
 
+import hostfake
+from beanjar import base
 from beanjar.access import ares, remote
 from beanjar.cli import main
 from beanjar.tuner import antenna, atsc, band, lineup, mux
@@ -281,6 +284,8 @@ class FeedTest(unittest.TestCase):
         self.tmp = tmp.name
         for d in ("run", "state", "host-cache", "pc-cache"):
             os.makedirs(os.path.join(self.tmp, d))
+        base.make_sock_dir(os.path.join(self.tmp, "run"))  # where the feeder listens
+        self.addCleanup(base.remove_sock_dir, os.path.join(self.tmp, "run"))
         put_stream(os.path.join(self.tmp, "pc-cache"), "7")
         patch = mock.patch.object(atsc, "make", fake_make)
         patch.start()
@@ -506,8 +511,8 @@ class RemoteCliTest(unittest.TestCase):
 
     def transport(self, argv, stdin=None, on_stderr=None, timeout=None):
         words = argv[argv.index("--") + 2].split()[1:]
-        if words[:1] == ["--version"]:
-            return 1, b"", "an older beanjar"  # remote.identity: no drift to report
+        if version := hostfake.version_reply(argv):
+            return version
         self.calls.append(words)
         verb = words[2]  # io tuner VERB local/NAME [RF...]
         rest = [w for w in words[4:] if not w.startswith("-")]
@@ -757,6 +762,57 @@ class AribTest(unittest.TestCase):
         antenna.feed_session(a, Player("/nonexistent", print), lambda t: None, wait=5)
         a.close()
         self.assertEqual(players[0], ("arib", ["27"]))
+
+
+class MapStateTest(unittest.TestCase):
+    """The map beanjar sets is where the running VM's feeder reads it, a fresh state's too."""
+
+    def test_a_running_fresh_state_gets_the_map_and_its_end_gives_it_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir, state_dir = os.path.join(tmp, "run"), os.path.join(tmp, "state")
+            fresh = os.path.join(run_dir, "state", ".fresh")  # lifecycle.fresh_state's
+            for d in (state_dir, fresh):
+                os.makedirs(d)
+
+            class VM:
+                name = "tv"
+
+                def __init__(self):
+                    self.run_dir, self.state_dir = run_dir, state_dir
+
+                def target(self):
+                    return ("k7lp", "kisscurl")
+
+            vm, seen = VM(), {}
+            self.assertEqual(antenna.map_state(vm), state_dir)  # not running
+
+            def alive(pid):
+                # the feeder runs: what beanjar maps now goes to the state it reads
+                seen["state"] = antenna.map_state(vm)
+                antenna.change(vm, None, add=["7", "14"], fed=True)
+                seen["status"] = [
+                    c["channel"] for c in antenna.status(vm)["channels"] if c["mapped"]
+                ]
+                seen["wanted"] = antenna.Tuner(run_dir, fresh, tmp, "atsc").wanted()
+                return False
+
+            with (
+                mock.patch.object(antenna, "vm_broadcast", return_value="atsc"),
+                mock.patch.object(antenna, "_alive", side_effect=alive),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(antenna.main(["1", run_dir, fresh, tmp, "atsc"]), 0)
+                after = antenna.map_state(vm)
+            self.assertEqual(seen["state"], os.path.abspath(fresh))
+            self.assertEqual(seen["status"], ["7", "14"])
+            self.assertEqual(seen["wanted"], [antenna.ATSC.tuning("7"), antenna.ATSC.tuning("14")])
+            self.assertEqual(antenna.mapped(state_dir), [])  # the VM's own state untouched
+            self.assertFalse(os.path.exists(os.path.join(run_dir, antenna.STATE_RECORD)))
+            self.assertEqual(after, state_dir)
+            # a record left by a feeder killed outright names a state no longer there
+            with open(os.path.join(run_dir, antenna.STATE_RECORD), "w") as f:
+                f.write(os.path.join(tmp, "gone") + "\n")
+            self.assertEqual(antenna.map_state(vm), state_dir)
 
 
 if __name__ == "__main__":

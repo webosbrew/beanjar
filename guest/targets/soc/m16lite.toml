@@ -1,0 +1,9 @@
+# The LG M16 lite (the firmware's machine name m16lite; lxboot's chip=M16B0), W16N's SoC: M16's
+# platform (guest/targets/soc/m16.toml says where each of its values comes from) with W16N 05.70.45's
+# own board. W16N's kernel is W16M's (3.16.7-77.deua.4; the image differs only in its build time),
+# its lxboot and device_table are W16M's files, and its own libkadaptor issues W16M's ioctl numbers
+# (audio master, BE and its LED query, DE, the logm stride); its RELEASE.cfg is W16M's file, so the
+# I2C map and the one NTP7515 are W16M's. What differs is the board: a 55UH6550.
+
+base = "m16"
+board_cmdline = "/etc/emulator/board.cmdline"

@@ -89,8 +89,8 @@ def table(rows, columns):
 
 
 def version_info():
-    """`beanjar --version --json`: {"name", "version", "commit", "source", "dirty", "guest"} of this
-    beanjar. source is "package" (the installed package's installation.toml) or "checkout" (the
+    """`beanjar --version --json`: {"name", "version", "commit", "source", "dirty", "protocol",
+    "guest"} of this beanjar. protocol is compat.PROTOCOL, the cross-host protocol. source is "package" (the installed package's installation.toml) or "checkout" (the
     commit the checkout holds); guest is the guest payload's {"version", "commit"}. A commit that
     cannot be known is null, a version "unknown"."""
     from .. import paths
@@ -103,8 +103,18 @@ def version_info():
         "commit": host["commit"],
         "source": "package" if paths.TREE.installed else "checkout",
         "dirty": host["dirty"],
+        "protocol": compat.PROTOCOL,
         "guest": compat.guest_identity(paths.TREE),
     }
+
+
+def version_lines(info):
+    """--version's two lines for a version_info: "beanjar VERSION" (a checkout's marked so) and
+    "beanjar-guest VERSION"."""
+    mark = ""
+    if info["source"] == "checkout":
+        mark = " (checkout, uncommitted changes)" if info["dirty"] else " (checkout)"
+    return [f"{info['name']} {info['version']}{mark}", f"beanjar-guest {info['guest']['version']}"]
 
 
 def print_version(as_json):
@@ -114,11 +124,7 @@ def print_version(as_json):
     if as_json:
         print(json.dumps(info))
         return
-    mark = ""
-    if info["source"] == "checkout":
-        mark = " (checkout, uncommitted changes)" if info["dirty"] else " (checkout)"
-    print(f"{info['name']} {info['version']}{mark}")
-    print(f"beanjar-guest {info['guest']['version']}")
+    print("\n".join(version_lines(info)))
 
 
 def late_options(a, args, prog, add=None):

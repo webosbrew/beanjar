@@ -49,13 +49,18 @@ struct lx_aud_index_ctx {
 
 #define AUD_MAS0_2016 23 /* LX_AUD_DEV_MAS0 of the 2016 audio_kapi.h (2014: 20) */
 
-/* AUD_MASTER_IOW_SET_SE_FN's LX_AUD_MASTER_PARAM_SE_FN_T (audio_kapi_master.h, both generations):
+/* AUD_MASTER_IOW_SET_SE_FN's LX_AUD_MASTER_PARAM_SE_FN_T (audio_kapi_master.h, 2014 and 2016):
  * the sound-engine function, its data option, variable, access, a user pointer to the parameters
- * and their count. Function 9's variables are the OSD (master) volume: {level, volume} */
+ * and their count. Function 9's variables are the OSD (master) volume: {level, volume}. The 2018
+ * kdriver's (W18H, W18M, W19H, W19O, W19K: KADP_AUDIO_SetSEFunctions copies 8 words, 0x40204d3c)
+ * is 32 bytes: the same first five words, the count at word 6 (words 5 and 7 are never written by
+ * libhal_lg115x's caller). Which is meant comes from the command's size. */
 struct lx_aud_se_fn {
     u32 fn, data, var, access, param, count;
 };
-#define AUD_SE_FN_009    9
+struct lx_aud_se_fn_2018 {
+    u32 fn, data, var, access, param, pad, count, pad2;
+};
 #define AUD_SE_DATA_VARS 1
 #define AUD_SE_WRITE     0
 /* AUD_MASTER_IOW_SET_MUTE, nr 1 in both: LX_AUD_MASTER_CONFIG_MUTE_T, the output (0: the speaker)
@@ -77,8 +82,16 @@ MODULE_PARM_DESC(
 static unsigned int amst_se;
 module_param(amst_se, uint, 0444);
 MODULE_PARM_DESC(amst_se,
-                 "AUD_MASTER_IOW_SET_SE_FN's number (H13 and M14 16, M16P 60): the sound engine's "
-                 "OSD volume (function 9) goes to lgemu's playback gain; 0: not decoded");
+                 "AUD_MASTER_IOW_SET_SE_FN's number (H13 and M14 16, M16P and the 2018 lines 60; "
+                 "its 24- or 32-byte struct): the sound engine's OSD volume goes to lgemu's "
+                 "TV volume; 0: not decoded");
+
+/* The kernel's number of LGSE FN009, the OSD volume: 9, but 13 in W19H, W19O and W19K
+ * (HAL_AUDIO_LGSE_SetFN009 passes 13 to its SetSEFunctions helper; FN008 11, FN010 14) */
+static unsigned int amst_se_fn = 9;
+module_param(amst_se_fn, uint, 0444);
+MODULE_PARM_DESC(amst_se_fn, "the sound-engine function number of the OSD volume, LGSE FN009 "
+                             "(default 9; W19's 2018 kdriver 13)");
 
 /* The S/PDIF output's mode: KADP_AUDIO_SetSpdifOutput's _IOW(AUD_MASTER_MAGIC, 3, int) on WT1H
  * (HAL_AUDIO_SPDIF_SetOutputType passes it; tvservice sets HAL mode 1 for pcm, 2 for auto). The
@@ -102,7 +115,7 @@ static struct lx_seen aud_seen = LX_SEEN_INIT(aud_seen);
 /* KDRV_AUDIO_IoctlMaster: the master's handle (its device, which KADP keeps and passes back), no
  * event (GET_EVENT polls, it does not wait), and every setting (volume, mute, outputs, the sound
  * engine, the DSP image download, the MS12 version) accepted: no DSP is modelled. What the sound
- * engine does after the PCM is lgemu's playback gain (lgemu snd.c): the OSD volume (sound-engine
+ * engine does after the PCM is lgemu's TV volume (lgemu snd.c): the OSD volume (sound-engine
  * function 9's variables, amst_se) and the speaker output's mute are passed there. Any other
  * query is refused. Each command is logged once. */
 static long aud_master_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
@@ -137,13 +150,20 @@ static long aud_master_ioctl(struct file *file, unsigned int cmd, unsigned long 
         mutex_unlock(&aud_lock);
         return ret;
     }
-    if (amst_se && cmd == _IOW(AUD_MASTER_MAGIC, amst_se, struct lx_aud_se_fn)) {
+    if (amst_se && (cmd == _IOW(AUD_MASTER_MAGIC, amst_se, struct lx_aud_se_fn) ||
+                    cmd == _IOW(AUD_MASTER_MAGIC, amst_se, struct lx_aud_se_fn_2018))) {
+        struct lx_aud_se_fn_2018 big;
         struct lx_aud_se_fn se;
         u32 level;
 
-        if (copy_from_user(&se, uarg, sizeof(se)))
+        if (_IOC_SIZE(cmd) == sizeof(big)) {
+            if (copy_from_user(&big, uarg, sizeof(big)))
+                return -EFAULT;
+            se = (struct lx_aud_se_fn){big.fn, big.data, big.var, big.access, big.param, big.count};
+        } else if (copy_from_user(&se, uarg, sizeof(se))) {
             return -EFAULT;
-        if (se.fn == AUD_SE_FN_009 && se.data == AUD_SE_DATA_VARS && se.access == AUD_SE_WRITE &&
+        }
+        if (se.fn == amst_se_fn && se.data == AUD_SE_DATA_VARS && se.access == AUD_SE_WRITE &&
             se.count >= 1) {
             if (get_user(level, (u32 __user *)compat_ptr(se.param)))
                 return -EFAULT;

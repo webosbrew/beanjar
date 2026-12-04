@@ -66,27 +66,51 @@ function tone(p) {
 		console.log('TVSUITE audio: ' + e);
 	}
 }
-// {"mode": "decode", "case": NAME, "seconds": S}: the decode step's case NAME of media/cases.js
-// (tests/regress/video/make-clips.sh --decode, packed with the app by scripts/regress): a <video> at
+// {"mode": "web", "cases": "NAME,NAME,...", "seconds": S, "log": URL}: the web step's cases NAME of
+// media/cases.js (tests/regress/video/make-clips.sh --web, packed with the app by scripts/regress),
+// one after another in this one launch; each waits for the step's go (below), then: a <video> at
 // 1/6, 1/6 of the page and half its size (320,180 960x540 of a 1920x1080 page; the page is the
 // board's graphic plane, 1280x720 on some) over an opaque page plays its file (src), or its Media Source player appends the
 // case's init and media segments per track, one SourceBuffer each, then endOfStream. Whichever MSE
 // API the engine has: MediaSource, WebKitMediaSource, or the HTMLMediaElement webkitSource* calls
-// of the 2012 draft. Everything that happens goes to the console ("TVSUITE decode NAME ...") and
+// of the 2012 draft. Everything that happens goes to the console ("TVSUITE web NAME ...") and
 // to p.log, the step's server on the VM host:
 // canPlayType and isTypeSupported of its MIME types, the element's events (timeupdate once a
-// second), the error code, the appends, and after S s (or "ended") an "end" line.
-var DECODE_EVENTS = ['loadstart', 'loadedmetadata', 'loadeddata', 'canplay', 'playing', 'pause', 'waiting', 'stalled',
+// second), the error code, the appends, and after S s (or "ended") an "end" line. Then the
+// player is taken down, and the next case waits for the step's go: the host, which cuts its
+// recordings between the cases, has LOGgo/N answered (with a picture) once case N may start.
+var WEB_EVENTS = ['loadstart', 'loadedmetadata', 'loadeddata', 'canplay', 'playing', 'pause', 'waiting', 'stalled',
 	'seeking', 'seeked', 'ended', 'error', 'abort', 'emptied'];
-function decode(p) {
-	var name = p['case'], c = window.DECODE && DECODE[name], t0 = Date.now(), seen = [], last = -1, top = 0;
+function webCases(p) {
+	// a string: webOS 1's launch parameters hand a JSON array to the page in reverse order
+	var names = typeof p.cases === 'string' ? p.cases.split(',') : [], i = 0;
+	var W = window.innerWidth || document.documentElement.clientWidth || 1920;
+	var H = window.innerHeight || document.documentElement.clientHeight || 1080;
+	document.body.style.background = '#203040';
+	// go(N, then): then() once the host has said case N may start (no step's server: at once)
+	function go(n, then) {
+		if (!p.log) return then();
+		var im = new Image();
+		im.onload = then;
+		im.onerror = function () { setTimeout(function () { go(n, then); }, 300); };
+		im.src = p.log + 'go/' + n + '?' + Date.now();
+	}
+	function next() {
+		if (i >= names.length) return;
+		var n = ++i;
+		go(n, function () { webCase(p, names[n - 1], W, H, next); });
+	}
+	next();
+}
+function webCase(p, name, W, H, done) {
+	var c = window.WEB_CASES && WEB_CASES[name], t0 = Date.now(), seen = [], last = -1, top = 0;
 	var bar = document.createElement('div'), v = document.createElement('video'), ended = false;
 	var seq = 0, beacons = [];
 	// each line also as a GET to the step's server in the VM's own network namespace (p.log: http://10.0.2.254:PORT/TOKEN/),
 	// an image request, which every engine makes from a packaged app: not every firmware's
 	// WebAppMgr puts the console in PmLog
 	function log(s) {
-		console.log('TVSUITE decode ' + name + ' ' + s);
+		console.log('TVSUITE web ' + name + ' ' + s);
 		if (!p.log) return;
 		var i = new Image();
 		i.src = p.log + encodeURIComponent(name) + '/' + (seq++) + '/' + encodeURIComponent(s);
@@ -95,9 +119,6 @@ function decode(p) {
 	function show() {
 		bar.textContent = name + '  ' + v.currentTime.toFixed(1) + ' s  ' + seen.slice(-6).join(' ');
 	}
-	document.body.style.background = '#203040';
-	var W = window.innerWidth || document.documentElement.clientWidth || 1920;
-	var H = window.innerHeight || document.documentElement.clientHeight || 1080;
 	function px(n, of) { return Math.round(n * of) + 'px'; }
 	bar.style.cssText = 'position:absolute;left:0;top:' + px(900 / 1080, H) + ';width:' + px(1, W) + ';height:' +
 		px(100 / 1080, H) + ';background:#102030;color:#fff;font:' + px(44 / 1080, H) + ' sans-serif;line-height:' +
@@ -108,11 +129,13 @@ function decode(p) {
 	document.body.appendChild(bar);
 	log('page ' + W + 'x' + H);
 	if (!c) {
-		log('error no such case (media/cases.js ' + (window.DECODE ? 'has ' + Object.keys(DECODE).join(',') : 'missing') + ')');
+		log('error no such case (media/cases.js ' + (window.WEB_CASES ? 'has ' + Object.keys(WEB_CASES).join(',') : 'missing') + ')');
+		finish('error');
 		return;
 	}
-	DECODE_EVENTS.forEach(function (n) {
+	WEB_EVENTS.forEach(function (n) {
 		v.addEventListener(n, function () {
+			if (ended) return; // the teardown's own events
 			seen.push(n + '@' + v.currentTime.toFixed(1));
 			log('event ' + n + ' t=' + v.currentTime.toFixed(3) + (n === 'error' && v.error ? ' code=' + v.error.code : '') +
 				(n === 'loadedmetadata' ? ' size=' + v.videoWidth + 'x' + v.videoHeight + ' duration=' + v.duration : ''));
@@ -121,6 +144,7 @@ function decode(p) {
 		});
 	});
 	v.addEventListener('timeupdate', function () {
+		if (ended) return;
 		var t = v.currentTime;
 		if (t > top) top = t;
 		if (Math.floor(t) !== last) {
@@ -134,6 +158,11 @@ function decode(p) {
 		ended = true;
 		log('end ' + why + ' top=' + top.toFixed(3) + ' t=' + v.currentTime.toFixed(3) + ' paused=' + v.paused +
 			' ended=' + v.ended + ' error=' + (v.error ? v.error.code : 'none') + ' events=' + seen.join(','));
+		// the player down, the page ready for the next case
+		try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { log('error teardown ' + e); }
+		document.body.removeChild(v);
+		document.body.removeChild(bar);
+		setTimeout(done, 500);
 	}
 	setTimeout(function () { finish('timeout'); }, (p.seconds || 30) * 1000);
 	var mimes = c.src ? [c.mime] : c.mse.map(function (t) { return t.mime; });
@@ -222,11 +251,11 @@ function mse(v, c, log, mimes) {
 }
 function draw() {
 	var p = launchParams();
-	if (p.mode === 'decode') {
+	if (p.mode === 'web') {
 		var old = document.getElementsByTagName('canvas')[0];
 		if (old) old.parentNode.removeChild(old);
 		paint = null;
-		decode(p);
+		webCases(p);
 		return;
 	}
 	if (p.mode === 'audio') {

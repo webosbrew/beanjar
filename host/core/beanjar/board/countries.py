@@ -12,7 +12,7 @@ webOS 5 (jhericurl) on it has the group's grpCode, the number a board's countryG
 (US 2, EU 4, JP 18, ...). So the board's group is the RMM group whose grpCode is its countryGrp=,
 and its countries are the ones a VM of that board may take: devicereset (webOS 5 on) keeps the
 settings country group at the board's, and copies a settings country into lowlevelstorage's
-factory countryName, from which it restores settings on every boot. A country of another group is
+factory countryName. A country of another group is
 refused, and so is one of the other broadcast block, naming the board and the group it is in.
 
 Releases before webOS 5 have no grpCode in those records (W16R to W19P) or no RMM tables at all

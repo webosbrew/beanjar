@@ -274,7 +274,7 @@ def cap_memory(lib, tree, target, fw_dir, cfg, out):
             out(f"warning: --mem {given} MiB is more than this host can give ({cap} MiB)")
         return
     try:
-        model = cfg.get("model")
+        model = targets.board_model(target, fw_dir, cfg.get("broadcast"), cfg.get("model"))
         broadcast = targets.board_broadcast(target, fw_dir, cfg.get("broadcast"), model)
         default = nvm.board_ram(target, tree, broadcast, model)
     except (targets.Error, OSError):

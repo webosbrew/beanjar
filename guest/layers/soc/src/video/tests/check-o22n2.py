@@ -8,7 +8,11 @@ Evidence: gst-inspect of each firmware's own plugins (W22O 04.40 live, 13.30, 33
 and audiosink secondary; from W24G on a pointer-valued svp-handle action, GeneratingVideoHash, es-bypass
 and queue-max-length; W22O ponytail (25) and queue (26) add and drop what LX25 and LX26 list; the
 ponytail and queue builds that keep DTS (LX_DTS: W24G 33.31 and 43.21, W23O 44.00, in the guest) keep
-dts-seamless and add dts_audiodec. This checks registration and property types, not device playback.
+dts-seamless and add dts_audiodec. W21K kisscurl's (LX_REL 21, gst-inspect of 03.70.25 under qemu-arm,
+W21O 03.70.05's the same) are these elements under the older audio plugin names, lxaudiodec and
+lxaudiosink, with GstLx* types, an unsigned low-delay and low-latency-temp on the video sink,
+ac4-dialog-enhance-level in place of the dialog-enhancement limits and no pcm-bypass. This checks
+registration and property types, not device playback.
 """
 
 import os
@@ -53,7 +57,7 @@ COMMON = {
     ],
     "lxvideosink": ["preroll-pts", "window-id"],
     "aac_audiodec": ["Rank                     secondary (128)", "audio/mpeg", "default-prl"],
-    "audiosink": ["Rank                     secondary (128)", "pcm-bypass"],
+    "audiosink": ["Rank                     secondary (128)"],
 }
 W24G = {
     "lxvideodec": ["gpointer arg0", "GeneratingVideoHash"],
@@ -71,12 +75,23 @@ LX25_GONE = {
 }
 # W22O ponytail's audio builds dropped DTS; LX_DTS's keep it
 DTS = {"aac_audiodec": ["dts-seamless"]}
+# W21K kisscurl (21): present there only, and gone from 22 on
+LX21 = {
+    "lxvideosink": ["low-latency-temp"],
+    "aac_audiodec": ["ac4-dialog-enhance-level", "lxaudiodecaac0", "Codec/Decoder/Audio/Hardware"],
+    "audiosink": ["Sink/Audio/Hardware"],
+}
+LX21_GONE = {
+    "aac_audiodec": ["dialog-enhancement-gain", "dialog-enhancement-limit-change"],
+    "audiosink": ["pcm-bypass"],
+}
 LX26 = {
     "lxvideodec": ["enable-corrupted-check-using-av1-order-hint"],
     "lxvideosink": ["transfer-until-pts", "video-sink-offset", "video-frame-info"],
     "audiosink": ["channel-map", "audio-sample-drop"],
 }
 for rel, dts in (
+    (21, False),
     (22, False),
     (23, False),
     (24, False),
@@ -87,6 +102,8 @@ for rel, dts in (
 ):
     with tempfile.TemporaryDirectory(prefix="beanjar-modern-lx-") as directory:
         for plugin, sources in sets.items():
+            if rel == 21:
+                plugin = plugin.replace("lgaudio", "lxaudio")
             subprocess.run(
                 [
                     "cc",
@@ -121,12 +138,14 @@ for rel, dts in (
                 (LX25_GONE, rel < 25),
                 (DTS, rel < 25 or dts),
                 (LX26, rel >= 26),
+                (LX21, rel == 21),
+                (LX21_GONE, rel != 21),
             ):
                 for token in table.get(factory, []):
                     assert (token in output) == present, (rel, factory, token)
         drc = subprocess.check_output(["gst-inspect-1.0", "aac_audiodec"], env=env, text=True)
         default = re.search(r"drc-mode\s*:.*?Default: (\d+)", drc, re.S).group(1)
-        assert default == ("2147483647" if rel >= 23 else "0"), (rel, default)
+        assert default == ("0" if rel == 22 else "2147483647"), (rel, default)
         app_flags = subprocess.check_output(
             ["pkg-config", "--cflags", "--libs", "gstreamer-app-1.0"], text=True
         ).split()
@@ -135,20 +154,22 @@ for rel, dts in (
             ["cc", str(video / "tests/es-preservation.c"), "-o", probe, *app_flags], check=True
         )
         subprocess.run([probe], env=env, timeout=10, check=True)
-        output = subprocess.check_output(["gst-inspect-1.0", "lgaudiodec"], env=env, text=True)
+        audiodec = "lxaudiodec" if rel == 21 else "lgaudiodec"
+        output = subprocess.check_output(["gst-inspect-1.0", audiodec], env=env, text=True)
         assert ("6 features" if dts else "5 features") in output, output
         # W22O 43.21's other factories: same properties and rank as aac_audiodec, own caps
         aac = subprocess.check_output(["gst-inspect-1.0", "aac_audiodec"], env=env, text=True)
         props = aac[aac.index("Element Properties:") :]
+        prefix = "lx" if rel == 21 else "lg"
         for factory, caps, name in (
             (
                 "ac3_audiodec",
                 ["audio/x-ac3", "audio/x-eac3", "audio/x-private1-ac3"],
-                "lgaudiodecac3-0",
+                prefix + "audiodecac3-0",
             ),
-            ("opus_audiodec", ["audio/x-opus"], "lgaudiodecopus0"),
-            ("vorbis_audiodec", ["audio/x-vorbis"], "lgaudiodecvorbis0"),
-            ("flac_audiodec", ["audio/x-flac"], "lgflacaudiodecflac0"),
+            ("opus_audiodec", ["audio/x-opus"], prefix + "audiodecopus0"),
+            ("vorbis_audiodec", ["audio/x-vorbis"], prefix + "audiodecvorbis0"),
+            ("flac_audiodec", ["audio/x-flac"], prefix + "flacaudiodecflac0"),
             *(
                 [
                     (
@@ -174,9 +195,9 @@ for rel, dts in (
             for token in caps + [name]:
                 assert token in output, (rel, factory, token)
             assert (
-                output[output.index("Element Properties:") :].replace(name, "lgaudiodecaac0")
+                output[output.index("Element Properties:") :].replace(name, prefix + "audiodecaac0")
                 == props
             ), (rel, factory, "properties differ from aac_audiodec")
 print(
-    "PASS: four modern plugins (eight factories, nine with DTS) load for LX_REL 22 to 26 and 25 and 26 with DTS; names, ranks and property/action types match"
+    "PASS: four modern plugins (eight factories, nine with DTS) load for LX_REL 21 to 26 and 25 and 26 with DTS; names, ranks and property/action types match"
 )

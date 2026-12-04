@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* "dvovideosink": Realtek's GstDvoVideoSink (libgstdvo.so, W19P, W20L, W21P) for the emulator.
+/* "dvovideosink": Realtek's GstDvoVideoSink (libgstdvo.so, W19P, W20L, W21P; libgstdirectvo.so,
+ * W16P, W17P) for the emulator.
  *
  * The stock sink takes the OMX decoders' pictures in Realtek's DVO memory (video/x-raw(memory:dvo),
  * NV12, with a GstDvoBufferMeta carrying physical addresses) and hands them to the video CPU's VO
@@ -14,7 +15,10 @@
  *
  * The pipeline reports the video loaded once the sink has posted LG's "media-info" application
  * message, which libpf's Pipeline::handleBusApplication takes by its "type" (1: video) to the
- * stream's track (by "stream-id"). RTK_REL is the release: 19 (W19P), 20 (W20L), 21 (W21P). */
+ * stream's track (by "stream-id"). RTK_REL is the release: 16 (W16P), 17 (W17P), 19 (W19P),
+ * 20 (W20L), 21 (W21P). W16P's and W17P's DVO memory is "memory:directvo" and their plugin file
+ * libgstdirectvo.so (the plugin still "dvo"). The stock plugin's other two elements, dvofakesink
+ * and dvovideoconvert, have no user in the firmware and are not registered, as on W19P. */
 #include <gst/gst.h>
 #include <string.h>
 #include <syslog.h>
@@ -25,18 +29,23 @@ GST_DEBUG_CATEGORY_STATIC(dvo_debug);
 #define GST_CAT_DEFAULT dvo_debug
 
 #ifndef RTK_REL
-#error "RTK_REL: 19, 20 or 21"
+#error "RTK_REL: 16, 17, 19, 20 or 21"
 #endif
 
 /* The stock template (gst-inspect-1.0 of the stock libgstdvo.so); W21P's is NV12 in DVO memory only
  */
+#if RTK_REL <= 17
+#define DVO_MEMORY "memory:directvo"
+#else
+#define DVO_MEMORY "memory:dvo"
+#endif
 #if RTK_REL >= 21
 #define DVO_SINK_CAPS                                                                              \
-    "video/x-raw(memory:dvo), format=(string)NV12, width=(int)[ 1, 2147483647 ], "                 \
+    "video/x-raw(" DVO_MEMORY "), format=(string)NV12, width=(int)[ 1, 2147483647 ], "             \
     "height=(int)[ 1, 2147483647 ], framerate=(fraction)[ 0/1, 2147483647/1 ]"
 #else
 #define DVO_SINK_CAPS                                                                              \
-    "video/x-raw(memory:dvo), format=(string)NV12, width=(int)[ 1, 2147483647 ], "                 \
+    "video/x-raw(" DVO_MEMORY "), format=(string)NV12, width=(int)[ 1, 2147483647 ], "             \
     "height=(int)[ 1, 2147483647 ], framerate=(fraction)[ 0/1, 2147483647/1 ]; "                   \
     "video/x-raw, format=(string)BGRA, width=(int)[ 1, 2147483647 ], height=(int)[ 1, 2147483647 " \
     "], "                                                                                          \
@@ -188,10 +197,12 @@ static void gst_dvo_video_sink_class_init(GstDvoVideoSinkClass *klass)
     g_signal_new("step-next", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION,
                  G_STRUCT_OFFSET(GstDvoVideoSinkClass, step_next), NULL, NULL,
                  g_cclosure_marshal_generic, G_TYPE_UINT64, 0);
+#if RTK_REL >= 19 /* not W16P's or W17P's */
     g_signal_new("render-prerolled-frame", G_TYPE_FROM_CLASS(klass),
                  G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION,
                  G_STRUCT_OFFSET(GstDvoVideoSinkClass, render_prerolled_frame), NULL, NULL,
                  g_cclosure_marshal_VOID__VOID, G_TYPE_NONE, 0);
+#endif
     gst_element_class_add_pad_template(element,
                                        gst_pad_template_new("sink", GST_PAD_SINK, GST_PAD_ALWAYS,
                                                             gst_caps_from_string(DVO_SINK_CAPS)));

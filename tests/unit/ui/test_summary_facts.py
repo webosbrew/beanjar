@@ -55,13 +55,6 @@ def test_hardware_defaults():
     assert f.shown_hardware({"free_page_reporting": "on"}, "dbus")["free_page_reporting"]
 
 
-def test_fmt_gib():
-    assert f.fmt_gib(512) == "512 MiB"
-    assert f.fmt_gib(1024) == "1 GiB"
-    assert f.fmt_gib(1946) == "1.9 GiB"
-    assert f.fmt_gib(3072) == "3 GiB"
-
-
 def test_first_sentence():
     # core.running_refusal's and capacity.admission's messages
     text = (

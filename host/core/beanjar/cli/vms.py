@@ -147,7 +147,7 @@ def unit_row(name, props):
         fw = os.path.join(tree.top, tree.firmware(fw)[0])
         target = probe.firmware_target(fw)
         platform = targets.platform_title(target)
-        model = env.get("MODEL")
+        model = targets.board_model(target, fw, env.get("BROADCAST"), env.get("MODEL"))
         mem = mem or nvm.board_ram(
             target, tree, targets.board_broadcast(target, fw, env.get("BROADCAST"), model), model
         )
@@ -327,6 +327,8 @@ def cmd_create(lib, a):
 
 
 def cmd_start(lib, a):
+    if a.by and not (a.reason or "").strip():
+        raise Usage(f"--by labels a reason: beanjar start {a.name} --reason TEXT --by LABEL")
     vm = lib.start(a.name, out=progress, args=a.args, reason=a.reason, by=a.by)
     warn_mitm(vm)
     state, pid = vm.state()[0].lower(), vm.pid()
@@ -354,6 +356,12 @@ STATUS_KEYS = ("reason",)
 def status_data(vm):
     """A VM's status: its values while it runs (STATUS_KEYS), none kept when it stops."""
     return {"name": vm.name, "reason": vm.reason()}
+
+
+def cmd_status_pipe(lib, a):
+    from ..display import pipe
+
+    return pipe.status_pipe(lib.vm(a.name))
 
 
 def cmd_status(lib, a):
@@ -480,6 +488,8 @@ def show_data(vm):
         "vnc": vm.vnc_info(),
         "uptime": vm.uptime(),
         "dir": vm.dir,
+        # where its Unix sockets are (base.sock_dir): the short directory run/sockets links
+        "socket_dir": base.sock_dir(vm.run_dir),
         "unit": vm.unit() or None,
         "reason": vm.reason(),
         **vm.summary(),
@@ -496,7 +506,19 @@ def show_data(vm):
         "ssh": ssh_commands(vm),
         "inspector": inspector_info(vm),
         "gpu": gpu.measure([(pid, vm.config.get("layers"))])[0],
+        # the capabilities it presents (capability.vm_presents: its launch's while it runs)
+        "presents": presents(vm),
     }
+
+
+def presents(vm):
+    """The keys of capability.PRESENTABLE the VM presents; [] where its target cannot be read."""
+    from ..firmware import capability, targets
+
+    try:
+        return [k for k in capability.PRESENTABLE if capability.vm_presents(vm, k)[0]]
+    except (Error, targets.Error, ValueError, OSError):
+        return []
 
 
 def mem_cell(row):
@@ -625,7 +647,7 @@ def reason_options(s, text=None):
     s.add_argument(
         "--by",
         metavar="LABEL",
-        help="who set the reason (an agent, a script), recorded with the caller's user and the time",
+        help="who set the reason (an agent, a script; with start, only together with --reason), recorded with the caller's user and the time",
     )
 
 
@@ -745,6 +767,16 @@ def register_vm(cli):
     )
     vm_name(s)
     s.add_argument("items", nargs="+", metavar="KEY")
+    s = command(
+        g,
+        "pipe",
+        "the running VM's numbers, one JSON line a second on stdout, as the viewer's status bar "
+        "shows them (cpu, gpu, memory, disk, net, the micom's status and the standby state); it "
+        "ends when the VM stops or at the end of stdin; through ssh for HOST/NAME, which is how "
+        "the viewer of a VM on another host gets its indicators",
+        cmd_status_pipe,
+    )
+    vm_name(s, "pipe")
 
     g = group(
         "log",

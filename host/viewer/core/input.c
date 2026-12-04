@@ -107,16 +107,85 @@ static void done(GObject *source, GAsyncResult *result, gpointer data)
         g_variant_unref(reply);
     in->pending--;
 }
+static void call(struct input *in, const char *iface, const char *method, GVariant *args,
+                 GAsyncReadyCallback cb)
+{
+    in->pending++;
+    in->calls++;
+    g_dbus_connection_call(in->bus, "org.qemu", "/org/qemu/Display1/Console_0", iface, method, args,
+                           NULL, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, cb, in);
+}
+static void motion_send(struct input *in, unsigned x, unsigned y);
+static void motion_done(GObject *source, GAsyncResult *result, gpointer data)
+{
+    struct input *in = data;
+    done(source, result, data);
+    in->motion_out--;
+    if (in->motion_queued && !in->motion_out) {
+        in->motion_queued = 0;
+        motion_send(in, in->motion_x, in->motion_y);
+    }
+}
+static void motion_send(struct input *in, unsigned x, unsigned y)
+{
+    in->motion_out++;
+    call(in, "org.qemu.Display1.Mouse", "SetAbsPosition", g_variant_new("(uu)", x, y), motion_done);
+}
+/* The tablet position that puts a turned guest's pointer at display pixel x, y. In portrait LG's
+ * libim takes the tablet as a point of the upright (turned) picture and turns it back itself,
+ * measured on N21D 04.44.16 (1920x1080), tablet X, Y -> display:
+ *   rotation 270 (turn 1): (Y * W / H, H - X)
+ *   rotation 180 (turn 2): (W - X, H - Y)
+ *   rotation  90 (turn 3): (W - Y * W / H, X)
+ * so X is the upright picture's x unscaled (its H pixels in the tablet's first H of W) and Y its
+ * y scaled from W to H. These are the inverses. */
+static void guest_point(const struct input *in, unsigned *x, unsigned *y)
+{
+    long w = in->width, h = in->height, px = *x, py = *y;
+    if (w < 1 || h < 1)
+        return;
+    switch (in->turn & 3) {
+    case 1:
+        *x = (unsigned)(h - 1 - py);
+        *y = (unsigned)(px * h / w);
+        break;
+    case 2:
+        *x = (unsigned)(w - 1 - px);
+        *y = (unsigned)(h - 1 - py);
+        break;
+    case 3:
+        *x = (unsigned)py;
+        *y = (unsigned)((w - 1 - px) * h / w);
+        break;
+    }
+}
+/* The tablet to x, y: now, or once the position sent before is answered (input.h) */
+static void motion(struct input *in, unsigned x, unsigned y)
+{
+    if (!in->bus)
+        return;
+    guest_point(in, &x, &y);
+    if (in->motion_out) {
+        in->coalesced += in->motion_queued;
+        in->motion_queued = 1;
+        in->motion_x = x;
+        in->motion_y = y;
+        return;
+    }
+    motion_send(in, x, y);
+}
 static void send(struct input *in, const char *iface, const char *method, GVariant *args)
 {
     if (!in->bus) {
         g_variant_unref(g_variant_ref_sink(args));
         return;
     }
-    in->pending++;
-    in->calls++;
-    g_dbus_connection_call(in->bus, "org.qemu", "/org/qemu/Display1/Console_0", iface, method, args,
-                           NULL, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, done, in);
+    /* the position that waits goes first: a button acts where the pointer is */
+    if (in->motion_queued) {
+        in->motion_queued = 0;
+        motion_send(in, in->motion_x, in->motion_y);
+    }
+    call(in, iface, method, args, done);
 }
 static void key(struct input *in, unsigned code, int down)
 {
@@ -164,14 +233,13 @@ int input_position(struct input *in, int x, int y)
         return 0;
     x = clamp(x - v.x, 0, v.w - 1);
     y = clamp(y - v.y, 0, v.h - 1);
-    send(in, "org.qemu.Display1.Mouse", "SetAbsPosition",
-         g_variant_new("(uu)", (unsigned)((gint64)x * (in->width - 1) / (v.w - 1)),
-                       (unsigned)((gint64)y * (in->height - 1) / (v.h - 1))));
+    motion(in, (unsigned)((gint64)x * (in->width - 1) / (v.w - 1)),
+           (unsigned)((gint64)y * (in->height - 1) / (v.h - 1)));
     return 1;
 }
 void input_abs(struct input *in, unsigned x, unsigned y)
 {
-    send(in, "org.qemu.Display1.Mouse", "SetAbsPosition", g_variant_new("(uu)", x, y));
+    motion(in, x, y);
 }
 void input_button_edge(struct input *in, unsigned code, int down)
 {

@@ -11,3 +11,6 @@ board_cmdline = "/etc/emulator/board.cmdline"
 continent = [10, 14, 5]
 # Its input ports, from W19K's RELEASE.cfg (C9 defaults), read by host/tools/research/model-config.py
 inputs = [1, 2, 3, 4, 1, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 4, 3, 2, 1, 0, 0, 0, 0]
+
+# W19K's libmali is O18's Bifrost r4p0 ("OpenGL ES 3.2 v1.r4p0-01rel0")
+gles = "3.2"

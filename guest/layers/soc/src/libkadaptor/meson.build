@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # usr/lib/<soname> of hal_stock['libkadaptor']: replaces the stock symlink under the name its users
 # NEED and NEEDs the stock file, unchanged; the chip table's kadaptor_source picks what is wrapped.
-#   kadaptor-xc.c          M2 (bsppart's MStar KADP, libkadaptor.so, no SONAME) and LM15U (the rootfs's,
+#   kadaptor-xc.c          M2 (bsppart's MStar KADP, libkadaptor.so, no SONAME; LM14A's rootfs, the same
+#                          shape) and LM15U (the rootfs's,
 #                          libkadaptor.so.1): their KADP runs the XC scaler's window calls on a user-mode
 #                          Utopia XC instance, so they are passed on to a kernel-mode one as well, where
 #                          mstar-utopia.ko reports the windows.

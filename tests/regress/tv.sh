@@ -20,7 +20,6 @@
 #   tv.sh app-close ID SECONDS LANE sam's closeByAppId, then until ID's process is gone, app-state
 #   tv.sh app-install IPK ID        appinstalld's dev/install of IPK (the devmode layer: developer
 #                                   mode on), then sam's getAppInfo of ID
-#   tv.sh app-remove ID             dev/remove of ID, then sam's getAppInfo of it
 #   tv.sh tee LIB SSTORE TA...      the TEE through the firmware's own client (LIB, its libteec):
 #                                   /dev/tee0, tests/regress/tee/tee-probe's sessions of SSTORE and the TAs
 #                                   and the secure-store TA's commands (round trips), the crash
@@ -30,29 +29,51 @@
 #                                   firmware's vtCaptureTestSuite, which has the library's luna role),
 #                                   with /var/luna/preferences/vt_devmode (the calls' caller gate) made
 #                                   for the run and removed after if it was not there; the crash reports
+#   tv.sh capture-screen SVC METHOD FORMAT W H  the screenshot API's executeOneShot (SVC:
+#                                   tvservice's tv.capture or captureservice) of METHOD into /tmp,
+#                                   its answer and time, the file copied to the share's
+#                                   regress/capture/screen.FORMAT; the crash reports
+#   tv.sh capture-vt SUITE W H [DUMP [NAME [TRIES]]]  libvtcapture's frame calls through
+#                                   tests/regress/capture/vt-probe.so preloaded into SUITE (the
+#                                   firmware's vtCaptureTestSuite): each call's return, the plane
+#                                   info, the frame (packed planes) copied to regress/capture/NAME
+#                                   (vt.yuv); DUMP the location, TRIES runs until one has a frame
 #   tv.sh gles                      the OpenGL ES version an app gets: the gl layer's
 #                                   tests/gl/gles-version (each client version, then the highest
 #                                   context's renderer and extensions) and the TV's own version
 #                                   (/usr/share/beanjar/gles-version, the cap)
 #   tv.sh audio DIR SVC N [RB [HW]] the Audio API (SVC: its luna:// URL; RB: the read-back,
 #                                   SVC/getVolume or audiod's master/getVolume): getVolume, a tone
-#                                   (DIR/native.wav) through paplay, one (DIR/aplay.wav) through
-#                                   aplay to ALSA's default and, with HW (pcm_output's hw:C,D, "-"
-#                                   for none), one (DIR/hw.wav) straight to that PCM once PulseAudio
-#                                   has suspended it; N volumeDown and a tone, setMuted and a tone,
-#                                   unmute and N volumeUp and a tone; the host records
-#                                   (tests/regress/audio/capture.py) and judges. Restores what it changed
-#   tv.sh decode-log CASE           the decode step's page lines of CASE where the test app's
-#                                   console reaches PmLog ("TVSUITE decode CASE ..."), the media
+#                                   (DIR/native.wav) through paplay and, with HW (pcm_output's
+#                                   hw:C,D, "-" for none), one (DIR/hw.wav) straight to that PCM
+#                                   once PulseAudio has suspended it; N volumeDown and a tone,
+#                                   setMuted and a tone, then unmute and N volumeUp (no tone); the
+#                                   host records (tests/regress/audio/capture.py) and judges.
+#                                   Restores what it changed
+#   tv.sh unmute SVC                the Audio API's setMuted false, then volumeDown and volumeUp (the
+#                                   same volume; spacebuns' speaker stays muted until one) (a firmware may boot with the speaker
+#                                   muted: its sound is no evidence of a media path)
+#   tv.sh web-log CASE           the web step's page lines of CASE where the test app's
+#                                   console reaches PmLog ("TVSUITE web CASE ..."), the media
 #                                   stack's recent error lines (pipeline, uMediaServer, sinks), the
 #                                   crash reports
 #   tv.sh smp ID SECONDS            the SMP check app (tests/regress/smp, installed as ID): sam's launch,
 #                                   up to SECONDS for its summary line, its PmLog lines (smp=),
 #                                   sam's closeByAppId, the crash reports
+#   tv.sh ndl ID SECONDS PARAMS     the direct media check app (tests/regress/ndl, installed as ID): sam's
+#                                   launch with PARAMS (its "api", and a "run" token the app logs
+#                                   first), up to SECONDS for its summary line, its lines from that
+#                                   token's on (ndl=), the media stack's error lines from then on
+#                                   (media=), sam's closeByAppId, the crash reports
 # TIME_SCALE (default 1; 4 under TCG) stretches each call's limit.
 scale=${TIME_SCALE:-1}
 # busybox's timeout takes -t on the older firmwares, the plain number on the newer ones
 if timeout -t 1 true 2>/dev/null; then T="timeout -t"; else T="timeout"; fi
+# wait_line: the waits on a stream (a Luna subscription, a log's tail) rather than a sleep
+. "${0%/*}/wait-line.sh"
+# cs: the guest's uptime in hundredths of a second; since CS: the seconds since then (one place)
+cs() { u=$(cut -d' ' -f1 /proc/uptime); echo "${u%.*}${u#*.}"; }
+since() { d=$(($(cs) - $1)); echo "$((d / 100)).$((d % 100 / 10))"; }
 # lq NAME URL PAYLOAD: one luna-send answer on one line
 lq() {
 	n=$1; shift
@@ -77,13 +98,17 @@ pq() {
 
 # the system up: bootd's boot-done (a headless run starts at core-boot-done, before connman and
 # others are), at most 150 s (stretched); the time it took is a fact
+# (bootd's subscription tells of the change, wait-line.sh's luna_wait; a subscription that fails is
+# asked for again a second later)
 boot_done() {
-	i=0
-	while [ $i -lt $((150 * scale)) ]; do
-		case $($T $((10 * scale)) luna-send -n 1 luna://com.webos.bootManager/getBootStatus '{}' </dev/null 2>/dev/null) in
-		*'"boot-done":true'*) echo "bootdone_wait=$i"; return 0 ;;
-		esac
-		sleep 1; i=$((i + 1))
+	t0=$(cs)
+	end=$((t0 + 15000 * scale))
+	while [ "$(cs)" -lt $end ]; do
+		if luna_wait $(((end - $(cs)) / 100 + 1)) 2 '"boot-done": *true' luna://com.webos.bootManager/getBootStatus; then
+			echo "bootdone_wait=$(since "$t0")"
+			return 0
+		fi
+		sleep 1
 	done
 	echo "bootdone_wait=none"
 }
@@ -296,17 +321,29 @@ app_launch() {
 		lq launch $SAM/launch "{\"id\":\"$id\",\"params\":$params}"
 	fi
 	# ALSO: what sam may open in the app's place (LG's terms screen for an app whose terms the
-	# set's user has not agreed to); front_id says which came up
-	i=0 front=
-	until [ -n "$front" ]; do
-		if in_front "$id" "$lane"; then front=$id
-		elif [ -n "$also" ] && in_front "$also" "$lane"; then front=$also
-		else
-			[ $i -ge "$limit" ] && break
-			sleep 1; i=$((i + 1))
-		fi
-	done
-	[ -n "$front" ] && echo "front_wait=$i" || echo "front_wait=none"
+	# set's user has not agreed to); front_id says which came up. sam's subscription (graphics:
+	# its foreground app; headless: its running list) tells of the change; each of its answers,
+	# and every second (a compositor's window sam does not have), a look as in_front's
+	t0=$(cs)
+	front_line() {
+		for f in "$id" $also; do
+			case $1 in
+			@tick) in_front "$f" "$lane" ;;
+			*) echo "$1" | grep -q "\"$([ "$lane" = headless ] && echo id || echo appId)\": *\"$f\"" ;;
+			esac && { echo "$f" >/tmp/tv-front; return 0; }
+		done
+		return 1
+	}
+	rm -f /tmp/tv-front
+	if in_front "$id" "$lane"; then front=$id
+	elif [ -n "$also" ] && in_front "$also" "$lane"; then front=$also
+	elif wait_line "$limit" 1 front_line luna-send -i \
+		$SAM/$([ "$lane" = headless ] && echo running || echo getForegroundAppInfo) '{"subscribe":true}'; then
+		front=$(cat /tmp/tv-front)
+	else front=
+	fi
+	rm -f /tmp/tv-front
+	[ -n "$front" ] && echo "front_wait=$(since "$t0")" || echo "front_wait=none"
 	echo "front_id=$front"
 	app_state "$lane"
 }
@@ -322,20 +359,38 @@ app_close() {
 	id=$1 limit=$2 lane=$3
 	before=$(entry "$id")
 	echo "close_before=$before"
+	t0=$(cs)
+	# sam's running list's subscription tells of the change (each answer a look at the entry), a
+	# look every second too
+	gone() { [ "$(entry "$id")" != "$before" ]; }
 	lq close $SAM/closeByAppId "{\"id\":\"$id\"}"
-	i=0
-	while [ -n "$before" ] && [ "$(entry "$id")" = "$before" ]; do
-		[ $i -ge "$limit" ] && break
-		sleep 1; i=$((i + 1))
-	done
-	[ $i -ge "$limit" ] && echo "gone_wait=none" || echo "gone_wait=$i"
+	if [ -z "$before" ] || gone || wait_line "$limit" 1 gone luna-send -i $SAM/running '{"subscribe":true}'; then
+		echo "gone_wait=$(since "$t0")"
+	else
+		echo "gone_wait=none"
+	fi
 	app_state "$lane"
 }
 # appinstalld's subscription (luna-send -i, as ares-install) until its answer matches $3, at most
-# 120 s (stretched); its lines, on one
+# 120 s (stretched); its lines, on one. REGRESS_STREAM=1 (a `beanjar shell` session): the answers
+# go out as they come too (tee writes each at once), the host settles the wait with a line on
+# stdin once one matches (tests/regress/step.py --until), or ends stdin at its own limit
 dev_call() {
 	n=$1; shift
 	o=/tmp/tv-dev.out
+	if [ -n "$REGRESS_STREAM" ]; then
+		t0=$(cut -d' ' -f1 /proc/uptime)
+		{ luna-send -i "$1" "$2" </dev/null 2>&1 & echo $! >$o.pid; wait; } | tee $o &
+		read -r _
+		kill $(cat $o.pid) 2>/dev/null
+		wait
+		t1=$(cut -d' ' -f1 /proc/uptime)
+		cs=$((${t1%.*}${t1#*.} - ${t0%.*}${t0#*.}))
+		echo "$n=$(tr '\n' ' ' <$o)"
+		echo "$n.wait=$((cs / 100)).$((cs % 100 / 10))"
+		rm -f $o $o.pid
+		return
+	fi
 	luna-send -i "$1" "$2" </dev/null >$o 2>&1 &
 	p=$!
 	i=0
@@ -354,13 +409,20 @@ app_install() {
 		"{\"id\":\"$id\",\"ipkUrl\":\"$d/tvsuite.ipk\",\"subscribe\":true}" \
 		'"state": *"(installed|install failed)"|"returnValue": *false'
 	rm -f $d/tvsuite.ipk
-	lq appinfo $SAM/getAppInfo "{\"id\":\"$id\"}"
-	echo "TV FACTS END"
-}
-app_remove() {
-	id=$1
-	dev_call remove luna://com.webos.appInstallService/dev/remove \
-		"{\"id\":\"$id\",\"subscribe\":true}" '"state": *"(removed|remove failed)"|"returnValue": *false'
+	# appinstalld's "installed" comes before sam has registered the app: wait for sam to know it
+	# (its app list's subscription, and a getAppInfo each second for a release whose list sends
+	# no change), at most 10 s (stretched); known at once, no wait
+	app_known() { $T 5 luna-send -n 1 $SAM/getAppInfo "{\"id\":\"$id\"}" </dev/null 2>&1 | grep -q '"returnValue": *true'; }
+	app_listed() {
+		if [ "$1" = @tick ]; then app_known; else echo "$1" | grep -q "\"id\": *\"$id\""; fi
+	}
+	if ! app_known; then
+		t0=$(cut -d' ' -f1 /proc/uptime)
+		wait_line $((10 * scale)) 1 app_listed luna-send -i $SAM/listApps '{"subscribe":true}' || echo "app_listed=never"
+		t1=$(cut -d' ' -f1 /proc/uptime)
+		cs=$((${t1%.*}${t1#*.} - ${t0%.*}${t0#*.}))
+		echo "appinfo.wait=$((cs / 100)).$((cs % 100 / 10))"
+	fi
 	lq appinfo $SAM/getAppInfo "{\"id\":\"$id\"}"
 	echo "TV FACTS END"
 }
@@ -403,6 +465,92 @@ histogram() {
 	echo "TV FACTS END"
 }
 
+crash_list() {
+	ls /var/log/reports/librdx 2>/dev/null | sed -n 's/^RDXDErr[0-9]*_\([^_]*\)__.*\.\([0-9][0-9]*\)\.[^.]*\.gz$/\1.\2/p' | tr '\n' ' '
+}
+cs() { cut -d' ' -f1 /proc/uptime | tr -d .; } # uptime in centiseconds
+
+# the screenshot API's one-shot (SVC: tvservice's tv.capture or captureservice) of the composed
+# screen into /tmp, then copied to the share's regress/capture/screen.FORMAT for the host to judge
+capture_screen() {
+	svc=$1 method=$2 fmt=$3 w=$4 h=$5
+	ext=$(echo "$fmt" | tr 'A-Z' 'a-z')
+	f=/tmp/tvsuite-capture.$$.$ext d=/mnt/host/out/regress/capture
+	mkdir -p $d && rm -f $d/screen.*
+	echo "crashes_before=$(crash_list)"
+	t0=$(cs)
+	o=$($T $((30 * scale)) luna-send -n 1 luna://$svc/executeOneShot \
+		"{\"path\":\"$f\",\"method\":\"$method\",\"format\":\"$fmt\",\"width\":$w,\"height\":$h}" </dev/null 2>&1)
+	echo "luna_rc=$?"
+	echo "took_ms=$((($(cs) - t0) * 10))"
+	echo "answer=$(echo "$o" | tr -d '\n' | cut -c1-600)"
+	echo "file_bytes=$(wc -c <$f 2>/dev/null)"
+	cp $f $d/screen.$ext 2>/dev/null && echo "copied=screen.$ext"
+	rm -f $f
+	echo "crashes=$(crash_list)"
+	echo "TV FACTS END"
+}
+
+# libvtcapture's frame calls through tests/regress/capture/vt-probe.so preloaded into SUITE (the
+# firmware's vtCaptureTestSuite, which has the library's luna role from 1.0.0-56 on; before, into
+# luna-send, whose role allows any name): one W x H frame (location
+# DUMP, default the probe's: blended where the library can select it), its planes copied to the
+# share's regress/capture/NAME (default vt.yuv). TRIES (default 1): runs until one gives a frame,
+# 2 s apart (the video location has none until the shown video window's first picture)
+capture_vt() {
+	suite=$1 w=$2 h=$3 dump=$4 name=${5:-vt.yuv} tries=${6:-1}
+	probe=/mnt/host/build/tests/regress/capture/vt-probe.so
+	f=/tmp/tvsuite-vt.$$.yuv d=/mnt/host/out/regress/capture o=/tmp/tvsuite-vt.$$
+	mkdir -p $d && rm -f $d/$name
+	echo "crashes_before=$(crash_list)"
+	if [ ! -x "$suite" ]; then
+		echo "suite=absent"
+		echo "crashes=$(crash_list)"
+		echo "TV FACTS END"
+		return
+	fi
+	# the suite where a luna role names it (1.0.0-56 on), else luna-send, whose privileged role
+	# allows any name: the library's resource manager client registers com.webos.rm.client.*
+	run=$suite host=
+	if ! grep -qs "\"$suite\"" /usr/share/luna-service2/roles.d/*.json; then
+		run=/usr/bin/luna-send host=/usr/bin/luna-send
+	fi
+	echo "host=$run"
+	i=0
+	while :; do
+		i=$((i + 1))
+		# env, not leading assignments: an assignment that comes out of an expansion is a command word
+		env VT_PROBE=1 VT_WIDTH=$w VT_HEIGHT=$h VT_OUT=$f ${dump:+VT_DUMP=$dump} ${host:+VT_HOST=$host} \
+			LD_PRELOAD=$probe "$run" </dev/null >$o 2>&1 &
+		p=$! k=0
+		while kill -0 $p 2>/dev/null && [ $k -lt $((60 * scale)) ]; do sleep 1; k=$((k + 1)); done
+		if kill -0 $p 2>/dev/null; then
+			# where a hung probe waits: each thread's name, kernel wait channel and system call
+			for t in /proc/$p/task/*; do
+				echo "hung.${t##*/}=$(cat $t/comm 2>/dev/null) wchan=$(cat $t/wchan 2>/dev/null) syscall=$(cat $t/syscall 2>/dev/null | cut -d' ' -f1-4)"
+			done
+			ls -l /proc/$p/fd 2>/dev/null | sed -n 's/.* \([0-9]*\) -> \(.*\)$/hung.fd.\1=\2/p' | grep -v 'pipe:\|socket:\|/dev/null' | head -n 20
+			kill $p; sleep 1; kill -9 $p 2>/dev/null
+			wait $p 2>/dev/null
+			rc=124
+		else
+			wait $p
+			rc=$?
+		fi
+		grep -q '^vt\.frame=' $o && break
+		[ $i -ge $tries ] && break
+		sleep 2
+	done
+	echo "tries=$i"
+	echo "probe_rc=$rc"
+	grep -E '^vt\.' $o | cut -c1-400
+	echo "error=$(grep -E 'LSRegister|rror|denied|refused|ailed' $o | head -n 3 | tr '\n' ' ' | cut -c1-300)"
+	cp $f $d/$name 2>/dev/null && echo "copied=$name"
+	rm -f $f $o
+	echo "crashes=$(crash_list)"
+	echo "TV FACTS END"
+}
+
 gles() {
 	echo "cap=$(grep -v '^#' /usr/share/beanjar/gles-version 2>/dev/null | grep . | head -n 1)"
 	o=$($T $((60 * scale)) /mnt/host/build/tests/gl/gles-version 2>&1)
@@ -432,8 +580,12 @@ audio_step() {
 	echo "pulse=$(pidof pulseaudio)"
 	echo "sinks=$(pactl list short sinks 2>&1 | awk '{print $2}' | tr '\n' ' ')"
 	echo "default_sink=$(pactl info 2>&1 | sed -n 's/^Default Sink: //p')"
+	# the TV's volume lgemu.ko reports while a tone plays (the line the players read from
+	# sound-status; the card plays at full scale, the judge applies it as a player would)
+	sound() { echo "sound.$1=$(dd if=/dev/lgemu-sound bs=128 count=1 2>/dev/null | tr -d '\n')"; }
 	play() {
 		sleep 1
+		sound "$1"
 		o=$($T $((30 * scale)) paplay "$d/$1.wav" 2>&1); r=$?
 		echo "play.$1=$(echo "$o" | tr '\n' ' ')rc=$r"
 		sleep 1
@@ -445,13 +597,8 @@ audio_step() {
 	ap warm.up $svc/volumeUp '{}'
 	ap vol.native $rb "$rbp"
 	play native
-	# the same volume through ALSA: its default (LG's asound.conf: the pulse plugin, the route a
-	# browser's ALSA output takes), then pcm_output's own PCM, which PulseAudio holds until its
+	# the same volume through ALSA, to pcm_output's own PCM, which PulseAudio holds until its
 	# suspend-on-idle lets it go
-	sleep 1
-	o=$($T $((30 * scale)) aplay -q "$d/aplay.wav" 2>&1); r=$?
-	echo "play.aplay=$(echo "$o" | tr '\n' ' ')rc=$r"
-	sleep 1
 	if [ -n "$hw" ] && [ "$hw" != - ]; then
 		i=0
 		until pactl list short sinks 2>/dev/null | grep -q "pcm_output.*SUSPENDED"; do
@@ -459,6 +606,7 @@ audio_step() {
 			sleep 1; i=$((i + 1))
 		done
 		echo "hw.suspend_wait=$i"
+		sound hw
 		o=$($T $((30 * scale)) aplay -q -D "$hw" "$d/hw.wav" 2>&1); r=$?
 		echo "play.hw=$(echo "$o" | tr '\n' ' ')rc=$r"
 		sleep 1
@@ -469,19 +617,18 @@ audio_step() {
 	ap mute $svc/setMuted '{"muted":true}'
 	ap vol.muted $rb "$rbp"
 	play muted
+	# the set put back as it was (unmuted, k volumeUp) for the steps after this one, no tone
 	ap unmute $svc/setMuted '{"muted":false}'
 	i=0; while [ $i -lt $k ]; do ap up.$i $svc/volumeUp '{}'; i=$((i + 1)); done
-	ap vol.restored $rb "$rbp"
-	play restored
 	echo "TV FACTS END"
 }
 
-# decode_log CASE: what the page logged of CASE's last run where its console reaches PmLog (the
+# web_log CASE: what the page logged of CASE's last run where its console reaches PmLog (the
 # host has its beacons in any case), the media stack's error lines among the last 400 of messages
 # (PmLog) and the sinks' among legacy-log's last 40 (their plain syslog), the crash reports
-decode_log() {
+web_log() {
 	c=$1
-	awk -v k="TVSUITE decode $c " 'index($0, k "start") { n = 0; split("", l) } index($0, k) { l[n++] = substr($0, index($0, k) + length(k)) }
+	awk -v k="TVSUITE web $c " 'index($0, k "start") { n = 0; split("", l) } index($0, k) { l[n++] = substr($0, index($0, k) + length(k)) }
 		END { for (i = 0; i < n; i++) print "page=" l[i] }' /var/log/messages 2>/dev/null
 	tail -n 400 /var/log/messages 2>/dev/null | grep -v TVSUITE |
 		grep -E '[Ee]rror|ERROR|[Ff]ail|FAIL|not support|NOT_SUPPORT|vsm register' |
@@ -506,10 +653,62 @@ smp_lines() {
 # the SMP check app (tests/regress/smp/smpcheck.c) logs every line with "SMPCHECK" through PmLog and syslog
 # and ends with "SMPCHECK frames=..." (or "SMPCHECK no...": it could not run); PmLog's lines are in
 # messages, but webOS 5's client whitelist drops them, and then legacy-log has them (syslog's)
+# ndl_lines LOG TOKEN: LOG's NDLCHECK lines (as smp_lines) from the one of the run TOKEN on: the
+# step launches the app once per API, and the earlier runs' lines are in the same log
+ndl_lines() {
+	old=$(ls -t "$1".* 2>/dev/null | head -n 1)
+	case $old in
+	*.gz) zcat "$old" 2>/dev/null ;;
+	?*) cat "$old" 2>/dev/null ;;
+	esac | grep 'NDLCHECK' | awk -v t="$2" 'index($0, t) { on = 1 } on'
+	grep 'NDLCHECK' "$1" 2>/dev/null | awk -v t="$2" 'index($0, t) { on = 1 } on'
+}
+# the direct media check app (tests/regress/ndl/ndlcheck.c) logs as smpcheck does, with "NDLCHECK",
+# its first line the launch parameters, its last "NDLCHECK api=..." (or "NDLCHECK no ...": it could not run)
+ndl() {
+	id=$1 secs=$2 params=$3
+	token=$(echo "$params" | sed -n 's/.*"run":"\([^"]*\)".*/\1/p')
+	echo "crashes_before=$(ls /var/log/reports/librdx 2>/dev/null | sed -n 's/^RDXDErr[0-9]*_\([^_]*\)__.*\.\([0-9][0-9]*\)\.[^.]*\.gz$/\1.\2/p' | tr '\n' ' ')"
+	# the summary line as the logs get it (their tail, from before the launch), then which log has it
+	t0=$(cs)
+	ndl_end() { case $1 in *"NDLCHECK api="* | *"NDLCHECK no "*) return 0 ;; esac; return 1; }
+	WL_START="lq launch $SAM/launch '{\"id\":\"$id\",\"params\":$params}'" \
+		wait_line $((secs * scale)) 0 ndl_end tail -n 0 -F /var/log/messages /var/log/legacy-log
+	unset WL_START
+	echo "line_wait=$(since "$t0")"
+	i=0 log=
+	until [ -n "$log" ] || [ $i -ge $((secs * scale)) ]; do
+		for f in /var/log/messages /var/log/legacy-log; do
+			ndl_lines $f "$token" | grep -q -E 'NDLCHECK (api=|no )' && { log=$f; break; }
+		done
+		[ -n "$log" ] || { sleep 1; i=$((i + 1)); }
+	done
+	echo "wait=$i"
+	# without a summary, whichever log has the run's lines
+	[ -n "$log" ] || for f in /var/log/messages /var/log/legacy-log; do
+		ndl_lines $f "$token" | grep -q . && { log=$f; break; }
+	done
+	ndl_lines ${log:-/var/log/messages} "$token" | sed 's/^.* NDLCHECK \({} \)\{0,1\}//; s/^/ndl=/' | cut -c1-300 | tail -n 400
+	# the media stack's error lines since the run's first (the APIs' own reasons are only in PmLog)
+	awk -v t="$token" 'index($0, t) { on = 1 } on' /var/log/messages 2>/dev/null | grep -v NDLCHECK |
+		grep -E '[Ee]rror|ERROR|[Ff]ail|FAIL|not support|NOT_SUPPORT|invalid' |
+		grep -E 'NDL|ndl|DMPlayer|dmplayer|esplayer|lgnc|LGNC|smp|media|pipeline|ums|avc|gst|vdec|adec|sink|omx|OMX|DILE|HAL_' |
+		tail -n 30 | cut -c1-300 | sed 's/^/media=/'
+	lq close $SAM/closeByAppId "{\"id\":\"$id\"}"
+	echo "crashes=$(ls /var/log/reports/librdx 2>/dev/null | sed -n 's/^RDXDErr[0-9]*_\([^_]*\)__.*\.\([0-9][0-9]*\)\.[^.]*\.gz$/\1.\2/p' | tr '\n' ' ')"
+	echo "TV FACTS END"
+}
+
 smp() {
 	id=$1 secs=$2
 	echo "crashes_before=$(ls /var/log/reports/librdx 2>/dev/null | sed -n 's/^RDXDErr[0-9]*_\([^_]*\)__.*\.\([0-9][0-9]*\)\.[^.]*\.gz$/\1.\2/p' | tr '\n' ' ')"
-	lq launch $SAM/launch "{\"id\":\"$id\"}"
+	# the summary line as the logs get it (their tail, from before the launch), then which log has it
+	t0=$(cs)
+	smp_end() { case $1 in *"SMPCHECK frames="* | *"SMPCHECK no"*) return 0 ;; esac; return 1; }
+	WL_START="lq launch $SAM/launch '{\"id\":\"$id\"}'" \
+		wait_line $((secs * scale)) 0 smp_end tail -n 0 -F /var/log/messages /var/log/legacy-log
+	unset WL_START
+	echo "line_wait=$(since "$t0")"
 	i=0 log=
 	until [ -n "$log" ] || [ $i -ge $((secs * scale)) ]; do
 		for f in /var/log/messages /var/log/legacy-log; do
@@ -518,6 +717,10 @@ smp() {
 		[ -n "$log" ] || { sleep 1; i=$((i + 1)); }
 	done
 	echo "wait=$i"
+	# without a summary (the app died first), whichever log has its lines
+	[ -n "$log" ] || for f in /var/log/messages /var/log/legacy-log; do
+		smp_lines $f | grep -q . && { log=$f; break; }
+	done
 	smp_lines ${log:-/var/log/messages} | sed 's/^.* SMPCHECK \({} \)\{0,1\}//; s/^/smp=/' | cut -c1-300 | tail -n 400
 	lq close $SAM/closeByAppId "{\"id\":\"$id\"}"
 	echo "crashes=$(ls /var/log/reports/librdx 2>/dev/null | sed -n 's/^RDXDErr[0-9]*_\([^_]*\)__.*\.\([0-9][0-9]*\)\.[^.]*\.gz$/\1.\2/p' | tr '\n' ' ')"
@@ -531,12 +734,15 @@ app-launch) app_launch "$2" "$3" "$4" "$5" "$6" ;;
 app-state) app_state "$2" ;;
 app-close) app_close "$2" "$3" "$4" ;;
 app-install) app_install "$2" "$3" ;;
-app-remove) app_remove "$2" ;;
 tee) shift; tee_step "$@" ;;
 histogram) histogram "$2" ;;
+capture-screen) capture_screen "$2" "$3" "$4" "$5" "$6" ;;
+capture-vt) capture_vt "$2" "$3" "$4" "$5" "$6" "$7" ;;
 gles) gles ;;
 audio) audio_step "$2" "$3" "$4" "$5" "$6" ;;
-decode-log) decode_log "$2" ;;
+unmute) ap unmute "$2/setMuted" '{"muted":false}'; ap down "$2/volumeDown" '{}'; ap up "$2/volumeUp" '{}'; echo "TV FACTS END" ;;
+web-log) web_log "$2" ;;
 smp) smp "$2" "$3" ;;
+ndl) ndl "$2" "$3" "$4" ;;
 *) echo "unknown step $1"; exit 1 ;;
 esac

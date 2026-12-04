@@ -15,6 +15,7 @@ import pytest
 from beanjar.access import guestshell as gs
 from beanjar.cli import parser
 from beanjar.cli.shell import command_words
+from guestend import FakeGuest
 
 
 def test_frames_round_trip_in_pieces():
@@ -101,41 +102,6 @@ def test_command_line(argv, tty, no_tty, name, words):
     a = parser.build().parse_args(argv)
     assert (a.tty, a.no_tty, a.name, a.remote) == (tty, no_tty, name, "shell")
     assert command_words(a) == words
-
-
-class FakeGuest(threading.Thread):
-    """The agent's side of QEMU's socket: answers HELLO; a session echoes its stdin to stdout,
-    and at its end writes "err" to stderr and exits 3 (with no words) or exits with its first
-    word."""
-
-    def __init__(self, sock):
-        super().__init__(daemon=True)
-        self.sock, self.opened, self.closed = sock, [], []
-        self.lock = threading.Lock()
-
-    def send(self, data):
-        with self.lock:
-            self.sock.sendall(data)
-
-    def run(self):
-        r = gs.Reader(synced=False)
-        while data := self.sock.recv(65536):
-            for kind, sid, payload in r.feed(data):
-                if kind == gs.HELLO:
-                    self.send(gs.frame(gs.HELLO, 0, payload))
-                elif kind == gs.OPEN:
-                    argv = gs.parse_open(payload)[4]
-                    self.opened.append((sid, argv))
-                    if argv and argv[0].isdigit():
-                        self.send(gs.frame(gs.EXIT, sid, gs.word(int(argv[0]))))
-                elif kind == gs.STDIN and payload:
-                    self.send(gs.frame(gs.ACK, sid, gs.word(len(payload))))
-                    for i in range(0, len(payload), gs.MAX):
-                        self.send(gs.frame(gs.STDOUT, sid, payload[i : i + gs.MAX]))
-                elif kind == gs.STDIN:
-                    self.send(gs.frame(gs.STDERR, sid, b"err") + gs.frame(gs.EXIT, sid, gs.word(3)))
-                elif kind == gs.CLOSE:
-                    self.closed.append(sid)
 
 
 @pytest.fixture
@@ -287,8 +253,9 @@ def test_session_without_a_relay(tmp_path):
 
 
 def test_remote_path():
-    assert gs.remote_path({"pid": 5, "dir": "/lib/vms/tv"}) == "/lib/vms/tv/run/shell.sock"
-    assert gs.remote_path({"pid": None, "dir": "/lib/vms/tv"}) is None
+    info = {"pid": 5, "dir": "/lib/vms/tv", "socket_dir": "/run/user/1000/beanjar/0123456789"}
+    assert gs.remote_path(info) == "/run/user/1000/beanjar/0123456789/shell.sock"
+    assert gs.remote_path({**info, "pid": None}) is None
 
 
 def test_run_remote_forwards_to_the_hosts_relay(monkeypatch, tmp_path):
@@ -319,12 +286,16 @@ def test_run_remote_forwards_to_the_hosts_relay(monkeypatch, tmp_path):
 
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     monkeypatch.setattr(remote, "hosts", lambda: {"pi": "ssh://pi"})
-    monkeypatch.setattr(remote, "call_json", lambda h, u, argv: {"pid": 9, "dir": "/srv/vms/tv"})
+    monkeypatch.setattr(
+        remote,
+        "call_json",
+        lambda h, u, argv: {"pid": 9, "dir": "/srv/vms/tv", "socket_dir": "/s/tv"},
+    )
     monkeypatch.setattr(ares, "Forward", Forward)
     monkeypatch.setattr(gs, "run", fake_run)
     assert gs.run_remote("pi", "tv", ["id"], False) == 4
     assert calls == [
-        ("forward", "pi", "ssh://pi", "/srv/vms/tv/run/shell.sock", None),
+        ("forward", "pi", "ssh://pi", "/s/tv/shell.sock", None),
         ("run", ["id"], False, True),
         ("cancel",),
     ]
@@ -385,6 +356,9 @@ def test_stdin_empty(tmp_path):
         (["luna-send", "x"], False, False, ["luna-send", "x"]),
         (["luna-send", "x"], True, True, ["luna-send", "x"]),
         ([], False, True, []),
+        # webos-enter's --initramfs stays its first word
+        (["--initramfs", "ls"], False, True, ["--initramfs"] + gs.NULL_STDIN + ["ls"]),
+        (["--initramfs"], False, True, ["--initramfs"]),
     ],
 )
 def test_session_argv(argv, tty, empty, want):

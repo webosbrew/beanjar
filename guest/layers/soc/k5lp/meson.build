@@ -63,7 +63,3 @@ gl_vendor_gl_needs = ['EGL', 'GLESv2', 'GLESv1_CM', 'wayland-egl']
 
 # this chip's part of the soc layer, after its base's (guest/layers/soc/meson.build)
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
-# The OpenGL ES version of the chip's GPU (gl_es_version), at most which the gl layer's Mesa
-# gives a context: W19P 05.40.97 and 04.70.20: libmali.so.1.0 prints "OpenGL ES 3.2 v1.r11p0-01rel0"
-# (the DDK's level; the fitted part is not named)
-gl_es_version = '3.2'

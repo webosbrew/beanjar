@@ -1,3 +1,16 @@
 models = ["W17H"]
 # tv.capture's video frames: lg115x.ko's de0 fills the frozen VT frame from the viewer
 viewer_capture = true
+
+# Media APIs seen passing on W17H firmware, scripts/regress --tv --media, the current judges:
+# - audio, web, smp, ndl1 and lgnc in run pre5-media-a4 on a ROCK Pi 4 (KVM).
+[capabilities]
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.ndl1 = "works"
+media.lgnc = "works"
+capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture.so.1 in rootfs.pak, bsppart.pak, fonts.pak, license.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }
+media.ndl2 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectMediaLoad, NDL_DirectMediaUnload" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, bsppart.pak, fonts.pak, license.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }

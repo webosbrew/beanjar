@@ -44,6 +44,7 @@ import tempfile
 import threading
 import time
 
+from .. import base
 from ..base import Error
 
 BUS = "usb-bus.0"  # the bus of the launcher's qemu-xhci, which has no id (qemu.py)
@@ -81,7 +82,7 @@ def chardev_id(id_):
 
 
 def socket_path(vm, id_):
-    return os.path.join(vm.run_dir, f"usb-{id_}.sock")
+    return base.sock_path(vm.run_dir, f"usb-{id_}.sock")
 
 
 # ------------------------------------------------------------------ QMP payloads
@@ -484,6 +485,31 @@ def _read(path):
         return None
 
 
+def host_devices(sysfs=SYSFS):
+    """This machine's USB devices (not interfaces), by bus and device number: [{sysfs, bus, dev,
+    vid, pid, product}], read from sysfs only (no lsusb)."""
+    found = []
+    for entry in sorted(os.listdir(sysfs)) if os.path.isdir(sysfs) else []:
+        if ":" in entry:
+            continue  # an interface
+        d = os.path.join(sysfs, entry)
+        bus, dev = _read(os.path.join(d, "busnum")), _read(os.path.join(d, "devnum"))
+        vid, pid = _read(os.path.join(d, "idVendor")), _read(os.path.join(d, "idProduct"))
+        if not (bus and dev and vid and pid):
+            continue
+        found.append(
+            {
+                "sysfs": d,
+                "bus": int(bus),
+                "dev": int(dev),
+                "vid": vid.lower(),
+                "pid": pid.lower(),
+                "product": _read(os.path.join(d, "product")),
+            }
+        )
+    return found
+
+
 def find_device(spec, sysfs=SYSFS):
     """This machine's USB device spec (VENDOR:PRODUCT, hex, or BUS-DEVICE, decimal, as usbredirect
     takes them): {sysfs, bus, dev, vid, pid, product}. Several devices of one VENDOR:PRODUCT are an
@@ -494,29 +520,13 @@ def find_device(spec, sysfs=SYSFS):
             f"invalid --device {spec!r}: VENDOR:PRODUCT (hex, 046d:082d) or BUS-DEVICE (1-4)"
         )
     found = []
-    for entry in sorted(os.listdir(sysfs)) if os.path.isdir(sysfs) else []:
-        if ":" in entry:
-            continue  # an interface
-        d = os.path.join(sysfs, entry)
-        bus, dev = _read(os.path.join(d, "busnum")), _read(os.path.join(d, "devnum"))
-        vid, pid = _read(os.path.join(d, "idVendor")), _read(os.path.join(d, "idProduct"))
-        if not (bus and dev and vid and pid):
-            continue
+    for d in host_devices(sysfs):
         if m.group(1):
-            hit = (vid.lower(), pid.lower()) == (m.group(1).lower(), m.group(2).lower())
+            hit = (d["vid"], d["pid"]) == (m.group(1).lower(), m.group(2).lower())
         else:
-            hit = (int(bus), int(dev)) == (int(m.group(3)), int(m.group(4)))
+            hit = (d["bus"], d["dev"]) == (int(m.group(3)), int(m.group(4)))
         if hit:
-            found.append(
-                {
-                    "sysfs": d,
-                    "bus": int(bus),
-                    "dev": int(dev),
-                    "vid": vid.lower(),
-                    "pid": pid.lower(),
-                    "product": _read(os.path.join(d, "product")),
-                }
-            )
+            found.append(d)
     if not found:
         raise Error(f"no USB device {spec} on this machine (lsusb)")
     if len(found) > 1:
@@ -736,12 +746,7 @@ class Remote:
         )
 
     def attach(self, id_):
-        data = self._call("attach", *(["--id", id_] if id_ else []))
-        if not isinstance(data, dict) or not isinstance(data.get("socket"), str):
-            raise Error(
-                f"host {self.host}: its beanjar io usb attach is not what this one reads: update it"
-            )
-        return data
+        return self._call("attach", *(["--id", id_] if id_ else []))
 
     def detach(self, id_):
         return self._call("detach", id_)

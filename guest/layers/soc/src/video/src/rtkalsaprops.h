@@ -1,8 +1,90 @@
 // SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* rtkalsasink's properties on W19P, W20L and W21P after GstBaseSink's: GstRtkAudioBaseSink's,
- * GstRtkAudioSink's, then GstRtkAlsaSink's, in their installation order (the stock classes'
- * GParamSpecs, read under qemu-user). */
+/* rtkalsasink's properties on W16P, W17P, W19P, W20L and W21P after GstBaseSink's:
+ * GstRtkAudioBaseSink's, GstRtkAudioSink's, then GstRtkAlsaSink's, in their installation order (the
+ * stock classes' GParamSpecs, read under qemu-user). W16P's and W17P's were read in the live guest
+ * (the stock plugins loaded by the firmware's own GStreamer, the classes' templates and GParamSpecs
+ * printed), where the stock instances are made too. */
+#if RTK_REL == 16
+/* W16P */
+static const struct prop_def props[] = {
+    {"buffer-time",
+     "Size of audio buffer in microseconds, this is the minimum latency that the sink reports",
+     G_TYPE_INT64, 200000, NULL, 0},
+    {"latency-time", "The minimum amount of data to write in each iteration in microseconds",
+     G_TYPE_INT64, 10000, NULL, 0},
+    {"provide-clock", "Provide a clock to be used as the global pipeline clock", G_TYPE_BOOLEAN, 1,
+     NULL, 0},
+    {"slave-method", "Algorithm to use to match the rate of the masterclock", G_TYPE_ENUM, 1, NULL,
+     0, slave_method_get_type},
+    {"can-activate-pull", "Allow pull-based scheduling", G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"alignment-threshold", "Timestamp alignment threshold in nanoseconds", G_TYPE_UINT64,
+     125000000, NULL, 0},
+    {"drift-tolerance", "Tolerance for clock drift in microseconds", G_TYPE_INT64, 40000, NULL, 0},
+    {"discont-wait", "Window of time in nanoseconds to wait before creating a discontinuity",
+     G_TYPE_UINT64, 1000000000, NULL, 0},
+    {"nodelay", "Set no-delay mode", G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"device", "ALSA device, as defined in an asound configuration file", G_TYPE_STRING, 0,
+     "default", 0},
+    {"device-name", "Human-readable name of the sound device", G_TYPE_STRING, 0, NULL, R},
+    {"card-name", "Human-readable name of the sound card", G_TYPE_STRING, 0, NULL, R},
+    {"resource-info", "Hold resource values for resource manager query", PROP_STRUCTURE, 0, NULL,
+     0},
+    {"mute", "mute channel", G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"current-pts", "The current presentation timestamp", G_TYPE_UINT64, 0, NULL, R},
+    {"decoded-size",
+     "The total amount of audio sink element's decoded audio es after constructing pipeline or "
+     "flushing pipeline",
+     G_TYPE_UINT64, 0, NULL, R},
+    {"undecoded-size", "audio sink element's total undecoded data", G_TYPE_UINT64, 0, NULL, R},
+    {"serverside-trickplay", "Server's trick play mode(enable dropping audio data)", G_TYPE_BOOLEAN,
+     0, NULL, 0},
+    {"app-type", "Set application type", G_TYPE_STRING, 0, NULL, 0},
+    {"mixer", "The mixer mode", G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"fade", "Volume setting infomation for fade in/out", PROP_STRUCTURE, 0, NULL, 0},
+    {"fade-volume", "Get the fade volume", G_TYPE_INT, 0, NULL, 0},
+};
+#endif
+#if RTK_REL == 17
+/* W17P */
+static const struct prop_def props[] = {
+    {"buffer-time",
+     "Size of audio buffer in microseconds, this is the minimum latency that the sink reports",
+     G_TYPE_INT64, 200000, NULL, 0},
+    {"latency-time", "The minimum amount of data to write in each iteration in microseconds",
+     G_TYPE_INT64, 10000, NULL, 0},
+    {"provide-clock", "Provide a clock to be used as the global pipeline clock", G_TYPE_BOOLEAN, 1,
+     NULL, 0},
+    {"slave-method", "Algorithm to use to match the rate of the masterclock", G_TYPE_ENUM, 1, NULL,
+     0, slave_method_get_type},
+    {"can-activate-pull", "Allow pull-based scheduling", G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"alignment-threshold", "Timestamp alignment threshold in nanoseconds", G_TYPE_UINT64,
+     125000000, NULL, 0},
+    {"drift-tolerance", "Tolerance for clock drift in microseconds", G_TYPE_INT64, 40000, NULL, 0},
+    {"discont-wait", "Window of time in nanoseconds to wait before creating a discontinuity",
+     G_TYPE_UINT64, 1000000000, NULL, 0},
+    {"nodelay", "Set no-delay mode", G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"device", "ALSA device, as defined in an asound configuration file", G_TYPE_STRING, 0,
+     "default", 0},
+    {"device-name", "Human-readable name of the sound device", G_TYPE_STRING, 0, NULL, R},
+    {"card-name", "Human-readable name of the sound card", G_TYPE_STRING, 0, NULL, R},
+    {"resource-info", "Hold resource values for resource manager query", PROP_STRUCTURE, 0, NULL,
+     0},
+    {"mute", "mute channel", G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"current-pts", "The current presentation timestamp", G_TYPE_UINT64, 0, NULL, R},
+    {"decoded-size",
+     "The total amount of audio sink element's decoded audio es after constructing pipeline or "
+     "flushing pipeline",
+     G_TYPE_UINT64, 0, NULL, R},
+    {"undecoded-size", "audio sink element's total undecoded data", G_TYPE_UINT64, 0, NULL, R},
+    {"serverside-trickplay", "Server's trick play mode(enable dropping audio data)", G_TYPE_BOOLEAN,
+     0, NULL, 0},
+    {"app-type", "Set application type", G_TYPE_STRING, 0, NULL, 0},
+    {"mixer", "The mixer mode", G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"fade", "Volume setting infomation for fade in/out", PROP_STRUCTURE, 0, NULL, 0},
+    {"fade-volume", "Get the fade volume", G_TYPE_INT, 0, NULL, 0},
+};
+#endif
 #if RTK_REL == 19
 /* W19P */
 static const struct prop_def props[] = {

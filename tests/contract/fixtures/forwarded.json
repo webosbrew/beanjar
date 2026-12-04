@@ -1,0 +1,899 @@
+{
+ "note": "a command for VM tv of host pi typed here (local, files as {placeholders}) and what pi is asked, in order (cli/forward.py, access/remote.py): each `beanjar ARGV` it runs (argv), a shell command (argv [\"sh\", COMMAND]) or a byte pipe to a socket (argv [\"-W\", PATH], PATH from show's dir); stdin: what goes on its stdin (password: the password and a newline, sound: the sound file's bytes, image: the disk image's bytes, stdio: this process's own). Every call is preceded by --version --json (the protocol check), left out here. The host's answers are the other fixtures' samples.",
+ "sample": [
+  {
+   "local": [
+    "list",
+    "--host",
+    "pi",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "list",
+      "--local",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "host",
+    "show",
+    "pi",
+    "--json"
+   ],
+   "host": []
+  },
+  {
+   "local": [
+    "start",
+    "pi/tv"
+   ],
+   "host": [
+    {
+     "argv": [
+      "start",
+      "local/tv"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "start",
+    "pi/tv",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "start",
+      "local/tv",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "stop",
+    "pi/tv",
+    "--force",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "stop",
+      "local/tv",
+      "--force",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "delete",
+    "pi/tv"
+   ],
+   "host": [
+    {
+     "argv": [
+      "delete",
+      "local/tv"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "rename",
+    "pi/tv",
+    "tv2"
+   ],
+   "host": [
+    {
+     "argv": [
+      "rename",
+      "local/tv",
+      "tv2"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "prepare",
+    "pi/tv"
+   ],
+   "host": [
+    {
+     "argv": [
+      "prepare",
+      "local/tv"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "wipe",
+    "pi/tv"
+   ],
+   "host": [
+    {
+     "argv": [
+      "wipe",
+      "local/tv"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "show",
+    "pi/tv",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "show",
+      "local/tv",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "status",
+    "show",
+    "pi/tv",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "status",
+      "show",
+      "local/tv",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "status",
+    "set",
+    "pi/tv",
+    "reason=demo"
+   ],
+   "host": [
+    {
+     "argv": [
+      "status",
+      "set",
+      "local/tv",
+      "reason=demo"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "status",
+    "unset",
+    "pi/tv",
+    "reason"
+   ],
+   "host": [
+    {
+     "argv": [
+      "status",
+      "unset",
+      "local/tv",
+      "reason"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "status",
+    "pipe",
+    "pi/tv"
+   ],
+   "host": [
+    {
+     "argv": [
+      "status",
+      "pipe",
+      "local/tv"
+     ],
+     "stdin": "stdio"
+    }
+   ]
+  },
+  {
+   "local": [
+    "config",
+    "show",
+    "pi/tv",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "config",
+      "show",
+      "local/tv",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "config",
+    "set",
+    "pi/tv",
+    "smp=2"
+   ],
+   "host": [
+    {
+     "argv": [
+      "config",
+      "set",
+      "local/tv",
+      "smp=2"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "config",
+    "unset",
+    "pi/tv",
+    "smp"
+   ],
+   "host": [
+    {
+     "argv": [
+      "config",
+      "unset",
+      "local/tv",
+      "smp"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "sensor",
+    "show",
+    "rotate",
+    "pi/tv",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "sensor",
+      "show",
+      "rotate",
+      "local/tv",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "sensor",
+    "set",
+    "rotate",
+    "pi/tv",
+    "90",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "sensor",
+      "set",
+      "rotate",
+      "local/tv",
+      "90",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "remote",
+    "press",
+    "pi/tv",
+    "HOME"
+   ],
+   "host": [
+    {
+     "argv": [
+      "remote",
+      "press",
+      "local/tv",
+      "HOME"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "remote",
+    "click",
+    "pi/tv",
+    "10",
+    "20"
+   ],
+   "host": [
+    {
+     "argv": [
+      "remote",
+      "click",
+      "local/tv",
+      "10",
+      "20"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "remote",
+    "pipe",
+    "pi/tv"
+   ],
+   "host": [
+    {
+     "argv": [
+      "remote",
+      "pipe",
+      "local/tv"
+     ],
+     "stdin": "stdio"
+    }
+   ]
+  },
+  {
+   "local": [
+    "remote",
+    "layout",
+    "pi/tv",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "remote",
+      "layout",
+      "local/tv",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "vnc",
+    "start",
+    "pi/tv",
+    "--port",
+    "0",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "vnc",
+      "start",
+      "local/tv",
+      "--port",
+      "0",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "vnc",
+    "stop",
+    "pi/tv"
+   ],
+   "host": [
+    {
+     "argv": [
+      "vnc",
+      "stop",
+      "local/tv"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "vnc",
+    "password",
+    "show",
+    "pi/tv",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "vnc",
+      "password",
+      "show",
+      "local/tv",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "vnc",
+    "password",
+    "set",
+    "pi/tv",
+    "{password_file}"
+   ],
+   "host": [
+    {
+     "argv": [
+      "vnc",
+      "password",
+      "set",
+      "local/tv"
+     ],
+     "stdin": "password"
+    }
+   ]
+  },
+  {
+   "local": [
+    "vnc",
+    "pipe",
+    "pi/tv"
+   ],
+   "host": [
+    {
+     "argv": [
+      "show",
+      "local/tv",
+      "--json"
+     ]
+    },
+    {
+     "argv": [
+      "-W",
+      "/run/user/1000/beanjar/0123456789/rfb-local.sock"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "vnc",
+    "audio-pipe",
+    "pi/tv"
+   ],
+   "host": [
+    {
+     "argv": [
+      "show",
+      "local/tv",
+      "--json"
+     ]
+    },
+    {
+     "argv": [
+      "-W",
+      "/run/user/1000/beanjar/0123456789/audio-local.sock"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "vnc",
+    "video-pipe",
+    "pi/tv"
+   ],
+   "host": [
+    {
+     "argv": [
+      "show",
+      "local/tv",
+      "--json"
+     ]
+    },
+    {
+     "argv": [
+      "-W",
+      "/run/user/1000/beanjar/0123456789/video-local.sock"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "screenshot",
+    "pi/tv",
+    "-",
+    "--frame",
+    "800x600"
+   ],
+   "host": [
+    {
+     "argv": [
+      "screenshot",
+      "local/tv",
+      "-",
+      "--frame",
+      "800x600"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "screensaver",
+    "start",
+    "pi/tv"
+   ],
+   "host": [
+    {
+     "argv": [
+      "screensaver",
+      "start",
+      "local/tv"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "snapshot",
+    "create",
+    "pi/tv",
+    "base"
+   ],
+   "host": [
+    {
+     "argv": [
+      "snapshot",
+      "create",
+      "local/tv",
+      "base"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "snapshot",
+    "list",
+    "pi/tv",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "snapshot",
+      "list",
+      "local/tv",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "identity",
+    "reset",
+    "pi/tv"
+   ],
+   "host": [
+    {
+     "argv": [
+      "identity",
+      "reset",
+      "local/tv"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "identity",
+    "authorized-keys",
+    "show",
+    "pi/tv",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "identity",
+      "authorized-keys",
+      "show",
+      "local/tv",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "key",
+    "list",
+    "pi/tv",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "key",
+      "list",
+      "local/tv",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "mitm",
+    "show",
+    "pi/tv",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "mitm",
+      "show",
+      "local/tv",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "log",
+    "show",
+    "pi/tv",
+    "run/x.log",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "log",
+      "show",
+      "local/tv",
+      "run/x.log",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "io",
+    "usb",
+    "list",
+    "pi/tv",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "io",
+      "usb",
+      "list",
+      "local/tv",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "io",
+    "usb",
+    "attach",
+    "pi/tv",
+    "--image",
+    "{image}",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "show",
+      "local/tv",
+      "--json"
+     ]
+    },
+    {
+     "argv": [
+      "io",
+      "usb",
+      "list",
+      "local/tv",
+      "--json"
+     ]
+    },
+    {
+     "argv": [
+      "sh",
+      "ls -1 -- /srv/beanjar/vms/tv/run"
+     ]
+    },
+    {
+     "argv": [
+      "sh",
+      "cat > /srv/beanjar/vms/tv/run/usb-upload-photos.img.part && mv -f -- /srv/beanjar/vms/tv/run/usb-upload-photos.img.part /srv/beanjar/vms/tv/run/usb-upload-photos.img || { rm -f -- /srv/beanjar/vms/tv/run/usb-upload-photos.img.part; exit 1; }"
+     ],
+     "stdin": "image"
+    },
+    {
+     "argv": [
+      "io",
+      "usb",
+      "attach",
+      "local/tv",
+      "--image",
+      "/srv/beanjar/vms/tv/run/usb-upload-photos.img",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "io",
+    "usb",
+    "detach",
+    "pi/tv",
+    "1"
+   ],
+   "host": [
+    {
+     "argv": [
+      "io",
+      "usb",
+      "list",
+      "local/tv",
+      "--json"
+     ]
+    },
+    {
+     "argv": [
+      "show",
+      "local/tv",
+      "--json"
+     ]
+    },
+    {
+     "argv": [
+      "io",
+      "usb",
+      "detach",
+      "local/tv",
+      "1"
+     ]
+    },
+    {
+     "argv": [
+      "sh",
+      "rm -f -- /srv/beanjar/vms/tv/run/usb-upload-stick.img"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "io",
+    "soundbar",
+    "show",
+    "pi/tv",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "io",
+      "soundbar",
+      "show",
+      "local/tv",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "io",
+    "mic",
+    "play",
+    "pi/tv",
+    "{sound}"
+   ],
+   "host": [
+    {
+     "argv": [
+      "io",
+      "mic",
+      "play",
+      "local/tv",
+      "-"
+     ],
+     "stdin": "sound"
+    }
+   ]
+  },
+  {
+   "local": [
+    "io",
+    "tuner",
+    "list",
+    "pi/tv",
+    "--json"
+   ],
+   "host": [
+    {
+     "argv": [
+      "io",
+      "tuner",
+      "list",
+      "local/tv",
+      "--json"
+     ]
+    }
+   ]
+  },
+  {
+   "local": [
+    "io",
+    "usb",
+    "gamepad",
+    "press",
+    "pi/tv",
+    "a"
+   ],
+   "host": [
+    {
+     "argv": [
+      "io",
+      "usb",
+      "gamepad",
+      "press",
+      "local/tv",
+      "a"
+     ]
+    }
+   ]
+  }
+ ]
+}

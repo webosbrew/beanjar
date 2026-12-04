@@ -66,13 +66,30 @@ class RegionTest(unittest.TestCase):
     def test_regions_are_lgemus(self):
         """The judge's map (the doc's) and the emulation's table are the same rectangles."""
         text = open(LGEMU).read()
-        body = text.split("regions[4][HIST_BLOCKS][4] = {", 1)[1].split("};", 1)[0]
+        body = text.split("regions[4][16][4] = {", 1)[1].split("};", 1)[0]
         presets = re.split(r"/\* preset \d \*/", body)[1:]
         lg = [
             [tuple(int(v) for v in m) for m in re.findall(r"\{(\d+), (\d+), (\d+), (\d+)\}", s)]
             for s in presets
         ]
-        self.assertEqual(lg, [[vthist.cells(r) for r in rs] for rs in vthist.REGIONS])
+
+        def bound(permille, n):  # the doc's formula, as lgemu's bound()
+            return (((permille >> 2) * n) & 0xFFFF) // 250
+
+        grid = [
+            [
+                (
+                    bound(x0, vthist.COLS),
+                    bound(x1, vthist.COLS),
+                    bound(y0, vthist.ROWS),
+                    bound(y1, vthist.ROWS),
+                )
+                for x0, x1, y0, y1 in rs
+            ]
+            for rs in lg
+        ]
+        grid = [rs[: vthist.BLOCK_COUNT[p]] for p, rs in enumerate(grid)]  # preset 3 repeats 13
+        self.assertEqual(grid, [[vthist.cells(r) for r in rs] for rs in vthist.REGIONS])
 
     def test_probe_knows_the_totals(self):
         src = open(os.path.join(REGRESS, "histogram", "hist-probe.c")).read()
@@ -80,6 +97,10 @@ class RegionTest(unittest.TestCase):
         self.assertEqual([int(v) for v in m.group(1).split(",")], [t[0] for t in vthist.TOTALS])
         order = re.search(r"order\[4\] = \{([^}]*)\}", src).group(1)
         self.assertEqual(tuple(int(v) for v in order.split(",")), vthist.PRESET_ORDER)
+
+
+def _c(v):
+    return max(0, min(255, v))
 
 
 class PictureTest(unittest.TestCase):
@@ -95,12 +116,40 @@ class PictureTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             vthist.picture_cells(bad)
 
+    def flat(self, rgb, w=4, h=2):
+        return vthist.lg_rgb({(c, r): rgb for c in range(w) for r in range(h)})[(0, 0)]
+
+    def test_lg_conversion_known_values(self):
+        self.assertEqual(self.flat((128, 128, 128)), (127, 127, 127))
+        self.assertEqual(self.flat((255, 255, 255)), (255, 255, 255))
+        self.assertEqual(self.flat((0, 0, 0)), (0, 0, 0))
+        self.assertEqual(self.flat((255, 0, 0)), (232, 0, 1))
+        self.assertEqual(self.flat((0, 255, 0)), (19, 255, 6))
+        self.assertEqual(self.flat((0, 0, 255)), (0, 0, 243))
+
+    def test_lg_conversion_chroma_edge(self):
+        """Columns 0 and 1 share a 2 x 2 block: the red at column 1 takes the white's chroma, and
+        the white at column 2 starts a block of its own."""
+        pic = {
+            (c, r): (255, 255, 255) if c in (0, 2, 3) else (255, 0, 0)
+            for c in range(4)
+            for r in range(2)
+        }
+        out = vthist.lg_rgb(pic)
+        red_y = 298 * (vthist._encode((255, 0, 0))[0] - 16)
+        self.assertEqual(out[(0, 0)], (255, 255, 255))
+        self.assertEqual(out[(1, 0)], (_c((red_y + 128) >> 8),) * 3)  # luma only: grey
+        self.assertEqual(out[(1, 1)], out[(1, 0)])  # the block's second row too
+        self.assertEqual(out[(2, 0)], (255, 255, 255))
+
     def test_expected_preset0_block0(self):
-        """Preset 0's block 0, 468-1428 x 0-1080: 41 columns left of the middle, 39 right of it."""
+        """Preset 0's block 0, 468-1428 x 0-1080: 41 columns left of the middle, 39 right of it;
+        the picture goes through the LG conversion (grey 128 to 127, red R to 232)."""
         index, total, bins = vthist.expected(PAT, 0)[0]
         self.assertEqual((index, total), (0, 7200))
-        self.assertEqual(bins[0], {255: 41 * 45 + 39 * 45, 0: 41 * 45, 128: 39 * 45})
-        self.assertEqual(bins[1], {255: 41 * 45, 0: 39 * 45 + 41 * 45, 128: 39 * 45})
+        self.assertEqual(sum(bins[0].values()), 7200)
+        self.assertNotIn(128, bins[0])
+        self.assertEqual(bins[0][127], 1716)  # 39 columns of grey, less the edge's chroma
 
     def test_expected_counts_add_up(self):
         for p in range(4):
@@ -164,11 +213,12 @@ class JudgeTest(unittest.TestCase):
 class PlanTest(unittest.TestCase):
     def test_plan(self):
         row = {"histogram": {"present": True, "suite": "/usr/bin/vtCaptureTestSuite"}}
-        self.assertEqual(tvsuite.histogram_plan(row), ("/usr/bin/vtCaptureTestSuite", []))
-        suite, items = tvsuite.histogram_plan(row, "headless")
-        self.assertEqual((suite, items[0][1]), (None, "SKIP"))
-        suite, items = tvsuite.histogram_plan({"histogram": {"present": False, "source": "stub"}})
-        self.assertEqual((suite, items[0][1]), (None, "SKIP"))
+        self.assertEqual(tvsuite.histogram_plan(row), ("/usr/bin/vtCaptureTestSuite", [], "try"))
+        self.assertEqual(tvsuite.histogram_plan(row, "headless"), (None, [], "not run"))
+        suite, items, mode = tvsuite.histogram_plan(
+            {"histogram": {"present": False, "source": "stub"}}
+        )
+        self.assertEqual((suite, items[0][1], mode), (None, "GAP", "gap"))
         self.assertIn("stub", items[0][2])
         self.assertEqual(tvsuite.histogram_plan({})[1][0][1], "FAIL")
 

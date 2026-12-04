@@ -209,6 +209,13 @@ class Summary(Gtk.Box):
         self.runtime.set_child(files)
         self.append(self.runtime)
 
+    def set_remote(self, remote):
+        """The Summary of a VM of another host: without what only this machine's VMs have (the
+        stat tiles and the TV picture, the files and runtime details); the inspector and VNC
+        cards hide themselves for it (gui.Manager)."""
+        for widget in (self.tile_grid, self.picture, self.runtime):
+            widget.set_visible(not remote)
+
     # -- layout --
     def follow(self, window):
         """Follow the window's breakpoints (window.blp: medium, narrow): the layout (set_layout),

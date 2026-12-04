@@ -1,0 +1,72 @@
+# LM14A (MStar Muji: MBoot's "LM14A", the kdriver's mxlib/hal/muji; W15A, webOS 2 beehive): the
+# board is a 65UF770V (European DVB, the only archived W15A build), its cmdline in the soc layer
+# (guest/layers/soc/lm14a/rootfs/etc/emulator/board.cmdline, every field's source there).
+# W15B (lm14alite) runs the same chip and the same KADP ABI: soc/lm14alite.toml is this table with
+# its own XC numbering.
+board_cmdline = "/etc/emulator/board.cmdline"
+# W15A's RELEASE.cfg: nContinentIdx 50 ("DE"), LANG_COUNTRY_EU 24, HWSETTING_EU 0 (as W15U's)
+continent = [50, 24, 0]
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W15A 04.26.35: libmali.so.0.1 (Mali Utgard: Mali-400 MP) prints "OpenGL ES 2.0",
+# "OpenGL ES GLSL ES 1.00"
+gles = "2.0"
+
+# mstar-utopia: W15A's libkadaptor.so.0.1.0 and kdrv_lm14a.ko (read from this firmware)
+# - The ABI is W16R's (no utopia32, no lm14): SYS_INFO 0xc0905399 (0x90 bytes, 64-bit fields),
+#   MPOOL_SET 0x80204d04 (its address an offset in its MIU), KERNELDETECT 0xc0204d05.
+# - miu_*: two MIUs of 1 GB (tee/mmap.ini: MIU_DRAM_LEN0 and _LEN1, MIU_INTERVAL 0x80000000), MIU0
+#   at 0x20000000 on the bus (the uImage loads at 0x20208000). MAdp_MPool_Init classifies records
+#   by info.bin's interval alone (no second interval). lx_mem_id 1 and lx_mem2_id 67 (+0x40000000)
+#   are the MMAP records it compares with SYS_INFO's LX_MEM ranges (a mismatch spins forever).
+# - mmap_*: the kernel's mmapger has 88 records (tee/mmap.ini's MMAP_COUNT 0x58; MAdp_SYS_GetMMAP
+#   takes ids up to 86); record 11 (MAD_BASE_BUFFER) is 0x1100000 long (mmap.ini's MAD_R2 length),
+#   as AU_BufInit maps it.
+# - reg_init: the CPU clock word (0x25b070: HAL_CPU_QueryClock's 0xa2000008/value, 1100 MHz), the
+#   CI slot empty (PCMCIA's card-detect bits of non-PM 0x3449, as on W15U) and the chip revision
+#   (PM 0x1e02 high byte 2, as on W15U; MAdp_IIC_Init ignores it and takes the U02 routing).
+# - reg_autoclear: busy bits the drivers poll to clear: the efuse read triggers 0x2000 and 0x204c,
+#   the panel's gamma table load 0x10e0 bit 3 and MLoad 0x1f04 bit 15, read directly; and XC
+#   0x2382 and 0x6c2 bits 8-9 and PQ SRAM 0x2dc0 and 0x25f0 bit 3, which W15A reads through XC's
+#   kernel-mode R2BYTE, as W15U's table has them.
+# - i2c: HWI2C SlaveCfg port<<8|slave (sHWI2CCfg_U02): the micom on channel 1 (port 0, 0x52), the
+#   NVM on channel 2 (port 3, 0xa0, RELEASE.cfg's NVM:2:0xA0) and the analog tuner, a Si2178B
+#   (tvservice's TU_PAL_SI2178B_*), on channel 5 (port 5, 0xc0).
+# - utopia_gpio, gpio_i2c, gpio_pad_level: channel 4 is software I2C bus 0 (sSWI2CCfg_U02) on pads
+#   75/76 (the NTP7515 amplifier at 0x54, RELEASE.cfg's "[i2c]NTP7515:4:0x54:1"), driven through
+#   the kernel-mode GPIO commands (gpio.c); the other buses' pads (1: 113/114, 2: 39/40, 3: 41/42,
+#   4: 45/46, 5: 212/211) read high released, as their pull-ups hold them.
+# - adv_fn009: the OSD volume (AUDIO, module 45, command 90 with LGSEFN009_VARIABLES 186), as on
+#   W15U. audio_info: the DSP base address AUDIO command 2 sets (DSP 2) and GetCommAudioInfo
+#   (command 101) types 62 and 63 from it, the buffers AU_BufInit maps.
+# - xc_window, xc_r2bytemsk, xc_riu: XC's kernel-mode commands in W15A's numbering (SetWindow 19,
+#   GenerateBlackVideo 52, ..ForBothWin 50, EnableMainWindow 244, DisableSubWindow 246,
+#   EnableWindow 194; R2BYTEMSK 211, which mbrg_XC_IsBlackVideoEnable and MDrv_PQ_UpdateBuffer
+#   read), as soc/m2.toml describes them.
+[[modules]]
+name = "mstar-utopia"
+params = [
+    "miu_interval=0x80000000",
+    "miu_len=0x40000000",
+    "miu0_bus=0x20000000",
+    "miu1_bus=0xa0000000",
+    "mmap_ids=88",
+    "mmap_slot=0x800000",
+    "mmap_len=11:0x1100000",
+    "lx_mem_id=1",
+    "lx_mem2_id=67",
+    "lx_mem2_bias=0x40000000",
+    "reg_init=0x1f200000:0x10cc0:0xb070,0x1f200000:0x10cc2:0x25,0x1f200000:0x3448:0xc00,0x1f000000:0x1e02:0x200",
+    """reg_autoclear=0x1f000000:0x2000:0x1,0x1f000000:0x204c:0x1,0x1f000000:0x1310e0:0x8,\
+        0x1f000000:0x131f04:0x8000,0x1f000000:0x132382:0x300,0x1f000000:0x1306c2:0x300,\
+        0x1f000000:0x132dc0:0x8,0x1f000000:0x1325f0:0x8""",
+    "i2c=micom:0x0052,nvm:0x03a0,tuner:0x05c0",
+    "utopia_gpio=1",
+    "gpio_i2c=amp:75:76:0x54",
+    "gpio_pad_level=113:1,114:1,39:1,40:1,41:1,42:1,45:1,46:1,212:1,211:1",
+    "adv_fn009=45:90:186",
+    "audio_info=45:2:2:101:62+0xa60000,63=0x20000",
+    "xc_window=19,52,50,244,246,194",
+    "xc_r2bytemsk=211",
+    "xc_riu=0x1f000000:0x130000",
+]

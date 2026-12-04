@@ -12,11 +12,14 @@ USAGE = """usage: beanjar-viewer BUS_ADDRESS [--size WxH] [--remote] [--remote-l
   [--no-statusbar] [--seconds N] [--straight-alpha] [--cursor-socket PATH] [--video-socket PATH]
   [--ir-socket PATH] [--media-socket PREFIX] [--capture-socket PATH]
   [--no-media] [--hwdec auto|none|TYPE] [--media-wav OUT.wav] [--media-latency MS] [--media-volume 0..2] [--media-mute]
-  [--sound-status PATH]
+  [--sound-status PATH] [--tv-volume follow|ignore]
   [--no-audio] [--audio-wav OUT.wav] [--sdl-audio] [--media-silent] [--ui-dir DIR]
   [--capture OUT.ppm --capture-every MS] [--capture-control FILE --capture-every MS]
   [--hide-planes video,ui,cursor] (planes left out at start; More shows or hides them)
   [--elements] (the Elements layer on at start) [--grab OUT.png --grab-every MS]
+or: beanjar-viewer --vm HOST/NAME [--bitrate KBITS] [--latency-probe MS] [--size WxH] [--remote]
+  [--remote-layout ...] [--hwdec auto|none|TYPE] [--no-audio] [--seconds N] [--elements]
+  (a VM on another host, through the manager's pipes; docs/user/viewing.md)
 or: beanjar-viewer BUS_ADDRESS --headless [--seconds N] [--replay FILE] [--screenshot OUT.ppm
   [--screenshot-every MS] [--osd-alpha]] [--no-osd] ...   (viewer-headless)
 or: beanjar-viewer --remote-preview OUT.ppm [--remote-layout normal|netcast|simplesmart|japan|service] [--remote-press KEY]
@@ -33,6 +36,7 @@ VALUED = (
     "media-latency",
     "media-volume",
     "sound-status",
+    "tv-volume",
     "audio-wav",
     "hide-planes",
 )
@@ -57,6 +61,9 @@ def parse(args):
         "elements": False,
         "grab": None,
         "grab_every": 0,
+        "vm": None,
+        "bitrate": None,
+        "probe": None,
     }
     i = 0
     while i < len(args):
@@ -113,6 +120,27 @@ def parse(args):
             o["grab_every"] = int(value)
             i += 2
             continue
+        if name == "vm" and value:
+            from .remote_vm import split_target
+
+            try:
+                split_target(value)
+            except ValueError as e:
+                raise SystemExit(f"viewer: --vm: {e}")
+            o["vm"] = value
+            i += 2
+            continue
+        if name in ("bitrate", "latency-probe") and value:
+            try:
+                n = int(value)
+            except ValueError:
+                n = -1
+            low, high = (100, 50000) if name == "bitrate" else (100, 60000)
+            if not low <= n <= high:
+                raise SystemExit(f"viewer: --{name} is {low} to {high}")
+            o["bitrate" if name == "bitrate" else "probe"] = n
+            i += 2
+            continue
         if name == "no-statusbar":
             o["statusbar"] = False
             i += 1
@@ -149,6 +177,10 @@ def parse(args):
         raise SystemExit(
             "viewer: --capture-every needs --capture OUT.ppm or --capture-control FILE"
         )
+    if o["vm"] and o["address"]:
+        raise SystemExit("viewer: a BUS_ADDRESS or --vm HOST/NAME, not both")
+    if (o["bitrate"] or o["probe"]) and not o["vm"]:
+        raise SystemExit("viewer: --bitrate and --latency-probe are for --vm HOST/NAME")
     if bool(o["grab"]) != bool(o["grab_every"]):
         raise SystemExit("viewer: --grab OUT.png and --grab-every MS go together")
     return o
@@ -193,12 +225,16 @@ def shot_name(shot, ms):
 
 
 def socket_dir(address):
-    """The launcher's sockets (qemu.pid, viewer-qmp.sock, ...) sit next to the D-Bus socket."""
+    """The launcher's run files (qemu.pid, vm-info.toml, ...) and its sockets (viewer-qmp.sock, ...):
+    the VM's run directory, which the D-Bus socket's directory links as run/ (beanjar.base
+    make_sock_dir), else the D-Bus socket's directory itself."""
     prefix = "unix:path="
     if not address.startswith(prefix):
         return None
     path = unquote(address[len(prefix) :]).split(",")[0]
-    return os.path.dirname(path)
+    sockets = os.path.dirname(path)
+    run = os.path.join(sockets, "run")
+    return os.path.realpath(run) if os.path.islink(run) else sockets
 
 
 def vm_name(sockets):
@@ -282,7 +318,7 @@ def prefer_d3d12():
 
 def main(args):
     o = parse(args)
-    if o["preview"] is None and not o["address"]:
+    if o["preview"] is None and not o["address"] and not o["vm"]:
         raise SystemExit(USAGE.rstrip())
     prefer_d3d12()
     try:
@@ -311,17 +347,38 @@ def main(args):
 
 
 def run(o):
-    from gi.repository import Adw, Gio, GLib
-
-    from . import core as corelib
     from . import ui
 
     if o["ui_dir"]:
         ui.use_dir(o["ui_dir"])  # before the window's templates are loaded
+    session = None
+    if o["vm"]:
+        # a VM on another host: its picture, sound and input through the manager's pipes
+        from .remote_vm import RemoteError, RemoteVm
+
+        session = RemoteVm(o["vm"], audio=("no-audio", None) not in o["core"])
+        try:
+            info = session.prepare()
+        except (RemoteError, OSError) as e:
+            raise SystemExit(f"viewer: {o['vm']}: {e}")
+        sockets = None
+    else:
+        sockets = socket_dir(o["address"])
+        info = vm_info(sockets or "")
+    try:
+        return run_viewer(o, sockets, info, session)
+    finally:
+        if session:
+            session.close()
+
+
+def run_viewer(o, sockets, info, session):
+    from gi.repository import Adw, Gio, GLib
+
+    from . import core as corelib
+    from . import devices, ui
     from .window import ViewerPane, ViewerWindow
 
-    sockets = socket_dir(o["address"])
-    info = vm_info(sockets or "")
     selected_layout = remote_layout(o["layout"], info)
 
     # The core's SIGINT/SIGTERM handling (clean quit, then a hard stop); PyGObject must not
@@ -329,7 +386,13 @@ def run(o):
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     corelib.install_signals()
     core = corelib.Core()
-    core.option("address", o["address"])
+    if session:
+        for name, value in session.open(o["bitrate"]):
+            core.option(name, value)
+        if o["probe"]:
+            core.option("remote-probe", o["probe"])
+    else:
+        core.option("address", o["address"])
     w, h = o["size"]
     core.option("size", f"{w}x{h}")
     for name, value in o["core"]:
@@ -356,14 +419,26 @@ def run(o):
             remote=o["remote"],
             remote_layout=selected_layout,
             firmware_layout=remote_layout("auto", info) if info else None,
+            # a VM on another host: the bar has the link field and the host's numbers (its
+            # status pipe); the device buttons run their commands for HOST/NAME
             statusbar=o["statusbar"],
+            link_host=session.host if session else None,
+            remote_devices=(session.name, devices.remote_capabilities(session.show))
+            if session
+            else None,
             local_key=info.get("local_key"),
             touch=bool(info.get("touch")),
             portrait=bool(info.get("portrait")),
             vm_name=vm_name(sockets),
             on_quit=lambda: GLib.idle_add(lambda: (quit_requested(), False)[1]),
         )
-        title, subtitle, window_title = titles(vm_name(sockets), info)
+        if session and pane.stats is not None:
+            # the host's numbers into the bar, from its `status pipe`
+            session.start_status(
+                lambda snap: GLib.idle_add(lambda: (pane.stats.feed(snap), False)[1]),
+                lambda: GLib.idle_add(lambda: (pane.stats.end(), False)[1]),
+            )
+        title, subtitle, window_title = titles(o["vm"] or vm_name(sockets), info)
         win = ViewerWindow(
             app, pane, o["size"], title=title, subtitle=subtitle, window_title=window_title
         )
@@ -402,7 +477,8 @@ def run(o):
             # as headless --screenshot-every: OUT-<ms after the first scanout>.ppm at 960x540 (the
             # composite: the decoded video under the OSD), whatever the window's size; with
             # --capture-control FILE, only while FILE exists, into the OUT.ppm its first line names,
-            # OUT-<ms since then>.ppm at 480x270 (scripts/regress's decode cases)
+            # OUT-<ms since then>.ppm at 960x540 too (scripts/regress's web cases, whose video's QR
+            # codes it must read: tests/regress/lib/tvsuite.py media_facts)
             first = {}
 
             def control():
@@ -422,7 +498,7 @@ def run(o):
                         out = control()
                         if out != first.get("out"):
                             first.update(out=out, t=now, next=0)
-                    out, size = first.get("out"), (480, 270)
+                    out, size = first.get("out"), (960, 540)
                     if not out:
                         return True
                 else:

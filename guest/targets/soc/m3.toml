@@ -71,6 +71,11 @@ lgemu = [
     "i2c_buses=0,1,2,3,4,5,6", "i2c_dev=micom:4:0x29,nvm:6:0x50,amp:0:0x2a,amp:0:0x2b",
 ]
 
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W18R 05.50.70: bsppart's libmali.so.0.1 prints "OpenGL ES 2.0", "OpenGL ES GLSL ES 1.00"
+# (Mali Utgard)
+gles = "2.0"
+
 [[modules]]
 name = "mstar-utopia"
 params = [

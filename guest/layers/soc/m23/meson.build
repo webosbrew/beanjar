@@ -13,6 +13,3 @@
 #   etc/emulator/board-dvb.cmdline    the same hardware's DVB board
 
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
-# The OpenGL ES version of the chip's GPU (gl_es_version), at most which the gl layer's Mesa gives a
-# context: W23M's libmali is O22's file per release, "OpenGL ES 3.2" (o22's table)
-gl_es_version = '3.2'

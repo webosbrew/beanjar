@@ -53,7 +53,10 @@ static GstStaticPadTemplate src_template =
 
 #define R G_PARAM_READABLE
 #define W G_PARAM_WRITABLE
-/* As gst-inspect-1.0 lists GstLXVideoDec's (W17H, under qemu-user). */
+/* As gst-inspect-1.0 lists GstLXVideoDec's (W17H, under qemu-user). W19H's (LX_M16P3:
+ * libgstlxvideodec.so, plugin lxvideodec; gst-inspect of W19H 05.50.00) has is-svp and
+ * is-dolby-dual-svp in place of svp-version, shvc-layer after dolby-vision-layer, and the modern
+ * plugin's acquire-vdec-handle, corrupted-frame and forced-preroll actions. */
 #ifdef O22N2_MEDIA
 #include "o22n2-lxvideodec-props.h"
 #else
@@ -64,7 +67,12 @@ enum {
     P_ENLARGE_MAX_LATENESS,
     P_INTERLEAVING_TYPE,
     P_UNDECODED_SIZE,
+#ifdef LX_M16P3
+    P_IS_SVP,
+    P_IS_DOLBY_DUAL_SVP,
+#else
     P_SVP_VERSION,
+#endif
     P_APP_TYPE,
     P_STREAM_WIDTH,
     P_STREAM_HEIGHT,
@@ -83,7 +91,12 @@ enum {
     P_CLIP_MODE,
     P_DPB_COMPRESS,
     P_DOLBY_VISION_LAYER,
+#ifdef LX_M16P3
+    P_SHVC_LAYER,
+    N_PROPS = P_SHVC_LAYER
+#else
     N_PROPS = P_DOLBY_VISION_LAYER
+#endif
 };
 static const struct prop_def props[N_PROPS] = {
     {"decoded-size", "Decoded Data Length", G_TYPE_UINT64, 0, NULL, R},
@@ -92,9 +105,15 @@ static const struct prop_def props[N_PROPS] = {
     {"enlarge-max-lateness", "Enable check PTS for WiDi", G_TYPE_BOOLEAN, 0},
     {"interleaving-type", "support vudu 3D", G_TYPE_INT, 0},
     {"undecoded-size", "amount of undecoded data in CPB(bytes)", G_TYPE_UINT64, 0, NULL, R},
+#ifdef LX_M16P3
+    {"is-svp", "Secure Video Path. 0 for normal play, 1 for Netflix VP9 SVP", G_TYPE_UINT, 0},
+    {"is-dolby-dual-svp", "Secure Video Path. 0 for normal play, 1 for Netflix VP9 SVP",
+     G_TYPE_UINT, 0},
+#else
     {"svp-version",
      "Secure Video Path. 0 for normal play, 10 for WebOS 1.0 SVP, 20 for WebOS 1.5 SVP.",
      G_TYPE_UINT, 0},
+#endif
     {"app-type", "Set application type", G_TYPE_STRING, 0},
     {"stream-width", "stream-width", G_TYPE_INT, 0, NULL, R},
     {"stream-height", "stream-height", G_TYPE_INT, 0, NULL, R},
@@ -114,6 +133,9 @@ static const struct prop_def props[N_PROPS] = {
     {"clip-mode", "clip mode on/off", G_TYPE_BOOLEAN, 0},
     {"dpb-compress", "Do DPB Compression if possible", G_TYPE_BOOLEAN, 1},
     {"dolby-vision-layer", "Dolby-vision video layer", G_TYPE_STRING, 0, "none"},
+#ifdef LX_M16P3
+    {"shvc-layer", "SHVC layer", G_TYPE_STRING, 0, "none"},
+#endif
 };
 #endif
 
@@ -262,7 +284,7 @@ static void gst_lx_video_dec_class_init(GstLXVideoDecClass *klass)
     g_signal_new("convert-frame", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION,
                  G_STRUCT_OFFSET(GstLXVideoDecClass, convert_frame), NULL, NULL,
                  g_cclosure_marshal_generic, GST_TYPE_BUFFER, 1, GST_TYPE_CAPS);
-#ifdef O22N2_MEDIA
+#if defined(O22N2_MEDIA) || defined(LX_M16P3)
     /* No guest VDEC handle or decoded-frame readback exists. GObject's default
      * pointer/buffer action result is NULL, never a fabricated hardware handle. */
     g_signal_new("acquire-vdec-handle", G_TYPE_FROM_CLASS(klass),
@@ -270,8 +292,13 @@ static void gst_lx_video_dec_class_init(GstLXVideoDecClass *klass)
                  G_TYPE_POINTER, 2, G_TYPE_UINT, GST_TYPE_CAPS);
     g_signal_new("corrupted-frame", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION,
                  0, NULL, NULL, g_cclosure_marshal_VOID__VOID, G_TYPE_NONE, 0);
+#ifdef LX_M16P3
+    g_signal_new("forced-preroll", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION, 0,
+                 NULL, NULL, g_cclosure_marshal_VOID__VOID, G_TYPE_NONE, 0);
+#else
     g_signal_new("forced-preroll", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION, 0,
                  NULL, NULL, g_cclosure_marshal_VOID__BOOLEAN, G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
+#endif
 #endif
     gst_element_class_add_pad_template(element, gst_static_pad_template_get(&sink_template));
     gst_element_class_add_pad_template(element, gst_static_pad_template_get(&src_template));
@@ -313,7 +340,16 @@ static gboolean plugin_init(GstPlugin *plugin)
                                 gst_lx_video_dec_plain_get_type());
 }
 
+#ifdef LX_OMX_BUNDLE
+/* One plugin with the other LX video element (src/lxomx.c: W15H's libgstomx-1.0.so) */
+gboolean lxvideodec_register(GstPlugin *plugin);
+gboolean lxvideodec_register(GstPlugin *plugin)
+{
+    return plugin_init(plugin);
+}
+#else
 #define PACKAGE "beanjar"
 GST_PLUGIN_DEFINE(GST_VERSION_MAJOR, GST_VERSION_MINOR, lxvideodec,
                   "LG's LX video decoder for the emulator", plugin_init, "1.0", "LGPL", PACKAGE,
                   "Beanjar")
+#endif

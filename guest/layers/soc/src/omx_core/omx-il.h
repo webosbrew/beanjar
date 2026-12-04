@@ -41,6 +41,7 @@ typedef union {
 #define OMX_ErrorIncorrectStateOperation 0x80001018u
 #define OMX_ErrorSameState               0x80001012u
 #define OMX_ErrorTunnelingUnsupported    0x80001024u
+#define OMX_ErrorPortsNotCompatible      0x8000100Cu
 #define OMX_ErrorNoMore                  0x8000100Eu
 
 /* OMX_STATETYPE */
@@ -228,6 +229,55 @@ typedef struct {
     OMX_U32 eFormat;         /* 32 */
 } OMX_AUDIO_PARAM_MP3TYPE;
 
+/* The clock's (OMX IL 1.1 section 3.1.5 and 8.13): times in microseconds, scales in Q16 */
+#define OMX_IndexConfigTimeScale               0x09000001u
+#define OMX_IndexConfigTimeClockState          0x09000002u
+#define OMX_IndexConfigTimeCurrentMediaTime    0x09000004u
+#define OMX_IndexConfigTimeCurrentWallTime     0x09000005u
+#define OMX_IndexConfigTimeClientStartTime     0x09000009u
+#define OMX_TIME_ClockStateRunning             0u
+#define OMX_TIME_ClockStateWaitingForStartTime 1u
+#define OMX_TIME_ClockStateStopped             2u
+#define OMX_TIME_UpdateScaleChanged            1u
+#define OMX_TIME_UpdateClockStateChanged       2u
+
+typedef struct {
+    OMX_U32 nSize;
+    OMX_VERSIONTYPE nVersion;
+    OMX_S32 xScale; /* 8 */
+} OMX_TIME_CONFIG_SCALETYPE;
+
+typedef struct {
+    OMX_U32 nSize;
+    OMX_VERSIONTYPE nVersion;
+    OMX_U32 eState;       /* 8 */
+    OMX_TICKS nStartTime; /* 16 */
+    OMX_TICKS nOffset;    /* 24 */
+    OMX_U32 nWaitMask;    /* 32 */
+} OMX_TIME_CONFIG_CLOCKSTATETYPE;
+
+typedef struct {
+    OMX_U32 nSize;
+    OMX_VERSIONTYPE nVersion;
+    OMX_U32 nPortIndex;   /* 8 */
+    OMX_TICKS nTimestamp; /* 16 */
+} OMX_TIME_CONFIG_TIMESTAMPTYPE;
+
+typedef struct {
+    OMX_U32 nSize;
+    OMX_VERSIONTYPE nVersion;
+    OMX_U32 nClientPrivate;         /* 8 */
+    OMX_U32 eUpdateType;            /* 12 */
+    OMX_TICKS nMediaTimestamp;      /* 16 */
+    OMX_TICKS nOffset;              /* 24 */
+    OMX_TICKS nWallTimeAtMediaTime; /* 32 */
+    OMX_S32 xScale;                 /* 40 */
+    OMX_U32 eState;                 /* 44 */
+} OMX_TIME_MEDIATIMETYPE;
+
+_Static_assert(sizeof(OMX_TIME_CONFIG_CLOCKSTATETYPE) == 40, "clock state");
+_Static_assert(sizeof(OMX_TIME_CONFIG_TIMESTAMPTYPE) == 24, "timestamp");
+_Static_assert(sizeof(OMX_TIME_MEDIATIMETYPE) == 48, "media time");
 _Static_assert(sizeof(OMX_BUFFERHEADERTYPE) == 80, "buffer header");
 _Static_assert(__builtin_offsetof(OMX_BUFFERHEADERTYPE, nTimeStamp) == 56, "nTimeStamp");
 _Static_assert(__builtin_offsetof(OMX_BUFFERHEADERTYPE, nFlags) == 64, "nFlags");

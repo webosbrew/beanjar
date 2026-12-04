@@ -19,6 +19,11 @@ lgemu = [
     "i2c_buses=0,1,2,3,4,5", "i2c_dev=nvm:4:0x50,amp:0:0x2a,amp:0:0x2b", "snd_ctls=1", "earc=1",
 ]
 
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W23P 13.41.13 and 23.25.55: libGLESv2_PVR_MESA.so prints "OpenGL ES 3.2 build
+# 1.15@5986747"; 33.31.61 and 43.22.76 "OpenGL ES 3.2 build 24.1@6525005" (PowerVR BXE-4-32)
+gles = "3.2"
+
 # gpio_usb_vbus and gpio_level: the USB ports' power switches and overcurrent inputs
 # (soc/k6lp.toml says how they were read)
 [[modules]]

@@ -1,6 +1,11 @@
 # the bootloader's parameters (the soc layer's), in the webOS root
 board_cmdline = "/etc/emulator/board.cmdline"
 
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: WT1H 05.06.10: usr/lib/libGLESv2.so.2.0 prints "OpenGL ES 3.0 build 1.3@2793094"
+# (PowerVR Rogue Han)
+gles = "3.0"
+
 # the SoC vendor's kernel drivers its userland needs, emulated (guest/initramfs/rootfs/init loads them
 # after lgemu.ko).
 # LG's kdrivers under KADP: /proc/lg/base, the chip

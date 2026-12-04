@@ -1,0 +1,2 @@
+# LG OLED evo C2 55", the Japanese model (o22's board-arib.cmdline): the global C2's hardware
+base = "OLED55C21LA"

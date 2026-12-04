@@ -3,6 +3,21 @@
 # Only a European DVB build exists (HE_DTV_W15L_AFAAABAA). docs/research/mediatek-mtka5lr.md.
 models = ["W15L"]
 
+# Media APIs seen passing on W15L firmware, scripts/regress --tv --media, the current judges:
+# - audio (volume down and mute through mtk.ko's LGSE FN009) in run t09-mtk-a1 on a ROCK Pi 4 (KVM).
+# - H.264 with <video> and Media Source, smp (the old ABI) and lgnc in run t09-mtk-a2 on a ROCK Pi 4
+#   (KVM), through the gst-omx and direct HAL stand-ins and mtk.ko's video windows.
+[capabilities]
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.lgnc = "works"
+capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }
+media.ndl1 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+media.ndl2 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+
 # The peripheral modules W15L's own kernel has (its modules.builtin, 3.10.27-p.31.bighorn.mtka5lr):
 # USB HID with only the Logitech and Sony gamepad drivers, xpad, UVC, storage, USB audio and CDC
 # ACM; the serial drivers ipw, option and pl2303 (no ftdi_sio, no sierra); FAT, NTFS (ntfs3 here;

@@ -143,11 +143,14 @@ class Monitor:
     """One QEMU's lifecycle monitor. After start(): reset is the SHUTDOWN reason if it was a restart
     (RESET_REASONS), disk_full the BLOCK_IO_ERROR data of a write that hit ENOSPC (QEMU was then
     told to quit), connected whether QEMU connected. on_reset() runs at a restart's SHUTDOWN, before
-    QEMU exits; on_ready() once the monitor is up and the recorded USB devices (devices()) are back."""
+    QEMU exits; on_ready() once the monitor is up and the recorded USB devices (devices()) are back.
+    A reset for which is_poweroff() answers true is a power-off: the guest powers off by a reset
+    (no device shutdown for a virtio reset to race the disks in), which it announces first."""
 
-    def __init__(self, path, say, devices=list, on_reset=None, on_ready=None):
+    def __init__(self, path, say, devices=list, on_reset=None, on_ready=None, is_poweroff=None):
         self.path, self.say, self.devices = path, say, devices
         self.on_reset, self.on_ready = on_reset, on_ready
+        self.is_poweroff = is_poweroff or (lambda: False)
         self.reset = None
         self.disk_full = None
         self.connected = False
@@ -224,7 +227,9 @@ class Monitor:
 
     def _event(self, f, msg):
         name, data = msg.get("event"), msg.get("data") or {}
-        if name == "SHUTDOWN" and data.get("reason") in RESET_REASONS:
+        if name == "SHUTDOWN" and data.get("reason") in RESET_REASONS and self.is_poweroff():
+            self.say("beanjar: the guest powered off (by a reset it announced)")
+        elif name == "SHUTDOWN" and data.get("reason") in RESET_REASONS:
             self.reset = data["reason"]
             if self.on_reset:
                 self.on_reset()

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-# In the guest, as root (tests/regress/virtcam/run-camera.py runs it over beanjar ares-shell --root): the
+# In the guest, as root (tests/regress/virtcam/run-camera.py runs it over beanjar shell): the
 # USB camera VID:PID as the stack sees it, and a preview through LG's camera service for SECS
 # seconds.
 #

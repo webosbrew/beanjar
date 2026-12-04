@@ -8,7 +8,9 @@
 # src/video, whose GLib version they share.
 direct_args = ['-DMEDIAPORT_CORE', '-Wno-unused-parameter', '-Wno-missing-field-initializers',
   '-DGLIB_VERSION_MIN_REQUIRED=GLIB_VERSION_' + gst_set['glib'],
-  '-DGLIB_VERSION_MAX_ALLOWED=GLIB_VERSION_' + gst_set['glib']]
+  '-DGLIB_VERSION_MAX_ALLOWED=GLIB_VERSION_' + gst_set['glib'],
+  # the audio HAL's first mixer index (hal-audio-direct.c): 4, or the chip's table's
+  '-DFIRST_MIXER=' + get_variable('hal_audio_direct_mixer0', 4).to_string()]
 direct_link = ['-Wl,-z,defs', '-Wl,--allow-shlib-undefined', '-Wl,--as-needed', '-pthread']
 direct_link_depends = []
 fw_questions += 'lib usr/lib/libglib-2.0.so.0'

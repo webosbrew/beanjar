@@ -66,12 +66,40 @@ class BootConfTest(unittest.TestCase):
             params = conf["MODULE_PARAMS_lgemu"].split()
             # its windows: four on O24 (its kernel's video30 to video33), two elsewhere
             self.assertIn(f"v4l2_vsc={4 if chip == 'o24' else 2}", params)
-            # The scaler's panel space: UHD, but the StanbyME's (lm21u) panel is FHD.
-            screen = "1920,1080" if chip == "lm21u" else "3840,2160"
-            self.assertIn(f"vsc_screen={screen}", params)
+            # the panel is the board's (prepare: targets.vsc_panel), not the target's
+            self.assertFalse(any(w.startswith("vsc_screen=") for w in params))
             self.assertFalse(
                 any(w.startswith("v4l2_vsc=") for w in conf["MODULE_PARAMS_lg115x"].split())
             )
+
+    def test_vsc_panel(self):
+        # The scaler's panel space is the board's panel (hwopt digit 3): UD on O22's and LM21's
+        # boards, FHD on the StanbyME's (lm21u), 8K on W21K's QNED99 (e60n, hwopt digit 3 = 3, which
+        # W21K's hw-option-gen decodes as panelResolution 8K); another model of the chip with
+        # another digit gets its own; none without the scaler's model.
+        for name, screen in (
+            ("o22-mullet", "3840,2160"),
+            ("lm21a-kisscurl", "3840,2160"),
+            ("lm21u-kisscurl", "1920,1080"),
+            ("e60n-kisscurl", "7680,4320"),
+        ):
+            target = targets.by_name(name)
+            hwopt = nvm.board_params(target).get("hwopt")
+            self.assertEqual(
+                targets.vsc_panel(target, hwopt), {"lgemu": (f"vsc_screen={screen}",)}, name
+            )
+        e60n = targets.by_name("e60n-kisscurl")
+        uhd = "5022" + nvm.board_params(e60n)["hwopt"][4:]
+        self.assertEqual(targets.vsc_panel(e60n, uhd), {"lgemu": ("vsc_screen=3840,2160",)})
+        self.assertEqual(targets.vsc_panel(targets.by_name("k7lp-kisscurl"), uhd), {})
+        # K2L's rtk.ko takes the panel from the board too (W16K's 55UH7650: digit 3 = 2, UD)
+        k2l = targets.by_name("k2l-dreadlocks")
+        self.assertEqual(
+            targets.vsc_panel(k2l, nvm.board_params(k2l).get("hwopt")),
+            {"rtk": ("vsc_screen=3840,2160",)},
+        )
+        with self.assertRaises(targets.Error):
+            targets.vsc_panel(e60n, "502f")
 
     def test_v4l2_capture(self):
         """video60 (v4l2_capture=1) is the chip's vendor module's, on every captureservice target
@@ -95,14 +123,14 @@ class BootConfTest(unittest.TestCase):
                 self.assertLessEqual(len(vendor), 1)
 
     def test_far_field_mic(self):
-        """lgemu.ko's mic=1 is the board's model's own hardware (Soc.mic): the C2's O22 board line
+        """lgemu.ko's mic=1 follows the chip's wiring (Soc.mic_wired): the C2's O22 board line
         alone, never another chip's that borrows its row (o22n, o22n2), and never from the
         firmware's generators."""
         for target in targets.all_targets():
             with self.subTest(target=targets.name(target)):
                 s = targets.soc(target)
                 want = target[0] == "o22"
-                self.assertEqual(s.mic, want)
+                self.assertEqual(s.mic_wired, want)
         for target in (
             ("o22", "ponytail"),
             ("o22", "queue"),
@@ -577,7 +605,7 @@ class BootConfTest(unittest.TestCase):
             (("lm21a", "kisscurl"), True),
             (("k7lp", "kisscurl"), True),
             (("k6lp", "jhericurl"), True),
-            (("k6hp", "jhericurl"), False),
+            (("k6hp", "jhericurl"), True),
         ):
             with self.subTest(target=target):
                 derived = {
@@ -599,13 +627,18 @@ class BootConfTest(unittest.TestCase):
         base = {"pl2303", "option", "sierra"}
         expect = {
             "h13-afro": {"ftdi_sio", "pl2303", "option"},
+            "m14-afro": {"ftdi_sio", "pl2303", "option"},
             "m14-beehive": base | {"ftdi_sio"},
+            "h15-beehive": base | {"ftdi_sio"},
             "m2-dreadlocks": base | {"ipw"},
+            "m16-dreadlocks": base | {"ftdi_sio"},
+            "m16lite-dreadlocks": base | {"ftdi_sio"},
             "m16p-dreadlocks2": base | {"ftdi_sio"},
             "m16plite-dreadlocks2": base | {"ftdi_sio"},
             "m16pp-goldilocks": base | {"ftdi_sio"},
             "m16pplite-goldilocks": base | {"ftdi_sio"},
             "m16p3-goldilocks2": base | {"ftdi_sio"},
+            "o18-goldilocks": base | {"ftdi_sio"},
             "o18-goldilocks2": base | {"ftdi_sio"},
             "o18k-goldilocks2": base | {"ftdi_sio"},
             "m2r-dreadlocks2": base | {"ipw"},
@@ -619,6 +652,8 @@ class BootConfTest(unittest.TestCase):
             "lm14-netcast45": set(),
             "h13-netcast4": set(),
             "lm15u-beehive": base | {"ftdi_sio"},
+            "lm14a-beehive": {"pl2303", "option", "ipw"},
+            "lm14alite-beehive": {"pl2303", "option", "ipw"},
             "mtka5lr-beehive": {"pl2303", "option", "ipw"},
             "lm21a-kisscurl": base | {"ipw"},
             "lm21u-kisscurl": base | {"ipw"},
@@ -632,6 +667,7 @@ class BootConfTest(unittest.TestCase):
             "m23-ombre": base | {"ftdi_sio"},
             "m23-ponytail": base | {"ftdi_sio"},
             "m23-queue": base | {"ftdi_sio", "ch341", "cp210x"},
+            "o20-jhericurl": base | {"ftdi_sio"},
             "o20n-kisscurl": base | {"ftdi_sio"},
             "e60n-kisscurl": base | {"ftdi_sio"},
             "o22-mullet": base | {"ftdi_sio"},
@@ -696,6 +732,9 @@ class BootConfTest(unittest.TestCase):
                 "h13-afro",
                 "h13-netcast4",
                 "lm14-netcast45",
+                "lm14a-beehive",
+                "lm14alite-beehive",
+                "m14-afro",
                 "m2-simplesmart",
                 "mtka5lr-beehive",
             ):
@@ -1065,6 +1104,26 @@ class BootConfTest(unittest.TestCase):
             )
             self.assertEqual(params["lgemu"][-1], "accel_mg=-1000,0,0")
 
+    def test_xc_panel(self):
+        """mstar-utopia.ko places XC's windows in the board's panel: its board.cmdline's hwopt=
+        panel digit, UD 3840x2160 on W15U's and W18A's UHD boards, FHD on M2's and M3's; chips
+        whose module models no XC window get none."""
+        cases = {
+            ("lm15u", "beehive"): ("xc_panel=3840,2160",),
+            ("lm18a", "goldilocks"): ("xc_panel=3840,2160",),
+            ("m2", "dreadlocks"): ("xc_panel=1920,1080",),
+            ("m2r", "dreadlocks2"): ("xc_panel=1920,1080",),
+            ("m3", "goldilocks"): ("xc_panel=1920,1080",),
+            ("m3r", "goldilocks2"): ("xc_panel=1920,1080",),
+        }
+        for target, want in cases.items():
+            hwopt = nvm.board_params(target).get("hwopt")
+            self.assertEqual(targets.xc_panel(target, hwopt), {"mstar-utopia": want}, target)
+        hwopt = nvm.board_params(("lm21a", "kisscurl")).get("hwopt")
+        self.assertEqual(targets.xc_panel(("lm21a", "kisscurl"), hwopt), {})
+        with self.assertRaises(targets.Error):
+            targets.xc_panel(("lm15u", "beehive"), "212904001005002000")
+
     def test_light_sensor(self):
         """The ambient light sensor is the board's: its digitalEye names the type, the chip
         the channel (libdile_i2c's LIGHT_SENSOR rows: 5 on LM21/K7/K8, 1 on O22), at 7-bit 0x10;
@@ -1422,6 +1481,7 @@ class BootConfTest(unittest.TestCase):
                 "e60n-kisscurl",
                 "h13-afro",
                 "h13-netcast4",
+                "h15-beehive",
                 "k24-ombre",
                 "k24-ponytail",
                 "k24-queue",
@@ -1456,6 +1516,8 @@ class BootConfTest(unittest.TestCase):
                 "k8lpn2-queue",
                 "kf23f-number1",
                 "lm14-netcast45",
+                "lm14a-beehive",
+                "lm14alite-beehive",
                 "lm15u-beehive",
                 "lm18a-goldilocks",
                 "lm21a-kisscurl",
@@ -1466,7 +1528,10 @@ class BootConfTest(unittest.TestCase):
                 "lm21ann-queue",
                 "lm21u-kisscurl",
                 "lm21u-ombre",
+                "m14-afro",
                 "m14-beehive",
+                "m16-dreadlocks",
+                "m16lite-dreadlocks",
                 "m16p-dreadlocks2",
                 "m16p3-goldilocks2",
                 "m16plite-dreadlocks2",
@@ -1482,8 +1547,10 @@ class BootConfTest(unittest.TestCase):
                 "m3-goldilocks",
                 "m3r-goldilocks2",
                 "mtka5lr-beehive",
+                "o18-goldilocks",
                 "o18-goldilocks2",
                 "o18k-goldilocks2",
+                "o20-jhericurl",
                 "o20n-kisscurl",
                 "o22-mullet",
                 "o22-number1",
@@ -1533,15 +1600,22 @@ class BootConfTest(unittest.TestCase):
             {targets.name(p): nvm.board_ram(p) for p in targets.all_targets()},
             {
                 "h13-afro": 3072,
+                "m14-afro": 1536,
                 "m14-beehive": 1536,
+                "h15-beehive": 3072,
                 "lm15u-beehive": 2560,
+                "lm14a-beehive": 2048,
+                "lm14alite-beehive": 2048,
                 "mtka5lr-beehive": 1536,
                 "m2-dreadlocks": 1280,
+                "m16-dreadlocks": 1536,
+                "m16lite-dreadlocks": 1536,
                 "m16p-dreadlocks2": 1536,
                 "m16plite-dreadlocks2": 1536,
                 "m16pp-goldilocks": 1536,
                 "m16pplite-goldilocks": 1536,
                 "m16p3-goldilocks2": 1536,
+                "o18-goldilocks": 3072,
                 "o18-goldilocks2": 3072,
                 "o18k-goldilocks2": 3072,
                 "m2r-dreadlocks2": 1280,
@@ -1578,6 +1652,7 @@ class BootConfTest(unittest.TestCase):
                 "m23-ombre": 1536,
                 "m23-ponytail": 1536,
                 "m23-queue": 1536,
+                "o20-jhericurl": 3072,
                 "o20n-kisscurl": 3072,
                 "e60n-kisscurl": 4096,
                 "o22-mullet": 2560,

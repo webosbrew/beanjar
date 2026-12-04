@@ -13,10 +13,12 @@ are the release's (targets.Release.nvm, Nvm):
     (Nvm.tool_option_*: seven 16-bit words from +4 on webOS 1, eight on webOS 2, nine 32-bit
     words from +8 on webOS 3);
   - on webOS 3 the ContinentOptionDB (gContinentOptDB), which tvconfig-gen aborts without, set to
-    the model's area (targets.Soc.continent) from the firmware's continent table;
+    the model's area (targets.board_continent: Soc.continent, or its model_boards entry's) from
+    the firmware's continent table;
   - on webOS 3 the Last_Input_info DB (gLastInputInfoDB, the TV input), which tvservice writes
     only in factory mode or before FirstUse has run (Nvm.lastinput_offset);
-  - on webOS 4 the ToolOptionDB's input-port bytes (Nvm.inputs_field), the model's (Soc.inputs):
+  - on webOS 4 the ToolOptionDB's input-port bytes (Nvm.inputs_field), the model's
+    (targets.board_inputs):
     the user input map, which tvservice reads only with ToolOpt2's input index 0 (otherwise it
     takes the firmware's row of that index);
   - the FactoryDB (gFactoryDB, Nvm.factory_offset) as the factory leaves it: substrate mode off,
@@ -197,17 +199,9 @@ def board_params(target, tree=paths.TREE, broadcast=None, model=None):
     retail model model: targets.board_cmdline), as guest/initramfs/rootfs/init puts it on /proc/cmdline
     (comment lines left out, the first NAME= of each; the debugMode of the VM's setting is
     board_words'.)"""
-    path = tree.src(targets.board_cmdline_src(target, broadcast, model))
-    out = {}
-    with open(path) as f:
-        for text in f:
-            if text.startswith("#"):
-                continue
-            for word in text.split():
-                name, eq, value = word.partition("=")
-                if eq and name not in out:
-                    out[name] = value
-    return out
+    return targets.board_cmdline_params(
+        tree.src(targets.board_cmdline_src(target, broadcast, model))
+    )
 
 
 def board_words(target, tree=paths.TREE, broadcast=None, debug_mode=None, model=None):
@@ -556,8 +550,8 @@ def new_chip(
             board,
             serial or board.get("serialNum", ""),
             say,
-            targets.soc(target).continent,
-            targets.soc(target).inputs,
+            targets.board_continent(target, model),
+            targets.board_inputs(target, model),
         )
     except Error as e:
         return Chip(None, None, str(e))
@@ -611,7 +605,7 @@ def prepare(
             f.write(chip.image)
             say("EEPROM blank: a new chip (0xFF), programmed as the VM's prepared board data says")
             return
-        changed = sync_tool_options(image, nvm, board, say, targets.soc(target).inputs)
+        changed = sync_tool_options(image, nvm, board, say, targets.board_inputs(target, model))
         changed = sync_model(image, nvm, board.get("modelName", ""), say) or changed
         changed = sync_serial(image, nvm, serial, say) or changed
         mode = debug_mode if debug_mode is not None else int(board["debugMode"])

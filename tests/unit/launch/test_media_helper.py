@@ -14,7 +14,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from beanjar import paths
+from beanjar import base, paths
 from beanjar.runtime import launch, mediasandbox, qemu
 from launchkit import fake_tree
 
@@ -330,17 +330,19 @@ class ArgvTest(unittest.TestCase):
             argv[argv.index("--decode-log") + 1], os.path.join(media, "media-helper.log")
         )
         self.assertEqual(argv[argv.index("--streams") + 1], os.path.join(media, "media-streams"))
-        # QEMU's sockets for its ports are in its directory, the viewers' where they always were
+        # QEMU's sockets for its ports are in the VM's socket directory (base.sock_dir), the
+        # viewers' beside them
+        socks = base.sock_dir(run)
         self.assertEqual(
             argv[argv.index("--video") + 1],
-            f"{media}/qemu-video.sock:{run}/video.sock",
+            f"{socks}/media/qemu-video.sock:{socks}/video.sock",
         )
-        self.assertEqual(argv[argv.index("--media") + 1], f"{media}/qemu-media:{run}/media")
-        self.assertEqual(p.hub_dirs, [media])
+        self.assertEqual(argv[argv.index("--media") + 1], f"{socks}/media/qemu-media:{socks}/media")
+        self.assertEqual(p.hub_dirs, [media, f"{socks}/media"])
         self.assertEqual(
             p.hub_viewers,
-            [(f"{run}/video.sock", "stream")]
-            + [(f"{run}/media-{n}.sock", "seqpacket") for n in range(qemu.MEDIA_PORTS)],
+            [(f"{socks}/video.sock", "stream")]
+            + [(f"{socks}/media-{n}.sock", "seqpacket") for n in range(qemu.MEDIA_PORTS)],
         )
 
     def test_hwdec_auto(self):

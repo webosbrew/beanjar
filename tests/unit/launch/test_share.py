@@ -295,9 +295,10 @@ class ShareTest(unittest.TestCase):
         subprocess.run(["sh", helper, output, proc], check=True)
         with open(os.path.join(output, "inventory.tsv")) as f:
             inventory = f.read().splitlines()
-        self.assertEqual(len(inventory), 7)
+        self.assertEqual(len(inventory), 8)
         self.assertTrue(all(line.split("\t")[1] == "absent" for line in inventory))
         self.assertIn("/proc/utopia\tabsent\tutopia.txt", inventory)
+        self.assertIn("/proc/mstar-utopia/optee\tabsent\tmstar-optee.txt", inventory)
 
     def test_put(self):
         host = share.dirs(self.run_dir)[2]

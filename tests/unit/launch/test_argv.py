@@ -23,7 +23,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from beanjar import paths, tomlfile
+from beanjar import base, paths, tomlfile
 from beanjar.board import lls, nvm, partmap
 from beanjar.firmware import probe, targets
 from beanjar.guestside import share
@@ -282,8 +282,10 @@ def cases(top, fw):
 
 
 def placeholders(s, top, fw, state):
-    """s with the fake tree's paths as placeholders, and each layer image's key (layerimage.key: of
-    the tree's modes, which the umask decides) as @KEY@."""
+    """s with the fake tree's paths as placeholders (the VM's socket directory, which a hash of its
+    run directory names, as @SOCKS@), and each layer image's key (layerimage.key: of the tree's
+    modes, which the umask decides) as @KEY@."""
+    s = re.sub(re.escape(base._sock_parent()) + "/[0-9a-f]{10}", "@SOCKS@", s)
     s = s.replace(top, "@TOP@").replace(fw, "@FW@").replace(state, "@STATE@")
     return re.sub(r"layer-images/[0-9a-f]{64}\.sqfs", "layer-images/@KEY@.sqfs", s)
 
@@ -689,8 +691,8 @@ class ArgvTest(unittest.TestCase):
 
     def test_mic_port(self):
         """webos.mic, what the built-in far-field microphone hears (beanjar io mic play), is on the
-        targets whose model has the microphone (targets.Soc.mic: the O22 C2 boards), always, and on
-        no other."""
+        targets that present the microphone (wired for it, targets.Soc.mic_wired: the O22 C2
+        boards, whose states are works or unknown), and on no other."""
         for target in (("o22", "queue"), ("o22", "ombre"), ("k8hp", "ombre"), ("m14", "beehive")):
             with (
                 self.subTest(target=target),
@@ -706,11 +708,47 @@ class ArgvTest(unittest.TestCase):
                     say=lambda _: None,
                     dry=True,
                 )
-                want = targets.soc(target).mic
+                want = targets.soc(target).mic_wired
                 self.assertEqual(want, target[0] == "o22")
                 argv = " ".join(p.argv)
                 self.assertEqual("chardev=mic,name=webos.mic" in argv, want)
                 self.assertEqual("/mic.sock,server=on,wait=off" in argv, want)
+
+    def test_ports_follow_presented(self):
+        """The tuner and microphone ports are on where the VM presents them (capability.presented,
+        p.presented): an unimplemented mic has none until TRY_CAPABILITIES names it, an
+        unsupported tuner none, and TRY_CAPABILITIES may not name that one."""
+        q = ("o22", "queue")
+        caps = dict(targets.TARGETS[q].capabilities)
+        caps["mic"] = targets.CapState("unimplemented", reason="r")
+        caps["tuner.atsc"] = targets.CapState("unsupported", evidence="e")
+
+        def plan(**env):
+            return qemu.plan(
+                dict(FW=self.fw, STATE="none", **net("direct"), SLOT="1", LAYERS="normal", **env),
+                accel="tcg",
+                tree=paths.Tree(self.top),
+                say=lambda _: None,
+                dry=True,
+            )
+
+        with (
+            mock.patch.dict(targets.TARGETS, {q: targets.TARGETS[q]._replace(capabilities=caps)}),
+            mock.patch.object(probe, "firmware_target", return_value=q),
+            mock.patch.object(nvm, "board_ram", return_value=2048),
+            mock.patch.object(nvm, "board_graphic", return_value="1920x1080"),
+            mock.patch.object(share, "resolve_layers", return_value=([], [])),
+        ):
+            p = plan()
+            self.assertEqual(p.presented, {"soundbar.cec", "soundbar.earc"})
+            argv = " ".join(p.argv)
+            self.assertNotIn("chardev=mic,name=webos.mic", argv)
+            self.assertNotIn("name=webos.tuner", argv)
+            p = plan(TRY_CAPABILITIES="mic")
+            self.assertIn("mic", p.presented)
+            self.assertIn("chardev=mic,name=webos.mic", " ".join(p.argv))
+            with self.assertRaisesRegex(Exception, "TRY_CAPABILITIES: try_capabilities tuner"):
+                plan(TRY_CAPABILITIES="tuner")
 
     def test_layer_kernel_words(self):
         """The kernel words a guest layer carries (share.kernel_args: the soc layer's Qt EGLFS
@@ -847,7 +885,10 @@ class ArgvTest(unittest.TestCase):
                 if setup:
                     self.assertEqual(
                         p.display_setup,
-                        (f"unix:path={p.run_dir}/dbus.sock", f"{p.run_dir}/qmp.sock"),
+                        (
+                            f"unix:path={base.sock_dir(p.run_dir)}/dbus.sock",
+                            f"{base.sock_dir(p.run_dir)}/qmp.sock",
+                        ),
                     )
                     paused = qemu.plan(
                         dict(
@@ -875,6 +916,29 @@ class ArgvTest(unittest.TestCase):
             )
         self.plans[id(p.argv)] = p
         return p.argv, notes
+
+    def test_serial_ports_per_device(self):
+        """No virtio-serial device carries more than 16 ports. QEMU's control
+        receive queue has 32 entries (virtio-serial-bus.c), one spent per port at boot (PORT_ADD)
+        and more per port whose host socket is connected (PORT_NAME, PORT_OPEN); with about 20
+        ports on one device the last lose PORT_OPEN and stay down for the whole run. Ports
+        without bus= sit on the first device."""
+        max_ports_per_device = 16
+        argv, _ = self.qemu_plan("tcg", LAYERS="normal,gl,rootssh,devmode")
+        count = {}
+        first = None
+        for i, a in enumerate(argv):
+            if a.startswith("virtio-serial-pci"):
+                dev = dict(kv.split("=", 1) for kv in a.split(",")[1:] if "=" in kv).get("id")
+                first = first or dev or "first"
+                count.setdefault(dev or "first", 0)
+            elif a.startswith(("virtserialport", "virtconsole")):
+                bus = dict(kv.split("=", 1) for kv in a.split(",")[1:]).get("bus")
+                dev = bus.split(".")[0] if bus else first
+                count[dev] += 1
+        self.assertGreater(len(count), 1, "the media ports have a device of their own")
+        for dev, n in count.items():
+            self.assertLessEqual(n, max_ports_per_device, f"virtio-serial device {dev}: {n} ports")
 
     def forwards(self, argv):
         """The host ports of the plan qemu_plan gave argv, as LISTEN:HOST-:GUEST: netns.py's
@@ -2056,6 +2120,44 @@ class ArgvTest(unittest.TestCase):
             self.assertEqual(qemu.first_rendernode(), "/dev/dri/renderD129")
             devs["/sys/class/drm/renderD129/device"] = "/sys/devices/platform/vgem"
             self.assertIsNone(qemu.first_rendernode())
+
+    def test_first_rendernode_prefers_the_boot_gpu(self):
+        """The node whose device says boot_vga=1 wins over a lower-numbered one (a second GPU with no
+        outputs); without any boot_vga it is the first node; vgem is skipped either way."""
+        with tempfile.TemporaryDirectory() as sysfs:
+            for n in ("renderD128", "renderD129", "renderD130"):
+                os.makedirs(f"{sysfs}/{n}/device")
+            nodes = ["/dev/dri/renderD128", "/dev/dri/renderD129", "/dev/dri/renderD130"]
+
+            def boot(n, v):
+                with open(f"{sysfs}/{n}/device/boot_vga", "w") as f:
+                    f.write(f"{v}\n")
+
+            with (
+                mock.patch.object(qemu.glob, "glob", return_value=nodes),
+                mock.patch.object(qemu, "is_char", return_value=True),
+                mock.patch.object(qemu, "is_vgem", side_effect=lambda n: n.endswith("128")),
+            ):
+                self.assertEqual(qemu.first_rendernode(sysfs), "/dev/dri/renderD129")
+                boot("renderD129", 0)
+                boot("renderD130", 1)
+                self.assertEqual(qemu.first_rendernode(sysfs), "/dev/dri/renderD130")
+            with (
+                mock.patch.object(qemu.glob, "glob", return_value=nodes[1:]),
+                mock.patch.object(qemu, "is_char", return_value=True),
+                mock.patch.object(qemu, "is_vgem", return_value=False),
+            ):
+                boot("renderD129", 0)
+                boot("renderD130", 1)
+                self.assertEqual(qemu.first_rendernode(sysfs), "/dev/dri/renderD130")
+                os.remove(f"{sysfs}/renderD130/device/boot_vga")
+                self.assertEqual(qemu.first_rendernode(sysfs), "/dev/dri/renderD129")
+
+    def test_rendernode_env_beats_the_boot_gpu(self):
+        with mock.patch.object(qemu, "first_rendernode", return_value="/dev/dri/renderD129"):
+            self.assertEqual(
+                qemu.tcg_rendernode({"RENDERNODE": "/dev/dri/renderD128"}), "/dev/dri/renderD128"
+            )
 
     def test_tcg_rendernode(self):
         """The rule the host build's `qemu` option asks (`host/scripts/vm-launcher config RENDERNODE`): RENDERNODE,

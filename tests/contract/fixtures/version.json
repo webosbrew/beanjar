@@ -1,0 +1,15 @@
+{
+  "note": "beanjar --version --json (cli/common.py version_info): what remote.identity reads, protocol first",
+  "sample": {
+    "name": "beanjar",
+    "version": "0.9.0+git12.gaaaaaaaaaaaa",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source": "package",
+    "dirty": false,
+    "protocol": 1,
+    "guest": {
+      "version": "0.9.0+git12.gaaaaaaaaaaaa",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+}

@@ -248,12 +248,53 @@ static const void *gain(struct audio_out *a, const guchar *data, gsize len, guch
     } /* Other formats play at unity; virtio-snd only ever sends 255/unmuted anyway. */
     return *copy;
 }
+void audio_tv_gain(struct audio_out *a, unsigned q16)
+{
+    g_atomic_int_set(&a->tv_gain, (gint)(q16 > 0x10000 ? 0x10000 : q16));
+    g_atomic_int_set(&a->tv_set, 1);
+}
+/* The TV's gain (tv_gain) on a Write, ramped from the last one over its frames: data itself at
+ * unity, else a copy in *copy. 16-bit signed and 32-bit float little-endian (the D-Bus audiodev's
+ * fixed s16); other formats pass at unity. */
+static const guchar *tv_apply(struct audio_out *a, const guchar *data, gsize len, guchar **copy)
+{
+    float to = (float)g_atomic_int_get(&a->tv_gain) / 65536.0f, from = a->tv_applied;
+    a->tv_applied = to;
+    int s16 = a->bits == 16 && a->is_signed && !a->be && !a->is_float;
+    int f32 = a->bits == 32 && a->is_float && !a->be;
+    if ((from == 1.0f && to == 1.0f) || !(s16 || f32) || !a->frame)
+        return data;
+    *copy = g_malloc(len);
+    memcpy(*copy, data, len);
+    gsize frames = len / a->frame;
+    unsigned per = a->frame / (a->bits / 8); /* samples a frame */
+    for (gsize i = 0; i < frames; i++) {
+        float g = from == to ? to : from + (to - from) * (float)(i + 1) / (float)frames;
+        for (unsigned c = 0; c < per; c++) {
+            gsize at = i * a->frame + c * (a->bits / 8);
+            if (s16) {
+                gint16 v;
+                memcpy(&v, *copy + at, 2);
+                v = (gint16)lrintf(v * g);
+                memcpy(*copy + at, &v, 2);
+            } else {
+                float v;
+                memcpy(&v, *copy + at, 4);
+                v *= g;
+                memcpy(*copy + at, &v, 4);
+            }
+        }
+    }
+    return *copy;
+}
 static void on_write(struct audio_out *a, guint64 id, GVariant *bytes)
 {
     gsize len;
-    const guchar *data = g_variant_get_fixed_array(bytes, &len, 1);
+    const guchar *raw = g_variant_get_fixed_array(bytes, &len, 1);
     if (!a->inited || id != a->id)
         return;
+    guchar *played = NULL;
+    const guchar *data = tv_apply(a, raw, len, &played);
     gint64 now = g_get_monotonic_time();
     if (a->last_write && now - a->last_write > a->max_gap)
         a->max_gap = now - a->last_write;
@@ -280,8 +321,10 @@ static void on_write(struct audio_out *a, guint64 id, GVariant *bytes)
     }
     if (a->tap)
         a->tap(a->tap_data, a, data, len);
-    if (!a->dev)
+    if (!a->dev) {
+        g_free(played);
         return;
+    }
     /* No backpressure from QEMU: past the cap, drop whole chunks until the queue is back at the
      * target, so a stall costs one skip instead of growing latency. */
     Uint32 queued = SDL_GetQueuedAudioSize(a->dev);
@@ -290,6 +333,7 @@ static void on_write(struct audio_out *a, guint64 id, GVariant *bytes)
     if (a->dropping) {
         if (queued > a->target) {
             a->dropped++;
+            g_free(played);
             return;
         }
         a->dropping = 0;
@@ -298,6 +342,7 @@ static void on_write(struct audio_out *a, guint64 id, GVariant *bytes)
     if (SDL_QueueAudio(a->dev, gain(a, data, len, &copy), len) < 0)
         fprintf(stderr, "audio: SDL_QueueAudio: %s\n", SDL_GetError());
     g_free(copy);
+    g_free(played);
     if (!a->primed && SDL_GetQueuedAudioSize(a->dev) >= a->prefill) {
         a->primed = 1;
         SDL_PauseAudioDevice(a->dev, 0);
@@ -563,7 +608,11 @@ void audio_connect(struct audio_out *a, GDBusConnection *bus, int use_sdl, const
                    void (*tap)(void *, const struct audio_out *, const unsigned char *, size_t),
                    void *tap_data)
 {
+    gint tv_gain = g_atomic_int_get(&a->tv_set) ? g_atomic_int_get(&a->tv_gain) : 0x10000;
     memset(a, 0, sizeof(*a));
+    a->tv_gain = tv_gain;
+    a->tv_set = 1;
+    a->tv_applied = (float)tv_gain / 65536.0f;
     a->fd = -1;
     a->gain[0] = a->gain[1] = 1.0f;
     a->unity = 1;

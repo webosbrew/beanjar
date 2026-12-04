@@ -20,6 +20,9 @@ import sys
 
 TOP = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 RUN = os.path.join(TOP, os.environ.get("RUN_DIR") or "build")
+sys.path.insert(0, os.path.join(TOP, "host", "core"))
+from beanjar import base  # noqa: E402
+
 AUDIODEV = "snd0"
 
 
@@ -27,7 +30,7 @@ def hmp(*lines):
     """The output of each HMP command line, on one QMP connection."""
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(10)
-        s.connect(os.path.join(RUN, "qmp.sock"))
+        s.connect(base.sock_path(RUN, "qmp.sock"))
         f = s.makefile("rw")
         json.loads(f.readline())
         out = []

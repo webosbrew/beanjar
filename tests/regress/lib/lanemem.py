@@ -29,7 +29,9 @@ Each lane is also admitted on its host's state just before it starts (HostGate):
     what else took memory since, and matters most where there is no swap (the ROCK Pi boards).
   - swap: a host whose swap use has grown by more than SWAP_GROWTH_MB since the run began starts no
     further lane while its running lanes finish (a stopped QEMU's swapped pages go with it); if it is
-    still over once none runs, it takes no more lanes. In about 100 earlier runs on the Pi the growth
+    still over once none runs, it takes no more lanes unless MemAvailable holds the next lane, in
+    which case the swap is pages nothing touches any more (a desktop's, which swap never reads back
+    by itself) and growth counts from there. In about 100 earlier runs on the Pi the growth
     within a run was at most 252 MB (its swap sat at 1-2 GB from before the runs throughout); twice
     that is a host short of memory, not noise.
 
@@ -238,8 +240,8 @@ class HostGate:
         """True once the lane may start on host (counted running); False if the host takes no more.
         It waits while the host's swap has grown by more than the threshold, or while its free
         MemAvailable (check) does not hold booked plus the headroom, as long as a lane runs there; a
-        host with none running starts the lane on memory (as the slots' "at least one") and is
-        closed on swap."""
+        host with none running starts the lane on memory (as the slots' "at least one"); with none
+        running and its swap grown it counts swap from there if the lane fits, else it is closed."""
         name = host or "this machine"
         said = None
         while True:
@@ -247,6 +249,7 @@ class HostGate:
                 if host in self.closed:
                     return False
             grown, free = self.check(host, booked)
+            swap = (self.base.get(host) or 0) + grown
             swap_ok = grown <= self.threshold
             reserve = self.headroom.get(host) if isinstance(self.headroom, dict) else self.headroom
             mem_ok = free is None or free >= booked + reserve
@@ -263,6 +266,18 @@ class HostGate:
                         )
                     elif said:
                         self.say(f"{name}: {target}: starting ({said} no longer holds)")
+                    self.running.setdefault(host, {})[target] = booked
+                    return True
+                if not swap_ok and idle and mem_ok:
+                    # Swap that grew while lanes ran and stays with none running is pages the kernel put
+                    # out and nothing has touched since (a desktop's cold pages): swap is not read back
+                    # on its own, so the level only ratchets. With the room for this lane free, it is
+                    # history: the host starts again from the swap it has now.
+                    self.say(
+                        f"{name}: swap grew {grown} MB with no lane running, but MemAvailable holds "
+                        f"{target}: counting swap growth from {swap} MB"
+                    )
+                    self.base[host] = swap
                     self.running.setdefault(host, {})[target] = booked
                     return True
                 if not swap_ok and idle:

@@ -16,6 +16,10 @@ bring-up (the set misbehaves for it); WARN is worth a look but seen on working t
   eeprom          tvservice's model name read (not empty) and the one the bootloader passes
   modules         lgemu.ko and the SoC's modules loaded, built for the running kernel, no sign
                   of a stale build in the kernel log
+  media           every stock media plugin file of the firmware (tests/regress/tv-expect's
+                  [media_files]) is our stand-in in the guest, and the decoders and sinks
+                  gstcool.conf picks resolve to ours (tests/regress/lib/mediafiles.py; a miss FAILs
+                  only a target that claims a media API, else WARNs)
 """
 
 import json
@@ -35,7 +39,12 @@ sys.path.insert(
 )
 from beanjar.firmware import targets  # noqa: E402
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mediafiles  # noqa: E402
+
 ITEMS = ("first-app", "region", "mount-readwrite", "tvservice", "sysprops", "eeprom", "modules")
+# where the run knows the target's [media_files] (judge's media), after ITEMS
+MEDIA_ITEM = "media"
 ORDER = {"PASS": 0, "WARN": 1, "FAIL": 2}
 
 # The broadcast standards (targets.BROADCASTS) and what belongs to them. A firmware is built for one;
@@ -235,7 +244,18 @@ def tvservice(facts):
 # BOARD_A5LR_DVB_EU, DILE_BOARDINFO_GetMainBoardType returns 0x11 (init 0), and
 # nyxDeviceInfoMain.module's board_type looks 0x11 up in tables whose keys are 0..4 and 2, 4, 7
 # (H13 and M14 boards only, ended by 0xff), finds nothing and answers error 8.
-NYX_BOARD_GAPS = {"BOARD_A5LR_DVB_EU": "0x11"}
+# W15H (H15 04.06.30) the same, read from its files: RELEASE.cfg's BOARD_H15_DVB_EU is
+# mainBoardMatch's 0xb, which the same nyx tables lack (W15H's copies are W15M's). W15A's and W15B's
+# (lm14a 04.26.35, lm14alite 03.20.65) the same way, read from the firmware: libdile_boardinfo's
+# mainBoardMatch gives BOARD_LM14A_DVB_EU 0xf, their nyx modules' board_type tables have keys 0, 2,
+# 4 and 7 only; measured in their guests as error 8. W15U's (lm15u 04.06.25) the same, read from its
+# files: RELEASE.cfg's BOARD_LM15U_DVB_EU is mainBoardMatch's 0xd, absent from the same tables.
+NYX_BOARD_GAPS = {
+    "BOARD_A5LR_DVB_EU": "0x11",
+    "BOARD_H15_DVB_EU": "0xb",
+    "BOARD_LM14A_DVB_EU": "0xf",
+    "BOARD_LM15U_DVB_EU": "0xd",
+}
 
 
 def sysprops(facts):
@@ -306,13 +326,15 @@ def modules(facts):
     return "PASS", f"{', '.join(m[0] for m in mods)} loaded, built for {kernel}"
 
 
-def judge(text, broadcast):
+def judge(text, broadcast, media=None):
     """[(item, status, reason)] in ITEMS order for the guest's checklist output and the firmware's
     broadcast standard (broadcast_of_firmware). A firmware whose paks name none (W21P's global
-    build) has its board's: nyx-option-gen's tvBroadcastSystem (nyx_system)."""
+    build) has its board's: nyx-option-gen's tvBroadcastSystem (nyx_system). media: (the target's
+    [media_files], whether it claims a media API) for the media item, which is left out without."""
     facts = parse(text)
+    items = ITEMS + ((MEDIA_ITEM,) if media is not None else ())
     if "CHECKLIST FACTS END" not in text:
-        return [(i, "FAIL", "the guest's facts are incomplete") for i in ITEMS]
+        return [(i, "FAIL", "the guest's facts are incomplete") for i in items]
     board_broadcast = (_one(facts, "nyx_system") or "").lower()
     if broadcast is None and board_broadcast in BROADCASTS:
         broadcast = board_broadcast
@@ -324,7 +346,7 @@ def judge(text, broadcast):
         ("sysprops", *sysprops(facts)),
         ("eeprom", *eeprom(facts)),
         ("modules", *modules(facts)),
-    ]
+    ] + ([(MEDIA_ITEM, *mediafiles.judge(facts, *media))] if media is not None else [])
 
 
 def verdict(items):

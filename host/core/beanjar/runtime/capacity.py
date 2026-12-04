@@ -18,6 +18,22 @@ from . import hostconfig, hostprocs, vmunits
 # has no MemoryHigh: throttling QEMU at it stalled a 2 GiB VM in D state (reservation_mib).
 START_HEADROOM_MIB = 1024
 
+# A VM's beanjar-vnc, a unit of its own beside the VM's (Library.vnc), is held to this MemoryHigh:
+# with the remote viewer on it and a video playing it peaked at 97 MB RSS on a ROCK Pi 4 and did
+# not grow over 25 minutes; the rest is margin (docs/research/remote-viewer-memory.md, which has
+# the measurements behind these values).
+VNC_MEMORY_HIGH_MIB = 256
+# What a VM's unit may never take of the host: the system and sshd keep OS_RESERVE_MIB (a ROCK Pi 4
+# with no VM used 220 MB; the four pipes of a remote viewer, in ssh sessions, 102 MB; a `beanjar
+# list` the viewer or manager runs there 30 MB, two at a time seen; the rest page cache for the
+# programs' code), and the VM's beanjar-vnc its own ceiling. The unit's
+# MemoryHigh is at most MemTotal less HOST_RESERVE_MIB (memory_high_mib), and a VM whose RAM and it
+# do not fit MemTotal is not started (admission). The headroom alone did not keep it: it is the
+# VM's to grow into too, and a 2560 MiB VM admitted on a 3850 MiB board (3621 available) peaked at
+# 3.4 GiB in its unit, which left the board 59 MiB and froze it.
+OS_RESERVE_MIB = 512
+HOST_RESERVE_MIB = OS_RESERVE_MIB + VNC_MEMORY_HIGH_MIB
+
 
 ADMISSION_LOCK = ".admission.lock"
 
@@ -69,7 +85,9 @@ def host_ram_cap_mib(library=None):
                 pid = o.pid()
                 held += rss_mib(pid) if pid else 0
     over = reservation_mib(0)  # headroom, and under TCG the translation cache
-    cap = min(avail + held, total) - over
+    cap = min(
+        min(avail + held, total) - over, total - HOST_RESERVE_MIB - reservation_mib(0, headroom=0)
+    )
     return max(cap, 0) // RAM_STEP_MIB * RAM_STEP_MIB
 
 
@@ -77,11 +95,29 @@ def reservation_mib(mem, env=None, *, headroom=None):
     """What a VM of mem MiB of RAM may hold on the host: under KVM its unit's MemoryHigh
     (unit.resources), RAM plus the headroom. Under TCG (env: its launcher environment, qemu.vm_accel)
     also the TB cache, since QEMU's own memory comes on top of the guest's; no MemoryHigh there."""
+    env = os.environ if env is None else env
+    extra = 0
+    # an ACCEL in env is the answer: runtime.qemu (most of the launcher) is loaded only to work one
+    # out, or for TCG's cache, so that status pipe, which asks for every start's reservation,
+    # does not hold it
+    accel = env.get("ACCEL")
+    if accel is None or accel == "tcg":
+        from . import qemu
+
+        extra = qemu.tcg_tb_mib(env) if qemu.vm_accel(env) == "tcg" else 0
+    return int(mem) + extra + (memory_headroom_mib() if headroom is None else headroom)
+
+
+def memory_high_mib(mem, env=None):
+    """The MemoryHigh of the unit of a KVM VM of mem MiB of RAM (unit.resources): its reservation
+    (reservation_mib) and its swap in host RAM (qemu.vm_host_swap), but never above the host's
+    MemTotal less HOST_RESERVE_MIB, so that the VM cannot take the host's last memory."""
     from . import qemu
 
     env = os.environ if env is None else env
-    extra = qemu.tcg_tb_mib(env) if qemu.vm_accel(env) == "tcg" else 0
-    return int(mem) + extra + (memory_headroom_mib() if headroom is None else headroom)
+    high = reservation_mib(mem, env) + qemu.vm_host_swap(env)
+    total = mem_total_mib()
+    return high if total is None else min(high, total - HOST_RESERVE_MIB)
 
 
 def _unit_mib(value):
@@ -139,11 +175,25 @@ def admission(vm):
     """None if the host has the memory to start vm (MemAvailable, less the claims of the library's
     other starting and running VMs (claim_mib), covers its RAM (VM.guest_ram: under qemu-user more
     than the TV's mem) and the host's memory_headroom_mib), else why not; None too if either is not
-    known. Library.start asks under admission_lock."""
+    known. Before that, a VM whose RAM (and TCG translation cache) and HOST_RESERVE_MIB exceed the
+    host's MemTotal is refused whatever is free: its unit's MemoryHigh (memory_high_mib) would
+    throttle it below its own RAM. Library.start asks under admission_lock."""
     mem, avail = vm.guest_ram(), mem_available_mib()
     if mem is None or avail is None:
         return None
     tv = vm.mem()
+    total = mem_total_mib()
+    floor = reservation_mib(mem, vm.launch_env(), headroom=0)  # its RAM, and under TCG the TB cache
+    if total is not None and floor + HOST_RESERVE_MIB > total:
+        fits = max(0, total - HOST_RESERVE_MIB - (floor - int(mem)) - (mem - tv))
+        return (
+            f"VM {vm.name} does not fit this host: its {mem} MiB of RAM"
+            + (f" ({tv} for the TV and {mem - tv} for qemu-user's overhead)" if mem != tv else "")
+            + (f" and {floor - int(mem)} MiB of TCG translation cache" if floor != int(mem) else "")
+            + f" and the {HOST_RESERVE_MIB} MiB the host keeps for itself (its system, ssh and "
+            f"the VM's front end) are more than its {total} MiB of memory (give the VM at most "
+            f"{fits // RAM_STEP_MIB * RAM_STEP_MIB} MiB: beanjar config set {vm.name} mem=N)"
+        )
     others = [(o.name, claim_mib(o)) for o in vm.library.vms() if o.name != vm.name]
     claimed = sum(c for _, c in others)
     headroom = memory_headroom_mib()

@@ -16,7 +16,8 @@
 #   asks the DE firmware's version, so de_fw_version is not given.
 # - The audio master: W18H's numbers (GET_KDRV_HANDLE 27, GET_EVENT 76, processing status 66/67).
 #   KADP_AUDIO_OpenMaster no longer downloads the DSP: the rootfs job firmware_audio's fwload_audio
-#   does (nr 182, 28, 27 on amst0); the emulator has no DSP and the job is left stock.
+#   does (nr 182, 28, 27 on amst0); the emulator has no DSP and the job is left stock. SET_SE_FN
+#   as W18H's, but HAL_AUDIO_LGSE_SetFN009 numbers the OSD volume function 13 (amst_se_fn).
 # - The BE: renumbered as O20's: no GET_FIRMWARE_INFO_ADDR at all (be's 0), REG_ACCESS nr 16
 #   (0xc0104410), LED_GET_REG_INFO nr 45 (0x8038442d) with BE_LED_HW_M19_Get_RegInfo's block,
 #   M17's values.
@@ -36,6 +37,11 @@ continent = [10, 14, 5]
 inputs = [1, 2, 3, 4, 1, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 4, 3, 2, 1, 0, 0, 0, 0]
 # W19H's KADP's Linux I2C adapters (above): micom on 1, the NVM on 4, the amplifier on 0
 lgemu = ["i2c_buses=0,1,2,3,4,5", "i2c_dev=micom:1:0x29,nvm:4:0x50,amp:0:0x2a"]
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa gives a
+# context: W19H 05.50.00's libmali.so.0.1 (another build than W18H's) prints "OpenGL ES 3.2
+# v1.r12p0-04rel0"
+gles = "3.2"
 
 [[modules]]
 name = "lg115x"
@@ -58,6 +64,8 @@ params = [
     "gpio_lines=144",
     "pe_hdr=0x7d700000",
     "amst=27:76:23:66:67",
+    "amst_se=60",
+    "amst_se_fn=13",
     "be=0:16",
     "be_led=45:0xc9020000:0xc9020000:0x4c0:0x4c4:0x4c8:0x4e4:0x4e8:0x4dc:0x4e0:0x4cc:0x4d0:0x4d4:0x4d8:0x290",
 ]

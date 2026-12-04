@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Stand-in for ssh, installed as `ssh` on the PATH of a test that has two fixture worlds on this
+machine (tests/lib/world.py): a host is another world, its own HOME, library and config, and
+nothing goes over a network.
+
+FAKE_SSH_HOSTS names a JSON file {HOST: {"env": {...}, "cwd": DIR}}: HOST is the URI's host as
+ssh is given it (remote.py: `-- HOST COMMAND`). For it:
+
+- `ssh [OPTIONS] -- HOST COMMAND` runs COMMAND with `sh -c` in that world (its env alone, its cwd),
+  with this process's stdio, and exits with its status;
+- `ssh -W PATH -- HOST` connects stdin and stdout to the Unix socket PATH: what comes in goes to
+  the socket (its end shuts the socket's writing), what the socket says goes out, and it exits once
+  the socket has ended; a socket that is not there or not served is refused as OpenSSH refuses it
+  ("open refused by peer", status 255);
+- `ssh -O check|forward|cancel ... -- HOST` answers as a running shared connection would (0).
+
+An unknown HOST is refused (255), as is a forward or option this stand-in does not know. Each call
+is noted in FAKE_SSH_LOG if it is set, one JSON array of its argv a line."""
+
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+
+VALUED = {"-o", "-p", "-l", "-W", "-O", "-L", "-F", "-i", "-S", "-E"}
+FLAGS = {"-T", "-t", "-N", "-n", "-q", "-v", "-4", "-6", "-A", "-a", "-x", "-C", "-f"}
+
+
+def fail(message, code=255):
+    print(f"ssh: {message}", file=sys.stderr, flush=True)
+    sys.exit(code)
+
+
+def parse(argv):
+    options, i = {}, 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            i += 1
+            break
+        if a in VALUED and i + 1 < len(argv):
+            options.setdefault(a, []).append(argv[i + 1])
+            i += 2
+        elif a in FLAGS:
+            options.setdefault(a, []).append(True)
+            i += 1
+        elif a.startswith("-"):
+            fail(f"fake-ssh: unknown option {a}")
+        else:
+            break
+    if i >= len(argv):
+        fail("fake-ssh: no host")
+    return options, argv[i], argv[i + 1 :]
+
+
+def stream(path):
+    """ssh -W PATH: stdio to the socket."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(path)
+    except OSError:
+        print(
+            f"channel 0: open failed: connect failed: open refused by peer\n"
+            f"stdio forwarding failed",
+            file=sys.stderr,
+            flush=True,
+        )
+        sys.exit(255)
+
+    def upstream():
+        try:
+            while data := os.read(0, 65536):
+                s.sendall(data)
+        except OSError:
+            pass
+        try:
+            s.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+    threading.Thread(target=upstream, daemon=True).start()
+    try:
+        while data := s.recv(65536):
+            view = memoryview(data)
+            while view:
+                view = view[os.write(1, view) :]
+    except OSError:
+        pass
+    os._exit(0)
+
+
+def main():
+    argv = sys.argv[1:]
+    if os.environ.get("FAKE_SSH_LOG"):
+        with open(os.environ["FAKE_SSH_LOG"], "a") as f:
+            f.write(json.dumps(argv) + "\n")
+    options, host, command = parse(argv)
+    if "-L" in options:
+        fail("fake-ssh: no -L forwards here")
+    path = os.environ.get("FAKE_SSH_HOSTS")
+    try:
+        with open(path) as f:
+            hosts = json.load(f)
+    except (TypeError, OSError, ValueError):
+        fail(f"fake-ssh: no hosts file (FAKE_SSH_HOSTS={path})")
+    if host not in hosts:
+        fail(f"Could not resolve hostname {host}: Name or service not known")
+    if "-O" in options:
+        sys.exit(0)  # check, forward, cancel: the shared connection is there
+    if "-W" in options:
+        stream(options["-W"][0])
+    world = hosts[host]
+    if not command:
+        fail("fake-ssh: no command (an interactive login is not faked)")
+    p = subprocess.Popen(
+        ["/bin/sh", "-c", " ".join(command)], env=world["env"], cwd=world.get("cwd") or "/"
+    )
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):  # a hang-up ends the command
+        signal.signal(sig, lambda n, _f: p.send_signal(n))
+    rc = p.wait()
+    sys.exit(rc if rc >= 0 else 128 - rc)
+
+
+if __name__ == "__main__":
+    main()

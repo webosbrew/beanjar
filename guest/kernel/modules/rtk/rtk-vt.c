@@ -82,6 +82,7 @@ MODULE_PARM_DESC(vt, "the VT capture device, node:max_width:max_height:framerate
 #define VT_NR_DATASHOW      23
 #define VT_NR_INITEX        24
 #define VT_NR_FRC_MODE      27
+#define VT_NR_CARVEOUT      28 /* get_vt_carvdout_buffer_info: webOS 9's kadp_histogram_* */
 
 #define VT_BUFFERS_MAX     5
 #define VT_PLANE1_OFFSET   0x1FD000 /* libhal_vt's chroma plane */
@@ -447,6 +448,18 @@ static long vt_ioctl_locked(unsigned int nr, void __user *uarg)
     case VT_NR_DATASHOW:
     case VT_NR_FRC_MODE:
         return 0;
+    case VT_NR_CARVEOUT: {
+        /* Verified from W24H's and W24P's libkadaptor (kadp_histogram_*, which ask it before each
+         * call of the histogram TA, rtk/tee-ta.c): 0x800c741c, three words; the first is not read,
+         * the second is v4l2_vt_open_flag (the get refuses a capture open through V4L2), the third
+         * the VT carve-out's physical address, which the set passes to the TA (0 makes the get
+         * fail). Ours: not open through V4L2, and the frame buffers' address as the carve-out, a
+         * stand-in: neither the TA nor anything else reads memory there. Answered whether or not
+         * a capture is inited: kadp opens the node for this ioctl alone. */
+        u32 a[3] = {0, 0, lower_32_bits(vtd.pa)};
+
+        return VT_OUT(a);
+    }
     }
     return -ENOTTY;
 }

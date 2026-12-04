@@ -6,7 +6,9 @@
 This front reads only where the command word is, so that the `_ares` query another machine's
 remote ares-TOOL asks at every run (ares.remote_vm) is answered without loading the commands or
 the library module (library.py), which import most of the manager: on a board every module imported
-costs tens of milliseconds. The query reads the one VM's vm.toml and key (base.target)."""
+costs tens of milliseconds. The query reads the one VM's vm.toml and key (base.target). The two
+pipes that a remote viewer keeps running (`status pipe`, `remote pipe` of a VM of this machine)
+are run here the same way, on display/runvm.py's view of the VM."""
 
 import os
 import sys
@@ -44,7 +46,8 @@ def global_options(words):
 
 def json_error(e, code):
     """Error e as --json reports it, one JSON object on stderr ({"error": message, "key": setting
-    or absent, "usage": true or absent, "drift": [...] or absent}, common.py's conventions): code, the exit status."""
+    or absent, "usage": true or absent, "drift": [...] or absent, "protocol": {"host", "found", "expected"} or
+    absent}, common.py's conventions): code, the exit status."""
     import json
 
     error = {"error": str(e)}
@@ -54,6 +57,8 @@ def json_error(e, code):
         error["usage"] = True
     if getattr(e, "drift", None):
         error["drift"] = e.drift  # a command sent to another host: compat.drift's items
+    if getattr(e, "protocol", None):
+        error["protocol"] = e.protocol  # a host refused: remote.ProtocolError's numbers
     print(json.dumps(error), file=sys.stderr)
     return code
 
@@ -85,7 +90,7 @@ def ares_query(argv, i):
     """beanjar [GLOBAL...] _ares local/NAME [--root] [--json] (base.ARES_QUERY): base.target of a
     VM of this machine as JSON, for another machine's ares-TOOL -d HOST/NAME (ares.remote_vm).
     An internal query, left out of the help; it reads the VM and asks no host. A word it does not
-    take is a usage error (status 2, which ares.remote_vm reads as a beanjar to update).
+    take is a usage error (status 2).
 
     It reads only that VM's vm.toml (vm.config.peek) and key, without the library module; a vm.toml
     the light reading cannot answer for (plain) is read by the library (ares.target), as any other
@@ -122,11 +127,44 @@ def ares_query(argv, i):
         return json_error(e, 1)
 
 
+def light_pipe(argv, i):
+    """`status pipe` and `remote pipe` of a VM of this machine, run without the commands or the
+    library module (a viewer session holds these processes for its whole length): the exit status,
+    or None for a command line it does not take (another host's VM, a bare name that a configured
+    host may also have, options, --help), which the full parser answers."""
+    if i + 2 >= len(argv) or argv[i] not in ("status", "remote") or argv[i + 1] != "pipe":
+        return None
+    words = argv[i + 2 :]
+    opts = global_options(argv[:i])
+    if opts is None or len(words) != 1 or words[0].startswith("-"):
+        return None
+    host, name = base.split_spec(words[0])
+    if host == base.LOCAL or (host is None and opts["library"] is not None):
+        pass
+    else:
+        return None  # a bare name is looked for on the hosts too (remote.locate)
+    if not base.NAME_RE.fullmatch(name):
+        return None
+    try:
+        from ..display import pipe, runvm
+
+        vm = runvm.open_vm(opts["library"], name)
+        return (pipe.status_pipe if argv[i] == "status" else pipe.remote_pipe)(vm)
+    except base.Error as e:
+        print(f"beanjar: {e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     i = command_index(argv)
     if i < len(argv) and argv[i] == base.ARES_QUERY:
         return ares_query(argv, i)
+    light = light_pipe(argv, i)
+    if light is not None:
+        return light
     from . import dispatch
 
     return dispatch.main(argv)

@@ -6,6 +6,8 @@
  * driver provides the EGL/GLES context; the scene, the sources and the input are the core's
  * (core.h). The desktop viewer is the GTK front end (beanjar_ui.viewer); beanjar-viewer runs this
  * program for the options above.
+ * --front-end: it serves org.beanjar.Display1 as the GTK viewer and beanjar-vnc do (beanjar remote
+ * press, click and touch, and beanjar screenshot, through it), for a test with no other front end.
  * --capture-sink: the on-demand render sink of a VM with no front end (beanjar's capture relay,
  * host/core/beanjar/display/capture_relay.py, starts and stops it): it serves the guest's captures
  * on the capture socket and nothing else. Idle (wv_idle: QEMU's updates are only noted, a capture
@@ -189,43 +191,62 @@ static GArray *load_replay(const char *path)
     fclose(f);
     return events;
 }
+/* The guest's rotation, the last "rotation=N" line of PATH (run/rotation), -1 if there is none: the
+ * pointer of a replay is mapped for it as beanjar-vnc's is (wv_pointer_turn). */
+static int rotation_file_angle(const char *path)
+{
+    char buf[4096];
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return -1;
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, size > (long)sizeof buf - 1 ? size - ((long)sizeof buf - 1) : 0, SEEK_SET);
+    size_t got = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[got] = 0;
+    int found = -1;
+    for (char *l = strtok(buf, "\n"); l; l = strtok(NULL, "\n")) {
+        int a;
+        char tail;
+        if (sscanf(l, " rotation=%d %c", &a, &tail) == 1 && a >= 0 && a < 360 && a % 90 == 0)
+            found = a;
+    }
+    return found;
+}
 static const char usage[] =
     "usage: viewer-headless BUS_ADDRESS [--seconds N] [--size WxH] [--straight-alpha]\n"
     "  [--cursor-socket PATH] [--video-socket PATH] [--ir-socket PATH] [--media-socket PREFIX] "
     "[--capture-socket PATH]\n"
-    "  [--no-media] [--hwdec auto|none|TYPE] [--media-wav OUT.wav] [--media-latency MS] "
-    "[--media-volume 0..2] [--media-mute] [--sound-status PATH]\n"
+    "  [--rotation-file PATH] [--no-media] [--hwdec auto|none|TYPE] [--media-wav OUT.wav] "
+    "[--media-latency MS] "
+    "[--media-volume 0..2] [--media-mute] [--sound-status PATH] [--tv-volume follow|ignore]\n"
     "  [--no-audio] [--audio-wav OUT.wav] [--sdl-audio] [--media-silent] [--replay FILE]\n"
     "  [--screenshot OUT.ppm [--screenshot-every MS | --screenshot-after MS] [--osd-alpha]] "
     "[--capture-sink] [--capture-control FILE "
-    "--screenshot-every MS] [--no-osd] [--no-cursor] [--hide-planes video,ui,cursor]";
+    "--screenshot-every MS] [--no-osd] [--no-cursor] [--hide-planes video,ui,cursor] [--front-end]";
 int main(int argc, char **argv)
 {
     int w = 1280, h = 720;
     double seconds = 0;
     unsigned shot_every = 0;
     long shot_after = -1; /* --screenshot-after MS */
-    const char *shot = NULL, *replay_path = NULL, *ctl = NULL;
+    const char *shot = NULL, *replay_path = NULL, *ctl = NULL, *rotation_file = NULL;
+    gint64 rotation_checked = 0;
     int sink = 0;
     wv_signals();
     struct wv *v = wv_new();
     wv_option(v, "headless", NULL);
-    static const char *const valued[] = {"cursor-socket",
-                                         "video-socket",
-                                         "ir-socket",
-                                         "media-socket",
-                                         "capture-socket",
-                                         "hwdec",
-                                         "media-wav",
-                                         "media-latency",
-                                         "media-volume",
-                                         "audio-wav",
-                                         "hide-planes",
-                                         "sound-status",
-                                         NULL};
-    static const char *const flags[] = {"straight-alpha", "no-media", "no-audio",     "sdl-audio",
-                                        "osd-alpha",      "no-osd",   "media-silent", "media-mute",
-                                        "no-cursor",      NULL};
+    static const char *const valued[] = {"cursor-socket",  "video-socket",
+                                         "ir-socket",      "media-socket",
+                                         "capture-socket", "hwdec",
+                                         "media-wav",      "media-latency",
+                                         "media-volume",   "audio-wav",
+                                         "hide-planes",    "sound-status",
+                                         "tv-volume",      NULL};
+    static const char *const flags[] = {
+        "straight-alpha", "no-media",   "no-audio",  "sdl-audio", "osd-alpha", "no-osd",
+        "media-silent",   "media-mute", "no-cursor", "front-end", NULL};
     const char *addr = NULL;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *name = a[0] == '-' && a[1] == '-' ? a + 2 : "";
@@ -254,6 +275,10 @@ int main(int argc, char **argv)
         }
         if (!strcmp(a, "--capture-control") && i + 1 < argc) {
             ctl = argv[++i];
+            continue;
+        }
+        if (!strcmp(a, "--rotation-file") && i + 1 < argc) {
+            rotation_file = argv[++i];
             continue;
         }
         if (!strcmp(a, "--replay") && i + 1 < argc) {
@@ -290,6 +315,8 @@ int main(int argc, char **argv)
         die(usage);
     if (sink && (shot || replay_path || ctl))
         die("--capture-sink takes no --screenshot, --replay or --capture-control");
+    if (sink)
+        wv_option(v, "front-end", "0"); /* the sink is there for want of a front end */
     if (sink) {
         wv_option(v, "no-ir", NULL);
         wv_option(v, "no-audio", NULL);
@@ -337,12 +364,17 @@ int main(int argc, char **argv)
         int r = wv_poll(v);
         if (r & 2)
             quit = 1;
+        if (rotation_file && now - rotation_checked >= 500000) {
+            rotation_checked = now;
+            int angle = rotation_file_angle(rotation_file);
+            wv_pointer_turn(v, angle > 0 ? 360 - angle : 0);
+        }
         SDL_GetWindowSize(window, &w, &h);
         SDL_GL_GetDrawableSize(window, &dw, &dh);
         wv_view(v, w, h);
         /* --capture-control FILE: while FILE exists, its first line names OUT.ppm; every
-         * --screenshot-every MS, OUT-<ms since it appeared>.ppm at 480x270 (scripts/regress's
-         * decode cases, one viewer for many) */
+         * --screenshot-every MS, OUT-<ms since it appeared>.ppm at 960x540 (scripts/regress's
+         * web cases, one viewer for many) */
         if (ctl && shot_every && first && now - ctl_checked >= 100000) {
             char line[512] = "";
             FILE *f = fopen(ctl, "r");
@@ -364,7 +396,7 @@ int main(int argc, char **argv)
             if (dot && !strchr(dot, '/'))
                 *dot = 0;
             char *name = g_strdup_printf("%s-%06u.ppm", base, ctl_next);
-            if (wv_screenshot(v, name, 480, 270))
+            if (wv_screenshot(v, name, 960, 540))
                 fprintf(stderr, "viewer: capture %s failed\n", name);
             g_free(name);
             g_free(base);

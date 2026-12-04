@@ -230,6 +230,13 @@ def json_answer(text):
 def parse(out):
     """command()'s output as {"cec", "earc", "attached", "link", "port", "sads", "formats",
     "status", "earc_status", "arc_port", "tv"}; Error for an output that is not one."""
+    try:
+        return _parse(out)
+    except ValueError as e:  # a port that is no number, descriptors that are no hex
+        raise Error(f"malformed answer about the sound bar ({e}): {out!r}") from None
+
+
+def _parse(out):
     parts = out.split(SEPARATOR + "\n")
     if len(parts) != 8:
         raise Error(f"no answer about the sound bar: {out!r}")
@@ -292,12 +299,56 @@ def _run(vm, line, timeout=20.0):
     return parse(text)
 
 
+def has_cec(target):
+    """Whether the target's board has our CEC adapter, from its SoC's lgemu parameter cec=1."""
+    from ..firmware import targets
+
+    return "cec=1" in targets.soc(target).lgemu
+
+
+def has_earc(target):
+    """Whether the target's board has our eARC transmitter, from its SoC's lgemu parameter earc=1."""
+    from ..firmware import targets
+
+    return "earc=1" in targets.soc(target).lgemu
+
+
+def has_bar(target):
+    """Whether the target's board has a sound bar connection of ours: CEC or eARC."""
+    return has_cec(target) or has_earc(target)
+
+
+def capable(data):
+    """Whether show's data say the board has a sound bar connection of ours (CEC or eARC)."""
+    return bool(data["cec"] or data["earc"])
+
+
 def _need_bus(vm, data):
-    if not data["cec"] and not data["earc"]:
+    """Error unless the VM's board has a sound bar connection of ours that it presents; data's cec
+    and earc kept only for the buses it presents (capability.vm_presents)."""
+    if not capable(data):
         raise Error(
             f"VM {vm.name}: its board has no sound bar connection of ours: neither lgemu's CEC "
             "adapter (the libcecp firmwares of the O22 family and the lm21 boards) nor its eARC "
             "transmitter (the K8 family and O22's)"
+        )
+    from ..firmware import capability
+
+    whys = []
+    for bus in ("cec", "earc"):
+        if data[bus]:
+            ok, why = capability.vm_presents(vm, f"soundbar.{bus}")
+            if not ok:
+                data[bus] = False
+                whys.append((bus, why))
+    if not capable(data):
+        from ..tuner import antenna
+
+        bus, why = whys[0]
+        raise Error(
+            capability.refusal(
+                vm.name, f"soundbar.{bus}", why, vm.target(), antenna.vm_broadcast(vm)
+            )
         )
 
 

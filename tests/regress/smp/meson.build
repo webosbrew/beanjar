@@ -6,5 +6,5 @@
 # webOS shell's protocol library are loaded at run time; libwayland-client (every firmware has one;
 # the SDK's 1.11 headers, whose requests the firmwares' have) and pthread are linked.
 guest_programs += {
-  'tests/regress/smp/smpcheck': executable('smpcheck', 'smpcheck.c', link_args: ['-ldl', '-lwayland-client', '-lpthread']),
+  'tests/regress/smp/smpcheck': executable('smpcheck', 'smpcheck.c', 'wlwindow.c', link_args: ['-ldl', '-lwayland-client', '-lpthread']),
 }

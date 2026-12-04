@@ -26,9 +26,20 @@
 # kinds; every window call takes the user-mode one): the shim passes them to a kernel-mode one too,
 # for mstar-utopia.ko's window decoder (src/libkadaptor/kadaptor-xc.c). Without it no video
 # window reaches the viewer (no SetWindow came to the kernel while a video played).
+# libhal_vdec_direct, libhal_audio_direct: the rootfs's direct decoder and audio output (SONAMEs
+# libhal_vdec_direct.so.1 and libhal_audio_direct.so.1, NEEDing libkadaptor.so.1), under the
+# rootfs's stock libdile_vdec_direct.so.1 and libdile_audio_direct.so.1, which libcgl (LGNC's
+# DIRECTVIDEO and DIRECTAUDIO; NDL's Esplayer is OpenMAX, not these) calls; stock they drive
+# MStar's VDEC, MVOP and PCM mixers over KADP, which the emulator does not have: the shims send
+# both streams to the host (src/libhal_direct). W15U's DILE imports the same HAL calls as W18R's,
+# without the callback pair; its audio HAL numbers ADEC0, ADEC1 and MIXER0 to MIXER7 as 0 to 9
+# (HAL_AUDIO_DIRECT_Open's jump table, libdile_audio_direct refuses an index above 9).
+hal_audio_direct_mixer0 = 2
 hal_stock = {
   'libdile_gal': ['libdile_gal.so.1', 'libdile_gal.so.1.0.2', []],
   'libkadaptor': ['libkadaptor.so.1', 'libkadaptor.so.1.0.0', ['libkadaptor.so']],
+  'libhal_vdec_direct': ['libhal_vdec_direct.so.1', 'libhal_vdec_direct.so.1.0.0', ['libhal_vdec_direct.so']],
+  'libhal_audio_direct': ['libhal_audio_direct.so.1', 'libhal_audio_direct.so.1.0.0', ['libhal_audio_direct.so']],
 }
 kadaptor_source = ['kadaptor-xc.c']
 # Where the media elements (guest/layers/soc/src/video) go: the stock plugins' directory, and which:
@@ -63,6 +74,3 @@ gl_vendor_window_rgba = [[8, 8, 8, 8], [5, 6, 5, 0], [5, 5, 5, 1], [4, 4, 4, 4]]
 
 # this chip's part of the soc layer, after its base's (guest/layers/soc/meson.build)
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
-# The OpenGL ES version of the chip's GPU (gl_es_version), at most which the gl layer's Mesa
-# gives a context: W15U 04.06.25: libmali.so.0.1 (Midgard r4p1-00rel0) is an OpenGL ES 3.0 driver
-gl_es_version = '3.0'

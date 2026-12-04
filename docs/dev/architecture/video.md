@@ -115,7 +115,7 @@ panel's, each picture chosen by its pts at the poll before the draw.
 
 ## Validation and scope
 
-The [TV feature suite](../guides/build.md#tv-feature-suite) checks decode cases separately
+The [TV feature suite](../guides/build.md#tv-feature-suite) checks web cases separately
 from boot/GUI smoke tests. A boot pass or a screenshot does not establish media playback.
 The helper has real decode/reconnect and lifecycle tests in `tests/integration/media-helper/test_media_helper.py`;
 FD/seal and lease ownership fixtures are in the same directory.

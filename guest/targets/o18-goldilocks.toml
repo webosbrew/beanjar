@@ -1,0 +1,155 @@
+models = ["W18O"]
+# tv.capture's video frames: lg115x.ko's de0 fills the frozen VT frame from the viewer, as on W17H
+viewer_capture = true
+
+[capabilities]
+capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture.so.1 in rootfs.pak, bsppart-atsc.pak, fonts.pak, license.pak, otncabi-atsc.pak, otycabi-atsc.pak, tvservice-atsc.pak" }
+capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }
+media.ndl2 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectMediaLoad, NDL_DirectMediaUnload" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, bsppart-atsc.pak, fonts.pak, license.pak, otncabi-atsc.pak, otycabi-atsc.pak, tvservice-atsc.pak" }
+media.web = "works"
+media.smp = "works"
+media.ndl1 = "works"
+media.lgnc = "works"
+media.audio = "works"
+
+# W18O goldilocks (05.50.70, "goldilocks-gorongosa" 4.4.3, HE_DTV_W18O_AFABATAA, the ATSC build):
+# W18H's platform (m16pp-goldilocks.toml) on LG's O18 with an OLED C8 board. Its release rows are
+# W18H's because its files are: the `partinfo` object of tvservice-atsc's lginit_app2 (55
+# partitions) decodes to a text dump identical to W18H's, its squashfs and ext4 fstabs are
+# byte-identical to W18H's (p29 tvservice, p31 otncabi, p32 otycabi, p33 fonts, p35 license, uhdcp
+# p46, db8 p52, cmn_data p53, appstore p54), and tvservice-atsc has W18H's NVM records (ModelInfoDB
+# 0x924, ToolOptionDB 0x4E4 with 9 words and the local key at ToolOption3 bits 18-19, continent
+# 0x1C54, last input 0x1BC8; lxboot V4.03.78 prints all 9 ToolOpt words). Its kernel is W18H's
+# build tree (4.4.84-150.glacier.2, 32-bit ARM like W18H's; the VM runs its own guest kernel
+# either way): modules.builtin differs from W18H's only in galcore's path, so W18H's USB and
+# filesystem drivers.
+[release]
+base = "goldilocks"
+state_disks = { db8 = "512M", cmn_data = "1G", appstore = "2G", uhdcp = "16M" }
+peripherals = [
+    "sit",
+    "usbhid", "hid-axff", "hid-dr", "hid-logitech", "hid-pl", "hid-sony", "hid-zpff", "xpad",
+    "uvcvideo", "usb-storage", "sd_mod", "vfat", "ntfs3", "fuse", "nls_cp437", "nls_ascii",
+    "nls_utf8", "snd-usb-audio", "cdc-acm", "uhid", "input-leds",
+    "hid-playstation", "ftdi_sio", "pl2303", "option", "sierra", "lgfs",
+]
+
+[release.nvm]
+eeprom = "eeprom"
+records = { pak = "tvservice-atsc", path = "/mnt/lg/tvservice/lgapp/tvservice" }
+modelinfo_offset = 0x924
+modelinfo_mark = 0x20160630
+model_field = [4, 24]
+serial_field = [28, 17]
+tooloption_offset = 0x4E4
+tool_option_words = 9
+tool_option_word_bytes = 4
+tool_option_first = 8
+tool_option_mark = 0x20150625
+continent_offset = 0x1C54
+continent_table = { symbol = "_aDefineContinent", size = 36 }
+lastinput_offset = 0x1BC8
+inputs_field = [48, 26]
+# factory and debug block: W18H's offsets, not re-derived from W18O's tvservice
+factory_offset = 0x294
+local_key = { word = 3, offset = 18, width = 2, names = ["joystick", "onekey", "ninekey"] }
+debug_block_offset = 0x1C6
+
+[release.partitions]
+partinfo = "partinfo"
+mapbak = "partinfo"
+authcxt = "authcxt"
+nvram = "nvram"
+sestore = "sestore"
+sedata = "sedata"
+rootfs = "rootfs"
+tvservice = "tvservice"
+otncabi = "otncabi"
+otycabi = "otycabi"
+fonts = "fonts"
+db8 = "db8"
+data = "cmn_data"
+apps = "appstore"
+bsppart = "bsppart"
+license = "license"
+wossestore = "wossestore"
+uhdcp = "uhdcp"
+
+# The chip is O18 (soc/o18.toml, W19O's): its soc layer (the G71's Mali, gl_es_version 3.2: W18O's
+# bsppart libmali.so.0.1 prints "OpenGL ES 3.2 v1.r4p0-01rel0", W19O's build), its continent and
+# input rows (W18O's RELEASE.cfg C8 defaults give the same), with W18O's own board and module rows.
+# Those rows are restated whole, each value read in W18O 05.50.70's files: its libkadaptor's ioctl
+# constants equal W18H's in all 922 functions that carry one (239 differ from W19O's), so W18H's
+# KADP numbers, while the kernel's chip code is O18's.
+[soc]
+base = "o18"
+# The OLED65C8PUA (board-goldilocks.cmdline in the o18 layer, beside W19O's board.cmdline)
+board_cmdline = "/etc/emulator/board-goldilocks.cmdline"
+# libdile_i2c's DILE_I2C_Initialize opens /dev/i2c-0 to -9 (cmp r4,#10; W18H's stops at 5) and
+# fails on any it cannot open: ten adapters. Its gsI2cAllConf and RELEASE.cfg give W18H's rows:
+# MICOM 1:0x52, NVM 4:0xA0, the C8's AMP_NTP7518_2AMP _F and _W 0:0x54 and 0:0x56, at 7-bit
+# addresses; the OLED rows on adapter 2 (TCON, PMIC) are not modelled. KADP_I2C_Open takes
+# /dev/i2c-<n> without /proc/lg/iic/sw_cfg, as W18H's.
+lgemu = ["i2c_buses=0,1,2,3,4,5,6,7,8,9", "i2c_dev=micom:1:0x29,nvm:4:0x50,amp:0:0x2a,amp:0:0x2b"]
+
+# lg115x, from W18O's kernel (kallsyms) and userland:
+# - CHIP_REV 0x22a0: BASE_Init parses chip=, its chip table maps O18 to 0x22, and lxboot builds
+#   chip=O18A0 (A0 the only revision the kernel and libkadaptor name). ACE_REV the same.
+# - BASE_PLT_Probe is O18's: it reads modelopt and hwopt only with kdrv_lg1211.pioneer_hwopt_probe
+#   (0 unless given; lxboot does not), else pioneer.board= tokens, else gMemCfgHdr's defaults: DDR
+#   3 GB 0x1000 | 0x100000 | FRC internal 0x4 | 120 Hz 0x800000 | OLED 0x40 | 0x2000000:
+#   BOARD_OPT 0x2901044 (W19O's); CHIP_PLT 0x2000 (UHD); GFX_RES the constant 1920x1080.
+# - The security engine: SE_InitCfg gives every chip but 0x20 entry 0 of gMemCfgSE and
+#   gMemCfgSE_TZFW, which hold W18H's values (0x7e900000:0x500000, 0x7ee00000:0x1200000); SE_PreInit
+#   creates netlink family 31 for kadpd's se-kadpd. de_mem and pe_hdr, the emulator's places, sit
+#   below 0x7e900000, de_mem 48 MiB for three frames at 3840x2160.
+# - The display engine: DE_REG_O18_GetCapacity (DE_HAL_Select_Chip's 0x2200 row) fills W19O's O18
+#   capacity, chip 8, VT up to 3840x2160. KADP's VTM and source-status structures are W18H's
+#   (128-byte frame info, 5 buffers; 56-byte status). Its libhal_vt is W18H's code: chip rev
+#   >= 0x19c0 and the DE firmware's version above 753 (movw #753) or its VT device stays closed;
+#   the kernel holds no version (the DE firmware comes from userland at run time), so 754, the
+#   lowest it takes.
+# - GPIO through /sys/class/gpio (lx_gpio_cfg as W18H's), 144 lines (CONFIG_ARCH_NR_GPIO); its
+#   libdile_gpio has no HAWK2 line (RELEASE.cfg's HDMI_SWITCH_NONE), so no level is held.
+# - The audio master: OpenMaster's GET_KDRV_HANDLE 0x80044d1b (nr 27), GetEvent 0xc0084d4c (76),
+#   the processing status 0x40304d42 / 0x80304d43 (66, 67): W18H's. The BE: GET_FIRMWARE_INFO_ADDR
+#   nr 30, REG_ACCESS nr 28 (libkadaptor's 0x8008441e, 0xc010441c); LED_GET_REG_INFO 0x8038443d
+#   (nr 61, the kernel's dispatch compares the same), BE_LED_HW_O18_Get_RegInfo's block and offsets.
+# - logm: the kernel's objects are 84 bytes (LOGM_ObjRegister's stride).
+[[soc.modules]]
+name = "lg115x"
+params = [
+    "chip_rev=0x22a0",
+    "ace_rev=0x22a0",
+    "platform=0x2000",
+    "graphic_res=0x07800438",
+    "board_opt=0x2901044",
+    "spi_cs=2",
+    "se_mem=0x7e900000:0x500000",
+    "se_tzfw=0x7ee00000:0x1200000",
+    "se_netlink=31",
+    "logm_obj=84",
+    "de_mem=0x7b900000:0x3000000",
+    "de_capacity=8:4:4:3840:2160:3840:2160:0:60:2:1:3840:2160:0:1:1:1:3840:2160:1:320:240:2",
+    "de_panel=4",
+    "de_vtm_buffers=5",
+    "de_src_status=56",
+    "de_fw_version=754",
+    "gpio_lines=144",
+    "pe_hdr=0x7b700000",
+    "amst=27:76:23:66:67",
+    "amst_se=60",
+    "be=30:28",
+    "be_led=61:0xc9020000:0xc9020000:0x4c0:0x4c4:0x4c8:0x4e4:0x4e8:0x4dc:0x4e0:0x4cc:0x4d0:0x4d4:0x4d8:0x290",
+]
+
+# W18O's libdvbfrontend is W18H's code (identical disassembly): GetLIBVersion, CheckLockState and
+# TunePostJob read 0xc0, 0xae and 0xb0
+[[soc.modules]]
+name = "webos_tv"
+params = [
+    "version_cmd=0xc0",
+    "lock_cmd=0xae",
+    "postjob_cmd=0xb0",
+]

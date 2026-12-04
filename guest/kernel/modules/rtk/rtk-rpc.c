@@ -40,7 +40,7 @@ static unsigned int rpc_ok = 0x10000000;
  * CPU as AUDIO_RPC_ToAgent_AO_LGSE_SetFn009_0, whose XDR AUDIO_RPC_LGSE_SETFN009 is instanceID,
  * dataOption (a 2-byte XDR short: 1, the variables), ten dataInit words and dataVar {level,
  * volume}: argument words 12 and 13 (level: LG's volume curve, 0x7F00 at volume 100, 0 silence;
- * the user mute is volume 0). The level goes to lgemu's playback gain (lgemu snd.c), the stand-in
+ * the user mute is volume 0). The level goes to lgemu's TV volume (lgemu snd.c), the stand-in
  * for the DSP's volume after the PCM. */
 static char *rpc_fn009;
 module_param(rpc_fn009, charp, 0444);

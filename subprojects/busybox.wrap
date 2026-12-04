@@ -1,9 +1,11 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Static arm64 busybox for the initramfs (guest/initramfs/busybox/meson.build).
+# The fallback is Debian's copy of the same tarball (same hash), for when busybox.net times out.
 [wrap-file]
 directory = busybox-1.37.0
 source_url = https://busybox.net/downloads/busybox-1.37.0.tar.bz2
+source_fallback_url = https://deb.debian.org/debian/pool/main/b/busybox/busybox_1.37.0.orig.tar.bz2
 source_filename = busybox-1.37.0.tar.bz2
 source_hash = 3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4
 patch_directory = source-only

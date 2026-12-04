@@ -36,7 +36,7 @@ static int64_t offset_get(const struct offset *o)
 
 /* The running time due at host time now; NONE when not known (no state yet, paused before the
  * first play). With s->lock held. */
-static int64_t due_rt(struct stream *s, int64_t now)
+int64_t due_rt(struct stream *s, int64_t now)
 {
     if (!s->have_state)
         return NONE;
@@ -683,7 +683,7 @@ struct media *media_open(const struct media_config *cfg)
         s->m = m;
         s->index = n;
         s->image = EGL_NO_IMAGE_KHR;
-        s->pts_first = s->pts_last = NONE;
+        s->pts_first = s->pts_last = s->aend = NONE;
         snprintf(s->path, sizeof s->path, "%s-%d.sock", m->cfg.prefix, n);
         pthread_mutex_init(&s->lock, NULL);
         pthread_cond_init(&s->cond, NULL);

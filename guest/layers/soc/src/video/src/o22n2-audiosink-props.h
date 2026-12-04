@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* The modern LX gst-inspect contract (W22O 04.40 and 13.30, W23O 13.40, W24G 33.20); W24G adds
  * queue-max-length; W22O ponytail (25) variable-speed-playback, queue (26) channel-map. Inherited
- * GstBaseSink properties omitted. */
+ * GstBaseSink properties omitted. W21K kisscurl (LX_REL 21, E60N's) has no pcm-bypass and an
+ * unbounded base-playback-threshold. */
 enum {
     P_APP_TYPE = 1,
     P_AUDIO_BE_DELAY,
@@ -31,7 +32,9 @@ enum {
     P_NODELAY_MODE,
     P_NODELAY_RECOVER,
     P_NODELAY_SKIP,
+#if LX_REL >= 22
     P_PCM_BYPASS,
+#endif
     P_PCM_MULTI_CH,
     P_PLAY_SPEED,
 #if LX_REL >= 24
@@ -52,7 +55,7 @@ static const struct prop_def props[N_PROPS] = {
      4294967295, TRUE},
     {"audio-only", "audio-only", G_TYPE_BOOLEAN, 0, NULL, G_PARAM_READWRITE, NULL, 0, 0, FALSE},
     {"base-playback-threshold", "base-playback-threshold", G_TYPE_UINT, 0, NULL, G_PARAM_READWRITE,
-     NULL, 0, 200, TRUE},
+     NULL, 0, LX_REL >= 22 ? 200 : 4294967295, TRUE},
 #if LX_REL >= 26
     {"channel-map", "channel-map", PROP_STRUCTURE, 0, NULL, G_PARAM_WRITABLE, NULL, 0, 0, FALSE},
 #endif
@@ -85,7 +88,9 @@ static const struct prop_def props[N_PROPS] = {
      4294967295, TRUE},
     {"nodelay-skip", "nodelay-skip", G_TYPE_UINT, 0, NULL, G_PARAM_READWRITE, NULL, 0, 4294967295,
      TRUE},
+#if LX_REL >= 22
     {"pcm-bypass", "pcm-bypass", G_TYPE_BOOLEAN, 0, NULL, G_PARAM_READWRITE, NULL, 0, 0, FALSE},
+#endif
     {"pcm-multi-ch", "pcm-multi-ch", G_TYPE_BOOLEAN, 0, NULL, G_PARAM_READWRITE, NULL, 0, 0, FALSE},
     {"play-speed", "play-speed", G_TYPE_INT, 0, NULL, G_PARAM_READWRITE, NULL, -2147483648,
      2147483647, TRUE},

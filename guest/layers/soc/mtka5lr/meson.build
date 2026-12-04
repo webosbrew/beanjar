@@ -20,11 +20,29 @@
 # libdile_gal, the graphics stand-in: gm, libgm, libim and tvservice NEED libdile_gal.so.1
 # (1.0.2, a pass-through to libhalgal.so.0 over MTAL's MTGFX/MTOSD/MTIMAGE); the shim answers above
 # it, so MediaTek's 2D engine and OSD planes are never reached from there.
+# libhal_vdec_direct, libhal_audio_direct: the rootfs's direct decoder and audio output (SONAMEs
+# libhal_vdec_direct.so.0 and libhal_audio_direct.so.0, files .so.0.1.0 with .so links, NEEDing
+# libkadaptor.so.0, that is libmtal), under the rootfs's stock libdile_vdec_direct.so.1 and
+# libdile_audio_direct.so.1, which libcgl (LGNC's DIRECTVIDEO and DIRECTAUDIO) calls; stock they
+# drive MTAL's VDEC input buffers and PCM players, which the emulator does not have: the shims send
+# both streams to the host (src/libhal_direct). Their exports and DILE's imports are W15U's and
+# W15A's, name for name, and so is the audio HAL's numbering: HAL_AUDIO_DIRECT_Open takes ADEC0
+# and ADEC1 as 0 and 1, MIXER0 to MIXER7 as 2 to 9 (MTAUDDEC_PlayPCM_open of the index less 2), and
+# libdile_audio_direct refuses an index above 9.
+hal_audio_direct_mixer0 = 2
 hal_stock = {
   'libdile_gal': ['libdile_gal.so.1', 'libdile_gal.so.1.0.2', []],
+  'libhal_vdec_direct': ['libhal_vdec_direct.so.0', 'libhal_vdec_direct.so.0.1.0', ['libhal_vdec_direct.so']],
+  'libhal_audio_direct': ['libhal_audio_direct.so.0', 'libhal_audio_direct.so.0.1.0', ['libhal_audio_direct.so']],
 }
-# No media elements yet (the stock GStreamer OpenMAX elements take libmtal.so as their IL core).
-gst_plugin_dir = ''
+# Where the media elements (guest/layers/soc/src/video) go: the stock plugins' directory, and which:
+# W15L's GStreamer is 1.2.4 over GLib 2.34.3, and its media elements are MediaTek's gst-omx,
+# libgstomx.so, whose gstomx.conf names the decoders (omxmtkh264dec, omxmtkaacdec, ...) and both
+# default sinks (omxmtkvideosink, omxmtkaudiosink) with libmtal.so as their OpenMAX IL core.
+# libmtal.so is MediaTek's whole MTAL, which tvservice and the HAL run on stock, and gst-omx is the
+# only client of its IL core: the plugin is the stand-in (src/video/src/mtkomx.c).
+gst_plugin_dir = 'usr/lib/gstreamer-1.0'
+gst_elements = 'mtk-mtka5lr'
 # The emulator's frame buffers in tvservice's physical memory (guest/layers/common/hal-common/physmem.c):
 # 64 MiB from here. MT5882's DRAM starts at 0 (the kernel's uImage loads at 0x7FC0; env.o's memory
 # plan splits 313 MiB for the kernel, FBM, frame buffers and TrustZone after it) and its registers
@@ -42,7 +60,3 @@ gl_vendor_gl_needs = ['EGL', 'GLESv2', 'GLESv1_CM']
 
 # this chip's part of the soc layer, after its base's (guest/layers/soc/meson.build)
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
-# The OpenGL ES version of the chip's GPU (gl_es_version), at most which the gl layer's Mesa
-# gives a context: W15L 03.31.00: libmali.so.0.1 is "mali450-r5p0-linux-webos-ump-gles11-gles20"
-# (Mali Utgard: OpenGL ES 2.0)
-gl_es_version = '2.0'

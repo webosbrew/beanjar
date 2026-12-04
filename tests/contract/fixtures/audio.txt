@@ -1,0 +1,12 @@
+# beanjar-vnc's --audio-local socket (host/vnc/audio.h; `beanjar vnc audio-pipe`, `ssh -W`): the
+# request lines it takes ("request FORMAT LINE": 1 PCM, 2 Opus) and refuses ("refuse LINE"), and
+# its header for each format ("header FORMAT HEX"): "BJAU", u32 16, u32 48000, u16 2, u16 format,
+# little-endian. PCM follows as s16le stereo, Opus as a u16le length and the packet. Written by
+# host/vnc/stream-proto.c, read by host/viewer/core/remote-proto.c and tests/lib/audiostream.py;
+# the request is written by host/viewer/core/remote.c (opus) and beanjar-web (opus, pcm).
+request 2 opus
+request 1 pcm
+refuse flac
+refuse OPUS
+header 2 424a41551000000080bb000002000200
+header 1 424a41551000000080bb000002000100

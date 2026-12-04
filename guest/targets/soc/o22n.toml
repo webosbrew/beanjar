@@ -1,8 +1,8 @@
 # C3/O22N source retains O22's BASE family, while this firmware's native
 # decoders independently select 2.5G OLED, 1080p graphics and 120Hz output.
 # A0 remains a chosen virtual revision, not a retail silicon measurement.
-# Its model is OLED55C36LA, a C3, not the C2: nothing here shows it has the far-field microphone
-# (nor o22n2's OLED55C44LA, a C4, which keeps this file's mic).
+# Not wired: nothing shows that C3 or C4 has the mic (OLED55C36LA here, o22n2's OLED55C44LA, which
+# keeps this file's mic_wired).
 # W23O's and W24G's global firmwares also ship on US models (OLED77C3PUA, OLED55C4PUA ...): their
 # US boards are the default; neither has a Japanese one.
 
@@ -10,4 +10,8 @@ base = "o22"
 broadcast_boards = { atsc = "/etc/emulator/board-atsc.cmdline", dvb = "/etc/emulator/board-dvb.cmdline" }
 # o22's OLED Flex is a W22O set (the models DB lists only W22O OTA ids for 42LX3QPUA)
 model_boards = {}
-mic = false
+mic_wired = false
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W23O 23.25.55, 33.31.68 and 44.00.92: libmali.so.0.46.0 prints "OpenGL ES 3.2"
+gles = "3.2"

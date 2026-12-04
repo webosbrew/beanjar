@@ -1,0 +1,56 @@
+# Board parameters the LG bootloader (lxboot) puts on the kernel command line, parsed by
+# libdile_boardinfo, tvservice and the Upstart jobs. The initramfs appends these to the real
+# cmdline and bind-mounts the result over /proc/cmdline inside webOS.
+# WT1M's (afro) board: formats and order follow WT1M's lxboot (V3.04.07) format strings, H13's
+# order with M14's straps; the values describe a 42LB650V, a model that runs WT1M, in WT1M's own
+# encodings; they are not read from a real set. lxboot's kernel-only parameters (root=, mem=, lpj=,
+# rootwait, console=ttyAMA0,115200n81, l2cache=, sbkey=) are left out: nothing in userland reads
+# them. So are portProtection and factory, which lxboot adds only for those modes.
+#
+# rev=1 is a constant in this lxboot, bver= its own version (it prints no sver=). chip= is
+# <family><rev> from the chip-id register; WT1M's libdile_boardinfo knows M14 A0, A1, B0 and B1,
+# and its tvservice has picture tables for M14B0 only (PQL_DB_*_M14B0), so B0.
+# mknod.conf creates the /etc/device_table nodes only with devtmpfs.mount=1.
+ethaddr=a8:23:fe:12:34:56 rev=1 bver=3.04.07 chip=M14B0 devtmpfs.mount=1
+# 0x + 9 hex digits; parsers drop the last 2 digits and read KB. 7.5 GB eMMC, as H13's (the state
+# disks' sizes are the launcher's, not this)
+emmc_size=0x1d2000000
+# 11 model-option straps, '0'/'1' each, as WT1M's lxboot reads its GPIOs 14 9 8 7 6 5 4 3 2 1 0
+# (W15M's list without its last three; reproduced from the firmware's tables): "10" EU; "0110"
+# row 6 of lxboot's panel table, LVDS FHD without FRC, panel type NONE; "01" T2+S; strap 8 '0';
+# "10" the DDR 1.5 GB (strap 10 '1' would be 3 GB, both '0' 2 GB; lxboot has no smaller size).
+# The panel row and the RAM are the straps' choice, not published facts of the 42LB650V. Nothing
+# in userland or the M14 kernel reads modelopt=.
+modelopt=10011001010
+# 18 digits, as this lxboot prints them for those straps and WT1M's tvservice (SystemHdrInit, WT1H's
+# digit layout) decodes them: EU (d0 2, {TW_CO, CN_HK, EU, AJ_JA}), LVDS (d2 1), FHD (d3 1), no
+# FRC (d4 0), panel type 4 (MODELOPT_PANEL_TYPE_NONE: no "paneltype" env), T2+S (d8 1,
+# gmodelopt_tuner_comb[EU]), DDR 1.5 GB (d11 2; the release's DDR_SIZE_TYPE_T, afro.toml's
+# ddr_sizes), graphic resolution 1920x1080 (d14 2: an LVDS panel), no U14, D9 or URSA.
+hwopt=201104001002002000
+# exactly 7 decimal fields (lxboot's ToolOpt=%d:%d:%d:%d:%d:%d:%d), decoded as tvservice's
+# API_SUMDSVC_GetToolOption1..7 does (16-bit words, DWARF TOOL_OPTIONn_T), as derived from the
+# firmware's tables for the 42LB650V: the model's inch and tool type, the Magic Remote sold
+# separately (READY), two USB ports, the rest RELEASE.cfg's values, the firmware's factory default
+# (OSA_MD_InitToolOption), whose series is the LA79, not an LB65's own record:
+# Opt1 32930 = inch index 2 (INCH_42), tool type 5 (TOOL_LB65), maker 0 (LGD), LVDS bit 1;
+# Opt2 2578 = external video input row 2 of the FHD table (HDMI x3, component, SCART, AV; RELEASE.cfg's
+# nExtVideoInputIndex), audio index 1, backlight 2 (edge LED), USB field 1 (two ports);
+# Opt3 25275 = NTP7514 amplifier (3, RELEASE.cfg's AMP_NTP7514: soc lg115x's amp:0:0x54),
+# headphone, logo light, DVR ready, ISF, dual view, local dimming and its menu;
+# Opt4 64605 = demodulators TCS_COMBO 1, DVB_SI2169B 7, ATV_SOC 1 (the SoC's analog decoder),
+# NO_DEMOD 14, NO_DEMOD_ANA 7 (no tuner or demodulator chip is modelled);
+# Opt5 11062 = wifi combo 2, camera ready, Magic Remote READY_14, mirror mode, component/RCA
+# common, 3D, scanning backlight; Opt6 2377 = backlight level 9 (RELEASE.cfg's 70 as the factory
+# scales it), motion eye care MIDDLE1, audio power 1, speaker wattage 1; Opt7 47247 = the MAC, ESN,
+# CI and Widevine keys, EDID DTS, edge LED bar 6, 100/120 Hz PWM.
+ToolOpt=32930:2578:25275:64605:11062:2377:47247
+# 4 = EU (18 = JP switches the Japanese paths)
+countryGrp=4
+# 3 = DEBUG, 4 = EVENT, 5 = RELEASE (panic_on_oom)
+debugMode=3
+# modelName <= 12 chars, serialNum <= 16 chars (lxboot field sizes)
+modelName=42LB650V-ZA serialNum=404RAXX00001
+# lxboot always ends with cmdEnd. It also guarantees a space after every value: tvservice and
+# libdile_crypto copy emmc_size= and ethaddr= up to the next space.
+cmdEnd

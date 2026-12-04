@@ -20,7 +20,6 @@ Ready (Life On Screen with the motion sensor on). The sensor exists on a board w
 supportMotionDetectSensor names the TMF8821 (targets.tof_dev). Nobody is there at a start (tof.c).
 """
 
-import os
 import re
 
 from .. import base
@@ -143,7 +142,7 @@ def _console(vm, line):
         return console.send(
             line,
             wait=5,
-            sock=os.path.join(vm.run_dir, "console.sock"),
+            sock=base.sock_path(vm.run_dir, "console.sock"),
             log=vm.console_log,
             tree=paths.Tree(vm.library.repo),
         )

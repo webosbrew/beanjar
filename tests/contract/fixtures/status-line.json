@@ -1,0 +1,131 @@
+{
+  "note": "one line of beanjar status pipe (runtime/vmstats.py Snapshot.line, compact JSON): read by the viewer's StatusFeed (Snapshot.parse)",
+  "sample": {
+    "version": 1,
+    "cpu": {
+      "ok": false,
+      "moved": false,
+      "a": 0.0,
+      "b": 0.0,
+      "why": "QEMU, pid 2352897: measuring",
+      "network_mode": null,
+      "cores": [],
+      "gpu": {
+        "enabled": false,
+        "available": false,
+        "driver": "",
+        "engines": {},
+        "headline": null,
+        "resident_memory_kib": null,
+        "total_memory_kib": null
+      },
+      "bars": [],
+      "memory": null
+    },
+    "gpu": {
+      "ok": false,
+      "moved": false,
+      "a": 0.0,
+      "b": 0.0,
+      "why": "measuring",
+      "network_mode": null,
+      "cores": [],
+      "gpu": {
+        "enabled": false,
+        "available": false,
+        "driver": "",
+        "engines": {},
+        "headline": null,
+        "resident_memory_kib": null,
+        "total_memory_kib": null
+      },
+      "bars": [],
+      "memory": null
+    },
+    "memory": {
+      "ok": false,
+      "moved": false,
+      "a": 0.0,
+      "b": 0.0,
+      "why": "QMP: not connected",
+      "network_mode": null,
+      "cores": [],
+      "gpu": {
+        "enabled": false,
+        "available": false,
+        "driver": "",
+        "engines": {},
+        "headline": null,
+        "resident_memory_kib": null,
+        "total_memory_kib": null
+      },
+      "bars": [],
+      "memory": {
+        "guest": null,
+        "guest_why": "QMP: not connected",
+        "swap": null,
+        "swap_why": "QMP: not connected",
+        "host": {
+          "ram": {
+            "used": 12748,
+            "total": null,
+            "of": "the start's reservation",
+            "parts": "",
+            "cache": null,
+            "why": "no scale: the guest's RAM is unknown (no -m on QEMU's command line)",
+            "source": "qemu"
+          },
+          "swap": {
+            "used": 0,
+            "total": 12582912,
+            "of": "the host's swap",
+            "why": "",
+            "source": "qemu"
+          }
+        }
+      }
+    },
+    "disk": {
+      "ok": false,
+      "moved": false,
+      "a": 0.0,
+      "b": 0.0,
+      "why": "no viewer-qmp.sock in the VM's run directory\n(a VM not started by this tree's launchers)",
+      "network_mode": null,
+      "cores": [],
+      "gpu": {
+        "enabled": false,
+        "available": false,
+        "driver": "",
+        "engines": {},
+        "headline": null,
+        "resident_memory_kib": null,
+        "total_memory_kib": null
+      },
+      "bars": [],
+      "memory": null
+    },
+    "net": {
+      "ok": false,
+      "moved": false,
+      "a": 0.0,
+      "b": 0.0,
+      "why": "no tap0 in /proc/2352897/net/dev",
+      "network_mode": null,
+      "cores": [],
+      "gpu": {
+        "enabled": false,
+        "available": false,
+        "driver": "",
+        "engines": {},
+        "headline": null,
+        "resident_memory_kib": null,
+        "total_memory_kib": null
+      },
+      "bars": [],
+      "memory": null
+    },
+    "micom": null,
+    "standby": null
+  }
+}

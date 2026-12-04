@@ -1,0 +1,52 @@
+# W15A is LG's 2015 UHD mid-range line (UF7x/UF8x, EG9200, EF9500) on the MStar LM14A (LG's lm14a
+# platform): webOS 2.2 beehive-biscayne, the beehive userland over an MStar Utopia2K vendor side
+# with a Mali-400 GPU. Only a European DVB build is archived (HE_DTV_W15A_AFADABAA).
+models = ["W15A"]
+
+# The peripheral modules the LM14A kernels have (modules.builtin of W15A's
+# 3.10.23-p.13.biscayne.lm14a.7 and W15B's 3.10.23-p.34.bighorn.lm14alite.1, the same list;
+# snd-usb-audio a module file): the beehive list less hid-axff, hid-pl, hid-playstation, ftdi_sio
+# and sierra, which they lack, and with joydev, nls_cp949 and ipw, which they have. No IPv6, so no
+# SIT (as W15L's).
+# The EEPROM layout is beehive's (tvservice-dvb's gModelInfoDB, gToolOptionDB, gFactoryDB and the
+# debug status at those offsets with those marks, read from its DWARF); MBoot copies only
+# ToolOption1..7 onto the command line (it reads the mark and seven words at 0x4E4).
+[release]
+base = "beehive"
+peripherals = [
+    "usbhid", "uhid", "joydev", "hid-dr", "hid-logitech", "hid-sony", "hid-zpff", "xpad",
+    "uvcvideo", "usb-storage", "sd_mod", "vfat", "ntfs3", "fuse", "nls_cp437", "nls_cp949",
+    "nls_ascii", "nls_utf8", "nls_iso8859-1", "snd-usb-audio", "cdc-acm", "ipw", "option",
+    "pl2303", "lgfs",
+]
+
+[release.nvm]
+eeprom = "eeprom"
+records = { pak = "tvservice-dvb", path = "/mnt/lg/tvservice/lgapp/tvservice" }
+modelinfo_offset = 0x924
+modelinfo_mark = 0x20130002
+model_field = [4, 13]
+serial_field = [17, 17]
+tooloption_offset = 0x4E4
+tool_option_words = 8
+tool_option_word_bytes = 2
+tool_option_first = 4
+tool_option_mark = 0x20130002
+tool_option_given = 7
+factory_offset = 0x294
+local_key = "joystick"
+debug_status_offset = 0x1A1
+
+# Media APIs seen passing on W15A firmware, scripts/regress --tv --media, the current judges:
+# - audio, web and lgnc in run lm14a-media-pi2 on the Raspberry Pi 5 (KVM); webOS 2 has no SMP,
+#   and the firmware no NDL ES player.
+[capabilities]
+media.audio = "works"
+media.web = "works"
+media.lgnc = "works"
+capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }
+media.smp = "works"
+media.ndl1 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+media.ndl2 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }

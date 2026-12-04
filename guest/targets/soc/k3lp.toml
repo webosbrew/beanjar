@@ -34,6 +34,9 @@
 # The GPU is a PowerVR Rogue GE7800 (bsppart's pvrsrvkm.ko and its DDK 1.6 user libraries), which
 # the gl layer replaces (guest/layers/soc/k3lp/meson.build).
 
+# The media windows (vsc, vsc_screen): tvservice's scaler windows reach /dev/vscdev through the
+# stock HAL_VSC and KADP_VSC, as on K5LP, whose ioctls rtk.ko decodes for the viewer (rtk-vsc.c);
+# their rectangles are in the panel's pixels, 3840x2160 on this UHD set (43UJ651V).
 board_cmdline = "/etc/emulator/board.cmdline"
 # The 43UJ651V's area, a German set's: W17P's RELEASE.cfg nContinentIdx 50 ("DE" in its
 # tvservice's _aDefineContinent), LANG_COUNTRY_EU 24, HWSETTING_EU 0
@@ -44,6 +47,11 @@ inputs = [1, 2, 3, 4, 1, 0, 0, 0, 1, 2, 4, 0, 0, 0, 0, 4, 2, 0, 1, 1, 3, 2, 0, 0
 lgemu = [
     "i2c_buses=0,1,2,3,4,5,6,7", "i2c_dev=micom:0:0x29,nvm:4:0x50,amp:4:0x2a",
 ]
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W17P 06.10.75: libGLESv2.so.2.0 prints "OpenGL ES 3.2 build 1.6@3956470"
+# (PowerVR Rogue GE7800)
+gles = "3.2"
 
 [[modules]]
 name = "rtk"
@@ -71,6 +79,8 @@ params = [
     "stores=rtkaudio:0x80046107:0x40046106",
     "pwms=pwm-I-0,pwm-I-1,pwm-I-2,pwm-I-3,pwm-M-0,pwm-M-1,pwm-M-2,pwm-M-3",
     "vt=vivtdev:1920:1080:60:3",
+    "vsc=vscdev",
+    "vsc_screen=3840,2160",
     "rpc_fn009=201:248",
     "rpc_audio_config=201:16",
     "rpc_spdifo_source=201:90",

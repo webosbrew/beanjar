@@ -14,8 +14,10 @@ Meson shows it as skipped, as the scripts' own exit 77 did before.
 import collections
 import json
 import os
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -61,23 +63,50 @@ def artefact(artefacts):
     return get
 
 
+def _end_group(pgid, seconds):
+    """Wait up to seconds for process group pgid to be gone, then SIGKILL what is left of it."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.1)
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 def _run_check(argv, timeout, env=None, cwd=None):
     """Run a check program; its exit 77 is a skip (the reason from its last output line), any
-    other failure fails the test with the end of its output."""
+    other failure fails the test with the end of its output. It runs in a process group of its
+    own: one that times out is ended with what it started (fake QEMU, a bus, beanjar-vnc), SIGTERM
+    first so that their coverage counters are written, SIGKILL 10 s later."""
+    p = subprocess.Popen(
+        [str(a) for a in argv],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        env=None if env is None else {**os.environ, **env},
+        cwd=cwd,
+        start_new_session=True,
+    )
     try:
-        r = subprocess.run(
-            [str(a) for a in argv],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
-            timeout=timeout,
-            env=None if env is None else {**os.environ, **env},
-            cwd=cwd,
-        )
-    except subprocess.TimeoutExpired as e:
-        out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else e.stdout or ""
+        out, _ = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGTERM)
+        out = ""
+        try:
+            out, _ = p.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        _end_group(p.pid, 10)
+        if p.poll() is None:
+            out += p.communicate()[0] or ""
         pytest.fail(f"{Path(str(argv[0])).name}: timed out after {timeout} s\n{out[-4000:]}")
+    r = subprocess.CompletedProcess(p.args, p.returncode, out, None)
     sys.stdout.write(r.stdout)
     if r.returncode == 77:
         lines = [x for x in r.stdout.splitlines() if x.strip()]

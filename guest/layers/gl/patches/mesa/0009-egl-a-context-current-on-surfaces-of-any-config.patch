@@ -1,0 +1,74 @@
+egl, mesa: a context current on surfaces of any config, as the TV's Mali.
+
+LG's Qt 5.12 Wayland clients (webOS 6's qml-runner) make the context for the window's format of
+the moment and keep it; QQuickWindow::setColor gives the window's format an alpha channel when its
+colour turns transparent, and the window's EGL surface is then made on another config. W21O's
+screen saver creates its context on an RGB565 config (Mesa's first for a format without alpha)
+and its surface on ARGB8888. Mesa requires the surface's config to be the context's
+(_eglCheckMakeCurrent) and the visuals' channel sizes to agree (check_compatible), fails every
+eglMakeCurrent with EGL_BAD_MATCH, and the app never draws: its window is never shown. The sets'
+Mali drivers compare no configs in eglMakeCurrent (W21O's r9p0, W22O's r28p0, W17H's Midgard
+libmali), and the app draws.
+
+Where the gl layer says the TV's driver does so (/usr/share/beanjar/egl-any-config-current, a
+Mali), skip both checks; the framebuffer keeps its drawable's own visual, as with
+EGL_KHR_no_config_context. Without the file nothing changes.
+--- a/src/egl/main/eglcontext.c
++++ b/src/egl/main/eglcontext.c
+@@ -31,6 +31,7 @@
+ #include <assert.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <unistd.h>
+ #include "util/macros.h"
+ #include "eglconfig.h"
+ #include "eglcurrent.h"
+@@ -884,11 +885,20 @@
+          return _eglError(EGL_BAD_ACCESS, "eglMakeCurrent");
+    }
+ 
++   /* The emulated TV's Mali driver (Beanjar's gl layer says so) makes a
++    * context current on surfaces of any config: LG's Qt 5.12 Wayland clients
++    * create the context for a format without alpha and the window's surface,
++    * after its colour turns transparent, for one with alpha. */
++   static int any_config = -1;
++   if (any_config < 0)
++      any_config = access("/usr/share/beanjar/egl-any-config-current", R_OK) == 0;
++
+    /* If the context has a config then it must match that of the two
+     * surfaces */
+    if (ctx->Config) {
+-      if ((draw && draw->Config != ctx->Config) ||
+-          (read && read->Config != ctx->Config))
++      if (!any_config &&
++          ((draw && draw->Config != ctx->Config) ||
++           (read && read->Config != ctx->Config)))
+          return _eglError(EGL_BAD_MATCH, "eglMakeCurrent");
+    } else {
+       /* Otherwise we must be using the EGL_KHR_no_config_context
+--- a/src/mesa/main/context.c
++++ b/src/mesa/main/context.c
+@@ -76,6 +76,7 @@
+  */
+ 
+ 
++#include <unistd.h>
+ #include "util/glheader.h"
+ #include "util/u_thread.h"
+ 
+@@ -1323,6 +1324,15 @@
+    if (buffer == _mesa_get_incomplete_framebuffer())
+       return GL_TRUE;
+ 
++   /* The emulated TV's Mali driver (Beanjar's gl layer says so) makes a
++    * context current on surfaces of any config, whatever their channel
++    * sizes; the framebuffer keeps its own visual. */
++   static int any_config = -1;
++   if (any_config < 0)
++      any_config = access("/usr/share/beanjar/egl-any-config-current", R_OK) == 0;
++   if (any_config)
++      return GL_TRUE;
++
+ #define check_component(foo)           \
+    if (ctxvis->foo && bufvis->foo &&   \
+        ctxvis->foo != bufvis->foo)     \

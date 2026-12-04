@@ -388,3 +388,35 @@ def test_get_out_and_rm_out_commands(fx):
     assert r.returncode == 0, r.stderr
     assert sorted(os.listdir(fx.out)) == ["fifo.txt", "logs"]
     assert fx.bashrc.read_text() == "# the user's\n"
+
+
+def test_out_share_commands_skip_the_launcher(fx):
+    """The console and out-share commands run without launch.py's imports (a Python start a call
+    costs a slow VM host most of a second), and launch.py takes the same commands from sharecmd."""
+    (fx.out / "step.txt").write_text("output\n")
+    r = subprocess.run(
+        [
+            sys.executable,
+            "-X",
+            "importtime",
+            VM,
+            "get-out",
+            "--dir",
+            str(fx.tmp / "vm"),
+            "step.txt",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=TOP,
+        timeout=30,
+    )
+    assert (r.returncode, r.stdout) == (0, "output\n"), r.stderr
+    assert "beanjar.runtime.sharecmd" in r.stderr
+    assert "beanjar.runtime.launch" not in r.stderr
+    from beanjar.runtime import launch, sharecmd
+
+    a = launch.parser().parse_args(["get-out", "--dir", "x", "step.txt"])
+    assert (a.cmd, a.src, a.dest) == ("get-out", "step.txt", "-")
+    for cmd in sharecmd.COMMANDS:
+        assert cmd in launch.parser().format_help()

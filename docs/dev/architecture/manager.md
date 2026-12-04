@@ -165,9 +165,8 @@ The CLI can drive other machines' VMs, with nothing added to them. A host is a `
 table (`uri = "ssh://[user@]host[:port]"`) in the machine config, beside `max_running`; a call is
 the system `ssh` running the host's own `beanjar COMMAND ... --json`, reusing one connection
 (ControlMaster/ControlPersist, a socket under `$XDG_RUNTIME_DIR`), with BatchMode and a connect
-timeout. No server, daemon or protocol: the remote CLI's JSON and exit status (0, 1, 2) are the
-interface, and a remote too old for a command fails with an "update beanjar there" message instead
-of a version negotiation. `beanjar/access/remote.py` holds the hosts, the ssh command line and the name
+timeout. No server or daemon: the remote CLI's argv, JSON and exit status (0, 1, 2), and the
+pipes' bytes, are the interface, one protocol with one number that both machines must have (below). `beanjar/access/remote.py` holds the hosts, the ssh command line and the name
 resolution; `transport` is the one function that touches the network, replaced in the tests.
 
 A host's packages drift from this machine's checkout between updates, and a forwarded command runs
@@ -180,14 +179,65 @@ with the newest guest of its contract). What actually breaks stays checked by co
 module parameter refusal says when skew explains it. `beanjar host show NAME` shows the comparison
 on demand.
 
+### The protocol between hosts
+
+Everything that crosses between two machines' beanjars is one protocol with one number,
+`compat.PROTOCOL` (`host/core/beanjar/guestside/compat.py`), and the two machines must have the
+same number. It covers:
+
+- the argv and `--json` output of every forwarded command, and `--version --json` itself;
+- the pipe verbs and their streams: `vnc video-pipe`'s request line and BJVI header and unit heads,
+  `vnc audio-pipe`'s request and BJAU header, `vnc pipe`'s RFB with its `beanjar:` cut-text
+  messages, the `remote` line protocol (on `remote pipe` and `run/sockets/remote-local.sock`), and
+  `status pipe`'s JSON line;
+- the names of the `run/` sockets that `ssh -W` and `ssh -L` open;
+- `io mic play`'s stdin and the USB image upload path (`run/usb-upload-*`).
+
+`beanjar --version --json` reports the number. Before anything runs on a host, the forwarding
+(`remote.check_protocol`, from `remote.call`, `shell` and `attach`, and first in
+`cli/forward.py`) reads it from the host's version answer and refuses a host whose number differs,
+or that reports none: "pi runs protocol 1, this machine 2: update pi" ("update this machine" when
+the host's is newer), with `--json` an error object carrying both numbers. The manager shows that
+line on the host's section, and the viewer prints it instead of opening. Within one protocol the
+commit drift warning above still applies. There are no fallbacks for older hosts: a host is
+updated instead.
+
+`tests/contract/` pins each of these interfaces: a fixture per item in `fixtures/` (JSON samples of
+what the host prints, the forwarded argv, request lines, header bytes, the remote line transcript
+both ways, the socket names, the upload path), tests that today's code produces and accepts exactly
+those shapes on both sides (`test_*.py` for the Python ones, `check-streams.c` for beanjar-vnc's and
+the viewer core's bytes), and `manifest.json`, which holds `PROTOCOL` and a hash of the fixtures. To
+change an interface: change the code and its fixture, bump `compat.PROTOCOL`, and update the manifest
+(`python3 tests/contract/manifest.py --update`), all in one commit; the manifest test fails until all
+three agree. `tests/contract/test_loopback.py` runs a whole session between two fixture worlds on
+this machine (`tests/lib/world.py`) through a stand-in `ssh` (`tests/fakes/fake-ssh`), feeding the
+viewer core's remote mode, the protocol mismatch included. Meson runs the suite with the unit tier
+(`meson test -C build/host --suite contract`).
+
 `list` merges the machines' rows (a failing host is a warning, not a failure). A VM is `NAME`
 or `HOST/NAME`; a bare name is looked up everywhere so that no duplicate is hidden, because VM names
 are unique per library only. A host is always asked about its own VMs (`list --local`,
 `local/NAME`), never about the hosts it has itself, so one machine can manage another that manages
-a third without the third's VMs appearing twice. There is no remote viewer: the picture of a remote VM is
-`beanjar vnc start` and a VNC client, or `screenshot`, which makes the host print the PNG on stdout
-(`screenshot NAME -`) and writes it here. The GTK manager builds its `Library` directly and stays
-local. Commands that need a file or directory of the machine they run on (`create`, `key model
+a third without the third's VMs appearing twice. `viewer open HOST/NAME` opens the viewer on this
+machine, which takes the VM's picture, sound and input through that host's `vnc video-pipe`, `vnc
+audio-pipe`, `vnc pipe` and `remote pipe` over the same ssh ([viewer](viewer.md#a-vm-on-another-host));
+`viewer close HOST/NAME` closes it. `screenshot` makes the host print the PNG on stdout
+(`screenshot NAME -`) and writes it here. The GTK manager builds its `Library` for this machine's VMs and
+lists each registered host's after them: one `list --host HOST --json` per host in turn, in a
+thread every 10 seconds and after an action (`beanjar_ui/manager/hosts.py`), a host that fails
+being a warning line under its name; a remote VM is keyed `HOST/NAME` in the window, its actions
+are the CLI with that name (Operation subprocesses) and its Summary is `list` and `show` rows,
+without the local tiles, picture, inspector and files. The list's search and filters (search bar,
+Machine and State choices of the funnel button) are `beanjar_ui/manager/filters.py`, without GTK:
+a `Filter` and `visible()` say whether an entry (a VM, or a host's note) shows, as an AND of the
+search words against name, firmware label and platform text, the machine and the state (a
+warning note follows the Machine choice alone; a note that stands for rows needs the search and
+state to be off). The window applies it as a `Gtk.CustomFilter` of a `Gtk.FilterListModel` between
+the store and the list, so the store's indexes stay the refresh's own; the 10 s host refresh and
+each VM refresh apply it again while a filter is set. A selected VM that a filter hides is
+deselected (the Summary shows its empty state) and selected again once it shows. The choices are
+the session's only: the manager keeps no UI state (the library's `config.toml` holds library
+settings such as `auto_reconnect`, not window state). Commands that need a file or directory of the machine they run on (`create`, `key model
 install`, the viewer) stay local. The ares tools (`beanjar ares-TOOL -d NAME`, `beanjar/access/ares.py`)
 always run on this machine, with `HOME` a private directory whose device lists name that VM alone;
 a remote VM is reached through an `ssh -L` forward of its developer-mode port, made for the one

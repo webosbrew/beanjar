@@ -1,0 +1,24 @@
+# W20Z's board (HE_PJT_W20Z_AAAAAAAA, 03.00.41, the CineBeam projector line on the K6LP board
+# TV006_K6LP): HU810PW-KR, the 4K projector the models DB lists for this OTA ID (market KR, the
+# ATSC build's Korea). The words of U-Boot's formats as in board.cmdline (W20L's), the values from
+# host/tools/research/model-config.py over W20Z 03.00.41's own tables and generators:
+# - hwopt: digit 0 1 countryType KR (hw-option-gen; nyx-option-gen ATSC), d3 2 panelResolution UD
+#   (the HU810P's 4K DLP output), d11 3 ddrSize 1.5G (the guest's RAM, as W20L), d14 2
+#   graphicResolution 1920x1080; the rest 0 (the all-zero line's EPI, 60 Hz, LCD, no FRC).
+# - countryGrp 1: libdile_boardinfo's ATSC group, configd's KR RMM group.
+# - ToolOpt: LLS's default record of this firmware (libmodelOpt; its own, not W20L's), with word 1's
+#   toolType 13 ("HU810", this firmware's factorymanager table); panelInch stays the record's (a
+#   projector has no panel size).
+# Identity placeholders are replaced per VM.
+ethaddr=a8:23:fe:12:34:56
+devtmpfs.mount=1
+countryGrp=1
+modelopt=000000000
+hwopt=100200000003002000
+ToolOpt=131502:16406:35584:229448:59290657:1347456776
+modelName=HU810PW-KR
+debugMode=3
+serialNum=000RAXX00001
+chip=K6LPA0
+emmc_size=0x1d2000000
+cmdEnd

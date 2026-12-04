@@ -4,7 +4,8 @@
 # on the QEMU host: the x86_64 workstation (WSLg) and the aarch64 Pi.
 #
 #   libbeanjar-viewer-core.so  the frame path in C (core.h): D-Bus display listener, scene, cursor,
-#                            video windows, media decoding, audio, input, the remote's IR
+#                            video windows, media decoding, audio, input, the remote's IR, and a
+#                            VM on another host (remote.h: H.264 and Opus through libavcodec)
 #   viewer-headless    the core without a desktop window (SDL offscreen): tests, scripts
 #
 # The launcher beanjar-viewer and its GTK 4 window (beanjar_ui.viewer) are host/ui's, published
@@ -21,13 +22,24 @@ foreach s : fs.read('sources.txt').split(' ')
     core_sources += st
   endif
 endforeach
+# A VM on another host (core/remote.c) is decoded with the media helper's FFmpeg, which the same
+# package ships (/usr/lib/beanjar/ffmpeg-helper: every decoder, the hardware ones' hwaccels).
+# beanjar-vnc loads this library beside the full FFmpeg of the same version: one copy is loaded,
+# the one its own RUNPATH finds first, and it never calls the remote's decoding.
 viewer_core = shared_library('beanjar-viewer-core',
   core_sources,
   dependencies: [sdl2_dep, dependency('gio-unix-2.0'), dependency('egl'), glesv2_dep,
-                 dependency('threads'), meson.get_compiler('c').find_library('m')],
+                 dependency('threads'), meson.get_compiler('c').find_library('m'),
+                 vendor_deps['ffmpeg-helper/libavcodec'], vendor_deps['ffmpeg-helper/libavutil']],
+  build_rpath: vendor_rpath['ffmpeg-helper'],
   gnu_symbol_visibility: 'default',
   override_options: ['c_std=c11', 'debug=true'],
   build_by_default: true)
+# The core in the build directory, which the tests run, finds its FFmpeg where a published one
+# does, ../ffmpeg-helper/lib (its RUNPATH): a link to the unpacked tree, else it would load the
+# system's FFmpeg.
+run_command('ln', '-sfn', vendor['ffmpeg-helper'], meson.current_build_dir() / '..' / 'ffmpeg-helper',
+            check: true)
 viewer_headless = executable('viewer-headless', 'core/headless.c',
   link_with: viewer_core,
   dependencies: [sdl2_dep, dependency('glib-2.0')],

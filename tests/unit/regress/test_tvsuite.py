@@ -10,8 +10,10 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REGRESS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "tests", "regress")
@@ -1140,7 +1142,7 @@ class AppsTest(unittest.TestCase):
             "not in front", tvsuite.judge_app("home", row, hidden, shown, hidden, SHOT)[2]
         )
 
-    def test_install_remove(self):
+    def test_install(self):
         inst = (
             'devmode_enabled=yes\ninstall={"subscribed":true} {"details":{"state":"installing"}} '
             '{"details":{"state":"installed"}}\nappinfo={"returnValue":true,"appInfo":{}}\nTV FACTS END\n'
@@ -1149,9 +1151,25 @@ class AppsTest(unittest.TestCase):
         self.assertEqual(
             tvsuite.judge_install(inst.replace('"installed"', '"install failed"'))[1], "FAIL"
         )
-        rem = 'remove={"details":{"state":"removed"}}\nappinfo={"returnValue":false,"errorText":"x"}\nTV FACTS END\n'
-        self.assertEqual(tvsuite.judge_remove(rem)[1], "PASS")
-        self.assertEqual(tvsuite.judge_remove(rem.replace("false", "true"))[1], "FAIL")
+
+    def test_install_listed_after_a_delay(self):
+        inst = (
+            'devmode_enabled=yes\ninstall={"details":{"state":"installed"}}\n'
+            'appinfo.wait=1.0\nappinfo={"returnValue":true,"appInfo":{}}\nTV FACTS END\n'
+        )
+        row = tvsuite.judge_install(inst)
+        self.assertEqual(row[1], "PASS")
+        self.assertIn("after 1.0 s", row[2])
+
+    def test_install_never_listed(self):
+        inst = (
+            'devmode_enabled=yes\ninstall={"details":{"state":"installed"}}\n'
+            "app_listed=never\nappinfo.wait=10.0\n"
+            'appinfo={"returnValue":false,"errorText":"Invalid appId specified"}\nTV FACTS END\n'
+        )
+        row = tvsuite.judge_install(inst)
+        self.assertEqual(row[1], "FAIL")
+        self.assertIn("never listed", row[2])
 
 
 class DrawTest(unittest.TestCase):
@@ -1210,7 +1228,7 @@ TEE_ROW = dict(
             "rootfs.pak:/usr/bin/tee-supplicant",
             "bsppart.pak:/bsp/usr/lib/libkadaptor.so.1.0.0",
         ],
-        tas=["82d6c0db-17b2-4ffc-b8ead3d5afc0e753"],
+        tas=["82d6c0db-17b2-4ffc-b8ead3d5afc0e753", "db746f3c-a412-260c-df7a-f02ead429afa"],
         source="test",
     )
 )
@@ -1235,6 +1253,7 @@ def tee_guest(huk, crashes="", tamper=None):
         "lib=/usr/lib/libkadaptor.so.1.0.0",
         f"open.{tvsuite.SSTORE_UUID}=0 0",
         "open.82d6c0db-17b2-4ffc-b8ead3d5afc0e753=0xffff0008 3",
+        "open.db746f3c-a412-260c-df7a-f02ead429afa=0 4",
         "probe_open_rc=0",
         "sstore.checkvalid=0",
         "sstore.reencrypt=0 64",
@@ -1286,6 +1305,12 @@ def tee_guest(huk, crashes="", tamper=None):
 
 
 class TeeTest(unittest.TestCase):
+    def test_stand_in_tas(self):
+        """The stood-in TAs come from rtk.ko's own table: sstore and the histogram TA."""
+        tas = tvsuite.stand_in_tas()
+        self.assertEqual(tas[tvsuite.SSTORE_UUID], "sstore")
+        self.assertEqual(tas["db746f3c-a412-260c-df7a-f02ead429afa"], "histogram")
+
     def test_reference(self):
         """teeref: what one HUK wraps only it opens; altered, not at all; the ciphers invert."""
         a, b = os.urandom(32), os.urandom(32)
@@ -1311,6 +1336,20 @@ class TeeTest(unittest.TestCase):
         items = items_of(tvsuite.judge_tee(tee_guest(huk), TEE_ROW, huk.hex()))
         self.assertEqual({c for c, (st, _) in items.items() if st != "PASS"}, set(), items)
         self.assertIn("tee.open.82d6c0db-17b2-4ffc-b8ead3d5afc0e753", items)
+        # a TA rtk.ko stands in for opens; item not found from it is a FAIL
+        self.assertEqual(items["tee.open.histogram"][0], "PASS")
+        self.assertNotIn("tee.open.db746f3c-a412-260c-df7a-f02ead429afa", items)
+        unserved = items_of(
+            tvsuite.judge_tee(
+                tee_guest(huk).replace(
+                    "open.db746f3c-a412-260c-df7a-f02ead429afa=0 4",
+                    "open.db746f3c-a412-260c-df7a-f02ead429afa=0xffff0008 3",
+                ),
+                TEE_ROW,
+                huk.hex(),
+            )
+        )
+        self.assertEqual(unserved["tee.open.histogram"][0], "FAIL")
         # another VM's key: every derived answer fails
         other = items_of(tvsuite.judge_tee(tee_guest(huk), TEE_ROW, os.urandom(32).hex()))
         bad = {c for c, (st, _) in other.items() if st == "FAIL"}
@@ -1478,7 +1517,7 @@ class TeeTest(unittest.TestCase):
         """The library's path in the guest: bsppart's bsp/ is a lower layer at /."""
         self.assertEqual(
             tvsuite.tee_plan(TEE_ROW, "k7lp-kisscurl"),
-            ("/usr/lib/libkadaptor.so.1.0.0", ["82d6c0db-17b2-4ffc-b8ead3d5afc0e753"]),
+            ("/usr/lib/libkadaptor.so.1.0.0", TEE_ROW["tee"]["tas"]),
         )
 
     def test_expect_table_tee(self):
@@ -1517,7 +1556,6 @@ class AudioTest(unittest.TestCase):
         service=tvsuite.AUDIO_SERVICE,
         api=dict(present=True, source="test"),
         webaudio=dict(present=True, source="test"),
-        aplay=dict(present=True, source="test"),
         alsa_hw=dict(present=True, device="hw:0,6", source="test"),
     )
 
@@ -1544,15 +1582,15 @@ class AudioTest(unittest.TestCase):
             w.writeframes(bytes(frames))
         return f.name
 
-    def facts(self, vols=(10, 5, 5, 10), muted=(False, False, True, False), alsa=("rc=0", "rc=0")):
+    def facts(self, vols=(10, 5, 5), muted=(False, False, True), hw="rc=0", sounds=None):
+        """tv.sh audio's output; sounds: {phase: lgemu.ko's line while its tone played}."""
         names = [n for n, _ in tvsuite.AUDIO_PHASES]
-        lines = [
+        lines = [f"sound.{n}={line}" for n, line in (sounds or {}).items()] + [
             "pulse=100",
             'warm.down={"returnValue":true}',
             'warm.up={"returnValue":true}',
-            "play.aplay=" + alsa[0],
             "hw.suspend_wait=3",
-            "play.hw=" + alsa[1],
+            "play.hw=" + hw,
         ]
         for n, v, m in zip(names, vols, muted):
             lines.append(
@@ -1570,13 +1608,10 @@ class AudioTest(unittest.TestCase):
             [
                 (hz["native"], 2, -47),
                 (0, 1, 0),
-                (alsa["aplay"], 2, -47.3),
-                (0, 1, 0),
                 (alsa["hw"], 2, -30),
                 (0, 1, 0),
                 (hz["down"], 2, -62),
                 (0, 2, 0),
-                (hz["restored"], 2, -47),
             ]
         )
         tf = tvsuite.tone_facts(
@@ -1591,42 +1626,83 @@ class AudioTest(unittest.TestCase):
             {i: s for i, s, _ in items},
             {
                 "audio.native": "PASS",
-                "audio.readback": "PASS",
                 "audio.volumeDown": "PASS",
                 "audio.muted": "PASS",
-                "audio.restored": "PASS",
-                "audio.aplay": "PASS",
                 "audio.alsa-hw": "PASS",
                 "audio.webaudio": "PASS",
             },
         )
 
-    def test_alsa(self):
-        """aplay to default at paplay's level, aplay to the hw PCM heard; a busy PCM, a quieter
-        default, a missing row and an absent route."""
-        hz, alsa = dict(tvsuite.AUDIO_PHASES), dict(tvsuite.ALSA_TONES)
-        freqs = [f for _, f in tvsuite.AUDIO_PHASES + tvsuite.ALSA_TONES]
-        rec = self.wav([(hz["native"], 2, -47), (0, 1, 0), (alsa["aplay"], 2, -52)])
-        tf = tvsuite.tone_facts(rec, freqs)
-        busy = "aplay: main:828: audio open error: Device or resource busy rc=1"
+    def test_full_scale_card_as_a_player_plays_it(self):
+        """The card at full scale in every phase: each tone judged at the gain lgemu.ko reported
+        while it played (sound.NAME), as a player following the TV's volume plays it; the WebAudio
+        tone against the native one as recorded (the same TV volume)."""
+        hz = dict(tvsuite.AUDIO_PHASES)
+        alsa = dict(tvsuite.ALSA_TONES)
+        rec = self.wav(
+            [
+                (hz["native"], 2, -12),
+                (0, 1, 0),
+                (alsa["hw"], 2, -12),
+                (0, 1, 0),
+                (hz["down"], 2, -12),
+                (0, 1, 0),
+                (hz["muted"], 2, -12),
+            ]
+        )
+        tf = tvsuite.tone_facts(
+            rec, [f for _, f in tvsuite.AUDIO_PHASES + tvsuite.ALSA_TONES] + [tvsuite.WEBAUDIO_HZ]
+        )
+        sounds = {
+            "native": "level=0x7300 mute=0 gain=16422",
+            "hw": "level=0x7300 mute=0 gain=16422",
+            "down": "level=0x5c00 mute=0 gain=1165",
+            "muted": "level=0x5c00 mute=1 gain=0",
+        }
+        web = self.wav([(tvsuite.WEBAUDIO_HZ, 2, -12)])
+        wf = tvsuite.tone_facts(web, [tvsuite.WEBAUDIO_HZ])
         items = {
             i: (s, w)
             for i, s, w in tvsuite.judge_audio(
-                (self.facts(alsa=("rc=0", busy)), tf), None, self.ROW
+                (self.facts(sounds=sounds), tf), ("TV FACTS END", wf), self.ROW
             )
         }
-        self.assertEqual(items["audio.aplay"][0], "FAIL")
-        self.assertRegex(items["audio.aplay"][1], r"-5\.0\d dB from paplay")
+        self.assertEqual({i: s for i, (s, _) in items.items()}, {
+            "audio.native": "PASS",
+            "audio.volumeDown": "PASS",
+            "audio.muted": "PASS",
+            "audio.alsa-hw": "PASS",
+            "audio.webaudio": "PASS",
+        })  # fmt: skip
+        self.assertIn("22.98 dB lower", items["audio.volumeDown"][1])
+        self.assertIn("at -27.", items["audio.native"][1])
+        # without the lines the card is taken as it is: no volume after the PCM
+        items = dict((i, s) for i, s, _ in tvsuite.judge_audio((self.facts(), tf), None, self.ROW))
+        self.assertEqual(items["audio.volumeDown"], "FAIL")
+        self.assertEqual(items["audio.muted"], "FAIL")
+
+    def test_alsa(self):
+        """aplay to the hw PCM heard; a busy PCM, one that returned 0 unheard, a missing row and
+        an absent route."""
+        hz = dict(tvsuite.AUDIO_PHASES)
+        freqs = [f for _, f in tvsuite.AUDIO_PHASES + tvsuite.ALSA_TONES]
+        rec = self.wav([(hz["native"], 2, -47), (0, 1, 0)])
+        tf = tvsuite.tone_facts(rec, freqs)
+        busy = "aplay: main:828: audio open error: Device or resource busy rc=1"
+        items = {
+            i: (s, w) for i, s, w in tvsuite.judge_audio((self.facts(hw=busy), tf), None, self.ROW)
+        }
         self.assertEqual(items["audio.alsa-hw"][0], "FAIL")
         self.assertIn("busy", items["audio.alsa-hw"][1])
         self.assertIn("3 s waiting", items["audio.alsa-hw"][1])
         # returned 0 but nothing reached the card
         items = dict((i, s) for i, s, _ in tvsuite.judge_audio((self.facts(), tf), None, self.ROW))
         self.assertEqual(items["audio.alsa-hw"], "FAIL")
-        row = dict(self.ROW, aplay=dict(present=False, source="no usr/bin/aplay"))
+        row = dict(self.ROW, alsa_hw=dict(present=False, source="no usr/bin/aplay"))
+        items = {i: (s, w) for i, s, w in tvsuite.judge_audio((self.facts(), tf), None, row)}
+        self.assertEqual(items["audio.alsa-hw"], ("SKIP", "no usr/bin/aplay"))
         del row["alsa_hw"]
         items = {i: (s, w) for i, s, w in tvsuite.judge_audio((self.facts(), tf), None, row)}
-        self.assertEqual(items["audio.aplay"], ("SKIP", "no usr/bin/aplay"))
         self.assertEqual(items["audio.alsa-hw"][0], "FAIL")
 
     def test_failures(self):
@@ -1639,21 +1715,16 @@ class AudioTest(unittest.TestCase):
                 (hz["down"], 2, -12),
                 (0, 1, 0),
                 (hz["muted"], 2, -12),
-                (0, 1, 0),
-                (hz["restored"], 2, -12),
             ]
         )
         tf = tvsuite.tone_facts(rec, [f for _, f in tvsuite.AUDIO_PHASES])
         items = dict(
             (i, s)
-            for i, s, _ in tvsuite.judge_audio(
-                (self.facts(vols=(10, 10, 10, 10)), tf), None, self.ROW
-            )
+            for i, s, _ in tvsuite.judge_audio((self.facts(vols=(10, 10, 10)), tf), None, self.ROW)
         )
         self.assertEqual(items["audio.volumeDown"], "FAIL")
         self.assertEqual(items["audio.muted"], "FAIL")
-        self.assertEqual(items["audio.readback"], "FAIL")
-        self.assertEqual(items["audio.restored"], "PASS")
+        self.assertNotIn("audio.readback", items)
         bad = tvsuite.judge_audio((self.facts(), dict(error="no tap")), None, self.ROW)
         self.assertTrue(all(s == "FAIL" for _, s, _ in bad))
 
@@ -1695,7 +1766,7 @@ class AudioTest(unittest.TestCase):
         table = expect_table()
         for target, row in table.items():
             self.assertEqual(row["audio"]["service"], tvsuite.AUDIO_SERVICE, target)
-            for k in ("api", "webaudio", "aplay", "alsa_hw"):
+            for k in ("api", "webaudio", "alsa_hw"):
                 self.assertTrue(row["audio"][k]["source"], target)
             web = row["audio"]["webaudio"]
             if web["present"]:
@@ -1714,9 +1785,12 @@ class AudioTest(unittest.TestCase):
 
 
 CLIP = tvsuite.DECODE_CLIP
+# where the smp and ndl apps' clip has its code on the whole screen of a 960x540 capture, as
+# media_facts finds it (mediacode.code_at: centre, side, turn)
+FULL = dict(code_at=[[0, 129.5, 123.5, 111.0, 0]], capture=[960, 540])
 
 
-def decode_dir(
+def web_dir(
     d,
     codec="h264",
     shown=int(CLIP * 25),
@@ -1727,11 +1801,16 @@ def decode_dir(
     window=True,
     whole=True,
     quiet=False,
+    codes="file.h264",
+    number=1,
 ):
-    """A decode case's viewer directory as decode_viewer leaves it: viewer.log, captures, media.wav."""
+    """A web case's viewer directory as the web step's viewer leaves it: viewer.log, captures, media.wav;
+    the captures with the clip's QR code (codes: its stream, None for none) as the clip has it,
+    the audio with track number's DTMF marks (None: a tone without)."""
     import math
     import struct
 
+    from beanjar import mediacode
     from PIL import Image
 
     helper = [
@@ -1761,7 +1840,9 @@ def decode_dir(
     for filename, contents in (("viewer.log", lines), ("media-helper.log", helper)):
         with open(os.path.join(d, filename), "w") as f:
             f.write("\n".join(contents) + "\n")
-    for i in range(6):
+    if codes:
+        qr = mediacode.write_qr(os.path.join(d, "qr"), codes, int(CLIP * 25))
+    for i in range(int(CLIP)):
         im = Image.new("RGB", (960, 540), (32, 48, 64))
         if colours:
             # the clip's picture at the page's video rect (160,90 480x270 of a 960x540 capture):
@@ -1776,24 +1857,43 @@ def decode_dir(
             pic.paste((255, 255, 255), (120 + i * 10, 238, 200 + i * 10, 248))
             if not whole:
                 pic = pic.resize((720, 405)).crop((-40, -23, 440, 247))
+            if codes:
+                # the frame's code as the clip has it in its corner (make-clips.sh: 5 pixels a
+                # module at 60,54), at the capture's scale
+                code = Image.open(qr % (i * 25 + 12)).convert("RGB")
+                side = round(code.width * 2.5)
+                pic.paste(code.resize((side, side), Image.NEAREST), (30, 27))
             im.paste(pic, (160, 90))
         im.save(os.path.join(d, f"shot-{i * 1000:06d}.ppm"))
-    n = 48000 * 2
+    if codes:
+        import shutil
+
+        shutil.rmtree(os.path.join(d, "qr"))
+    rate = 48000
+    n = int(rate * CLIP)
+    # the clip's 1 kHz tone at -18 dBFS and its marks; quiet: 36 dB down
+    level = 0.016 if quiet else 1.0
+    marks = mediacode._tones(mediacode.schedule(number, CLIP), n, rate) if number else [0.0] * n
+    w = 2 * math.pi * 1000 / rate
+    samples = []
+    for i in range(n):
+        v = level * (0.125 * math.sin(w * i) + marks[i]) if audio else 0.0
+        samples += [v, v]
     with open(os.path.join(d, "media.wav"), "wb") as f:
-        f.write(b"\0" * 44)
+        data = struct.pack("<%df" % (2 * n), *samples)
         f.write(
-            struct.pack(
-                "<%df" % (2 * n),
-                *[
-                    (0.002 if quiet else 0.3) * math.sin(i / 7.0) if audio else 0.0
-                    for i in range(2 * n)
-                ],
-            )
+            b"RIFF"
+            + struct.pack("<I", 36 + len(data))
+            + b"WAVEfmt "
+            + struct.pack("<IHHIIHH", 16, 3, 2, rate, rate * 8, 8, 32)
+            + b"data"
+            + struct.pack("<I", len(data))
+            + data
         )
 
 
 class SoundGainTest(unittest.TestCase):
-    """The decode check's audio floor follows the TV's gain in sound-status (Q16, 65536 unity)."""
+    """The web check's audio floor follows the TV's gain in sound-status (Q16, 65536 unity)."""
 
     def test_parse(self):
         ss = tvsuite.sound_status
@@ -1823,7 +1923,8 @@ class SoundGainTest(unittest.TestCase):
         self.assertFalse(tvsuite.judge_media_level(-20.0, (0, False))[0])
         self.assertIn("yet -20.0", tvsuite.judge_media_level(-20.0, (0, True))[1])
 
-    def test_decode_reads_the_file(self):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "no ffmpeg")
+    def test_web_reads_the_file(self):
         import tempfile
 
         page = tvsuite.page_facts(PAGE)
@@ -1833,12 +1934,12 @@ class SoundGainTest(unittest.TestCase):
             ("level=0x1 mute=1 gain=0\n", "FAIL", "muted"),
         ):
             with tempfile.TemporaryDirectory() as d:
-                decode_dir(d, quiet=status is None or "gain=2117" in status)
+                web_dir(d, quiet=status is None or "gain=2117" in status)
                 if status:
                     with open(os.path.join(d, "sound-status"), "w") as f:
                         f.write(status)
                 m = tvsuite.media_facts(d)
-                item = tvsuite.judge_decode("file.h264", "file", "h264", "aac", {}, page, m)
+                item = tvsuite.judge_web("file.h264", "file", "h264", "aac", {}, page, m)
             if status is None:
                 self.assertEqual(m["gain"], 65536)
                 self.assertEqual(item[1], "FAIL")
@@ -1866,38 +1967,90 @@ class DecodeTest(unittest.TestCase):
         import tempfile
 
         with tempfile.TemporaryDirectory() as d:
-            decode_dir(d, **kw)
+            web_dir(d, **kw)
             return tvsuite.media_facts(d)
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "no ffmpeg")
     def test_pass(self):
         m = self.facts()
-        self.assertEqual(m["pictures"], 6)
-        self.assertEqual(m["moving"], 5)
-        self.assertEqual(m["whole"], 6)
+        self.assertEqual(m["pictures"], 10)
+        self.assertEqual(m["moving"], 9)
+        self.assertEqual(m["whole"], 10)
+        self.assertEqual([c[1:] for c in m["codes"][:2]], [["file.h264", 12], ["file.h264", 37]])
+        self.assertEqual([x[1:] for x in m["marks"][:2]], [[1, 0], [1, 1]])
         self.assertGreater(m["wav_db"], -40)
         page = tvsuite.page_facts(PAGE)
         self.assertEqual(page["end"], "ended")
         self.assertEqual(
             page["canplay"], {'video/mp4; codecs="avc1.4d401f, mp4a.40.2"': "probably"}
         )
-        item = tvsuite.judge_decode("file.h264", "file", "h264", "aac", {}, page, m)
+        item = tvsuite.judge_web("file.h264", "file", "h264", "aac", {}, page, m)
         self.assertEqual(item[1], "PASS", item)
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "no ffmpeg")
+    def test_sound_on_the_card(self):
+        """No helper sink played (playsink took PulseAudio): the card's recording counts, at the
+        card's level and seconds; a silent or quiet card fails; the helper path is as before."""
+        page = tvsuite.page_facts(PAGE)
+
+        def judge(**card):
+            m = self.facts(audio=False)
+            m.update({"marks": [[float(i), 1, i] for i in range(10)]}, **card)
+            return tvsuite.judge_web("file.h264", "file", "h264", "aac", {}, page, m)
+
+        item = judge(card_db=-30.0, card_s=10.0)
+        self.assertEqual(item[1], "PASS", item)
+        self.assertIn("the sound card", item[2])
+        item = judge(card_db=-30.0, card_s=10.0, marks=[])
+        self.assertEqual(item[1], "FAIL")
+        self.assertIn("no DTMF heard", item[2])
+        item = judge(card_db=None, card_s=0.0)
+        self.assertEqual(item[1], "FAIL")
+        self.assertIn("sound card audio -inf dBFS", item[2])
+        item = judge(card_db=-60.0, card_s=10.0)
+        self.assertEqual(item[1], "FAIL")
+        self.assertIn("sound card audio -60.0 dBFS", item[2])
+        # the card plays at full scale: judged as a player following the TV's volume plays it, at
+        # a low TV gain (volume 10, -35 dB) a card at -25 dBFS plays at -60, loud enough for it
+        item = judge(card_db=-25.0, card_s=10.0, gain=1165)
+        self.assertEqual(item[1], "PASS", item)
+        self.assertIn("(the sound card), -60.0 dBFS (TV gain 1165", item[2])
+        item = judge(card_db=-60.0, card_s=10.0, gain=1165)
+        self.assertEqual(item[1], "FAIL", item)
+        # muted: the player plays silence, whatever the card holds
+        item = judge(card_db=-20.0, card_s=10.0, gain=0, mute=True)
+        self.assertEqual(item[1], "FAIL", item)
+        self.assertIn("silence, no evidence of audio", item[2])
+        # no recording of the card at all: as without the card
+        self.assertIn("no audio reached the host", judge()[2])
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "no ffmpeg")
+    def test_card_does_not_stand_in_for_the_helper_sink(self):
+        """A helper sink that played is judged on the media audio, whatever the card holds."""
+        page = tvsuite.page_facts(PAGE)
+        m = self.facts()
+        m.update(card_db=-20.0, card_s=10.0, wav_db=-80.0)
+        item = tvsuite.judge_web("file.h264", "file", "h264", "aac", {}, page, m)
+        self.assertEqual(item[1], "FAIL")
+        self.assertIn("recorded media audio -80.0 dBFS", item[2])
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "no ffmpeg")
     def test_failures(self):
         page = tvsuite.page_facts(PAGE)
         for kw, why in (
             (dict(codec="hevc"), "no h264 video decoded"),
-            (dict(shown=40), "40 of 500 pictures"),
+            (dict(shown=40), "40 of 250 pictures"),
             (dict(pts=(0.0, 3.0)), "pts span"),
             (dict(eos=False), "no video end of stream"),
-            (dict(colours=False), "captures: 0 of 6"),
-            (dict(audio=False), "no aac audio"),
+            (dict(colours=False), "decoded, not shown: the viewer presented 250 pictures"),
+            (dict(codes="file.vp9"), "file.vp9 on screen, file.h264 expected"),
+            (dict(number=2), "track 1 expected, 2 heard"),
+            (dict(number=None), "no DTMF heard"),
+            (dict(audio=False), "no audio reached the host"),
             (dict(whole=False), "captures: 0 with the whole picture"),
             (dict(window=False), "0 video window message(s)"),
         ):
-            item = tvsuite.judge_decode(
-                "file.h264", "file", "h264", "aac", {}, page, self.facts(**kw)
-            )
+            item = tvsuite.judge_web("file.h264", "file", "h264", "aac", {}, page, self.facts(**kw))
             self.assertEqual(item[1], "FAIL", kw)
             self.assertIn(why, item[2], kw)
         bad = tvsuite.page_facts(
@@ -1905,20 +2058,60 @@ class DecodeTest(unittest.TestCase):
             .replace("page=time t=19.980\n", "")
             .replace("top=20.000", "top=2.000")
         )
-        item = tvsuite.judge_decode("file.h264", "file", "h264", "aac", {}, bad, self.facts())
+        item = tvsuite.judge_web("file.h264", "file", "h264", "aac", {}, bad, self.facts())
         self.assertEqual(item[1], "FAIL")
         for why in ("media error error(4)", "no ended event", "currentTime reached 2.0 s"):
             self.assertIn(why, item[2])
         mse = tvsuite.page_facts(
             PAGE.replace("page=start file", "page=mse api none\npage=start file")
         )
-        item = tvsuite.judge_decode("mse.h264", "mse", "h264", "aac", {}, mse, self.facts())
+        item = tvsuite.judge_web("mse.h264", "mse", "h264", "aac", {}, mse, self.facts())
         self.assertIn("no MSE api", item[2])
-        item = tvsuite.judge_decode(
+        item = tvsuite.judge_web(
             "file.h264", "file", "h264", "aac", {}, page, dict(error="no viewer log")
         )
         self.assertEqual(item[1], "FAIL")
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "no ffmpeg")
+    def test_audio_played_by_any_session(self):
+        """The clip's sound counts however it was played: passed through as AAC, or decoded on the
+        host, returned to the guest and played as PCM (GStreamer 1.2's audioconvert in front of the
+        sink: the AAC session 0 frames, the PCM one the whole clip)."""
+        page = tvsuite.page_facts(PAGE)
+        m = self.facts()
+        item = tvsuite.judge_web("file.h264", "file", "h264", "aac", {}, page, m)
+        self.assertEqual(item[1], "PASS", item)
+        m["audio"] = [
+            {
+                "codec": "pcm_s16le",
+                "mode": "sw",
+                "packets": 469,
+                "decoded": 462,
+                "errors": 7,
+                "frames": 474096,
+            },
+            {
+                "codec": "aac",
+                "mode": "sw",
+                "packets": 462,
+                "decoded": 462,
+                "errors": 0,
+                "frames": 0,
+            },
+        ]
+        item = tvsuite.judge_web("file.h264", "file", "h264", "aac", {}, page, m)
+        self.assertEqual(item[1], "PASS", item)
+        self.assertIn("pcm_s16le", item[2])
+        # without the marks (a muted TV) the frames decide, summed over the sessions
+        muted = dict(m, marks=[], mute=True)
+        item = tvsuite.judge_web("file.h264", "file", "h264", "aac", {}, page, muted)
+        self.assertNotIn("s of audio played", item[2])
+        silent = dict(muted, audio=[dict(a, frames=0) for a in m["audio"]])
+        item = tvsuite.judge_web("file.h264", "file", "h264", "aac", {}, page, silent)
+        self.assertEqual(item[1], "FAIL", item)
+        self.assertIn("0.0 s of audio played", item[2])
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "no ffmpeg")
     def test_port_reuse_joins_on_session(self):
         """H.264 then HEVC on the same port: the HEVC stream's presentation must not be credited to
         an H.264 stream that showed nothing (the reports join on kind, port and session)."""
@@ -1926,7 +2119,7 @@ class DecodeTest(unittest.TestCase):
 
         page = tvsuite.page_facts(PAGE)
         with tempfile.TemporaryDirectory() as d:
-            decode_dir(d)
+            web_dir(d)
             full = int(CLIP * 25)
             with open(os.path.join(d, "media-helper.log"), "a") as f:
                 f.write(
@@ -1949,7 +2142,7 @@ class DecodeTest(unittest.TestCase):
             m = tvsuite.media_facts(d)
         rows = {v["codec"]: v for v in m["video"]}
         self.assertEqual((rows["h264"]["shown"], rows["hevc"]["shown"]), (0, full))
-        item = tvsuite.judge_decode("file.h264", "file", "h264", "aac", {}, page, m)
+        item = tvsuite.judge_web("file.h264", "file", "h264", "aac", {}, page, m)
         self.assertEqual(item[1], "FAIL", item)
         self.assertIn(f"0 of {full} pictures", item[2])
 
@@ -2022,14 +2215,14 @@ class DecodeTest(unittest.TestCase):
                 opus=False,
             ),
         )
-        row = gen.decode_of(lg, {"mse.h264": (True, "engine")})
+        row = gen.web_of(lg, {"mse.h264": (True, "engine")})
         self.assertTrue(row["file.h264"]["present"])
         self.assertFalse(row["file.vp9"]["present"])
         self.assertFalse(row["file.mpeg2"]["present"])  # no tsdemux
         self.assertIn("libgstmpegtsdemux.so", row["file.mpeg2"]["source"])
         self.assertTrue(row["mse.h264"]["present"])
         self.assertFalse(row["mse.hevc"]["present"])
-        self.assertEqual(set(row), {c for c, *_ in tvsuite.DECODE_CASES})
+        self.assertEqual(set(row), {c for c, *_ in tvsuite.WEB_CASES})
         # Opus and AV1 (o22's lxvideodec and lgaudiodec; W16R's gstomx.conf has neither)
         o22 = Fw(
             {
@@ -2048,7 +2241,7 @@ class DecodeTest(unittest.TestCase):
         self.assertTrue(c["libdav1d"][0] and c["opus"][0])
         self.assertIn("lists OPUS", c["opus"][1])
         self.assertFalse(c["aac"][0])  # no AAC in this table
-        row = gen.decode_of(o22, {"mse.av1": (True, "engine")})
+        row = gen.web_of(o22, {"mse.av1": (True, "engine")})
         self.assertTrue(row["file.av1"]["present"] and row["file.vp9-opus"]["present"])
         self.assertTrue(row["mse.av1"]["present"])
         self.assertFalse(row["mse.vp9-opus"]["present"])  # no MSE evidence given
@@ -2121,7 +2314,7 @@ class DecodeTest(unittest.TestCase):
             gen.mse_parsers = real
 
     def test_mse_buffers_are_the_clips(self):
-        """MSE_BUFFERS are the MIME types make-clips.sh --decode gives the page's source buffers."""
+        """MSE_BUFFERS are the MIME types make-clips.sh --web gives the page's source buffers."""
         with open(os.path.join(REGRESS, "video", "make-clips.sh")) as f:
             text = f.read()
         names = dict(re.findall(r"\b(AVC|AAC|HVC|AV01)='([^']+)'", text))
@@ -2136,26 +2329,26 @@ class DecodeTest(unittest.TestCase):
         self.assertEqual(mimes, {k: list(v) for k, v in gen.MSE_BUFFERS.items()})
 
     def test_replace_tables(self):
-        """--table decode rewrites the [decode] table of the existing file and nothing else."""
+        """--table web rewrites the [web] table of the existing file and nothing else."""
         import tempfile
 
-        text = 'firmware = "FW"\n\n[audio]\nx = 1\n\n[decode]\n"old" = 1\n\n[smp]\npresent = true\n'
-        real = gen.TABLE_ROWS["decode"]
+        text = 'firmware = "FW"\n\n[audio]\nx = 1\n\n[web]\n"old" = 1\n\n[smp]\npresent = true\n'
+        real = gen.TABLE_ROWS["web"]
         try:
-            gen.TABLE_ROWS["decode"] = lambda fw: {"mse.h264": {"present": False, "source": "s"}}
+            gen.TABLE_ROWS["web"] = lambda fw: {"mse.h264": {"present": False, "source": "s"}}
             with tempfile.TemporaryDirectory() as d:
                 with open(os.path.join(d, "t.toml"), "w") as f:
                     f.write(text)
-                gen.replace_tables(d, "t", "FW", None, ["decode"])
+                gen.replace_tables(d, "t", "FW", None, ["web"])
                 with open(os.path.join(d, "t.toml")) as f:
                     self.assertEqual(
                         f.read(),
                         text.replace('"old" = 1', '"mse.h264" = { present = false, source = "s" }'),
                     )
                 with self.assertRaises(SystemExit):
-                    gen.replace_tables(d, "t", "OTHER", None, ["decode"])
+                    gen.replace_tables(d, "t", "OTHER", None, ["web"])
         finally:
-            gen.TABLE_ROWS["decode"] = real
+            gen.TABLE_ROWS["web"] = real
 
     def test_mse_parsers_firmware(self):
         """StreamParserFactory tables of webOS 4.5, 6 and 24 engines, where the firmware is here."""
@@ -2206,6 +2399,19 @@ class DecodeTest(unittest.TestCase):
             with open(os.path.join(d, "case.wav"), "rb") as f:
                 data = f.read()
             self.assertEqual((data[:4], data[44:]), (b"RIFF", b"B" * 80))  # whole 8-byte frames
+            # a WAV the viewer made after the mark: the silence from the mark to its making (the
+            # watcher's wav-born, not the file system's birth time, which NFSv3 has not) first
+            born = os.path.join(d, "wav-born")
+            with open(born, "w") as f:
+                f.write("1000.500000000\n")
+            tvsuite.slice_file(src, 0, os.path.join(d, "late.wav"), "1000.0", born)
+            tvsuite.slice_file(src, 44 + 80, os.path.join(d, "kept.wav"), "1000.0", born)
+            tvsuite.slice_file(src, 0, os.path.join(d, "unseen.wav"), "1000.0", born + ".none")
+            with open(os.path.join(d, "late.wav"), "rb") as f:
+                data = f.read()
+            self.assertEqual((len(data[44:]), data[44:192044]), (192000 + 160, bytes(192000)))
+            self.assertEqual(os.path.getsize(os.path.join(d, "kept.wav")), 44 + 80)
+            self.assertEqual(os.path.getsize(os.path.join(d, "unseen.wav")), 44 + 160)
             tvsuite.slice_file(os.path.join(d, "missing.log"), 0, os.path.join(d, "x.log"))
             self.assertEqual(os.path.getsize(os.path.join(d, "x.log")), 0)
             # the helper's log, rotated since the mark: the rest of .1, then the new file
@@ -2221,14 +2427,14 @@ class DecodeTest(unittest.TestCase):
             tvsuite.slice_file(log, 7, os.path.join(d, "rotated.log"))
             with open(os.path.join(d, "rotated.log")) as f:
                 self.assertEqual(f.read(), "marked\nafter\n")
-            case = os.path.join(d, "h13-afro", "decode", "file.h264")
-            decode_dir(case if os.makedirs(case) is None else case)
+            case = os.path.join(d, "h13-afro", "web", "file.h264")
+            web_dir(case if os.makedirs(case) is None else case)
             tvsuite.prune_captures(case, at_ms=2000)
             self.assertEqual(
                 sorted(f for f in os.listdir(case) if "shot" in f or "sheet" in f),
                 ["sheet-002000.png"],
             )
-            sheet = tvsuite.decode_sheet(d)
+            sheet = tvsuite.web_sheet(d)
             self.assertEqual(Image.open(sheet).size, (4 * 480, 270 + 24))
 
     def test_plan(self):
@@ -2236,15 +2442,15 @@ class DecodeTest(unittest.TestCase):
             "file.vp9": dict(present=False, source="no video/x-vp9 in the sink's caps"),
             "file.h264": dict(present=True, source="caps"),
         }
-        run, items = tvsuite.decode_plan(row, "graphics")
+        run, items = tvsuite.web_plan(row, "graphics")
         self.assertEqual(
-            [c for c, *_ in run], [c for c, *_ in tvsuite.DECODE_CASES if c != "file.vp9"]
+            [c for c, *_ in run], [c for c, *_ in tvsuite.WEB_CASES if c != "file.vp9"]
         )
-        self.assertEqual(items, [("decode.file.vp9", "SKIP", "no video/x-vp9 in the sink's caps")])
-        run, items = tvsuite.decode_plan(row, "headless")
+        self.assertEqual(items, [("web.file.vp9", "SKIP", "no video/x-vp9 in the sink's caps")])
+        run, items = tvsuite.web_plan(row, "headless")
         self.assertEqual(run, [])
         self.assertEqual({s for _, s, _ in items}, {"SKIP"})
-        self.assertEqual(len(items), len(tvsuite.DECODE_CASES))
+        self.assertEqual(len(items), len(tvsuite.WEB_CASES))
 
 
 class SmpTest(unittest.TestCase):
@@ -2260,6 +2466,19 @@ class SmpTest(unittest.TestCase):
         )
         self.assertEqual(len(needs), 8)
 
+    def test_needs_of_the_old_abi(self):
+        """webOS 1 and 2: the shared lookups, and that ABI's constructor and Load, not the newer ones."""
+        _, old = tvsuite.smp_needs(abi="old")
+        _, new = tvsuite.smp_needs()
+        self.assertEqual(len(old), 8)
+        self.assertIn(("_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_E",), old)
+        self.assertIn(("_ZN17StarfishMediaAPIsC1EPKc", "_ZN17StarfishMediaAPIsC1Ev"), old)
+        self.assertNotIn(("_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_",), old)
+        self.assertNotIn(("_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_E",), new)
+        self.assertEqual(
+            set(new) & set(old), set(new) - {n for n in new if "Load" in n[0] or "C1E" in n[0]}
+        )
+
     def test_missing(self):
         self.assertEqual(tvsuite.smp_missing({"A", "B2", "C"}, self.NEEDS), [])
         self.assertEqual(tvsuite.smp_missing({"B"}, self.NEEDS), ["A", "C"])
@@ -2273,12 +2492,133 @@ class SmpTest(unittest.TestCase):
         )
         self.assertEqual((check, status), ("smp.frameready", "SKIP"))
         self.assertIn("lib exports no A", why)
+        ((check, status, why),) = tvsuite.smp_plan(
+            {"smp": dict(present=True, driven=False, source="old ABI")}
+        )
+        self.assertEqual((check, status, why), ("smp.frameready", "SKIP", "old ABI"))
+        # the old ABI the app drives: runs
+        self.assertEqual(
+            tvsuite.smp_plan({"smp": dict(present=True, abi="old", driven=True, source="x")}), []
+        )
+
+    def test_judge_old_abi(self):
+        """webOS 1 and 2: the item says old, LOADCOMPLETED may be 21 or 22, and the playing and
+        end-of-stream events, Feed answering Ok and currentTime reaching the clip's end are asserted."""
+        head = "smp=abi old\n"
+        cbs = "".join(f"smp=1 cb type={t} num=0\n" for t in (21, 25, 0, 27))
+        tail = (
+            "smp=frames=240 fed_ms=8000 frameready=40 first=0 last=7900 backwards=0 "
+            "after_feed=1 abi=old feed_bad=0 gaveup=0\n"
+        )
+        video = [dict(codec="h264", decoded=240, shown=240, mode="sw", errors=0)]
+        codes = [[t, "smp", t * 30] for t in range(8)]
+        media = dict(FULL, video=video, codes=codes)
+        check, status, why = tvsuite.judge_smp(head + cbs + tail, media)
+        self.assertEqual((check, status), ("smp.frameready.old", "PASS"), why)
+        self.assertIn("old ABI: 40 currentTime", why)
+        self.assertIn("(ms)", why)
+        # the row's abi names the item with no summary at all
+        check, status, _ = tvsuite.judge_smp("smp=no library: x\n", {}, "old")
+        self.assertEqual((check, status), ("smp.frameready.old", "SKIP"))
+        # the webOS 3+ item and rules stay as they were
+        self.assertEqual(tvsuite.judge_smp("smp=no library: x\n", {})[0], "smp.frameready")
+        for text, what in (
+            (head + cbs.replace("type=21", "type=9") + tail, "no LOADCOMPLETED"),
+            (head + cbs.replace("type=25", "type=9") + tail, "no playing event"),
+            (head + cbs.replace("type=27", "type=9") + tail, "no end of stream event"),
+            (head + cbs + tail.replace("gaveup=0", "gaveup=1"), "Feed never answered Ok"),
+            (head + cbs + tail.replace("last=7900", "last=3000"), "currentTime ended at 3.00 s"),
+            (head + cbs + tail.replace("backwards=0", "backwards=2"), "currentTime went back 2"),
+            (head + cbs + tail.replace("frameready=40", "frameready=1"), "1 currentTime events"),
+        ):
+            check, status, got = tvsuite.judge_smp(text, media)
+            self.assertEqual((check, status), ("smp.frameready.old", "FAIL"), what)
+            self.assertIn(what, got)
+        # 22 loads too; the position in seconds and in ns are read
+        for unit_text in (
+            tail.replace("last=7900", "last=7"),
+            tail.replace("last=7900", "last=7900000000"),
+        ):
+            status, why = tvsuite.judge_smp(head + cbs.replace("21", "22") + unit_text, media)[1:]
+            self.assertEqual(status, "PASS", why)
 
     def test_missing_symbol_fails_where_the_api_is(self):
         """Run (the row says present), the app's own "no symbol" is a FAIL."""
         check, status, why = tvsuite.judge_smp("smp=no symbol _ZN17StarfishMediaAPIsC1EPKc\n", {})
         self.assertEqual(status, "FAIL")
         self.assertIn("no symbol", why)
+
+    def test_judge_by_the_screen(self):
+        """The app's callbacks and the host's counts pass only with the clip's codes on screen,
+        advancing to its end; decoded but not on screen says so."""
+        text = (
+            "smp=cb type=22\n"
+            "smp=frames=240 fed_ms=8000 frameready=200 first=0 last=7966666666 backwards=0\n"
+        )
+        video = [dict(codec="h264", decoded=240, shown=240, mode="sw", errors=0)]
+        codes = [[t, "smp", t * 30] for t in range(8)]
+        status, why = tvsuite.judge_smp(text, dict(FULL, video=video, codes=codes))[1:]
+        self.assertEqual(status, "PASS", why)
+        self.assertIn("on screen frames 0..210 of 240", why)
+        status, why = tvsuite.judge_smp(text, dict(FULL, video=video, codes=[[0, None, None]]))[1:]
+        self.assertEqual(status, "FAIL")
+        self.assertIn("decoded, not shown: the viewer presented 240 pictures", why)
+        frozen = [[t, "smp", min(t, 3) * 30] for t in range(8)]
+        why = tvsuite.judge_smp(text, dict(FULL, video=video, codes=frozen + [[8, "smp", 210]]))[2]
+        self.assertIn("froze at frame 90", why)
+        # a real freeze fails: frame 0 alone, frame 0 then the last, a middle frame held
+        for shape, why in (
+            ([[t, "smp", 0] for t in range(8)], "no advance seen"),
+            ([[0, "smp", 0], [1, "smp", 0], [2, "smp", 239], [3, "smp", 239]], "2 of the clip"),
+            (
+                [[t, "smp", f] for t, f in enumerate((0, 30, 60, 60, 60, 90, 120, 150, 180, 210))],
+                "froze at frame 60",
+            ),
+        ):
+            status, got = tvsuite.judge_smp(text, dict(FULL, video=video, codes=shape))[1:]
+            self.assertEqual(status, "FAIL", shape)
+            self.assertIn(why, got)
+        # the first picture held before it plays and the last one after its end are no freeze
+        held = [[0, "smp", 0], [1, "smp", 0]] + [[t + 1, "smp", t * 30] for t in range(1, 8)]
+        held += [[9, "smp", 210], [10, "smp", 210]]
+        status, why = tvsuite.judge_smp(text, dict(FULL, video=video, codes=held))[1:]
+        self.assertEqual(status, "PASS", why)
+
+    def test_a_hold_at_the_clip_end_is_no_freeze(self):
+        """The captures of a k8 target's smp case (8 s, 240 frames at 30): the picture at frame 235
+        for three seconds, then the last, 239: the pictures at the end of the stream flush after
+        the clip's own time. Not a freeze; a hold earlier still is."""
+        text = (
+            "smp=cb type=22\n"
+            "smp=frames=240 fed_ms=8000 frameready=200 first=0 last=7966666666 backwards=0\n"
+        )
+        video = [dict(codec="h264", decoded=240, shown=237, mode="sw", errors=0)]
+        seen = (0, 28, 58, 88, 118, 148, 178, 208, 235, 235, 235, 239, 239)
+        codes = [[0.0, None, None]] * 4 + [[4.0 + i, "smp", f] for i, f in enumerate(seen)]
+        status, why = tvsuite.judge_smp(text, dict(FULL, video=video, codes=codes))[1:]
+        self.assertEqual(status, "PASS", why)
+        early = [[4.0 + i, "smp", f] for i, f in enumerate((0, 28, 58, 58, 58, 88, 118, 148, 239))]
+        status, why = tvsuite.judge_smp(text, dict(FULL, video=video, codes=early))[1:]
+        self.assertEqual(status, "FAIL")
+        self.assertIn("froze at frame 58", why)
+
+    def test_judge_heard_is_coverage(self):
+        """The track's marks, increasing, most of the clip's seconds: misread or missed seconds
+        (k8 targets' tones read twice) do not fail; another track, a wrong order or too few do."""
+
+        def marks(seconds, number=20):
+            return {"marks": [[i * 1.0, number, s] for i, s in enumerate(seconds)]}
+
+        # k8hpp-number1's recording read 7 of 10 seconds, k8hp-number1's 5 and k8hp-queue's 7
+        for heard in ([0, 1, 2, 4, 5, 6, 9], [0, 1, 3, 4, 5, 6, 7], [0, 1, 2, 3, 4, 5]):
+            self.assertEqual(tvsuite.judge_heard(marks(heard), 20, 10)[0], [], heard)
+        bad = tvsuite.judge_heard(marks([0, 1, 5, 7, 9]), 20, 10)[0]
+        self.assertEqual(bad, ["5 seconds of the sound heard of 10, 6 wanted"])
+        bad = tvsuite.judge_heard(marks([0, 1, 4, 3, 5, 6, 7]), 20, 10)[0]
+        self.assertIn("out of order", bad[0])
+        bad = tvsuite.judge_heard(marks([0, 1, 2, 3, 4, 5, 6], number=21), 20, 10)[0]
+        self.assertIn("track 20 expected, 21 heard", bad[0])
+        self.assertIn("no DTMF heard", tvsuite.judge_heard({"marks": []}, 20, 10)[0][0])
 
     def test_smp_of(self):
         """The generator's row from the library's exported names (imports do not count)."""
@@ -2296,7 +2636,11 @@ class SmpTest(unittest.TestCase):
                 return b"elf"
 
         real_exports, real_needs = gen.exports, tvsuite.smp_needs
-        tvsuite.smp_needs = lambda: ("libplayerAPIs.so.1", self.NEEDS)
+        old_needs = [("A",), ("B", "B2"), ("O",), ("_ZN17StarfishMediaAPIsC1Ev",)]
+        tvsuite.smp_needs = lambda abi="new": (
+            "libplayerAPIs.so.1",
+            old_needs if abi == "old" else self.NEEDS,
+        )
         try:
             gen.exports = lambda data: {"A", "B2"}
             row = gen.smp_of(Fw({"usr/lib/libplayerAPIs.so.1"}))
@@ -2304,6 +2648,17 @@ class SmpTest(unittest.TestCase):
             self.assertIn(
                 "rootfs.pak:/usr/lib/libplayerAPIs.so.1.1.0.0 exports no C", row["source"]
             )
+            # the class with the old ABI's names: driven as such
+            gen.exports = lambda data: {"A", "B2", "O", "_ZN17StarfishMediaAPIsC1Ev"}
+            row = gen.smp_of(Fw({"usr/lib/libplayerAPIs.so.1"}))
+            self.assertEqual((row["present"], row["driven"], row["abi"]), (True, True, "old"))
+            self.assertIn("webOS 1 and 2 ABI", row["source"])
+            # the class with neither ABI's names: present, not driven
+            gen.exports = lambda data: {"A", "B2", "_ZN17StarfishMediaAPIsC1Ev"}
+            row = gen.smp_of(Fw({"usr/lib/libplayerAPIs.so.1"}))
+            self.assertEqual((row["present"], row["driven"]), (True, False))
+            self.assertEqual(row["missing"], ["O"])
+            self.assertIn(tvsuite.SMP_OLD_ABI, row["source"])
             gen.exports = lambda data: {"A", "B", "C"}
             self.assertTrue(gen.smp_of(Fw({"usr/lib/libplayerAPIs.so.1"}))["present"])
             gen.exports = lambda data: None  # unreadable: no evidence of absence
@@ -2330,14 +2685,25 @@ class SmpTest(unittest.TestCase):
         self.assertIsNone(gen.exports(b"not an elf"))
 
     def test_expect_table_smp(self):
-        """webOS 1 (no StarfishMediaAPIs(const char *)) and 2 (Load without user data) lack the API."""
-        lacking = ("h13-afro", "m14-beehive", "lm15u-beehive", "mtka5lr-beehive")
+        """webOS 1 (no StarfishMediaAPIs(const char *)) and 2 (Load without user data) have the API in
+        its older ABI, which the app drives: present, driven, abi old; the rest have no abi."""
+        old_abi = (
+            "h13-afro",
+            "m14-afro",
+            "m14-beehive",
+            "h15-beehive",
+            "lm15u-beehive",
+            "lm14a-beehive",
+            "lm14alite-beehive",
+            "mtka5lr-beehive",
+        )
         table = expect_table()
         for target, row in table.items():
-            self.assertEqual(row["smp"]["present"], target not in lacking, target)
-        self.assertEqual(
-            table["m14-beehive"]["smp"]["missing"],
-            ["_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_"],
+            self.assertTrue(row["smp"]["present"], target)
+            self.assertTrue(row["smp"].get("driven", True), target)
+            self.assertEqual(row["smp"].get("abi"), "old" if target in old_abi else None, target)
+        self.assertIn(
+            "StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_", table["m14-beehive"]["smp"]["source"]
         )
 
     def test_nyx_rows_without_plugin_directory(self):
@@ -2404,6 +2770,397 @@ class SmpTest(unittest.TestCase):
         )
         self.assertIsNone(gen.no_signal_blank(fw("on", [sample]), ["rootfs.pak"]))
         self.assertIsNone(gen.no_signal_blank(fw("off"), ["rootfs.pak"]))
+
+    def test_screensaver_gate(self):
+        """The screensaver fact: the gate is there where the input apps' model ends a saver that is
+        not its own, with the cases isScreenSaverRequested accepts; a firmware without the file, or
+        whose closeScreenSaver does not end it, has none."""
+        qml = (
+            "    function closeScreenSaver() {\n"
+            "        if (tvPowerService.screensaverState === false) return;\n"
+            "        if (isScreenSaverRequested() === true) return;\n"
+            "        tvPowerService.turnOnScreen();\n"
+            "    }\n"
+            "    function isScreenSaverRequested() {\n"
+            '        if (modelManager.getModel("dvrModel").requestScreenSaver) return true;\n'
+            '        if (modelManager.getModel("hybridTvModel").isDmostScreenSaver) return true;\n'
+            "        return false;\n"
+            "    }\n"
+        )
+
+        def fw(text):
+            class Fw:
+                paks = ["rootfs.pak"]
+
+                def find(self, path, paks=None):
+                    return ("rootfs.pak", path) if text is not None else None
+
+                def read(self, pak, path):
+                    return text.encode()
+
+            return Fw()
+
+        row = gen.screensaver_of(fw(qml))
+        self.assertTrue(row["gate"])
+        self.assertIn("(requestScreenSaver, isDmostScreenSaver)", row["source"])
+        self.assertFalse(gen.screensaver_of(fw(None))["gate"])
+        self.assertFalse(gen.screensaver_of(fw(qml.replace("turnOnScreen", "other")))["gate"])
+        self.assertFalse(row["screenmanager"])
+
+    def test_screensaver_screenmanager(self):
+        """The screensaver fact's screenmanager: true, with its evidence, where the firmware's
+        screenmanager logs "full screen playing" and calls tvpower's turnOnScreen."""
+        files = {
+            "usr/sbin/screenmanager": b"\0full screen playing : %s\0"
+            b"luna://com.webos.service.tvpower/power/turnOnScreen\0"
+        }
+
+        def fw(files):
+            class Fw:
+                paks = ["rootfs.pak"]
+
+                def find(self, path, paks=None):
+                    return ("rootfs.pak", path) if path in files else None
+
+                def read(self, pak, path):
+                    return files[path]
+
+            return Fw()
+
+        row = gen.screensaver_of(fw(files))
+        self.assertTrue(row["screenmanager"])
+        self.assertFalse(row["gate"])
+        self.assertIn("rootfs.pak:/usr/sbin/screenmanager ends a Screen Saver", row["source"])
+        self.assertFalse(gen.screensaver_of(fw({}))["screenmanager"])
+        other = {"usr/sbin/screenmanager": b"luna://com.webos.service.tvpower/power/turnOnScreen"}
+        self.assertFalse(gen.screensaver_of(fw(other))["screenmanager"])
+
+
+class StandbyFactTest(unittest.TestCase):
+    """The standby fact: lginput2_prepare_suspend is false where this lginput2 never answers
+    btmngr's Prepare Suspend."""
+
+    FUNCS = [
+        (0x1000, 0x40, "xpa_power_registerPrepareSuspendCallback"),
+        (0x1100, 0x40, "_xpa_power_checkDisconnectThread"),
+        (0x1200, 0x40, "xpa_power_registerPrepareSuspendSubscribe"),
+        (0x1300, 0x40, "xpa_wbs_gap_responseBtPrepareSuspendDone"),
+        (0x1400, 0x40, "xpa_power_registerPower"),
+        (0x1500, 0x40, "doSuspend"),
+    ]
+
+    def row(self, branches, present=True):
+        syms = {
+            "xpa_power_registerPrepareSuspendSubscribe": (0x1200, 0x40),
+            "xpa_wbs_gap_responseBtPrepareSuspendDone": (0x1300, 0x40),
+        }
+
+        class Code:
+            def __init__(self, data):
+                pass
+
+            def symbol(self, name):
+                return syms.get(name) if present else None
+
+            def disassemble(self):
+                return "\n".join(f"   {a:x}:\tf7ff fad6 \tbl\t{t:x} <x>" for a, t in branches)
+
+        class Fw:
+            paks = ["rootfs.pak"]
+
+            def find(self, path, paks=None):
+                return ("rootfs.pak", path)
+
+            def read(self, pak, path):
+                return b""
+
+        with (
+            mock.patch.object(gen, "Code", Code),
+            mock.patch.object(gen, "_function_ranges", lambda data: self.FUNCS),
+        ):
+            return gen.standby_of(Fw())
+
+    def test_answer_only_from_the_callback(self):
+        """No call to the subscribe function, and the answer called from the callback and its
+        thread only: false, with the evidence."""
+        row = self.row([(0x1010, 0x1300), (0x1110, 0x1300)])
+        self.assertFalse(row["lginput2_prepare_suspend"])
+        self.assertIn("rootfs.pak:/usr/sbin/lginput2", row["source"])
+        self.assertIn("nothing calls it", row["source"])
+
+    def test_subscribed(self):
+        """The subscribe function is called (W21A): true."""
+        row = self.row([(0x1410, 0x1200), (0x1010, 0x1300)])
+        self.assertTrue(row["lginput2_prepare_suspend"])
+
+    def test_answered_elsewhere(self):
+        """No subscribe, but the answer is called from the power state code (W22H): true."""
+        row = self.row([(0x1010, 0x1300), (0x1510, 0x1300)])
+        self.assertTrue(row["lginput2_prepare_suspend"])
+        self.assertIn("0x1510", row["source"])
+
+    def test_no_such_functions(self):
+        """A lginput2 without the functions: true."""
+        self.assertTrue(self.row([], present=False)["lginput2_prepare_suspend"])
+
+
+class NdlTest(unittest.TestCase):
+    TEXT = (
+        "ndl=launch {{}}\n"
+        "ndl=0 first unit taken\n"
+        "ndl=120 cb event 22 \n"
+        "ndl=api={api} frames=300 fed_frames=300 chunks=469 fed_chunks=469 fed_ms=10010 refused=3 "
+        "gaveup=0 events=2 done={done} first=0 last=299 backwards=0\n"
+    )
+    VIDEO = [dict(codec="h264", decoded=300, shown=300, mode="sw", errors=0)]
+
+    def media(self, **kw):
+        m = dict(
+            video=self.VIDEO,
+            codes=[[t, "ndl", t * 30] for t in range(11)],
+            **FULL,
+            marks=[[t + 0.05, 20, t] for t in range(10)],
+            heard_from="media audio",
+        )
+        m.update(kw)
+        return m
+
+    def text(self, api="ndl2", done=0):
+        return self.TEXT.format(api=api, done=done)
+
+    def test_needs_from_the_app(self):
+        """Each API's library and lookups come from its file of tests/regress/ndl."""
+        libs = {api: tvsuite.ndl_needs(api)[0] for api, _ in tvsuite.NDL_APIS}
+        self.assertEqual(
+            libs,
+            {
+                "ndl2": "libNDL_directmedia.so.1",
+                "ndl1": "libNDL_directmedia.so.1",
+                "esplayer": "libndl-directmedia2.so.1",
+                "lgnc": "liblgncopenapi.so.2",
+            },
+        )
+        self.assertIn(("NDL_DirectMediaLoad",), tvsuite.ndl_needs("ndl2")[1])
+        self.assertIn(("NDL_DirectVideoPlayWithCallback",), tvsuite.ndl_needs("ndl1")[1])
+        self.assertNotIn(("NDL_DirectMediaLoad",), tvsuite.ndl_needs("ndl1")[1])
+        self.assertIn(("LGNC_DIRECTAUDIO_Play",), tvsuite.ndl_needs("lgnc")[1])
+
+    def test_plan(self):
+        """The newest API present, and LGNC where it is there besides; none: SKIP citing the row;
+        no row: FAIL."""
+        yes, no = dict(present=True, source="y"), dict(present=False, source="lib exports no X")
+        row = dict(ndl2=no, ndl1=yes, esplayer=no, lgnc=yes)
+        self.assertEqual(tvsuite.ndl_plan({"ndl": row}), (["ndl1", "lgnc"], []))
+        row = dict(ndl2=yes, ndl1=yes, esplayer=no, lgnc=no)
+        self.assertEqual(tvsuite.ndl_plan({"ndl": row}), (["ndl2"], []))
+        row = dict(ndl2=no, ndl1=no, esplayer=no, lgnc=yes)
+        self.assertEqual(tvsuite.ndl_plan({"ndl": row}), (["lgnc"], []))
+        none = dict(ndl2=no, ndl1=no, esplayer=no, lgnc=no)
+        run, ((check, status, why),) = tvsuite.ndl_plan({"ndl": none})
+        self.assertEqual((run, check, status), ([], "ndl.direct", "SKIP"))
+        self.assertIn("lgnc: lib exports no X", why)
+        run, ((check, status, why),) = tvsuite.ndl_plan({})
+        self.assertEqual((run, status), ([], "FAIL"))
+        self.assertIn("--table ndl", why)
+
+    def test_pass(self):
+        """Every unit taken, the clip on screen to its end and its marks heard: PASS, with the
+        facts and the A/V offset."""
+        check, status, why = tvsuite.judge_ndl("ndl2", self.text(), self.media())
+        self.assertEqual((check, status), ("ndl.ndl2", "PASS"), why)
+        self.assertIn("NDL DirectMedia v2: fed 300/300 video, 469/469 audio units", why)
+        self.assertIn("on screen frames 0..300 of 300", why)
+        self.assertIn("track 20 heard, 10 of 10 seconds (media audio)", why)
+        self.assertIn("callbacks event 22", why)
+        self.assertRegex(why, r"A/V [+-]\d+ ms")
+
+    def test_fails(self):
+        """Each way it can go wrong names itself."""
+        gave = (
+            self.text().replace("fed_frames=300", "fed_frames=40").replace("gaveup=0", "gaveup=1")
+            + "ndl=900 gave up: video unit 40 refused for 5001 ms (rc 1)\n"
+        )
+        for api, text, media, want in (
+            (
+                "ndl2",
+                "ndl=launch {}\nndl=no symbol NDL_DirectMediaLoad\n",
+                {},
+                "no symbol NDL_DirectMediaLoad",
+            ),
+            ("lgnc", "ndl=launch {}\nndl=video open failed: -1\n", {}, "video open failed: -1"),
+            (
+                "ndl2",
+                "ndl=load failed: x\nndl=no playback: ndl2 did not open\n"
+                "media=NDL Err [dmplayer.cpp::Load] Invalid Load Parameter\n",
+                {},
+                "media stack: NDL Err [dmplayer.cpp::Load] Invalid Load Parameter",
+            ),
+            ("ndl2", gave, self.media(), "fed 40 of 300 video units and 469 of 469 audio units"),
+            ("ndl2", gave, self.media(), "(gave up: video unit 40 refused"),
+            ("ndl2", self.text(), self.media(codes=[[0, None, None]]), "decoded, not shown"),
+            ("ndl2", self.text(), self.media(marks=[], heard_from=None), "no DTMF heard"),
+            ("ndl2", self.text(), self.media(video=[]), "no H.264 decoded on the host"),
+            ("ndl1", self.text("ndl1", done=12), self.media(), "12 of 300 units called back done"),
+            ("ndl2", self.text("lgnc"), self.media(), "the app ran lgnc, ndl2 asked"),
+            (
+                "ndl2",
+                self.text() + "crashes=ndlcheck.123\n",
+                self.media(),
+                "crash reports: ndlcheck.123",
+            ),
+        ):
+            check, status, why = tvsuite.judge_ndl(api, text, media)
+            self.assertEqual(status, "FAIL", (api, want, why))
+            self.assertIn(want, why)
+        status, why = tvsuite.judge_ndl("ndl1", self.text("ndl1", done=300), self.media())[1:]
+        self.assertEqual(status, "PASS", why)
+        self.assertIn("done 300 (0..299)", why)
+
+    def test_place_on_screen(self):
+        """The code must be where the app's window puts it: the whole screen, turned with it when
+        the capture stands on end; a zoomed picture fails, naming both places."""
+        zoomed = self.media(code_at=[[t, 259, 247, 221.5, 0] for t in range(11)])
+        why = tvsuite.judge_ndl("esplayer", self.text("esplayer"), zoomed)[2]
+        self.assertIn(
+            "shown at the wrong place or scale (expected about 130,124 size 112, saw 259,247 "
+            "size 222)",
+            why,
+        )
+        portrait = self.media(code_at=[[0, 416.5, 129.5, 111.0, 90]], capture=[540, 960])
+        status, why = tvsuite.judge_ndl("ndl2", self.text(), portrait)[1:]
+        self.assertEqual(status, "PASS", why)
+        level = self.media(code_at=[[0, 129.5, 123.5, 111.0, 0]], capture=[540, 960])
+        why = tvsuite.judge_ndl("ndl2", self.text(), level)[2]
+        self.assertIn("turned 0 degrees in a portrait capture", why)
+        status, why = tvsuite.judge_ndl("ndl2", self.text(), self.media(code_at=[]))[1:]
+        self.assertEqual(status, "FAIL")
+        self.assertIn("the code's place on screen not read", why)
+
+    def test_card_heard(self):
+        """The sound card's recording counts where the media audio has no marks."""
+        import tempfile
+        from unittest import mock
+
+        heard = {"media.wav": {"marks": []}, "card.wav": {"marks": [[0.1, 20, 0]]}}
+        with tempfile.TemporaryDirectory() as d:
+            for name, data in (
+                ("media.wav", b"\0" * 4096),
+                ("card.wav", b"\0" * 4096),
+                ("viewer.log", b"x\n"),
+                ("media-helper.log", b""),
+            ):
+                with open(os.path.join(d, name), "wb") as f:
+                    f.write(data)
+            with (
+                mock.patch.object(tvsuite, "sound_codes", lambda w: heard[os.path.basename(w)]),
+                mock.patch.object(tvsuite, "screen_codes", lambda shots: {"codes": []}),
+            ):
+                facts = tvsuite.media_facts(d)
+        self.assertEqual((facts["marks"], facts["heard_from"]), ([[0.1, 20, 0]], "the sound card"))
+
+    def test_expect_table_ndl(self):
+        """Every target's table has the ndl row; from the firmwares: LGNC on webOS 1 to 5, Esplayer
+        on some webOS 2 and 3, NDL v1 on 3.5 to 4.5, v2 from 5 on."""
+        table = expect_table()
+        newest = {t: tvsuite.ndl_plan(row)[0][:1] for t, row in table.items()}
+        self.assertEqual(newest["h13-afro"], ["lgnc"])
+        self.assertEqual(newest["lm15u-beehive"], ["esplayer"])
+        self.assertEqual(newest["m3-goldilocks"], ["ndl1"])
+        self.assertEqual(newest["k8hp-ombre"], ["ndl2"])
+        self.assertEqual(tvsuite.ndl_plan(table["k5lp-goldilocks2"])[0], ["ndl1", "lgnc"])
+        self.assertFalse(table["o22-queue"]["ndl"]["lgnc"]["present"])
+        # webOS 5's LGNC still loads json-c 2, which the firmware does not ship
+        for t in ("k6lp-jhericurl", "k6hp-jhericurl"):
+            self.assertIn("libjson-c.so.2", table[t]["ndl"]["lgnc"]["source"])
+            self.assertEqual(tvsuite.ndl_plan(table[t])[0], ["ndl2"])
+
+    def test_ndl_of(self):
+        """The generator's row: each API by its library's exported names."""
+        libs = ("usr/lib/libNDL_directmedia.so.1", "usr/lib/liblgncopenapi.so.2")
+
+        class Fw:
+            paks = ["rootfs.pak"]
+
+            def find(self, path):
+                return ("rootfs.pak", path) if path in libs else None
+
+            def read(self, pak, path):
+                return path.encode()
+
+        v1 = {n for (n,) in tvsuite.ndl_needs("ndl1")[1]}
+        lgnc = {n for (n,) in tvsuite.ndl_needs("lgnc")[1]} - {"LGNC_PLUGIN_SetAppId"}
+        real = gen.exports
+        gen.exports = lambda data: v1 if b"NDL" in data else lgnc
+        try:
+            row = gen.ndl_of(Fw())
+        finally:
+            gen.exports = real
+        self.assertTrue(row["ndl1"]["present"], row["ndl1"])
+        self.assertIn("exports all 12 NDL DirectMedia v1 symbols", row["ndl1"]["source"])
+        self.assertEqual(row["ndl2"]["missing"][0], "NDL_DirectMediaLoad")
+        self.assertFalse(row["esplayer"]["present"])
+        self.assertIn("no usr/lib/libndl-directmedia2.so.1", row["esplayer"]["source"])
+        self.assertEqual(row["lgnc"]["missing"], ["LGNC_PLUGIN_SetAppId"])
+
+    def test_ndl_of_lgnc_loads(self):
+        """LGNC with every symbol but a library it loads by name missing (webOS 5's json-c 2) is
+        absent, citing the library; with them all there it is present."""
+        files = {"usr/lib/liblgncopenapi.so.2", "usr/lib/libglib-2.0.so.0"}
+
+        class Fw:
+            paks = ["rootfs.pak"]
+
+            def find(self, path):
+                return ("rootfs.pak", path) if path in files else None
+
+            def read(self, pak, path):
+                return path.encode()
+
+        lgnc = {n for (n,) in tvsuite.ndl_needs("lgnc")[1]}
+        saved = gen.exports, gen.required_loads, gen.needed
+        gen.exports = lambda data: lgnc
+        gen.needed = lambda data: []
+        gen.required_loads = lambda data: ["libglib-2.0.so.0", "libjson-c.so.2"]
+        try:
+            row = gen.ndl_of(Fw())["lgnc"]
+            self.assertFalse(row["present"], row)
+            self.assertIn("loads libjson-c.so.2, which the firmware does not ship", row["source"])
+            files.add("usr/lib/libjson-c.so.2")
+            self.assertTrue(gen.ndl_of(Fw())["lgnc"]["present"])
+        finally:
+            gen.exports, gen.required_loads, gen.needed = saved
+
+    def test_required_loads(self):
+        """The dlopen table's entries ({name, symbols, count, handle}, each symbol {slot, name})
+        count; a plain list of names (the preloads, failures ignored) does not."""
+        import struct
+
+        base = 0x1000  # one PT_LOAD at file offset 0, so a VA is base + the offset
+        strings = b"\0libjson-c.so.2\0libyajl.so.1\0json_tokener_parse\0"
+        json_va = base + 1
+        yajl_va = base + strings.index(b"libyajl")
+        sym_va = base + strings.index(b"json_tokener_parse")
+        body = strings + b"\0" * (-len(strings) % 4)
+        syms_va = base + len(body)
+        body += struct.pack("<II", 0, sym_va)
+        body += struct.pack("<IIII", json_va, syms_va, 1, 0)  # the dlopen table's entry
+        body += struct.pack("<II", yajl_va, 0)  # the preload list: names, then 0
+        ph_off = 0x34
+        data_off = ph_off + 32
+        ehdr = (
+            b"\x7fELF\x01\x01\x01"
+            + b"\0" * 9
+            + struct.pack("<HHIIIIIHHHHHH", 3, 40, 1, 0, ph_off, 0, 0, 52, 32, 1, 40, 0, 0)
+        )
+        img = bytearray(ehdr + b"\0" * (data_off - len(ehdr)))
+        img += b"\0" * (0x100 - len(img))
+        start = len(img)
+        img += body
+        # one segment from file offset 0, so the body's offset k is at base + k
+        img[ph_off : ph_off + 32] = struct.pack(
+            "<IIIIIIII", 1, 0, base - start, base - start, len(img), len(img), 5, 4
+        )
+        self.assertEqual(gen.required_loads(bytes(img)), ["libjson-c.so.2"])
 
 
 if __name__ == "__main__":

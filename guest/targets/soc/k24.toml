@@ -10,6 +10,11 @@
 
 base = "k8hpp"
 
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W24H 23.23.30, 33.31.68 and 43.22.72: libmali.so.0.41.0 / 0.51.0 print "OpenGL ES 3.2"
+# (mali_kbase.ko 43.22.72: "core:Mali-G57")
+gles = "3.2"
+
 # gpio_usb_vbus and gpio_level: the USB ports' power switches and overcurrent inputs
 # (soc/k6lp.toml says how they were read): W24H's libdile_gpio (23.23.30, 33.31.68) and
 # nyxGpio.module (43.22.72), the same tables: USB1_CTRL 69, USB2_CTRL 86, USB1_OCD 71, USB2_OCD 87.

@@ -159,6 +159,13 @@ def test_parse_absent_and_no_bus():
         soundbar.parse("garbage")
 
 
+def test_parse_malformed_answer_is_an_error():
+    status = "arc=1 system_audio=1 volume=25 mute=0"
+    for bad in (guest_output("x,1507", status), guest_output("2,zz", status)):
+        with pytest.raises(Error, match="malformed"):
+            soundbar.parse(bad)
+
+
 def test_command_sets_then_reads():
     line = soundbar.command("2,150750", "2,0101")
     assert line.index("echo 2,150750 2>/dev/null >/sys/module/lgemu/parameters/soundbar") < (
@@ -296,6 +303,16 @@ def test_attach_sets_the_board_sides(monkeypatch):
 
     class Vm:
         name = "tv"
+        config = {}
+
+        def target(self):
+            return ("k8hp", "queue")  # eARC only, its state works
+
+        def firmware_dir(self):
+            return None
+
+        def pid(self):
+            return None
 
     monkeypatch.setattr(soundbar, "_run", fake_run)
     soundbar.attach(Vm(), ["ac3"])
@@ -305,3 +322,54 @@ def test_attach_sets_the_board_sides(monkeypatch):
     board.update(earc=False)
     with pytest.raises(Error, match="no sound bar connection"):
         soundbar.attach(Vm(), ["ac3"])
+
+
+def test_capable():
+    assert soundbar.capable({"cec": True, "earc": False})
+    assert soundbar.capable({"cec": False, "earc": True})
+    assert not soundbar.capable({"cec": False, "earc": False})
+
+
+def test_has_bar_follows_the_soc_params():
+    for soc, bar in (("o22", True), ("k8hp", True), ("lm21a", True), ("h13", False)):
+        assert soundbar.has_bar((soc,)) is bar
+
+
+def test_cec_and_earc_are_told_apart():
+    assert soundbar.has_cec(("o22",)) and soundbar.has_earc(("o22",))
+    assert soundbar.has_earc(("k8hp",)) and not soundbar.has_cec(("k8hp",))
+    assert soundbar.has_cec(("lm21a",)) and not soundbar.has_earc(("lm21a",))
+    assert not soundbar.has_cec(("h13",)) and not soundbar.has_earc(("h13",))
+
+
+def test_attach_refused_on_a_bus_not_presented(monkeypatch):
+    """A bus the VM does not present (its state unsupported) is not used: with none left, attach
+    is refused saying the state in words."""
+    from beanjar.firmware import targets
+
+    board = {"cec": False, "earc": True}
+    monkeypatch.setattr(
+        soundbar, "_run", lambda vm, line, timeout=20.0: {**board, "attached": False, "arc_port": 3}
+    )
+
+    class Vm:
+        name = "tv"
+        config = {}
+
+        def target(self):
+            return ("k8hp", "queue")
+
+        def firmware_dir(self):
+            return None
+
+        def pid(self):
+            return None
+
+    q = ("k8hp", "queue")
+    st = dict(targets.TARGETS[q].capabilities)
+    st["soundbar.earc"] = targets.CapState("unsupported", evidence="no eARC chip")
+    monkeypatch.setitem(targets.TARGETS, q, targets.TARGETS[q]._replace(capabilities=st))
+    with pytest.raises(Error) as e:
+        soundbar.attach(Vm(), ["ac3"])
+    assert "does not present a sound bar over eARC" in str(e.value)
+    assert "not supported on this model: no eARC chip" in str(e.value)

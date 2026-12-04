@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The TV remote's window: borderless, transparent around the body, input
 only on the body, dragged by any point of the body that is not a key or
-control. Placed right of the TV window where X11 allows; transient for it.
-Never docked (a user decision)."""
+control. Placed right of the TV window where X11 allows (or where it was last
+closed). An independent toplevel, not transient for the TV window; it is built
+at each show and destroyed at each hide (ViewerPane.show_remote and
+close_remote). Never docked (a user decision)."""
 
 import ctypes
 import math
@@ -102,6 +104,46 @@ class _X11:
         return isinstance(display, GdkX11.X11Display)
 
     @classmethod
+    def position(cls, window):
+        """window's top-left corner on the screen (x, y), or None where it cannot be read."""
+        try:
+            xid = cls._xid(window.get_surface())
+            dpy = cls._dpy(window.get_display()) if xid else None
+            if not dpy:
+                return None
+            x11 = cls.lib
+            rx, ry, child = ctypes.c_int(), ctypes.c_int(), ctypes.c_ulong()
+            x11.XTranslateCoordinates(
+                dpy,
+                xid,
+                x11.XDefaultRootWindow(dpy),
+                0,
+                0,
+                ctypes.byref(rx),
+                ctypes.byref(ry),
+                ctypes.byref(child),
+            )
+            sx, sy = window.get_surface_transform()  # client-side shadow, if any
+            scale = window.get_surface().get_scale_factor()
+            return rx.value - round(sx * scale), ry.value - round(sy * scale)
+        except (OSError, AttributeError, TypeError):
+            return None
+
+    @classmethod
+    def move_to(cls, window, x, y):
+        """Move window's surface to (x, y) on the screen. False if not X11."""
+        try:
+            xid = cls._xid(window.get_surface())
+            dpy = cls._dpy(window.get_display()) if xid else None
+            if not dpy:
+                return False
+            cls.lib.XMoveWindow(dpy, xid, x, y)
+            cls.lib.XFlush(dpy)
+            return True
+        except (OSError, AttributeError, TypeError):
+            return False
+
+    @classmethod
     def place_right_of(cls, window, anchor, gap=16):
         """Move window's surface right of anchor's content, top edges aligned. False if not X11."""
         try:
@@ -139,7 +181,8 @@ class _X11:
 class RemoteWindow(Gtk.Window):
     """The TV remote's window: borderless, transparent around the body, input only on the body,
     moved by dragging the body. A close request (the close control on its chin is window.close)
-    and Escape hide it (the Menu key or the Remote toggle shows it again); the chin's menu is remote_menu, with the
+    and Escape close it through the pane (ViewerPane.close_remote: the window is destroyed, the
+    Menu key or the Remote toggle builds a new one); the chin's menu is remote_menu, with the
     actions remote.layout (the layout's name: "normal" or "service") and remote.place
     (enabled on X11 only)."""
 
@@ -154,7 +197,7 @@ class RemoteWindow(Gtk.Window):
         self.shape = None  # the input region last set, surface coordinates
         self.placed = None  # None: not yet shown; then whether it was put by the TV
         self._fit()
-        pane.view.connect("resize", lambda *_: self._fit())
+        self._resize_id = pane.view.connect("resize", lambda *_: self._fit())
         # The Remote toggle follows the window however it is shown, hidden or minimized.
         for prop in ("visible", "suspended"):
             self.connect(f"notify::{prop}", lambda *_: pane.sync_remote_toggle())
@@ -166,7 +209,7 @@ class RemoteWindow(Gtk.Window):
         layout.connect("change-state", self._layout_changed)
         actions.add_action(layout)
         place = Gio.SimpleAction.new("place", None)
-        place.connect("activate", lambda *_: self._place())
+        place.connect("activate", lambda *_: self._place(remembered=False))
         place.set_enabled(_X11.available(self.get_display()))
         actions.add_action(place)
         self.insert_action_group("remote", actions)
@@ -210,7 +253,22 @@ class RemoteWindow(Gtk.Window):
         self._layout()
 
     def hide_remote(self):
-        GLib.idle_add(lambda: (self.pane.show_remote(False), False)[1])
+        """Close this window (Escape, the close control, a close request): after the event that
+        asked for it, through the pane, which releases what is held and drops its reference."""
+        GLib.idle_add(lambda: (self.pane.close_remote(), False)[1])
+
+    def position(self):
+        """Where the window is on the screen (x, y) on X11, else None."""
+        return _X11.position(self)
+
+    def dispose_window(self):
+        """Take the panel out (the pane keeps it for the next window), stop following the
+        picture, and destroy the window: GTK then also destroys its surface, which a hidden
+        window would keep."""
+        self.pane.view.disconnect(self._resize_id)
+        self.pane.remote.on_layout = None
+        self.set_child(None)
+        self.destroy()
 
     @Gtk.Template.Callback()
     def on_close_request(self, _w):
@@ -259,8 +317,13 @@ class RemoteWindow(Gtk.Window):
         if self.placed is None:  # first shown: next to the TV window where X11 allows
             GLib.idle_add(self._place)
 
-    def _place(self):
+    def _place(self, remembered=True):
+        """Next to the TV window; with remembered, where the last window was closed if the pane knows."""
         tv = self.pane.get_root()
+        where = self.pane.remote_position if remembered else None  # X11
+        if where is not None and _X11.move_to(self, *where):
+            self.placed = True
+            return False
         self.placed = (
             isinstance(tv, Gtk.Window) and tv.get_mapped() and _X11.place_right_of(self, tv)
         )

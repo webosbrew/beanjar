@@ -22,6 +22,7 @@ from pathlib import Path
 
 TOP = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(TOP / "host/core"))
+from beanjar import base
 from beanjar.guestside import share
 
 BUILD = TOP / "build"
@@ -51,7 +52,11 @@ def console(command):
     subprocess.run(
         [str(TOP / "host/scripts/vm-launcher"), "console", command, "1"],
         check=True,
-        env={**os.environ, "SOCK": str(RUN / "console.sock"), "LOG": str(LOGS / "console.log")},
+        env={
+            **os.environ,
+            "SOCK": base.sock_path(str(RUN), "console.sock"),
+            "LOG": str(LOGS / "console.log"),
+        },
     )
 
 
@@ -69,7 +74,7 @@ time.sleep(2)
 result = subprocess.run(
     [
         str(BUILD / "viewer/beanjar-viewer"),
-        f"unix:path={RUN}/dbus.sock",
+        f"unix:path={base.sock_path(str(RUN), 'dbus.sock')}",
         "--headless",
         "--size",
         "1280x720",

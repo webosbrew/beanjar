@@ -173,6 +173,9 @@ static int __init mstar_utopia_init(void)
         goto fail;
     if (mailbox_enabled() && mailbox_proc_create(counts_dir))
         goto fail;
+    err = svp_ta_add(counts_dir);
+    if (err)
+        goto fail;
 
     mstar_class = class_create("mstar");
     if (IS_ERR(mstar_class)) {
@@ -237,6 +240,7 @@ static void mstar_utopia_exit(void)
     if (mstar_class)
         class_destroy(mstar_class);
     mstar_class = NULL;
+    svp_ta_remove();
     proc_remove(counts_dir);
     proc_remove(utopia_entry);
     proc_remove(mmapger_dir);

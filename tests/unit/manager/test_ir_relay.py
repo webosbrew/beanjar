@@ -92,39 +92,126 @@ def test_out_of_step_bytes_pass(st):
     assert st.f.feed(b"\x00" + ir(1, 0x7C)) == b"\x00" + ir(1, 0x7C)
 
 
-def test_relays_to_qemu_socket(tmp_path):
-    d = str(tmp_path)
-    ir_sock = os.path.join(d, "ir.sock")
-    qemu = socket.socket(socket.AF_UNIX)
-    qemu.bind(ir_relay.qemu_path(ir_sock))
-    qemu.listen(1)
-    client, server = socket.socketpair()
-    standby = [False]
-    wakes = []
-    f = ir_relay.Filter(lambda: standby[0], lambda: wakes.append(1))
-    stop = threading.Event()
-    t = threading.Thread(
-        target=ir_relay.serve,
-        args=(server, ir_relay.qemu_path(ir_sock), f, lambda: not stop.is_set()),
-    )
-    t.start()
-    conn, _ = qemu.accept()
-    conn.settimeout(5)
-    client.sendall(ir(1, 0x7C) + ir(0, 0x7C))
+class Fed:
+    """relay() on a listening ir.sock and a fake QEMU socket, in a thread; clients connect to it."""
+
+    def __init__(self, tmp_path):
+        self.ir_sock = os.path.join(str(tmp_path), "ir.sock")
+        self.qemu = socket.socket(socket.AF_UNIX)
+        self.qemu.bind(ir_relay.qemu_path(self.ir_sock))
+        self.qemu.listen(2)
+        self.qemu.settimeout(5)
+        self.listener = socket.socket(socket.AF_UNIX)
+        self.listener.bind(self.ir_sock)
+        self.listener.listen(4)
+        self.standby, self.wakes = [False], []
+        self.stop = threading.Event()
+        self.t = threading.Thread(
+            target=ir_relay.relay,
+            args=(
+                self.listener,
+                ir_relay.qemu_path(self.ir_sock),
+                lambda: ir_relay.Filter(lambda: self.standby[0], lambda: self.wakes.append(1)),
+                lambda: not self.stop.is_set(),
+            ),
+        )
+        self.t.start()
+
+    def client(self):
+        c = socket.socket(socket.AF_UNIX)
+        c.connect(self.ir_sock)
+        return c
+
+    def accept(self):
+        conn, _ = self.qemu.accept()
+        conn.settimeout(5)
+        return conn
+
+    def close(self):
+        self.stop.set()
+        self.t.join(5)
+        assert not self.t.is_alive()
+        self.listener.close()
+        self.qemu.close()
+
+
+def recv(conn, n):
     got = b""
-    while len(got) < 8:
-        got += conn.recv(64)
-    assert got == ir(1, 0x7C) + ir(0, 0x7C)
-    standby[0] = True
+    while len(got) < n:
+        data = conn.recv(64)
+        assert data, f"closed after {got!r}"
+        got += data
+    return got
+
+
+@pytest.fixture
+def fed(tmp_path):
+    f = Fed(tmp_path)
+    yield f
+    f.close()
+
+
+def test_relays_to_qemu_socket(fed):
+    client = fed.client()
+    client.sendall(ir(1, 0x7C) + ir(0, 0x7C))
+    conn = fed.accept()
+    assert recv(conn, 8) == ir(1, 0x7C) + ir(0, 0x7C)
+    fed.standby[0] = True
     client.sendall(ir(1, 0x08) + ir(0, 0x08) + local(1))
-    client.close()  # the client leaves: so does the relay's connection to QEMU
+    client.close()  # the last client leaves: so does the relay's connection to QEMU
     assert conn.recv(64) == b""
-    t.join(5)
-    assert not t.is_alive()
-    assert len(wakes) == 2
+    assert len(fed.wakes) == 2
     conn.close()
-    qemu.close()
-    server.close()
+
+
+def test_two_clients_at_once(fed):
+    """A front end holding its connection does not keep a test's client out: both reach the one
+    connection to QEMU, in whole records; the one that leaves with a key down has its key-up
+    sent, and the other goes on."""
+    viewer = fed.client()
+    viewer.sendall(ir(1, 0x9F)[:2])  # half a record, held back until the rest comes
+    conn = fed.accept()
+    test = fed.client()
+    test.sendall(ir(1, 0x61))
+    assert recv(conn, 4) == ir(1, 0x61)
+    viewer.sendall(ir(1, 0x9F)[2:])
+    assert recv(conn, 4) == ir(1, 0x9F)
+    test.close()  # left with 0x61 down
+    assert recv(conn, 4) == ir(0, 0x61)
+    viewer.sendall(ir(0, 0x9F) + ext(1, 0x30))
+    assert recv(conn, 8) == ir(0, 0x9F) + ext(1, 0x30)
+    viewer.close()  # left with the extended key down: its up, then the connection closes
+    assert recv(conn, 4) == ext(0, 0x30)
+    assert conn.recv(64) == b""
+    conn.close()
+    again = fed.client()  # a new client gets a new connection
+    again.sendall(ir(1, 0x7C))
+    conn = fed.accept()
+    assert recv(conn, 4) == ir(1, 0x7C)
+    again.close()
+    assert recv(conn, 4) == ir(0, 0x7C)
+    conn.close()
+
+
+def test_qemu_gone_closes_the_clients(fed):
+    a, b = fed.client(), fed.client()
+    a.sendall(ir(1, 0x7C))
+    conn = fed.accept()
+    assert recv(conn, 4) == ir(1, 0x7C)
+    conn.close()
+    a.settimeout(5)
+    b.settimeout(5)
+    assert a.recv(64) == b"" and b.recv(64) == b""
+    a.close()
+    b.close()
+
+
+def test_release_sends_only_what_is_held(st):
+    st.f.feed(ir(1, 0x7C) + ir(0, 0x7C) + local(1))
+    st.standby = True
+    st.f.feed(ir(1, 0x02))  # dropped in standby: never held
+    assert st.f.release() == local(0)
+    assert st.f.release() == b""
 
 
 class Vm:

@@ -77,6 +77,54 @@ class BuildLockTest(unittest.TestCase):
         self.assertIn(f"pid {os.getpid()} shared: regress", Path(self.path + ".who").read_text())
         lock.release()
 
+    def test_waiter_reports_its_wait(self):
+        p = self.holder("exclusive")
+        seen = []
+        lock = buildlock.Lock(
+            "shared", "regress", path=self.path, say=lambda s: None, waiting=seen.append
+        )
+        t = threading.Thread(target=lock.acquire)
+        t.start()
+        time.sleep(0.5)
+        self.assertEqual(len(seen), 1)
+        self.assertIn(f"pid {p.pid} exclusive: holder", seen[0])
+        p.stdin.close()
+        p.wait()
+        t.join(5)
+        self.assertEqual(seen[1:], [None])
+        lock.release()
+
+    def test_upgrade_waits_for_the_other_sharers(self):
+        p = self.holder("shared")
+        lock = buildlock.Lock("shared", "regress", path=self.path, say=lambda s: None).acquire()
+        seen = []
+        lock.waiting = seen.append
+        t = threading.Thread(target=lock.upgrade)
+        t.start()
+        time.sleep(0.5)
+        self.assertTrue(t.is_alive())  # the other run still reads the outputs
+        self.assertEqual(len(seen), 1)
+        p.stdin.close()
+        p.wait()
+        t.join(5)
+        self.assertFalse(t.is_alive())
+        self.assertEqual((lock.mode, seen[1:]), ("exclusive", [None]))
+        lock.release()
+
+    def test_state_round_trip(self):
+        state = self.path + ".state.json"
+        self.assertEqual(buildlock.read_state(state), {})
+        buildlock.write_state("abc", ["guest:b", "host", "guest:b"], state)
+        self.assertEqual(
+            buildlock.read_state(state), {"tree": "abc", "done": ["guest:b", "host"]}
+        )
+        Path(state).write_text("[1]")
+        self.assertEqual(buildlock.read_state(state), {})
+        buildlock.write_state("abc", [], state)
+        buildlock.forget_state(state)
+        self.assertEqual(buildlock.read_state(state), {})
+        buildlock.forget_state(state)  # none: no error
+
     def test_shared_holders_share(self):
         self.holder("shared")
         said = []

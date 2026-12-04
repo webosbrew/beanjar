@@ -179,9 +179,8 @@ def own(version=V_B, commit=B):
 def test_drift_none_when_one_build():
     other = dict(own(), source="package", guest={"version": V_B, "commit": B})
     assert compat.drift(own(), other, "pi") == []
-    # nothing to compare with: no answer, an answer with no version
+    # nothing to compare with: no answer
     assert compat.drift(own(), None, "pi") == []
-    assert compat.drift(own(), {"ok": True}, "pi") == []
 
 
 def test_drift_host_behind_and_guest_skew():
@@ -205,13 +204,14 @@ def test_drift_host_behind_and_guest_skew():
     assert V_A in text and V_B in text and "fix: on pi: sudo apt install" in text
 
 
-def test_drift_older_beanjar_and_checkout_host():
-    """An older beanjar says only {"name", "version"}: its version's commit is compared, and its
-    guest cannot be. A host that runs a checkout is told to check out and build."""
-    found = compat.drift(own(), {"name": "beanjar", "version": V_A}, "pi")
+def test_drift_version_commit_and_checkout_host():
+    """A commit that cannot be known: its version's is compared, and an unknown guest payload
+    cannot be. A host that runs a checkout is told to check out and build."""
+    unknown = {"version": "unknown", "commit": None}
+    found = compat.drift(own(), dict(own(V_A, None), source="package", guest=unknown), "pi")
     assert [d["package"] for d in found] == ["beanjar"]
     assert found[0]["found"] == {"version": V_A, "commit": None}
-    assert compat.drift(own(), {"name": "beanjar", "version": V_B}, "pi") == []
+    assert compat.drift(own(), dict(own(V_B, None), guest=unknown), "pi") == []
     other = dict(own(V_A, A), guest={"version": V_A, "commit": A})
     (item,) = compat.drift(own(), other, "pi")
     assert item["fix"].startswith(f"on pi: check out {V_B}")

@@ -1,0 +1,33 @@
+# The board of W16Z (03.00.29, HE_PJT_W16Z_AAAAAIAA, dreadlocks-deua 3.3.0), a projector on M2, in
+# the format of guest/layers/soc/m2/rootfs/etc/emulator/board.cmdline (W16R's MBoot's order); every
+# value is W16Z's own, none W16R's. Its MBoot (boot.pak, second boot "projector.m2.26", "PROJECTOR
+# DB") reads no strap: it prints modelopt= and hwopt= from constants.
+#
+# No retail model is known for this line (the models DB has none): RELEASE.cfg's tool type is
+# TOOL_UF85, INCH_120, country group KR (its szOtaid is a stale W15U id; model_id is W16Z's). The
+# values are host/tools/research/model-config.py's from W16Z's own tables with no --set, given
+# "120UF85" (that tool type and inch) as its model input only; they are not read from a real set.
+#
+# chip=M2A0 is a constant in this MBoot.
+ethaddr=a8:23:fe:12:34:56
+# MBoot's constant
+modelopt=01000010001000
+# MBoot's constant, printed with %d (every set of this build prints it)
+hwopt=111100002006006000
+# 9 tool option words (TOOL_OPTIONn_T of W16Z's tvconfig-gen), RELEASE.cfg's defaults:
+# ToolOpt1 32890 = INCH_120, TOOL_UF85, LVDS bit; ToolOpt2 the input row 2, 3 USB; ToolOpt3
+# AMP_TAS5780 8 (RELEASE.cfg "[i2c]TAS5780:4:0x90", MStar port 0: the model_boards entry's amp_i2c
+# 0x0090, where W16R's NTP7515 is 0x54); ToolOpt4 no DVB demodulator
+ToolOpt=32890:16418:2072:64774:17538:2474:159883:0:2048
+# 1 = KR (RELEASE.cfg szCountryGroupCode KR; libdile_boardinfo's group)
+countryGrp=1
+# 3 = DEBUG, as every board here
+debugMode=3
+# modelName and serialNum: the firmware's default ModelInfoDB record's (tvservice's gModelInfoDB,
+# "WEBOS3" and "SKJY1107"), what a blank set holds; no retail name is known. A VM's own SERIAL
+# replaces the serial.
+modelName=WEBOS3 serialNum=SKJY1107
+devtmpfs.mount=1 chip=M2A0
+# 7.5 GB eMMC, as M2's (the state disks' sizes are the launcher's, not this)
+emmc_size=0x1d2000000
+cmdEnd

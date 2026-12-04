@@ -1,0 +1,42 @@
+# Board parameters the LG bootloader (lxboot) puts on the kernel command line, as on M16P
+# (guest/layers/soc/m16p/rootfs/etc/emulator/board.cmdline says who reads them), for W18O, O18 on
+# goldilocks (guest/targets/o18-goldilocks.toml). W18O's lxboot (lxboot.pak 05.50.70, V4.03.78,
+# prompt "lxboot-1st@O18 #") is W18H's version with W18H's format ("%s ethaddr=%s rev=1 ... chip=%s",
+# bver=, modelopt=, hwopt=, ToolOpt= with 9 words, countryGrp=); its chip table names lg1211 O18,
+# which W18O's kernel (4.4.84-150.glacier.2) reads as id 0x22 with the revision: chip=O18A0, A0
+# being the only revision its drivers and libkadaptor name (CHIP_REV 0x22a0).
+#
+# The values describe an OLED65C8PUA, a US model the models DB lists for this firmware's OTA ID
+# (HE_DTV_W18O_AFABATAA: the US OLED C8, E8 and W8), proposed by host/tools/research/model-config.py
+# from W18O 05.50.70's own tables with szCountryGroupCode=US continent=10
+# eLanguageCountry=LANG_COUNTRY_US eHWSettingGroup=HWSETTING_US tuner=none ddr_size=DDR_SIZE_3G;
+# they are not read from a real set. This ATSC firmware's RELEASE.cfg is the factory default of a
+# Korean 55" C8 (BOARD_O18_ATSC_KR, TOOL_C8, INCH_55): the region values here are the US group's of
+# the same tables.
+ethaddr=a8:23:fe:12:34:56 rev=1 chip=O18A0 bver=4.03.78 devtmpfs.mount=1
+# 7.5 GB eMMC, as the others (the state disks' sizes are the launcher's, not this)
+emmc_size=0x1d2000000
+# 16 straps: W18O's kernel reads none by default (its BASE_PLT_Probe is O18's and takes modelopt
+# only with kdrv_lg1211.pioneer_hwopt_probe, which lxboot does not set), and lxboot's DDR is a
+# constant per chip (mem=1268M for O18), not a strap; libdile_boardinfo reads the line. W18H's line
+# (M16PP's straps), the strap tables not decoded.
+modelopt=0010010000000000
+# 18 digits, as W18O's tvconfig-gen decodes them (model-config.py): US (d0, gmodelopt_country_type),
+# V-by-One (d2 2), UD panel (d3 2), FRC (d4 1: RELEASE.cfg's eFrcChipType FRC_CHIP_LG1154 on a UD
+# panel), panel V18 (d5 7), the US row of gmodelopt_lg1211_tuner_comb (d8 1), DDR 3 GB (d11 6),
+# graphic resolution 1920x1080 (d14 2), FRC type 0 (d17)
+hwopt=002217001006002000
+# 9 tool option words (TOOL_OPTIONn_T of W18O's tvservice; lxboot prints all 9), RELEASE.cfg's C8
+# defaults with the model's inch: ToolOpt1 INCH_65 17, TOOL_C8 1, LGD, LVDS bit; ToolOpt2 row 3 of
+# video_external_input_adjust (HDMI x4), the OLED backlight, three USB ports, no HDMI switch;
+# ToolOpt3 AMP_NTP7518_2AMP ("[i2c]NTP2AMP_M:1:0x54" and "_W:1:0x56", iic0), headphone, DVR ready,
+# ISF, the joystick local key; ToolOpt4 ATSC_LGDT3307 with the SI2178B analog demodulator; ToolOpt5
+# the MTK 11ac combo, the motion remote, TV link, Dolby Atmos, WOL; ToolOpt9 HDR, the OLED options,
+# Dolby Vision.
+ToolOpt=65585:119605347:196947:64818:35109:133899:920267:0:4063488
+# 2 = US (libdile_boardinfo's group, configd's USA RMM group)
+countryGrp=2
+# 3 = DEBUG, as every board here
+debugMode=3
+modelName=OLED65C8PUA serialNum=805RAXX00001
+cmdEnd

@@ -33,6 +33,11 @@ board_cmdline = "/etc/emulator/board.cmdline"
 # tvservice's _aDefineContinent), LANG_COUNTRY_EU 24, HWSETTING_EU 0 (its DWARF)
 continent = [50, 24, 0]
 
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W17H 06.10.65: libmali.so.0.1 prints "OpenGL ES 3.2 v1.r12p0-04rel0" (the DDK's
+# level; the fitted Midgard part is not named)
+gles = "3.2"
+
 [[modules]]
 name = "lg115x"
 params = [

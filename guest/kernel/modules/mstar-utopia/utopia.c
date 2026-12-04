@@ -51,39 +51,62 @@ MODULE_PARM_DESC(hdmirx_module, "Utopia's HDMIRX module id, whose HDCP 2.2 wait 
  * 45, command 90): bSet (u8), the parameter's id (u32 at +4; LGSEFN009_VARIABLES 186), index (+8),
  * u32value1 (+0xc), u16value2 the count (+0x10). W18R's (module 48, command 91) has the parameter
  * as a string: bSet, index (+4), the count (u16 at +8), the parameter (a user pointer to
- * "LGSE_FN_009_VARIABLES", +0xc), u32value1 (+0x10). The level goes to lgemu's playback gain
- * (lgemu snd.c), the stand-in for the DSP's volume after the PCM. */
+ * "LGSE_FN_009_VARIABLES", +0xc), u32value1 (+0x10). W18A's (module 51, command 254: libkadaptor
+ * 0x366bbc) is packed with the name inline (":inline" after it): bSet, index (u32 at +1), the
+ * count (u16 at +5), the result (+7), the name (64 bytes at +8), u32value1 (+0x48); W19R's (module
+ * 48, command 227: libkadaptor 0x2c5a10) is packed the same way. The level goes
+ * to lgemu's TV volume (lgemu snd.c), the stand-in for the DSP's volume after the PCM. */
 static char *adv_fn009;
 module_param(adv_fn009, charp, 0444);
 MODULE_PARM_DESC(adv_fn009,
                  "AUDIO's ADVSOUND SetParam2 of the OSD volume, module:command:parameter "
                  "(W16R 45:90:186, a number: the id layout; W18R 48:91:LGSE_FN_009_VARIABLES, a "
-                 "string: its layout); unset: not decoded");
+                 "string: its layout; W18A 51:254:LGSE_FN_009_VARIABLES:inline, the name inline); "
+                 "unset: not decoded");
 static u32 adv_module = ~0u, adv_cmd, adv_param_id;
 static char adv_param_name[32];
+static bool adv_inline;
+
+#define ADV_INLINE_NAME   8    /* W18A: the name's 64 bytes */
+#define ADV_INLINE_VALUES 0x48 /* W18A: u32value1 */
 
 int adv_fn009_parse(void)
 {
-    char rest[sizeof(adv_param_name)];
+    char rest[sizeof(adv_param_name) + 8], *layout;
 
     if (!adv_fn009)
         return 0;
-    if (sscanf(adv_fn009, "%u:%u:%31s", &adv_module, &adv_cmd, rest) != 3)
+    if (sscanf(adv_fn009, "%u:%u:%39s", &adv_module, &adv_cmd, rest) != 3)
         return -EINVAL;
+    layout = strchr(rest, ':');
+    if (layout) {
+        if (strcmp(layout, ":inline"))
+            return -EINVAL;
+        *layout = 0;
+        adv_inline = true;
+    }
     if (kstrtou32(rest, 0, &adv_param_id))
         strscpy(adv_param_name, rest, sizeof(adv_param_name));
+    else if (adv_inline)
+        return -EINVAL; /* an inline parameter is a name */
     return 0;
 }
 
 static void adv_fn009_decode(u32 parg)
 {
-    u8 st[20];
+    u8 st[ADV_INLINE_VALUES + 4];
     u32 params, count, level;
     char name[sizeof(adv_param_name)];
 
-    if (copy_from_user(st, compat_ptr(parg), sizeof(st)))
+    if (copy_from_user(st, compat_ptr(parg), adv_inline ? sizeof(st) : 20))
         return;
-    if (adv_param_name[0]) {
+    if (adv_inline) {
+        /* NUL-padded to its 64 bytes: a longer name than ours is another parameter */
+        if (strncmp((const char *)st + ADV_INLINE_NAME, adv_param_name, sizeof(adv_param_name)))
+            return;
+        count = get_unaligned_le16(st + 5);
+        params = get_unaligned_le32(st + ADV_INLINE_VALUES);
+    } else if (adv_param_name[0]) {
         u32 pname = get_unaligned_le32(st + 0xc);
 
         if (strncpy_from_user(name, compat_ptr(pname), sizeof(name)) <= 0 ||
@@ -308,8 +331,14 @@ MODULE_PARM_DESC(xc_hdr_control, "XC's MApi_XC_HDR_Control command (0: none)");
 #define UTOPIA_MODULE_XC        8
 #define UTOPIA_MODULE_GPIO      42 /* gpio.c */
 #define XC_HDR_CTRL_CFD_CONTROL 9
-#define XC_PANEL_WIDTH          1920 /* the m2 and m3 boards' FHD panels */
-#define XC_PANEL_HEIGHT         1080
+
+/* The board's panel, in whose pixels XC's display windows, its DE window and PNL's active area are:
+ * the launcher's, from the board's hwopt= panel resolution digit (targets.panel_resolution: 1
+ * FHD, 2 UD), FHD where it gives none. */
+static unsigned int xc_panel[2] = {1920, 1080};
+static int xc_panel_count;
+module_param_array(xc_panel, uint, &xc_panel_count, 0444);
+MODULE_PARM_DESC(xc_panel, "The board's panel, width,height (default 1920,1080)");
 
 struct xc_disp_ctrl32 {
     u32 cmd;
@@ -462,18 +491,31 @@ static long xc_set_window(u32 uarg)
     return UTOPIA_STATUS_SUCCESS;
 }
 
-/* XC's register read, MApi_XC_R2BYTEMSK {u32 reg; u16 mask; u16 ret}, of the one register the
+/* XC's register read, MApi_XC_R2BYTEMSK {u32 reg; u16 mask; u16 ret}, of the registers the
  * window path reads back: the VOP's screen control (REG_SC_BK10_19, flat 0x1032), whose bits 1 and
  * 5 are the main and sub windows' black screen that GenerateBlackVideo sets. KADP's unblank
  * (mbrg_XC_IsBlackVideoEnable in Monitor_taskMute's worker) goes on only while the window reads
- * back as black: with 0 it never lifted the video mute. xc_r2bytemsk: the command (W18R 202),
- * 0 for none. */
+ * back as black: with 0 it never lifted the video mute. And the main and sub windows' VSD line
+ * counters (REG_SC_BK02_3F, _BK04_3F: 0x027e, 0x047e; xc_vsd_lines, below), which the unblank's
+ * ADP_MDrv_PQ_UpdateBuffer reads: W18A's (libkadaptor 0x1f5fb4) busy-waits up to 4 s for the main
+ * one to pass 19, W18R's tries three times. xc_r2bytemsk: the command (W18R 202), 0 for none. */
 static unsigned int xc_r2bytemsk;
 module_param(xc_r2bytemsk, uint, 0444);
 MODULE_PARM_DESC(xc_r2bytemsk, "XC's MApi_XC_R2BYTEMSK command (0: none)");
 #define XC_REG_VOP_SCREEN_CONTROL 0x1032
 #define XC_BLACK_SCREEN_MAIN      0x0002
 #define XC_BLACK_SCREEN_SUB       0x0020
+#define XC_REG_VSD_LINES_MAIN     0x027e
+#define XC_REG_VSD_LINES_SUB      0x047e
+
+/* a window's VSD line counter: the input's lines while the window has a source, here its capture
+ * height (xc_windows_lock held) */
+static u16 xc_vsd_lines(int i)
+{
+    return xc_windows[i].open && xc_windows[i].connected
+               ? (u16)min_t(u32, xc_windows[i].height, 0x7ff)
+               : 0;
+}
 
 static long xc_read_register(u32 uarg)
 {
@@ -485,11 +527,16 @@ static long xc_read_register(u32 uarg)
 
     if (copy_from_user(&a, compat_ptr(uarg), sizeof(a)))
         return -EFAULT;
-    if (a.reg != XC_REG_VOP_SCREEN_CONTROL)
-        return UTOPIA_STATUS_SUCCESS;
     mutex_lock(&xc_windows_lock);
-    v = (xc_windows[0].mute ? XC_BLACK_SCREEN_MAIN : 0) |
-        (xc_windows[1].mute ? XC_BLACK_SCREEN_SUB : 0);
+    if (a.reg == XC_REG_VOP_SCREEN_CONTROL)
+        v = (xc_windows[0].mute ? XC_BLACK_SCREEN_MAIN : 0) |
+            (xc_windows[1].mute ? XC_BLACK_SCREEN_SUB : 0);
+    else if (a.reg == XC_REG_VSD_LINES_MAIN || a.reg == XC_REG_VSD_LINES_SUB)
+        v = xc_vsd_lines(a.reg == XC_REG_VSD_LINES_SUB);
+    else {
+        mutex_unlock(&xc_windows_lock);
+        return UTOPIA_STATUS_SUCCESS;
+    }
     mutex_unlock(&xc_windows_lock);
     v &= a.mask;
     if (copy_to_user(compat_ptr(uarg + offsetof(typeof(a), ret)), &v, sizeof(v)))
@@ -517,8 +564,6 @@ static char *xc_riu;
 module_param(xc_riu, charp, 0444);
 MODULE_PARM_DESC(xc_riu,
                  "XC's registers in the register store, RIU base:XC flat base (unset: none)");
-#define XC_REG_VSD_LINES_MAIN 0x027e
-#define XC_REG_VSD_LINES_SUB  0x047e
 #define XC_REG_SYNC_FLAG_MAIN 0x013c
 #define XC_REG_SYNC_FLAG_SUB  0x033c
 #define XC_SYNC_OUTPUT_VSYNC  0x0001
@@ -569,9 +614,7 @@ static void xc_riu_update(void)
         u16 *lines = xc_riu_reg(vsd[i]);
 
         if (lines)
-            WRITE_ONCE(*lines, xc_windows[i].open && xc_windows[i].connected
-                                   ? (u16)min_t(u32, xc_windows[i].height, 0x7ff)
-                                   : 0);
+            WRITE_ONCE(*lines, xc_vsd_lines(i));
     }
 }
 
@@ -626,7 +669,7 @@ static long xc_ioctl(u32 cmd, u32 uarg)
         return xc_read_register(uarg);
     if (xc_disp_ctrl && cmd == xc_disp_ctrl) {
         struct xc_disp_ctrl32 a;
-        const u16 de[4] = {0, 0, XC_PANEL_WIDTH, XC_PANEL_HEIGHT};
+        const u16 de[4] = {0, 0, xc_panel[0], xc_panel[1]};
         u8 ok = 1;
 
         if (copy_from_user(&a, compat_ptr(uarg), sizeof(a)))
@@ -655,8 +698,8 @@ static long xc_ioctl(u32 cmd, u32 uarg)
  * PNL module for the panel's DE start and size, each a u16 the caller zeroes and passes by pointer
  * (E_PNL_CMD_GETHSTART, GETVSTART, GETWIDTH, GETHEIGHT: 70-73 in W18R's build). The vendor HAL
  * clamps every output region to them (W18R's HAL_VSC_SetOutputRegion: x = width - w when x + w
- * passes the width): with 0 the windows came out at -w, -h. The board's FHD panel: DE start 0,0,
- * 1920x1080, as XC's DE window above. pnl_area: the four commands, 0 for none. */
+ * passes the width): with 0 the windows came out at -w, -h. The board's panel: DE start 0,0 and
+ * its size (xc_panel), as XC's DE window above. pnl_area: the four commands, 0 for none. */
 #define UTOPIA_MODULE_PNL 12
 static unsigned int pnl_area[4];
 static int pnl_area_count;
@@ -665,7 +708,7 @@ MODULE_PARM_DESC(pnl_area, "PNL's GetHStart, GetVStart, GetWidth, GetHeight comm
 
 static long pnl_ioctl(u32 cmd, u32 uarg)
 {
-    static const u16 area[4] = {0, 0, XC_PANEL_WIDTH, XC_PANEL_HEIGHT};
+    const u16 area[4] = {0, 0, xc_panel[0], xc_panel[1]};
 
     for (int i = 0; i < pnl_area_count; i++)
         if (pnl_area[i] && cmd == pnl_area[i])
@@ -823,5 +866,5 @@ void utopia_counts_init(void)
 void utopia_screen_init(void)
 {
     if (xc_window_count)
-        lgemu_video_screen(XC_PANEL_WIDTH, XC_PANEL_HEIGHT);
+        lgemu_video_screen(xc_panel[0], xc_panel[1]);
 }

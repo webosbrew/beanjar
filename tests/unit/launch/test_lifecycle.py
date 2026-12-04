@@ -247,6 +247,18 @@ class LifecycleMonitorTest(unittest.TestCase):
         self.assertIsNone(m.reset)
         self.assertTrue(m.connected)
 
+    def test_announced_reset_is_a_power_off(self):
+        self.devices = []
+        reset = []
+        m = lifecycle.Monitor(
+            self.path,
+            lambda _line: None,
+            on_reset=lambda: reset.append(1),
+            is_poweroff=lambda: True,
+        ).start()
+        self.qemu([{"event": "SHUTDOWN", "data": {"guest": True, "reason": "guest-reset"}}], m)
+        self.assertEqual((m.reset, reset), (None, []))
+
     def test_no_qemu(self):
         """QEMU never connected (it failed to start): close() still returns, nothing is seen."""
         m = lifecycle.Monitor(self.path, lambda _line: None).start()
@@ -266,6 +278,8 @@ class BgPowerOffTest(unittest.TestCase):
         run, logs = os.path.join(self.tmp, "run"), os.path.join(self.tmp, "logs")
         os.makedirs(run)
         os.makedirs(logs)
+        base.make_sock_dir(run)  # where the VM's console socket is
+        self.addCleanup(base.remove_sock_dir, run)
         with open(os.path.join(run, "qemu.pid"), "w") as f:
             f.write("123\n")
         self.bg = launch.Bg(

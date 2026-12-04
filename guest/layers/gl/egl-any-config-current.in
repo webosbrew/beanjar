@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+# This TV's own GPU driver (@DRIVER@) makes a context current on surfaces of any config: its
+# eglMakeCurrent compares no configs. The guest's Mesa does the same where this file exists
+# (guest/layers/gl/patches/mesa/0009-*); its content is not read.

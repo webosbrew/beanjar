@@ -1,0 +1,38 @@
+{
+  "note": "a failed command's error with --json, one JSON object on stderr (cli/main.py json_error): read by remote.remote_error, beanjar-web's error_text and the manager's warning_of; drift and protocol only on this machine's own refusals",
+  "sample": [
+    {
+      "error": "no VM named tv"
+    },
+    {
+      "error": "the following arguments are required: NAME",
+      "usage": true
+    },
+    {
+      "error": "nope",
+      "drift": [
+        {
+          "host": "pi",
+          "package": "beanjar",
+          "found": {
+            "version": "0.9.0",
+            "commit": null
+          },
+          "expected": {
+            "version": "0.9.1",
+            "commit": null
+          },
+          "fix": "on pi: ..."
+        }
+      ]
+    },
+    {
+      "error": "pi runs protocol 1, this machine 2: update pi",
+      "protocol": {
+        "host": "pi",
+        "found": 1,
+        "expected": 2
+      }
+    }
+  ]
+}

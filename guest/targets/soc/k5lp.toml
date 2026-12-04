@@ -40,7 +40,7 @@
 # libteec) opens, with a stand-in of LG's secure-store TA whose sessions open and whose commands
 # fail cleanly; no key is involved.
 # The OSD volume (rpc_fn009): the audio CPU's AO_LGSE_SetFn009 (201:248), whose level rtk.ko
-# passes to lgemu's playback gain.
+# passes to lgemu's TV volume (snd.c).
 # The digital sound outputs (rpc_audio_config, rpc_spdifo_source, arc_ioctl): the audio CPU's
 # AudioConfig (201:16; the S/PDIF mode, ARC, channel status, device mutes) and SPDIFO source
 # (201:90) and VFE's ARC enable, which rtk.ko keeps in lgemu's /proc/lgemu/sound_out.
@@ -60,6 +60,11 @@ inputs = [1, 2, 3, 4, 1, 0, 0, 0, 1, 2, 4, 0, 0, 0, 0, 4, 2, 0, 1, 1, 3, 2, 0, 0
 lgemu = [
     "i2c_buses=0,1,2,3,4", "i2c_dev=micom:0:0x29,nvm:0:0x50,amp:2:0x2a,amp:2:0x2b",
 ]
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W19P 05.40.97 and 04.70.20: libmali.so.1.0 prints "OpenGL ES 3.2 v1.r11p0-01rel0"
+# (the DDK's level; the fitted part is not named)
+gles = "3.2"
 
 [[modules]]
 name = "rtk"

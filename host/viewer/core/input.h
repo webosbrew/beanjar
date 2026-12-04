@@ -10,7 +10,13 @@ struct rect {
 /* Keyboard and absolute pointer input to QEMU's Console_0 (org.qemu.Display1.Keyboard/Mouse),
  * independent of the toolkit: the GTK front end (beanjar_ui.viewer) and the headless SDL one
  * translate their events into these calls. Calls are asynchronous; completion errors are
- * reported. */
+ * reported. Pointer motion has one SetAbsPosition outstanding at a time: a position that comes
+ * while one is unanswered replaces the one waiting, and goes when the call completes, or before
+ * the next key, button or touch so that the guest sees them in order. QEMU answers on its main
+ * loop, and the VM's bus allows a connection 128 unanswered calls (dbus-daemon's default
+ * max_replies_per_connection, which the bus's configuration keeps): a stalled QEMU with a call
+ * per pointer event used them up within seconds, and the bus refused the rest
+ * (docs/research/remote-viewer-memory.md). */
 #define INPUT_TOUCH_SLOTS 10 /* QEMU's INPUT_EVENT_SLOTS_MAX, and LG libim's */
 struct input {
     GDBusConnection *bus;
@@ -22,6 +28,14 @@ struct input {
     /* where each was last, in display pixels: its end is sent there */
     unsigned touch_at[INPUT_TOUCH_SLOTS][2];
     unsigned pending, errors, calls;
+    unsigned motion_out; /* SetAbsPosition calls unanswered */
+    int motion_queued;   /* a position waits for them: motion_x, motion_y */
+    unsigned motion_x, motion_y;
+    unsigned coalesced; /* positions replaced by a later one before they were sent */
+    /* quarters clockwise the guest's picture is turned to be upright (wv_turn's; a set turned to
+     * portrait): the guest's libim rotates the tablet's position itself then, so each position
+     * goes as the guest wants it for the display pixel it names (motion, input.c) */
+    int turn;
 };
 /* Press or release a QEMU key number (XT set 1, E0 as bit 7). Presses of a key already held
  * (autorepeat) and releases of a key not held are dropped. Nothing without a display connection. */
@@ -33,7 +47,8 @@ unsigned input_evdev_qnum(unsigned evdev);
 /* Pointer at logical window x, y: sends the tablet position when inside the picture, or clamped
  * to its edge while a button is held. Returns 1 if a position was sent. */
 int input_position(struct input *in, int x, int y);
-/* The tablet at x, y in the guest's display (scanout) pixels, as QEMU takes them: no viewport. */
+/* The tablet at x, y in the guest's display (scanout) pixels: no viewport; mapped for the guest's
+ * rotation (turn) as every position is. */
 void input_abs(struct input *in, unsigned x, unsigned y);
 /* A button (0 left, 1 middle, 2 right) to down or up where the tablet is; nothing if it already is.
  */

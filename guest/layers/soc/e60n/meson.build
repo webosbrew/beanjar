@@ -13,4 +13,3 @@ soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
 # Nothing NEEDs libOpenCL.
 gl_vendor_gl_soname = 'libmali.so.0'
 gl_vendor_gl_needs = ['EGL', 'GLESv2', 'GLESv1_CM', 'wayland-egl']
-gl_es_version = '3.2'

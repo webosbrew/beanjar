@@ -1,0 +1,8 @@
+{
+  "note": "beanjar io usb attach local/NAME --json on the host, a usb-redir device (devices/usb.py attach): read by devices/usb.py RemoteUsb.attach (socket), which forwards this machine's device to it",
+  "sample": {
+    "name": "tv",
+    "id": "2",
+    "socket": "/srv/beanjar/vms/tv/run/usb-2.sock"
+  }
+}

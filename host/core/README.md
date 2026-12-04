@@ -19,6 +19,7 @@ python3 -m beanjar start tv1          # returns at the initramfs shell; the VM r
 python3 -m beanjar start tv2 --reason "camera bisect" --by agent-3   # why it runs, until it stops
 python3 -m beanjar viewer open tv1 --remote  # the viewer, options passed through
 python3 -m beanjar list
+python3 -m beanjar target list        # the firmware targets, and the state of each capability on each
 python3 -m beanjar stop tv1           # logs saved, webOS powers the set off; --unplug: kill at once
 python3 -m beanjar_ui.manager         # the window
 ```
@@ -123,14 +124,20 @@ vms/<name>/state/      the state disks (db8 cmn_data appstore nvram eeprom .img)
 vms/<name>/identity/   the VM's own files, mode 0700: its SSH keys and known_hosts, sestore.toml
                        (including its SDP model key; below), vnc.password (beanjar vnc's; vnc password),
                        lgudid.toml (its LGUDID; below)
-vms/<name>/run/        qemu.pid qmp.sock viewer-qmp.sock console.sock dbus.sock cursor.sock video.sock ir.sock
-                       (the micom's IR receiver, beanjar/devices/ir_relay.py: ir-relay.log; QEMU's port is
-                       ir-qemu.sock) shell.sock (beanjar shell's relay, beanjar/access/guestshell.py:
-                       shell-relay.log; QEMU's port is shell-qemu.sock) capture.sock (the guest's
-                       captures, beanjar/display/capture_relay.py: capture-relay.log; QEMU's port is
-                       capture-qemu.sock; its on-demand headless viewer capture-sink.pid,
-                       capture-sink.log) media-<n>.sock dbus-daemon.pid viewer.pid unit; share/ (what
-                       the guest sees, below)
+vms/<name>/run/        qemu.pid dbus-daemon.pid viewer.pid unit; sockets -> the VM's socket directory (below);
+                       share/ (what the guest sees, below); the helpers' logs ir-relay.log,
+                       shell-relay.log, capture-relay.log, capture-sink.pid, capture-sink.log
+$XDG_RUNTIME_DIR/beanjar/<hash>/  (/tmp/beanjar-<uid>/<hash> without XDG_RUNTIME_DIR, as on macOS;
+                       mode 0700; a hash of the run directory, so a long checkout or library path
+                       never reaches the 107-byte limit of a Unix socket path) the VM's sockets:
+                       qmp.sock viewer-qmp.sock console.sock dbus.sock cursor.sock video.sock ir.sock
+                       (the micom's IR receiver, beanjar/devices/ir_relay.py; QEMU's port is
+                       ir-qemu.sock) shell.sock (beanjar shell's relay, beanjar/access/guestshell.py;
+                       QEMU's port is shell-qemu.sock) capture.sock (the guest's captures,
+                       beanjar/display/capture_relay.py; QEMU's port is capture-qemu.sock) tuner.sock
+                       tuner-feed.sock mic.sock usb-ID.sock media/ (QEMU's ports for the media helper)
+                       and run -> the run directory. The launcher makes it (beanjar.base.sock_dir); the
+                       commands and tests look the sockets up through run/sockets.
 vms/<name>/logs/       console.log webos.log qemu.out netstub.log viewer.log; saved/<time>-stop/
 ```
 
@@ -150,12 +157,14 @@ cpus = 4
 # userland = "qemu-user"       # "auto" (the default) | "native" | "qemu-user"
 # guest_kernel = "x86-64"      # "arm64" (the default) | "x86-64" (experimental)
 # hwdec = "none"               # "auto" (the default) | "none" (software only, locked) | a device type
+# try_capabilities = ["mic"]   # present unimplemented capabilities to try them (beanjar target show)
 
 [display]
 backend = "dbus"
 
 [audio]
 backend = "dbus"
+# tv_volume = "ignore"  # follow (the default): the TV's volume level applies; ignore: only its mute
 
 [network]
 link = "nat"          # nat | lan | off
@@ -354,7 +363,7 @@ regress harness's VMs are `beanjar-vm-regress-<target>` in `beanjar-regress.slic
 development VMs) and the regress targets, read from the units in `beanjar.slice`, whose `LIBRARY`
 column is the tag. `host/scripts/vm-launcher console --dir <vm-dir> 'command'` types on its
 serial console; `host/scripts/vm-launcher qmp --dir <vm-dir> '<json>'` sends one QMP command to its
-`run/qmp.sock`.
+`run/sockets/qmp.sock`.
 
 ## Host runtime
 
@@ -435,6 +444,7 @@ commands follow is in [AGENTS.md](../../AGENTS.md#follow-the-command-line-guidel
 | `list [--all] [--local \| --host HOST] [--tag TAG ...]` | With hosts configured (see Several machines), every machine's VMs, under a `HOST` column (`local` for this machine). Each VM's state: Off, Starting (until `debug shell` is on the serial console), Running or Stopping, with a QMP run state other than running (e.g. `paused`, or `standby`: Quick Start+'s, the guest's `webos.standby` port open) and `+viewer`, its network (`nat+mitm`, `nat+direct`, `lan+direct`, `off`, ...), its address, and while it runs its `GPU`: the busiest engine's percent, `on` without usage counters, or `off` (as `show`'s `gpu`), its `TAGS`, and its `REASON` (see Why a VM runs), cut to 32 characters (`--json`'s `reason` has it whole). `--tag` lists only the VMs that have that tag, every one given when repeated (see Tags). Stale pidfiles and stale start locks are removed. |
 | `create NAME --firmware NAME\|PATH [--import] [--mem --smp --layers --link --mode --display --audio] [--tag TAG ...]` | `--firmware` is a firmware of the host's collections (`firmware_dirs`) or, with a `/`, a directory of extracted paks, used in place (it needs a `manifest.toml`); with `--import` its paks become the VM's own `firmware/` (hard links, or a copy). A `.epk` file is extracted into the VM's own `firmware/`, keeping only the paks it uses. See Firmware. `platform` is its target's. `--layers` is comma-separated. Defaults: no `mem`, the VM has its firmware's model's RAM at each launch (`nvm.board_ram`: 1.25 GB for WT1H, W15M and W16R, 1.5 GB for W17H, W18R and W19P), 4 CPUs, `normal,gl`, link `nat` and mode `mitm`, `dbus`, and audio `dbus` (`none` without the dbus display). |
 | `start NAME [cmdline words] [--reason TEXT [--by LABEL]]` | Checks the host's free memory (`MemAvailable` covers the VM's RAM and `memory_headroom_mib`, default 1 GiB), takes the VM's start lock and boots it, beside any others. The launcher's output is progress, on stderr. `--reason` says why it runs (see Why a VM runs). |
+| `status pipe NAME` | The running VM's numbers as the viewer's status bar shows them, one JSON line a second on stdout, until the VM stops or stdin ends. Each line is one object: `version` (1), `cpu`, `gpu`, `memory`, `disk` and `net` (each `ok`, `moved`, `a`, `b`, `why`, `network_mode`, `cores`, `gpu`, `bars`, `memory`: `a` and `b` are percent for CPU, GPU and memory, read and write bytes a second for disk, guest download and upload bytes a second for net; `why` is the reason when `ok` is false), `micom` (the micom's last status line, or `null`) and `standby` (the standby state, or `null` until reported). The first line has no rates yet. For `HOST/NAME` it runs there with this process's stdio, which is how the [viewer of a VM on another host](../../docs/dev/architecture/viewer.md#a-vm-on-another-host) gets its CPU and memory indicators. The sampling is `beanjar/runtime/vmstats.py`, shared with the local viewer. |
 | `status show NAME` / `status set NAME reason=TEXT [--by LABEL]` / `status unset NAME reason` | A running VM's status, what lasts only while it runs: `reason`, why it runs: shown, set, or unset. See Why a VM runs. |
 | `log show NAME FILE` | One of the VM's host-side logs as it is now, its bytes on stdout; with `--json` an object with its `text` (invalid UTF-8 replaced) and `path`. `FILE` is `logs/NAME` (the launcher's: `console.log`, `webos.log`, `qemu.out`, ...) or `run/NAME` (its helpers' while it runs: `media-helper.log`, `media-sessions.log`, `tuner.log`, ...), a `.log` or `.out` file or a rotated `.log.N`; no other file of the VM's. `HOST/NAME` reads a VM's log on another host, as the tests that measure a VM there do. |
 | `stop NAME [--unplug \| --no-fallback] [--force]` | The power-off signal, or with `--unplug` a kill at once (see Stopping a VM). Either way the start lock is released, and a viewer left open is closed. A VM that runs for a reason is refused, the reason printed, unless `--force`. |
@@ -444,16 +454,16 @@ commands follow is in [AGENTS.md](../../AGENTS.md#follow-the-command-line-guidel
 | `prepare NAME` | Works out again what the VM's start needs from its firmware and board (the partition map, the new EEPROM chip, the local key, the chip modules' parameters: [prepared board data](../../docs/dev/architecture/manager.md#prepared-board-data)), only while it is off. `create` and a change of `fw`, `broadcast`, `model`, `country`, `debug_mode` or `serial` do it, and a start whose data is missing or stale does it first and says so; this does it ahead, for instance after an update of the tree. |
 | `wipe NAME [--part P ...]` | Deletes the VM's state disks (`host/scripts/vm-launcher reset-state`), only while it is off. Without `--part`, every disk. nvram and eeprom hold the TV's settings. |
 | `snapshot create NAME SNAP` / `snapshot list NAME` / `snapshot show NAME SNAP` / `snapshot delete NAME SNAP` / `snapshot reset NAME SNAP` | Saves the state of a VM that is off (every state disk and its secure-store items) as the snapshot `SNAP`, in its own folder, and puts it back with `reset`; the VM's identity stays. See [Snapshots](#snapshots). |
-| `config show NAME` | The VM's config, its `vm.toml`: its settings and its tags; a key it leaves at the default is shown as `(default)` (`null` in JSON). `beanjar config set --help` lists every key, its values and its default (from `vm.settings.SETTING_HELP`, next to the keys it describes). |
-| `config set NAME KEY=VALUE...` | Change `vm.toml`. `tags=TAG[,TAG...]` replaces the VM's tags, whether it runs or not (see Tags); every other key changes only while the VM is off: `fw broadcast model country mem smp free_page_reporting userland guest_kernel hwdec debug_mode layers link mode display audio mac serial listen forward address mitm_flows mitm_flow_bytes`, `layers` comma-separated, each `NAME` or `NAME@VERSION` for a versioned layer (`hbchannel@0.7.3`; Homebrew Channel) (`config set tv1 mem=1536 layers=normal,gl`; `fw=/path` boots that directory in place; `platform` follows `fw`'s target). `mac` is six hex octets, unicast; `serial` 1 to 16 letters and digits (upper-cased). `listen` an IPv4 address for the TV-service ports, `link=nat` only; `forward` the guest's own TCP ports relayed beside them, `PORT` or `HOST:GUEST` comma-separated (`forward=8080,8081:80`), refused on a host port a layer has, 5900, 18083 or below 1024; `address` `dhcp` or `A.B.C.D/NN,GATEWAY`, `link=lan` only. `free_page_reporting` `on` or `off` (the default). `userland` `auto` (the default: native or qemu-user by the host, at each start), `native` or `qemu-user` (refused on NetCast and SimpleSmart; its qemu-arm is `QEMU_ARM` or beanjar-vendor's qemu-user). `guest_kernel` `arm64` (the default) or `x86-64` (experimental: x86-64 hosts only, q35, userland qemu-user; refused with `userland=native` and on NetCast and SimpleSmart; its QEMU is the vendored qemu-system-x86_64 or `QEMU_X86_64`). `hwdec` `auto` (the default: a hardware decoder where one opens, a viewer's preference taken), `none` (software only, locked against the viewers' preferences, a short codec list, refused with `MEDIA_SANDBOX=off`; docs/user/vms.md) or a device type (`cuda v4l2request vaapi vulkan`); the launcher's `MEDIA_HWDEC`, which `advanced.env` does not take. `model` a retail model the chip has a board of (upper-cased; W22O: `42LX3QPUA`, the OLED Flex), refused naming the chip's models where it has no board of it, or where its standard is not `broadcast`'s or the firmware's; wipe the TV state when changing it (its EEPROM was made for the old board). `country` an ISO 3166 alpha-3 code of the board's own RMM country group in the firmware's configd tables (upper-cased; a US board's `USA`, `CAN` or `MEX`), checked against the firmware with the board of the VM's `broadcast` (a change of `fw` or `broadcast` checks it again); anything else is refused naming the board's countries and, for a country of another group, that group and its broadcast standard; refused before webOS 5, whose firmware does not tie a board to a group; applied at the next start (docs/user/board-profiles.md, "Choose the TV's country"). `debug_mode` `debug` (the default, `debugMode=3`: a development set, with faultmanager's crash popup), `event` (4: event logs, the popup stays) or `release` (5, what a retail set runs: no crash popup, and the set reboots when tvservice or lginit_app exits); the kernel's `debugMode=` word and the EEPROM's debug status follow it at the next start (webOS 4.x keeps the kernel's word only; webOS 1 to 3.9 also write `debug` to the EEPROM), `unset debug_mode` brings `debug` back. `mitm_flows` a number, 5000 by default, 0 for no limit; `mitm_flow_bytes` a size such as `200M`, `0` for no limit (the default). `link=lan` with a `listen`, or another link with an `address`, is refused: unset it first. An empty value of a key that `unset` takes is refused, naming `unset`. |
+| `config show NAME` | The VM's config, its `vm.toml`: its settings, its `tv_volume` and its tags; a key it leaves at the default is shown as `(default)` (`null` in JSON). `beanjar config set --help` lists every key, its values and its default (from `vm.settings.SETTING_HELP`, next to the keys it describes). |
+| `config set NAME KEY=VALUE...` | Change `vm.toml`. `tags=TAG[,TAG...]` replaces the VM's tags, whether it runs or not (see Tags); `tv_volume` `follow` (the default: the players apply the TV's volume level and mute) or `ignore` (only the mute; only this computer's volume decides), also whether it runs or not, its players following a change at once (`[audio] tv_volume`, docs/dev/architecture/viewer-audio.md); every other key changes only while the VM is off: `fw broadcast model country mem smp free_page_reporting userland guest_kernel hwdec try_capabilities debug_mode layers link mode display audio mac serial listen forward address mitm_flows mitm_flow_bytes`, `layers` comma-separated, each `NAME` or `NAME@VERSION` for a versioned layer (`hbchannel@0.7.3`; Homebrew Channel) (`config set tv1 mem=1536 layers=normal,gl`; `fw=/path` boots that directory in place; `platform` follows `fw`'s target). `mac` is six hex octets, unicast; `serial` 1 to 16 letters and digits (upper-cased). `listen` an IPv4 address for the TV-service ports, `link=nat` only; `forward` the guest's own TCP ports relayed beside them, `PORT` or `HOST:GUEST` comma-separated (`forward=8080,8081:80`), refused on a host port a layer has, 5900, 18083 or below 1024; `address` `dhcp` or `A.B.C.D/NN,GATEWAY`, `link=lan` only. `free_page_reporting` `on` or `off` (the default). `userland` `auto` (the default: native or qemu-user by the host, at each start), `native` or `qemu-user` (refused on NetCast and SimpleSmart; its qemu-arm is `QEMU_ARM` or beanjar-vendor's qemu-user). `guest_kernel` `arm64` (the default) or `x86-64` (experimental: x86-64 hosts only, q35, userland qemu-user; refused with `userland=native` and on NetCast and SimpleSmart; its QEMU is the vendored qemu-system-x86_64 or `QEMU_X86_64`). `hwdec` `auto` (the default: a hardware decoder where one opens, a viewer's preference taken), `none` (software only, locked against the viewers' preferences, a short codec list, refused with `MEDIA_SANDBOX=off`; docs/user/vms.md) or a device type (`cuda v4l2request vaapi vulkan`); the launcher's `MEDIA_HWDEC`, which `advanced.env` does not take. `try_capabilities` the capabilities to present though the target's state of them is `unimplemented`, comma-separated, of `tuner`, `soundbar.cec`, `soundbar.earc` and `mic` (the launcher's `TRY_CAPABILITIES`; `scripts/regress --try-gaps` sets it), refused for one the board is not wired for, whose retail model has none, or that is `unsupported`; one the VM presents anyway changes nothing (docs/dev/architecture/firmware-targets.md, "What a VM presents"). `model` a retail model the chip has a board of (upper-cased; W22O: `42LX3QPUA`, the OLED Flex), refused naming the chip's models where it has no board of it, or where its standard is not `broadcast`'s or the firmware's; wipe the TV state when changing it (its EEPROM was made for the old board). `country` an ISO 3166 alpha-3 code of the board's own RMM country group in the firmware's configd tables (upper-cased; a US board's `USA`, `CAN` or `MEX`), checked against the firmware with the board of the VM's `broadcast` (a change of `fw` or `broadcast` checks it again); anything else is refused naming the board's countries and, for a country of another group, that group and its broadcast standard; refused before webOS 5, whose firmware does not tie a board to a group; applied at the next start (docs/user/board-profiles.md, "Choose the TV's country"). `debug_mode` `debug` (the default, `debugMode=3`: a development set, with faultmanager's crash popup), `event` (4: event logs, the popup stays) or `release` (5, what a retail set runs: no crash popup, and the set reboots when tvservice or lginit_app exits); the kernel's `debugMode=` word and the EEPROM's debug status follow it at the next start (webOS 4.x keeps the kernel's word only; webOS 1 to 3.9 also write `debug` to the EEPROM), `unset debug_mode` brings `debug` back. `mitm_flows` a number, 5000 by default, 0 for no limit; `mitm_flow_bytes` a size such as `200M`, `0` for no limit (the default). `link=lan` with a `listen`, or another link with an `address`, is refused: unset it first. An empty value of a key that `unset` takes is refused, naming `unset`. |
 | `config unset NAME KEY...` | Back to the default: `tags` (none, whenever), and while the VM is off `fw` (the VM's own `firmware/`), `broadcast` (the firmware's own, else the chip's default board), `model` (the board of the broadcast standard), `country` (the board's own on a new TV state; a state keeps the country it has), `listen` (the VM's own address), `forward` (none), `address` (dhcp), `mitm_flows` (5000) and `mitm_flow_bytes` (no limit). The other keys have no unset: set them to a value. |
 | `viewer open NAME [viewer options]` / `viewer close NAME` | Open (`display = "dbus"` only, one per VM) or close the viewer. It is `build/viewer/beanjar-viewer` of the checkout, or `BEANJAR_VIEWER`. |
 | `screenshot NAME FILE [--frame WxH]` | Save the TV picture of a running VM (`display = "dbus"`) as a PNG, with its video windows and LG's cursor in and no window chrome; prints the path. Default frame 1280x720 (the viewer's picture area at its default size, which Save Screenshot gives), the TV picture letterboxed into it; `--frame` is 64 to 8192 each way. Whoever owns the VM's display takes it: an open viewer or beanjar-vnc owns `org.beanjar.Display1` on the VM's bus and answers its `Screenshot(path, width, height)` method (`gdbus call --address unix:path=VM/run/dbus.sock --dest org.beanjar.Display1 --object-path /org/beanjar/Display1 --method org.beanjar.Display1.Screenshot /tmp/x.ppm 1280 720` writes a PPM); with neither, a headless viewer runs once and exits (about 2 s). A VM that is off is an error, as is a viewer or beanjar-vnc started before this command, which does not own the name (close it and open it again). `--json` has `file`, `width`, `height` and `taken_by` (`viewer`, `vnc` or `headless`), and how the frame shows the guest's display: `source_width` and `source_height` (QEMU's display, the guest's graphic plane, 1920x1080 on most boards), `scale` (frame pixels per display pixel, 0.666667 for 1080p in 1280x720) and `offset_x`, `offset_y` (the letterbox bars, 0 when the aspects match); `null` when unknown. The PNG records the display's size (a `tEXt` chunk `beanjar-source`, `1920x1080`), so `HOST/NAME`, `--last` and `elements` give it too. |
 | `elements NAME` / `elements --from-png PNG` | The TV picture's text and controls as a list (OCR and UI-element detection), for scripts and tests. Captures through `screenshot`, including remote hosts, then runs the optional user-installed `textshot` on this PC. `--image` reads a local PNG without a VM or library. Refs belong to this frame only; `[dimmed]` means low contrast, not disabled; go-textshot does not report focus on webOS today, so `[focused]` will rarely appear. See [Reading screen elements](#reading-screen-elements). |
 | `vnc start NAME [--port N] [--listen ADDRESS] [beanjar-vnc options]` / `vnc stop NAME` | Serve the TV picture over VNC on the VM's address, port 5900, and with link lan also on its LAN address, port 5900 ([beanjar-vnc](../../docs/dev/architecture/vnc.md); `display = "dbus"`, not while the viewer is open), or stop it. Always behind the VM's own password (`vnc password`); `show` shows its file under `vnc` (and `vnc_password_file`). `--port` moves this host's listener (with link lan only that one); `--port 0` takes any free port (what beanjar-web uses; `show` shows it); `--listen` is for link nat. It is `build/vnc/beanjar-vnc`, `/usr/bin/beanjar-vnc` installed, or `BEANJAR_VNC`; its log is `logs/vnc.log`. |
-| `vnc pipe NAME` | Relay stdin and stdout to the running beanjar-vnc's local RFB socket (`run/rfb-local.sock`, owner-only, no RFB authentication): an RFB client on stdio. For `HOST/NAME` it runs there with this process's stdio. The [web viewer](../../docs/dev/architecture/web-viewer.md) carries noVNC over it. |
-| `vnc audio-pipe NAME` | Relay stdin and stdout to the running beanjar-vnc's audio socket (`run/audio-local.sock`, owner-only): send `opus` or `pcm` and a newline, read a 16-byte header, then the VM's mixed audio (the guest's and the media's, 48 kHz stereo) as length-prefixed 20 ms Opus packets or s16le PCM ([vnc](../../docs/dev/architecture/vnc.md#audio)). It ends at the end of stdin; for `HOST/NAME` it runs there with this process's stdio. The web viewer's speaker plays it. |
-| `vnc video-pipe NAME` | Relay stdin and stdout to the running beanjar-vnc's video socket (`run/video-local.sock`, owner-only): send `h264` (optionally `bitrate=N`, kbit/s) and a newline, read a 32-byte header naming the encoder, then the TV picture as H.264 access units, each with a 16-byte header (length, keyframe flag, timestamp) ([vnc](../../docs/dev/architecture/vnc.md#video)). It ends at the end of stdin; for `HOST/NAME` it runs there with this process's stdio. The web viewer's H.264 picture plays it. |
+| `vnc pipe NAME` | Relay stdin and stdout to the running beanjar-vnc's local RFB socket (`run/sockets/rfb-local.sock`, owner-only, no RFB authentication): an RFB client on stdio. For `HOST/NAME` it runs there with this process's stdio. The [web viewer](../../docs/dev/architecture/web-viewer.md) carries noVNC over it. |
+| `vnc audio-pipe NAME` | Relay stdin and stdout to the running beanjar-vnc's audio socket (`run/sockets/audio-local.sock`, owner-only): send `opus` or `pcm` and a newline, read a 16-byte header, then the VM's mixed audio (the guest's and the media's, 48 kHz stereo) as length-prefixed 20 ms Opus packets or s16le PCM ([vnc](../../docs/dev/architecture/vnc.md#audio)). It ends at the end of stdin; for `HOST/NAME` it is `ssh -W` to that socket over the shared connection, with no beanjar run on the host. The web viewer's speaker plays it. |
+| `vnc video-pipe NAME` | Relay stdin and stdout to the running beanjar-vnc's video socket (`run/sockets/video-local.sock`, owner-only): send `h264` (optionally `bitrate=N`, kbit/s) and a newline, read a 32-byte header naming the encoder, then the TV picture as H.264 access units, each with a 16-byte header (length, keyframe flag, timestamp) ([vnc](../../docs/dev/architecture/vnc.md#video)). It ends at the end of stdin; for `HOST/NAME` it is `ssh -W` to that socket over the shared connection, with no beanjar run on the host. The web viewer's H.264 picture plays it. |
 | `remote pipe NAME` / `remote press NAME KEY... [--hold DURATION]` / `remote layout NAME` | The TV remote's buttons through the display's front end (beanjar-vnc or the viewer: `org.beanjar.Display1.Ir`, [viewer](../../docs/dev/architecture/viewer.md#remote-buttons-from-a-script)). `pipe` reads `down CODE` / `up CODE` lines (an IR code such as `0x7c`, or a key's name such as `HOME`), answers `ready` and `error: ...`, and releases what it holds at the end of stdin; `press` presses keys in turn (each held `--hold`, default 100ms); `in Quick Start+ standby the micom reports no keys, so both send a POWER key-down (IR 0x08) as QMP `system_powerdown` (the wake line) instead of IR, and drop its key-up ([suspend](../../docs/dev/architecture/suspend.md)); on a model with a touch screen `pipe` also takes `touch KIND SLOT X Y WxH` lines ([Touch](#touch)); `layout` is the VM's remote, the viewer's for its firmware (`--json`: its keys, boxes, colours and codes). |
 | `remote click NAME X Y [--button left\|middle\|right] [--frame WxH] [--settle DURATION] [--hold DURATION]` / `remote move NAME X Y [--frame WxH]` | The Magic Remote's pointer through the display's front end (beanjar-vnc or the viewer: `org.beanjar.Display1.Pointer`), at X Y of a screenshot: the 1280x720 frame `screenshot` and `elements` report (`--frame` for `screenshot --frame`), whole pixels or an element's `centre`. Each call stands alone: a wake movement, the pointer to X Y, and for `click` a wait of `--settle` (default 300ms), then the button held `--hold` (default 100ms). `--json` has the display pixel it went to (`display_x`, `display_y`) and the frame's geometry as `screenshot --json`. See [Pointer](#pointer). |
 | `remote tap NAME X Y [--hold DURATION] [--frame WxH]` / `remote swipe NAME X Y X2 Y2 [--time DURATION] [--steps N] [--frame WxH]` | The touch screen of a model that has one (the StanbyME, `lm21u`) through the display's front end (`org.beanjar.Display1.Touch`), at X Y of a screenshot as `remote click`: `tap` holds one finger for `--hold` (default 100ms), `swipe` moves it to X2 Y2 in `--time` (default 300ms) over `--steps` moves (default 10). A model without one is an error. See [Touch](#touch). |
@@ -465,7 +475,7 @@ commands follow is in [AGENTS.md](../../AGENTS.md#follow-the-command-line-guidel
 | `key list NAME` | The item names in `identity/sestore.toml`, and its `missing` policy; never a value. |
 | `library config show` / `library config set KEY=VALUE...` / `library config unset KEY...` | The library's `config.toml`: shown (with `mac_prefix`'s default), or set: `repo auto_reconnect epk2extract mac_prefix lan_parent addresses` (`mac_prefix` three hex octets, unicast; `lan_parent` an existing wired interface of this host, `unset lan_parent` removes it; `addresses` three octets inside 127.0.0.0/8 but not 127.0.0, the prefix of the VMs' addresses, its development libraries' too, changed only while all of them are off: two libraries with different prefixes run their VMs side by side, and each VM's `known_hosts` pins follow at its next start). The GUI has no page for these; only auto_reconnect is in its main menu. |
 | `host config show` / `host config set KEY=VALUE...` / `host config unset KEY...` | This machine's `config.toml` (above): shown, or set: `max_running=N`, how many VMs may run at once on this host, counting every beanjar VM up in `beanjar.slice` (every library's, the development VMs', the regress harness's); `unset max_running` removes the limit. `start` (and the GUI's Start, `vm-launcher start`) beyond it is refused before anything is launched. `firmware_dirs=DIR[:DIR...]`, the host's firmware collections; `unset firmware_dirs` goes back to `/srv/beanjar/firmware`. It reads and makes no library. |
-| `host add NAME URI` / `host remove NAME` / `host list` / `host show NAME` | The remote hosts of this machine's `config.toml` (see Several machines): add one (`ssh://[USER@]HOST[:PORT]`), remove it, list the names and URIs (an array with `--json`), or show one: its `beanjar --version --json` (asked now) and its `drift` from this beanjar (see Versions across machines). They need no library. |
+| `host add NAME URI [--remote-library PATH]` / `host remove NAME` / `host list` / `host show NAME` | The remote hosts of this machine's `config.toml` (see Several machines): add one (`ssh://[USER@]HOST[:PORT]`, with `--remote-library PATH` for a host whose beanjar works in a library other than its own default), remove it, list the names, URIs and libraries (an array with `--json`), or show one: its `beanjar --version --json` (asked now), its protocol and its `drift` from this beanjar, or for a host of another protocol the refusal (see Versions across machines). They need no library. |
 | `ares-TOOL [--root] -d NAME [ARGS...]` | Runs the webOS SDK tool `ares-TOOL` (`ares-install`, `ares-shell`, `ares-launch`, `ares-novacom`, ...) against the running VM alone, as the developer-mode user `prisoner`, or with `--root` as root over the VM's root SSH, the other arguments passed on as they are, and exits with its status (see ares tools). |
 | `shell [-t \| -T] NAME [[--] CMD [ARG...]]` | A root shell inside webOS on the running VM, or one command, over the VM's own `webos.shell` port: no SSH, developer mode, network or layer (see Shell). Exits with the command's status. |
 | `mitm show NAME [--password]` | The traffic inspector of a running `mode = "mitm"` VM: its mode, status (`Running`, `Inspector is not ready`, `Inspector off: REASON`, `Not running`, ...), whether it is ready, its URL (with `link = "lan"` the LAN one, and `local_url`, the host's way in), its password file, and `mitmweb`: the `version` and `path` the start found and the `problem` that kept the inspector off (no mitmweb, older than 12.0.1, or it failed; the guest then goes out directly); the password itself only with `--password`. |
@@ -796,7 +806,7 @@ the number for a cable channel (`7`, `C78`; `beanjar/tuner/band.py` has each sta
 and carries its own delivery system: US air 8VSB, US cable QAM annex B, DVB-T, DVB-C annex A,
 ISDB-T; so air 7 and cable C7, both on 177 MHz, are two RFs. Only boards whose SoC data loads
 `dtv_soc` have the tuner (`targets.Soc.modules`; `k7lp`, `k8lp`, `k8lpn` but its number1, `k8lpn2`,
-`k24` ponytail and queue and `o22` ponytail and queue). The lineup is a TOML file
+`k24` ponytail and queue, `k8hp` number1, ombre, ponytail and queue and `o22` ponytail and queue). The lineup is a TOML file
 (`beanjar/tuner/lineup.py`, the format in [docs/user/tuner.md](../../docs/user/tuner.md)): the
 built-in one of the board's broadcast standard, `beanjar/tuner/builtin-lineups/atsc.toml` (air RF 7, 14 and 33
 with four virtual channels, cable C78 with one), `arib.toml` (UHF 27, one service with the BML
@@ -839,7 +849,7 @@ lift its mute, and passes the decoder filters' packets and the PCRs to the same 
 the scaler window connected to the decoder's VDEC port.
 
 The helper is a feeder that needs neither TSDuck nor ffmpeg when a feed serves it: a generator on
-another machine connected to `run/tuner-feed.sock`, which it tells the channels the map wants and
+another machine connected to `run/sockets/tuner-feed.sock`, which it tells the channels the map wants and
 the guest's tunes, and whose map and stream frames it passes on to the guest whole. Without a feed
 it makes and sends the streams itself. `beanjar io tuner map HOST/NAME RF...` uses that for a VM
 on a host without the tools (the Pi, the ROCK Pi boards): it makes the streams here, keeps the map
@@ -885,7 +895,7 @@ user the device. With several devices of one VENDOR:PRODUCT, `--device` takes BU
 The steps, each also a command of its own:
 
 - **`io usb attach NAME [--id ID]`** (no source), on the VM's host: QMP `chardev-add` of a listening unix socket
-  `run/usb-ID.sock` (a socket, not TCP, since QEMU runs in the VM's network namespace with
+  `run/sockets/usb-ID.sock` (a socket, not TCP, since QEMU runs in the VM's network namespace with
   `mode = "mitm"`) and `device_add usb-redir` with it on the launcher's `qemu-xhci`
   (`usb-bus.0`), QEMU device id `usb-ID`; prints the socket. ID is 1 to 16 letters, digits, `_` or
   `-`, by default the lowest free number. The guest sees nothing until a usbredir client connects
@@ -941,7 +951,7 @@ beanjar io usb gamepad detach tv
 ```
 
 - **`io usb gamepad attach NAME [--id ID]`**: `io usb attach`'s `usb-redir` device, then
-  `beanjar-virtpad --unix run/usb-ID.sock --control run/usb-ID-pad.sock`, its output in
+  `beanjar-virtpad --unix run/sockets/usb-ID.sock --control run/sockets/usb-ID-pad.sock`, its output in
   `run/usb-ID-pad.log` and its pid in the unit's `RuntimeDirectory` (`gamepad-ID.json`); returns
   when the guest has the device (30 s at most). The program answers the standard requests from the
   controller's descriptors, sends its power-up messages (LED, headset) and then one 20-byte input
@@ -966,7 +976,7 @@ VM's host as the other steps.
 ```sh
 beanjar io usb mkimage stick.img --fs ntfs --size 64M   # fat32, exfat or ntfs; --label, --overwrite
 beanjar io usb attach tv --image stick.img [--readonly] [--id ID]
-beanjar io usb attach pi/tv --image /srv/sticks/fat.img # a path on pi: the image is not copied
+beanjar io usb attach pi/tv --image stick.img           # a file of this machine: copied to pi first
 beanjar io usb detach tv 1
 ```
 
@@ -974,9 +984,16 @@ beanjar io usb detach tv 1
   (block node `usb-ID-disk`, read-only all the way down with `--readonly`, when QEMU takes only a
   shared lock on the file) and `device_add usb-storage` with it on `usb-bus.0`, `removable`, as a
   stick reports itself. FILE is a regular file this user may read, and write without
-  `--readonly`; the guest writes to it, so it is used in place and never copied. For `HOST/NAME`
-  it is a path on that host, which must be absolute (the host's beanjar runs elsewhere); put the
-  image there first (`scp`, or `io usb mkimage` run there). QEMU's file lock refuses a second writer
+  `--readonly`; the guest writes to it, so it is used in place. For `HOST/NAME` FILE is a file of
+  this machine instead (a file already on the host: run the command there): it is copied over the
+  manager's ssh connection to `run/usb-upload-NAME` in the VM's folder on the host (found by the
+  host's `show --json`, `dir`; written as `.part` and renamed), with progress on stderr, an image
+  over 64 GiB refused, and that copy is attached. The stick is a copy: the guest's changes stay on
+  the host and are not copied back, and `io usb detach HOST/NAME ID` removes the copy (it is one
+  when the device's image in `io usb list --json` is a `usb-upload-` file in the VM's own `run`
+  directory). Nothing on the host clears `run` when the VM stops or starts, so a copy of a VM
+  stopped without a detach stays until the next `attach --image` for that VM, which removes the
+  `usb-upload-` files its USB devices do not use. QEMU's file lock refuses a second writer
   of one image (another VM, another attachment). IDs are shared with the `usb-redir` devices.
 - **`io usb detach NAME ID`**: `device_del`, then `blockdev-del` of its node, which releases the
   image. Like pulling a stick out: eject it in webOS first unless the test is the pulling.
@@ -1008,11 +1025,13 @@ release ([build and boot](../../docs/dev/architecture/build-and-boot.md), "Perip
 
 ### Built-in microphone
 
-A TV model with LG's far-field microphone (`targets.Soc.mic`: the OLED C2 boards of the O22
-family) always has it: `lgemu`'s capture card `LGSIC` (`mic.c`) with the five PCMs LG's echo
+A VM that presents LG's far-field microphone (`firmware/capability.py`: a board wired for it,
+`targets.Soc.mic_wired`, the OLED C2 boards of the O22 family; its model not without one; the
+target's `mic` state `works` or `unknown`, or `unimplemented` with `try_capabilities=mic`) has `lgemu`'s capture card `LGSIC` (`mic.c`) with the five PCMs LG's echo
 canceller front end opens, `hw:1,0` the microphone pair and `hw:1,1` to `hw:1,4` its silent
-references, and a `webos.mic` virtio-serial port whose host side is `run/mic.sock`.
-`beanjar io mic play NAME FILE` decodes a sound file (`-` for stdin) with ffmpeg to 48 kHz stereo
+references, and a `webos.mic` virtio-serial port whose host side is `run/sockets/mic.sock`.
+`beanjar io mic play NAME FILE` decodes a sound file (`-` for stdin) with the system ffmpeg (the
+package recommends it; without it the command fails with a one-line error) to 48 kHz stereo
 S16_LE, a mono file on both channels at its own level, and sends it to that socket; the guest's
 pump (`guest/initramfs/src/virtio-mic.c`) writes it to `/dev/lgemu-mic`, and `lgemu` plays it at
 real time into every capture of `hw:1,0`, at the capture's rate. A sound that follows silence is
@@ -1165,8 +1184,7 @@ paths as they are. beanjar asks the host's beanjar one internal query over the h
 connection (see Several machines), `beanjar _ares local/NAME [--root] --json`: the VM's layers,
 whether it runs, its address there, the port to forward to (developer mode's 9922; with `--root`
 its root SSH port, none without a layer that forwards it) and its developer key (with `--root` its
-client key). The VM is refused with the same messages as a local one; a host whose beanjar
-predates the query is named, to update.
+client key). The VM is refused with the same messages as a local one.
 It then adds a forward to the host's shared connection, `ssh -O forward -L
 127.0.0.1:PORT:ADDRESS:9922` with that connection's `ControlPath` (with `--root`, the root SSH
 port for 9922; the connection is started first if it is not running), where `PORT` is a free port
@@ -1219,10 +1237,13 @@ tar c app | beanjar shell pi/tv1 -- tar x -C /tmp
 - `HOST/NAME` asks the host's `beanjar show` where the VM's run directory is and adds a forward
   of the host's shared ssh connection to its `shell.sock` (`ssh -O forward`, as `ares-TOOL` and the
   tuner feed do), cancelled at the end.
+- `beanjar shell NAME -- --initramfs CMD...` runs CMD in the initramfs instead, as the debug
+  console does, from the agent's start on, before webOS too: `scripts/regress` runs its guest steps
+  that way (`tests/regress/step.py`, a client of `shell.sock` on the VM host).
 
 How it works: the launcher starts the relay (`python3 -m beanjar.access.guestshell`, a child that ends
 with the VM, log `run/shell-relay.log`), which holds QEMU's socket for the port
-(`run/shell-qemu.sock`, which takes one client) and serves `run/shell.sock` to any number of
+(`run/sockets/shell-qemu.sock`, which takes one client) and serves `run/sockets/shell.sock` to any number of
 clients. The initramfs's agent (`guest/initramfs/src/virtio-shell.c`, log `/run/virtio-shell.log`
 in the initramfs) runs each session's command with `webos-enter`. Both speak the frames of
 `include/webos-shell.h`: sessions multiplexed on the one port, with stdin, stdout, stderr, the
@@ -1230,7 +1251,7 @@ terminal's size, signals and the exit status, and a window of 256 KiB per direct
 so a slow reader holds up only its own session. The agent starts before webOS and serves until
 the VM stops; when webOS restarts, its sessions end with the status their commands got.
 
-Access: whoever can open `run/shell.sock` (mode 0600, the VM's owner) is root in the VM, the same
+Access: whoever can open `run/sockets/shell.sock` (mode 0600, the VM's owner) is root in the VM, the same
 trust as the serial console's `console.sock`. A remote session's forward listens on
 `127.0.0.1:PORT` of this machine while it runs, as `ares-TOOL`'s forwards do.
 
@@ -1470,14 +1491,14 @@ do not change automatic stop/power behavior or ad/privacy settings.
 ## Several machines
 
 One `beanjar` can drive the VMs of other machines over plain SSH. Nothing runs on the other
-machines but their own `beanjar`: no server, no daemon, no protocol. A remote call is the system
+machines but their own `beanjar`: no server and no daemon, and the two speak one numbered
+protocol (see The protocol across machines). A remote call is the system
 `ssh` running `beanjar COMMAND ... --json` there, whose JSON is read here; there is no remote
 viewer (use `beanjar vnc start`).
 
 Requirements: key-based (non-interactive) ssh login to each host, and `beanjar` installed on it
-and on the `PATH` of a non-interactive login. A host's `beanjar` that is too old for what is asked
-(`screenshot NAME -`, added with this feature) fails with a message saying to update it; there is
-no version negotiation.
+and on the `PATH` of a non-interactive login, of this machine's protocol; there is no version
+negotiation.
 
 **Versions across machines.** A command sent to a host runs that host's code, which may be another
 commit's than this machine's. Before it, `beanjar` asks the host's `beanjar --version --json` (kept
@@ -1488,9 +1509,20 @@ one `beanjar: warning: ...` on stderr, naming both versions and the command that
 `--json` an item of a `drift` array added to the command's object (its result on stdout, or its
 error on stderr): `host`, `package` (`beanjar` or `beanjar-guest`), `found` and `expected` (each
 `{"version", "commit"}`) and `fix`. A difference never stops the command: the Pi keeps a guest
-built elsewhere, and a package release pairs a host with the newest guest of its `0.Y`. A host
-whose `beanjar` predates this says only its version, whose `g<hex>` is compared. `vnc pipe`,
-`remote pipe` and `mitm` do not ask. `beanjar host show NAME` asks now and shows the same.
+built elsewhere, and a package release pairs a host with the newest guest of its `0.Y`. `vnc pipe`,
+`remote pipe`, `status pipe`, `io mic play` and `mitm` do not warn. `beanjar host show NAME` asks
+now and shows the same.
+
+**The protocol across machines.** What crosses between two machines' beanjars is one protocol,
+numbered (`compat.PROTOCOL`, `protocol` in `beanjar --version --json`), and the two must match
+([manager](../../docs/dev/architecture/manager.md#the-protocol-between-hosts)). From the same
+version answer, a host whose number is another, or that has none (a beanjar before the number), is
+refused before anything runs there, every command for its VMs (`list` leaves it out with the line
+as its warning): `beanjar: pi runs protocol 1, this machine 2: update pi` (`update this machine`
+when the host's is the newer), with `--json` the error object with
+`"protocol": {"host", "found", "expected"}` (`found` null for none). A refusal read from the kept
+answer is asked again first, so a host just updated is not refused for the minute. `beanjar host
+show NAME` shows such a host's version and the refusal instead of the drift.
 Where a refusal comes from such a difference, its message says so: `start`'s module parameter
 check names the host's `beanjar` and its guest payload when they come from different commits, and
 the command that installs or builds the matching guest.
@@ -1506,6 +1538,12 @@ uri = "ssh://user@vmhost"
 `ssh://[user@]host[:port]`, where `host` may be an alias of `~/.ssh/config` (or `[IPv6]`); no other
 scheme. A host's name is 1 to 32 letters, digits, `_` or `-`; `local` is this machine and cannot be
 a host. The host must be in `known_hosts` already (ssh never asks).
+
+A host may also say `library = "/path/on/the/host"` (`host add --remote-library PATH`, an absolute
+path there): every command sent to it then carries `--library PATH`, so `HOST/NAME` is a VM of that
+library, not of the host's own default (the regress runner reaches its development VM on a VM host
+this way, `docs/dev/guides/build.md`, "TV feature suite"). Paths the remote derives (the VM's directory, the tuner
+feed's socket) are its own answers under that library.
 
 **SSH.** `ssh -T -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o
 ServerAliveCountMax=3 -o ControlMaster=auto -o ControlPersist=60
@@ -1530,13 +1568,13 @@ A host that fails (unreachable, no `beanjar`, output that is not JSON, a non-zer
 within 30 seconds) is a `beanjar: warning: host NAME: REASON` on stderr and its VMs are left out; the exit status is 0
 unless every source failed (then 1, with nothing on stdout). `--all` is forwarded, so it means each
 machine's whole `beanjar.slice`. `--local` asks no host and prints what `list` printed before
-hosts existed; `--host HOST` lists one host (`--host local` this machine). The GTK manager builds its
-library directly and ignores hosts. In a remote row `library`, `unit`, `fw` and `run_dir` are paths
+hosts existed; `--host HOST` lists one host (`--host local` this machine). The GTK manager lists
+this machine's VMs from its library and each host's with `list --host HOST --json`. In a remote row `library`, `unit`, `fw` and `run_dir` are paths
 on that host.
 
 **Addressing.** The commands that take a VM (`show start stop delete rename prepare wipe
 screenshot elements shell`, and `config`, `status`, `snapshot`, `vnc`, `screensaver`, `remote`, `identity`,
-`key`, `sensor`, `io tuner`, `io usb`, `mitm`) take `NAME` or `HOST/NAME`; `local/NAME` is this machine's. A bare `NAME` is looked up on this machine and on every
+`key`, `sensor`, `io tuner`, `io usb`, `io mic`, `mitm`) take `NAME` or `HOST/NAME`; `local/NAME` is this machine's. A bare `NAME` is looked up on this machine and on every
 host (a read-only `config show local/NAME`, in parallel), so a duplicate is never hidden: found in one
 place, the command runs there; in several, it is an error listing the `HOST/NAME` forms; nowhere,
 `no VM named NAME`. With `--library DIR` given, a bare `NAME` is that library's VM and no host is
@@ -1565,6 +1603,10 @@ and the same options (without
   (see Shell).
 - `io usb attach HOST/NAME --device|--camera` runs here, where the device is, asking the host's
   `io usb attach`, `list` and `detach` and forwarding to the socket there (see USB devices).
+  `--image FILE` copies FILE to the VM's run directory on the host over ssh and attaches the copy;
+  `io usb detach HOST/NAME ID` removes such a copy.
+- `io mic play HOST/NAME FILE` reads the sound file here (FILE, or stdin for `-`) and sends it on the
+  stdin of the host's `io mic play NAME -`.
 - `io tuner map|unmap HOST/NAME` makes the streams here and feeds them to the host (see Tuner).
 - `create`, `key model set NAME FILE` and `identity authorized-keys add NAME --mine` are local
   only for now (a directory, a file, the keys of this machine): they refuse `HOST/NAME`.

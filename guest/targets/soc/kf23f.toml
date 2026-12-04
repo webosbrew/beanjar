@@ -17,6 +17,11 @@
 # the gl layer's Mali stand-in (guest/layers/soc/kf23f/meson.build).
 
 base = "k8lpn"
+# The C23L line (LG's "wee" profile of this chip's firmware, HE_DTV_C23L_AFAAATAA) boots its own board
+# (targets.firmware_model): no retail model is known (neither the models DB nor the firmware names
+# one), so the board is the firmware's own default, named for its model code (board-c23l-dvb.cmdline
+# says how).
+model_boards = { "C23L" = { broadcast = "dvb", board = "/etc/emulator/board-c23l-dvb.cmdline", firmware = ["C23L"] } }
 # The US board by default (board-atsc.cmdline), the DVB board of the same hardware on request
 board_cmdline = "/etc/emulator/board-atsc.cmdline"
 broadcast_boards = { atsc = "/etc/emulator/board-atsc.cmdline", dvb = "/etc/emulator/board-dvb.cmdline" }
@@ -24,6 +29,11 @@ lgemu = [
     "i2c_buses=0,1,2,3,4,5", "i2c_dev=nvm:0:0x50,amp:0:0x2a,amp:0:0x2b", "snd_ctls=1",
 ]
 light_bus = 2
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W23L 13.50.75: libmali.so.0.17.0 prints "OpenGL ES 3.2 v1.r17p0-01rel0" (Bifrost; the
+# fitted part is not named)
+gles = "3.2"
 
 [[modules]]
 name = "rtk"
@@ -89,3 +99,8 @@ name = "dtv_soc"
 
 [broadcast_params.atsc]
 webos_tv = ["frontends=1", "delsys=11+19+2"]
+
+# C23L's board (board-c23l-dvb.cmdline): a UD panel with a 1920x1080 graphic plane, its U-Boot's
+# default line, not W23L's HD panel: the scaler's screen and the plane follow it
+[firmware_params.C23L]
+rtk = ["vt=vivtdev:1920:1080:60", "vsc_screen=3840,2160"]

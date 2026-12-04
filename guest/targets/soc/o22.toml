@@ -26,9 +26,8 @@ model_boards = { "42LX3QPUA" = { broadcast = "atsc", board = "/etc/emulator/boar
 # acas=1: the set's A-CAS chip, which legacy-broadcast-arib reaches at /dev/dvb/adapter0/acas0
 # (LG's lxdvb_sci); without the node its card init fails and the CAS module information is empty.
 # webos_tv's stub card answers with the VM's own card ID (card_id=, from its serial) and no key.
-# Over the targets' webos_tv words (o22-queue.toml, o22-ponytail.toml); not on the US and global
-# boards.
-broadcast_params = { arib = { webos_tv = ["frontends=2", "delsys=8,8", "acas=1"] } }
+# Over the base webos_tv words, per board; the global board keeps them.
+broadcast_params = { atsc = { webos_tv = ["frontends=1", "delsys=11+19+2"] }, arib = { webos_tv = ["frontends=2", "delsys=8,8", "acas=1"] } }
 # The HDMI CEC adapter (lgemu cec.c): webOS 6's libcecp opens /dev/cec0, the kernel's CEC
 # framework, and without it eim's receive thread spins on the failed descriptor.
 # v4l2_hdmi=1: the HDMI receiver at /dev/video12 (lgemu v4l2-hdmi.c), which libhdmi-conn-protocol
@@ -52,10 +51,14 @@ tof_bus = 1
 # slave 0x12; a board whose tool type is LX3Q has it (targets.led_micom_dev)
 led_micom_bus = 0
 thermal = true
-# The board's model, OLED55C21LA (the C2, W22O: mullet, number1, ponytail and queue all boot
-# it), has the far-field microphone: the C2 service manual's IR & EYE board carries the
-# wake-on-voice PDM target (WOV_PDMO_DATAIN, WOV_PDM_CLKOUT).
-mic = true
+# Wired for the far-field microphone (lgemu mic=1 and the webos.mic port): the C2 boards have it
+# (model/OLED55C21LA.toml, the global C2, and the US and Japanese C2 on it).
+mic_wired = true
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W22O 04.40.93 and 13.30.56: libmali.so.0.28.0 prints "OpenGL ES 3.2"; 23.25.55,
+# 33.31.61 and 43.21.74: libmali.so.0.46.0 "OpenGL ES 3.2"
+gles = "3.2"
 
 # gpio_lines and gpio_level: /sys/class/gpio, where libdile_gpio exports its pins by its own table
 # (the same in W22O 04.40.93, 13.30.56, 33.31.61 and 43.21.89, W23O 13.40.76 and W24G 33.20.23;
@@ -63,6 +66,13 @@ mic = true
 # GPIO_RD_ON_RF_DONE (16), the OLED panel's power-on refresh finished, which panelcontroller polls
 # before it reports isOledScreenVisible true (Home plays its hero video only then), and
 # GPIO_RD_USB1..3_OCD (98, 21, 43), active low. No gpio_usb_vbus: the ports stay powered.
+# se_*: /dev/lg/se0 for the O22 family's secure-world client (libkadaptor 2.0.1, statically in
+# kadpd, se_kadpd and gal_renderd), on every O22-line row: se_tee=1 gives it the user page and the
+# request window, whose TAs are lg115x's stand-ins (pqeuta for libpqeca's histogram; every other
+# TA absent). The stock region comes from the secure world (SMC 0x304); its base and size here are
+# O20's (soc/o20.toml), our choice: the client maps the region's last 16 KiB and the rest, which
+# any size above 16 KiB satisfies. se_netlink 31 as O20's se-kadpd (not checked on O22).
+# docs/research/video/capture-histogram.md, "O22 family: the secure element".
 [[modules]]
 name = "lg115x"
 params = [
@@ -72,6 +82,44 @@ params = [
     "graphic_res=0x07800438",
     "board_opt=0x02904044",
     "ucom=1",
+    "se_mem=0x7d300000:0x1100000",
+    "se_tzfw=0x7e400000:0x1c00000",
+    "se_netlink=31",
+    "se_tee=1",
     "gpio_lines=144",
     "gpio_level=16:1,98:1,21:1,43:1",
 ]
+
+# The tuners are O22N2's (soc/o22n2.toml): the O22 ponytail, ombre and queue firmwares ship the
+# same broadcast stack; a target that differs says so in its own [soc].
+# Both frontends carry every DVB system, as K24's (soc/k24.toml): on the global (DVB) board the
+# firmware writes frontend_type tuner=PAL_SI2178B,DVB_RDA5815M demod=DVB_SI2169D (frontend 0) and
+# tuner=PAL_SI2178B,DVB_RDA5815M demod=DVB_DTV_SOC (frontend 1), each with an LNB (W24H's parts), so
+# each frontend has a terrestrial/cable and a satellite tuner. legacy-broadcast-dvb scans the
+# terrestrial pass on both tuners at once and the cable pass on TU1, and Live TV may watch on TU1:
+# with frontend 1 satellite only, the cable pass never tuned and the watch had no lock. The stock
+# demodulators agree: W22O 33.31.68's si2169d.ko and dvb_dtv_soc.ko both hold 03 10 01 02 05 06 12
+# at .data+0x168 (atsc_dtv_soc.ko's list is 0b 13 02 at the same offset).
+[[modules]]
+name = "webos_tv"
+params = [
+    "platform=wfm",
+    "frontends=2",
+    "delsys=3+16+1+2+5+6+18,3+16+1+2+5+6+18",
+    "version=2.1.0",
+    "version_cmd=0x68",
+    "answers=0x80:6401",
+    "freq_cmd=0x5d",
+    "status_cmd=0x81",
+    "monitor_cmd=0x71",
+    "specstore_cmd=0x56",
+    "speccheck_cmd=0x55",
+    "strength_cmd=0x60",
+    "quality_cmd=0x61",
+    "atv=2",
+]
+
+# the frontends' signal, the demuxes and the video decoder, fed from the host's tuner (beanjar io
+# tuner, host/core/beanjar/tuner/antenna.py)
+[[modules]]
+name = "dtv_soc"

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* lls-probe: the default records lowlevelstorage (LLS) writes to a new EEPROM, from LLS's own code.
  *
- *   lls-probe [LLS [debugstatus N [string|bool DB ITEM VALUE]...]]   (LLS: default
+ *   lls-probe [LLS [debugstatus N [[?]string|bool|number DB ITEM VALUE]...]]   (LLS: default
  * /usr/sbin/lowlevelstorage) lls-probe group
  *
  * Run as a 32-bit ARM program in the firmware's root (host/core/beanjar/board/lls.py: qemu-arm and
@@ -87,6 +87,15 @@ static void *sym(void *h, const char *name)
         exit(1);
     }
     return f;
+}
+
+/* An item argument's kind: string, bool or number, with a leading '?' an item the firmware may not
+ * have (getItemInfo fails: nothing is printed for it). NULL for anything else. */
+static const char *item_kind(const char *arg, int *optional)
+{
+    *optional = arg[0] == '?';
+    arg += *optional;
+    return !strcmp(arg, "string") || !strcmp(arg, "bool") || !strcmp(arg, "number") ? arg : NULL;
 }
 
 static void hex(const uint8_t *b, uint32_t n)
@@ -193,6 +202,7 @@ static int nyx_probe(void *h, int argc, char **argv)
      * object and crypto initialization remain owned by the module. */
     for (int a = 0; a < argc;) {
         const char *db, *key, *value, *kind = "string";
+        int optional = 0;
         if (a == 0) {
             if (argc < 4 || strcmp(argv[2], "debugstatus"))
                 break;
@@ -204,9 +214,8 @@ static int nyx_probe(void *h, int argc, char **argv)
             key = "debugstatus";
             a = 4;
         } else {
-            if (a + 3 >= argc || (strcmp(argv[a], "string") && strcmp(argv[a], "bool")))
+            if (a + 3 >= argc || !(kind = item_kind(argv[a], &optional)))
                 return 1;
-            kind = argv[a];
             db = argv[a + 1];
             key = argv[a + 2];
             value = argv[a + 3];
@@ -220,6 +229,11 @@ static int nyx_probe(void *h, int argc, char **argv)
         str_init(&d, db);
         str_init(&k, key);
         if ((r = item(obj, &d, &k, &info)) || !info.size || info.size > 32768) {
+            if (optional) {
+                if (a == argc)
+                    break;
+                continue;
+            }
             fprintf(stderr, "lls-probe: NYX getItemInfo(%s,%s): %d\n", db, key, r);
             return 1;
         }
@@ -237,6 +251,9 @@ static int nyx_probe(void *h, int argc, char **argv)
         if (!strcmp(kind, "bool")) { /* the same layout as LLS's item data, below */
             json.type = 2;
             json.boolean = !strcmp(value, "true");
+        } else if (!strcmp(kind, "number")) {
+            json.type = 1;
+            json.number = atoi(value);
         }
         uint8_t *buf = calloc(1, info.size);
         str_init(&d, db);
@@ -379,10 +396,11 @@ static int probe_main(int argc, char **argv)
      * (LLS_ITEM_JSON_DATA_T: the type at +0, 0 a string, which convertJsonToDataDebugstatus
      * tests, and the std::string at +4). bool DB ITEM true|false: a JSON boolean the same way
      * (type 2, the bool at +32; a number is type 1, the int at +28: W21P's
-     * LLSService::getItemDataFromJsonDB, 0x1fe52-0x1ff5e). One line each: item DB ITEM OFFSET SIZE
-     * HEX */
-    for (int a = 4; a + 3 < argc && (!strcmp(argv[a], "string") || !strcmp(argv[a], "bool"));
-         a += 4) {
+     * LLSService::getItemDataFromJsonDB, 0x1fe52-0x1ff5e; number DB ITEM N so). One line each:
+     * item DB ITEM OFFSET SIZE HEX; none for an optional ('?') item the firmware does not have */
+    int optional;
+    for (int a = 4; a + 3 < argc && item_kind(argv[a], &optional); a += 4) {
+        const char *kind = item_kind(argv[a], &optional);
         int (*item_info)(struct cxxstr *, struct cxxstr *, struct item_info *) =
             sym(h, "_ZN16lls_db_interface11getItemInfoENSt7__cxx1112basic_stringIcSt11char_"
                    "traitsIcESaIcEEES5_P15LLS_ITEM_INFO_T");
@@ -397,15 +415,21 @@ static int probe_main(int argc, char **argv)
         str_init(&db, argv[a + 1]);
         str_init(&item, argv[a + 2]);
         if ((r = item_info(&db, &item, &info)) || !info.size) {
+            if (optional)
+                continue;
             fprintf(stderr, "lls-probe: getItemInfo(%s, %s): %d, size %u\n", argv[a + 1],
                     argv[a + 2], r, info.size);
             return 1;
         }
         uint8_t *json = calloc(1, 256); /* larger than LLS_ITEM_JSON_DATA_T */
         str_init((struct cxxstr *)(json + 4), argv[a + 3]);
-        if (!strcmp(argv[a], "bool")) {
+        if (!strcmp(kind, "bool")) {
             *(uint32_t *)json = 2;
             json[32] = !strcmp(argv[a + 3], "true");
+        } else if (!strcmp(kind, "number")) {
+            int32_t n = atoi(argv[a + 3]);
+            *(uint32_t *)json = 1;
+            memcpy(json + 28, &n, sizeof n);
         }
         uint8_t *buf = calloc(1, info.size);
         str_init(&db, argv[a + 1]);

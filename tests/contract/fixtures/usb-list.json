@@ -1,0 +1,24 @@
+{
+  "note": "beanjar io usb list local/NAME --json on the host (cli/devices.py, devices/usb.py state and query): read by cli/forward.py (devices: id, image) for the uploaded sticks",
+  "sample": {
+    "name": "tv",
+    "restarts": 0,
+    "restarting": false,
+    "devices": [
+      {
+        "id": "1",
+        "kind": "storage",
+        "image": "/srv/beanjar/vms/tv/run/usb-upload-stick.img",
+        "readonly": false,
+        "attached": true
+      },
+      {
+        "id": "2",
+        "kind": "redir",
+        "socket": "/srv/beanjar/vms/tv/run/usb-2.sock",
+        "connected": true,
+        "attached": true
+      }
+    ]
+  }
+}

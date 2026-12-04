@@ -1,0 +1,14 @@
+{
+  "note": "beanjar mitm show local/NAME --password --json on the host (network/inspector.py): read by inspector.remote_show and beanjar-web's inspector",
+  "sample": {
+    "name": "tv",
+    "mode": "mitm",
+    "status": "Inspector is not ready",
+    "ready": false,
+    "url": null,
+    "local_url": null,
+    "password_file": null,
+    "mitmweb": null,
+    "password": null
+  }
+}

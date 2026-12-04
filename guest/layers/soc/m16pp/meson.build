@@ -11,7 +11,3 @@ soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
 # W18H's GStreamer is 1.12.0 over GLib 2.48 (W17H: 1.8.0, 2.40), with the same LG element names
 # (omx_lxvideodec, omx_lxvideosink, audio_dec, audio_sink): M16P's set built over W18H's headers
 gst_elements = 'lx-m16pp'
-# The OpenGL ES version of the chip's GPU (gl_es_version), at most which the gl layer's Mesa
-# gives a context: W18H 05.50.70's libmali.so.0.1 (another build than W17H's) prints "OpenGL ES
-# 3.2 v1.r12p0-04rel0"
-gl_es_version = '3.2'

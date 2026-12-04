@@ -1,0 +1,6 @@
+# Emulator: no Mali kernel modules (W15H's gpu-libs: kds, ump, ump_ion_import, ump_lgfb_import and
+# mali_kbase, the Midgard driver for LG's 3.16.0 kernel). Kept as a no-op task because
+# surface-manager starts on "stopped gpu-libs".
+script
+	echo "[Upstart Job: $UPSTART_JOB] emulator: no Mali driver"
+end script

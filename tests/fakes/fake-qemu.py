@@ -6,7 +6,8 @@
     fake-qemu.py DIR [--size WxH] [--bars] [--audio] [--animate [--2d] [--full | --bar]]
                  [--dmabuf [--rate N] [--buffers K]] [--reuse-bus]
 
-Starts a private dbus-daemon at DIR/dbus.sock, owns org.qemu with /org/qemu/Display1/Console_0
+Its sockets (dbus.sock, cursor.sock, ir.sock) are in DIR, or in the VM's socket directory that DIR/sockets links.
+Starts a private dbus-daemon at dbus.sock, owns org.qemu with /org/qemu/Display1/Console_0
 (Console.RegisterListener, Keyboard and an absolute Mouse), sends each registered listener one
 2D Scanout of a known picture (a8r8g8b8), and serves DIR/cursor.sock with a visible LG cursor
 (repeated every second, as libdile_gal's heartbeat), and DIR/ir.sock (the webos.ir port's socket).
@@ -382,6 +383,10 @@ def main():
     if "--size" in sys.argv:
         w, h = (int(v) for v in sys.argv[sys.argv.index("--size") + 1].split("x"))
     os.makedirs(d, exist_ok=True)
+    # the sockets are in the VM's socket directory, which the run directory links as sockets (the
+    # launcher's layout; beanjar.base.sock_dir), else in d with the files
+    link = os.path.join(d, "sockets")
+    socks = os.readlink(link) if os.path.islink(link) else d
     bufs = dmabuf_buffers(w, h) if "--dmabuf" in sys.argv else None  # before the bus: may exit
     # what the launcher writes beside the sockets (probe.write_vm_info), with the run's [beanjar]
     # versions (information only)
@@ -392,7 +397,7 @@ def main():
         f.write(
             f'platform = "webOS"\n\n[beanjar]\nhost_version = "{version}"\nguest_version = "{version}"\n'
         )
-    sock = os.path.join(d, "dbus.sock")
+    sock = os.path.join(socks, "dbus.sock")
     reuse = "--reuse-bus" in sys.argv
     own = (
         ("cursor.sock", "ir.sock", "ready")
@@ -401,7 +406,7 @@ def main():
     )
     for name in own:
         try:
-            os.unlink(os.path.join(d, name))
+            os.unlink(os.path.join(d if name == "ready" else socks, name))
         except FileNotFoundError:
             pass
     daemon = None
@@ -580,7 +585,7 @@ def main():
     )
 
     # webos.cursor
-    csock_path = os.path.join(d, "cursor.sock")
+    csock_path = os.path.join(socks, "cursor.sock")
     csock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     csock.bind(csock_path)
     csock.listen(1)
@@ -721,7 +726,7 @@ def main():
     # webos.ir: each 4-byte record (include/webos-ir.h) is logged as IR.Down/IR.Up <code> (an
     # extended one as 0xdbNN), or IR.Bad <bytes>; one client at a time, as QEMU's chardev
     isock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    isock.bind(os.path.join(d, "ir.sock"))
+    isock.bind(os.path.join(socks, "ir.sock"))
     isock.listen(1)
     isock.setblocking(False)
 
@@ -773,7 +778,7 @@ def main():
             daemon.wait()
         for name in own:
             try:
-                os.unlink(os.path.join(d, name))
+                os.unlink(os.path.join(d if name == "ready" else socks, name))
             except FileNotFoundError:
                 pass
 

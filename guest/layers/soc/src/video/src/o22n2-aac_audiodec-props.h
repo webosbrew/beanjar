@@ -3,14 +3,23 @@
 /* The modern LX gst-inspect contract (W22O 04.40 and 13.30, W23O 13.40, W24G 33.20): W23O raises
  * drc-mode's default, W24G adds es-bypass; W22O ponytail (25) drops dts-seamless and adds the
  * write-only downmix and sound-system. LX_DTS: the ponytail and queue builds that keep DTS (W24G
- * 33.31 and 43.21) have W22O's of that release plus dts-seamless. */
+ * 33.31 and 43.21) have W22O's of that release plus dts-seamless. W21K kisscurl (LX_REL 21, E60N's
+ * lxaudiodec) has ac4-dialog-enhance-level in place of the three dialog-enhancement limits, and
+ * drc-mode's later default. */
 enum {
+#if LX_REL == 21
+    P_AC4_DIALOG_ENHANCE_LEVEL = 1,
+    P_APP_TYPE,
+#else
     P_APP_TYPE = 1,
+#endif
     P_DECODED_SIZE,
     P_DEFAULT_PRL,
+#if LX_REL >= 22
     P_DIALOG_ENHANCEMENT_GAIN,
     P_DIALOG_ENHANCEMENT_MAX,
     P_DIALOG_ENHANCEMENT_MIN,
+#endif
     P_DIRECTMEDIA_TOTAL_AUDIO_BUFFER_SIZE,
     P_DIRECTMEDIA_USED_AUDIO_BUFFER_SIZE,
 #if LX_REL >= 25
@@ -38,15 +47,22 @@ enum {
     N_PROPS = P_VERSION
 };
 static const struct prop_def props[N_PROPS] = {
+#if LX_REL == 21
+    /* stock: range 0 to 12 and this default, outside it; unbounded here, as drc-mode */
+    {"ac4-dialog-enhance-level", "ac4-dialog-enhance-level", G_TYPE_UINT, 2147483647, NULL,
+     G_PARAM_READWRITE, NULL, 0, 0, FALSE},
+#endif
     {"app-type", "app-type", G_TYPE_STRING, 0, NULL, G_PARAM_READWRITE, NULL, 0, 0, FALSE},
     {"decoded-size", "decoded-size", G_TYPE_UINT64, 0, NULL, G_PARAM_READABLE, NULL, 0, 0, FALSE},
     {"default-prl", "default-prl", G_TYPE_INT, 0, NULL, G_PARAM_WRITABLE, NULL, -31, 0, TRUE},
+#if LX_REL >= 22
     {"dialog-enhancement-gain", "dialog-enhancement-gain", G_TYPE_UINT, 0, NULL, G_PARAM_READWRITE,
      NULL, 0, 2147483647, TRUE},
     {"dialog-enhancement-max", "dialog-enhancement-max", G_TYPE_UINT, 0, NULL, G_PARAM_READWRITE,
      NULL, 0, 2147483647, TRUE},
     {"dialog-enhancement-min", "dialog-enhancement-min", G_TYPE_UINT, 0, NULL, G_PARAM_READWRITE,
      NULL, 0, 2147483647, TRUE},
+#endif
     {"directmedia-total-audio-buffer-size", "directmedia-total-audio-buffer-size", G_TYPE_INT, 0,
      NULL, G_PARAM_READABLE, NULL, 0, 2147483647, TRUE},
     {"directmedia-used-audio-buffer-size", "directmedia-used-audio-buffer-size", G_TYPE_INT, 0,
@@ -54,7 +70,7 @@ static const struct prop_def props[N_PROPS] = {
 #if LX_REL >= 25
     {"downmix", "downmix", G_TYPE_BOOLEAN, 0, NULL, G_PARAM_WRITABLE, NULL, 0, 0, FALSE},
 #endif
-    {"drc-mode", "drc-mode", G_TYPE_UINT, LX_REL >= 23 ? 2147483647 : 0, NULL, G_PARAM_READWRITE,
+    {"drc-mode", "drc-mode", G_TYPE_UINT, LX_REL != 22 ? 2147483647 : 0, NULL, G_PARAM_READWRITE,
      NULL, 0, 0, FALSE},
 #if LX_REL < 25 || defined(LX_DTS)
     {"dts-seamless", "dts-seamless", G_TYPE_BOOLEAN, 0, NULL, G_PARAM_READWRITE, NULL, 0, 0, FALSE},

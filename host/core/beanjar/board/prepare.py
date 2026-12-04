@@ -58,7 +58,7 @@ from ..runtime import hostprocs
 from ..vm import identity
 from . import lls, macadr, nvm, partmap
 
-VERSION = 8
+VERSION = 11
 DIR = "prepared"
 # the panel's refresh where the firmware's own decode of the board is not run (before webOS 5)
 DEFAULT_PANEL_HZ = 60
@@ -137,8 +137,8 @@ class Job:
                 targets.state_disks(self.target),
                 targets.emmc_disks(self.target),
                 s.modules,
-                s.continent,
-                s.inputs,
+                targets.board_continent(self.target, self.model),
+                targets.board_inputs(self.target, self.model),
                 s.light_bus,
                 s.tof_bus,
                 # only where set: the records of the other chips' VMs stay current
@@ -389,6 +389,15 @@ def _make(job, new, say):
     # controller on W21P's K7LP)
     for module, words in targets.firmware_module_params(job.target, job.fw_name).items():
         record["derived_params"].setdefault(module, []).extend(words)
+    # the board's panel, where the chip's module places the scaler's windows in it (targets.xc_panel,
+    # MStar's XC; targets.vsc_panel, lgemu.ko's model of LG's V4L2 scaler and rtk.ko's KADP_VSC)
+    try:
+        hwopt = nvm.board_params(job.target, job.tree, job.broadcast, job.model).get("hwopt")
+        for panel in (targets.xc_panel, targets.vsc_panel):
+            for module, words in panel(job.target, hwopt).items():
+                record["derived_params"].setdefault(module, []).extend(words)
+    except targets.Error as e:
+        raise Error(str(e)) from None
     # the board's own light sensor: where its tool options say the set has one (targets.light_dev)
     if targets.soc(job.target).light_bus is not None:
         try:

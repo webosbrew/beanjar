@@ -22,6 +22,8 @@
 # the board's model name and US area (elsewhere it fell back to RELEASE.cfg's Korean defaults).
 # The GPU is a PowerVR Rogue G6110 (DDK 1.6), which the gl layer replaces (the k3lp soc layer).
 
+# The media windows (vsc, vsc_screen): as K3LP's, on /dev/vscdev in the panel's pixels, 3840x2160
+# on this UHD set (43UH6030).
 board_cmdline = "/etc/emulator/board.cmdline"
 # The 43UH6030's area, a US set's, the US group of W16P's tables (host/tools/research/model-config.py
 # with --set szCountryGroupCode=US): nContinentIdx 10 ("US" in its tvservice's _aDefineContinent),
@@ -33,6 +35,9 @@ inputs = [1, 2, 3, 4, 1, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 4, 3, 2, 1, 0, 0
 lgemu = [
     "i2c_buses=0,1,2,3,4,5,6,7", "i2c_dev=micom:2:0x29,nvm:1:0x50,amp:1:0x2a",
 ]
+
+# W16P 05.70.50: libGLESv2.so.2.0 prints "OpenGL ES 3.1 build 1.6@3626709" (PowerVR Rogue G6110)
+gles = "3.1"
 
 [[modules]]
 name = "rtk"
@@ -61,6 +66,8 @@ params = [
     "stores=rtkaudio:0x80046107:0x40046106",
     "pwms=pwm-I-0,pwm-I-1,pwm-I-2,pwm-I-3,pwm-M-0,pwm-M-1,pwm-M-2,pwm-M-3",
     "vt=vivtdev:1920:1080:60:3",
+    "vsc=vscdev",
+    "vsc_screen=3840,2160",
     "rpc_fn009=201:248",
     "rpc_audio_config=201:16",
     "rpc_spdifo_source=201:90",

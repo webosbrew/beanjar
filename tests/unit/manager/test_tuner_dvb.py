@@ -19,7 +19,9 @@ from datetime import UTC, datetime
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "host", "core"))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "..", "lib"))
 
+import scratch
 from beanjar.tuner import antenna, atsc, band, lineup, mux, user_stream
 from beanjar.tuner import arib as arib
 from beanjar.tuner import dvb as dvb
@@ -260,6 +262,59 @@ class TablesTest(unittest.TestCase):
                          DVB["key"][:8])  # fmt: skip
 
 
+class ConcurrentBuildTest(unittest.TestCase):
+    """VMs that need the same stream at once (several regress targets on one machine) make it once,
+    under the channel's cache lock, instead of colliding on its temporary files."""
+
+    def run_at_once(self, module, lu, ch, n=4):
+        calls = []
+
+        def slow_make(path, lu, ch, now):
+            work = path + ".work"
+            os.makedirs(work)  # as the generators do: a second maker here fails "File exists"
+            calls.append(path)
+            time.sleep(0.2)
+            with open(path, "wb") as f:
+                f.write(b"\x47" * 188)
+            shutil.rmtree(work)
+            return path
+
+        import threading
+
+        real = module.make
+        module.make = slow_make
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                results, errors = [], []
+
+                def one():
+                    try:
+                        results.append(module.make_cached(d, lu, ch, self.NOW))
+                    except Exception as e:  # noqa: BLE001 - the test reports any failure
+                        errors.append(e)
+
+                threads = [threading.Thread(target=one) for _ in range(n)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join()
+                self.assertEqual(errors, [])
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(len(set(results)), 1)
+                left = sorted(x for x in os.listdir(d) if not x.startswith("."))
+                self.assertEqual(left, [os.path.basename(results[0])])
+        finally:
+            module.make = real
+
+    NOW = 1_800_000_000
+
+    def test_dvb_streams_are_made_once(self):
+        self.run_at_once(dvb, DVB, "21")
+
+    def test_arib_streams_are_made_once(self):
+        self.run_at_once(arib, lineup.default("arib"), "27")
+
+
 class CableDeliveryTest(unittest.TestCase):
     def test_inspect_reads_the_cable_frequency(self):
         """A user's DVB-C recording: its cable delivery descriptor's BCD frequency checked
@@ -287,7 +342,7 @@ class StreamTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.dir = tempfile.mkdtemp(prefix="dvb-")
+        cls.dir = scratch.mkdtemp("dvb-")
         cls.now = time.time()
         cls.ts = {ch: dvb.make_cached(cls.dir, DVB, ch, cls.now) for ch in ("21", "C38")}
 
@@ -339,3 +394,23 @@ class StreamTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RunToolTest(unittest.TestCase):
+    def test_failure_names_command_status_and_output_tail(self):
+        cmd = [
+            "sh",
+            "-c",
+            "echo noise >&2; i=0; while [ $i -lt 400 ]; do echo line$i >&2; i=$((i+1)); done; echo why-it-failed >&2; exit 3",
+        ]
+        with self.assertRaises(mux.Error) as cm:
+            mux.run_tool(cmd)
+        text = str(cm.exception)
+        self.assertIn("sh -c", text)
+        self.assertIn("exit status 3", text)
+        self.assertTrue(text.endswith("why-it-failed"), text[-80:])
+        self.assertNotIn("\nline0\n", text)  # only the tail
+
+    def test_missing_tool(self):
+        with self.assertRaisesRegex(mux.Error, "no-such-tool.*cannot run"):
+            mux.run_tool(["no-such-tool", "-x"])

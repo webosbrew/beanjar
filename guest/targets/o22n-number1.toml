@@ -1,7 +1,19 @@
 models = ["W23O"]
-bring_up = ["W23O"]
-lg_scaler = [3840, 2160]
+lg_scaler = true
 v4l2_capture = true
+
+[capabilities]
+capture.histogram = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libvtcapture.so.1.0.0 exports no vtCapture_initHistogram (screen-capture-webos 1.0.0-48-r5)" }
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, lxboot.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, lxboot.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+soundbar.cec = "works"
+tuner.atsc = "works"
+tuner.dvb = "works"
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.ndl2 = "works"
 
 [release]
 base = "number1"
@@ -15,3 +27,49 @@ peripherals = [
 ]
 nvm_disks = { nvram = "8M", eeprom = "32K" }
 partmap = "o22n-number1"
+
+# The tuners: W22O/W22N number1's (13.30.56, 13.40.76) libdvbv5 and its plugins are K8LPN number1's
+# (13.41.13), so the frontends are K8HPP's (soc/k8hpp.toml): two with the European systems, and one
+# ATSC frontend on the US board. dtv_soc brings the signal, the demuxes and the video decoder.
+[soc]
+base = "o22n"
+broadcast_params = { atsc = { webos_tv = ["frontends=1", "delsys=11+19+2"] } }
+
+[[soc.modules]]
+name = "lg115x"
+params = [
+    "chip_rev=0x26a0",
+    "ace_rev=0x26a0",
+    "platform=0x2000",
+    "graphic_res=0x07800438",
+    "board_opt=0x02904044",
+    "ucom=1",
+    "se_mem=0x7d300000:0x1100000",
+    "se_tzfw=0x7e400000:0x1c00000",
+    "se_netlink=31",
+    "se_tee=1",
+    "gpio_lines=144",
+    "gpio_level=16:1,98:1,21:1,43:1",
+]
+
+[[soc.modules]]
+name = "webos_tv"
+params = [
+    "platform=wfm",
+    "frontends=2",
+    "delsys=3+16+1+2+5+6+18,3+16+1+2+5+6+18",
+    "version=2.1.0",
+    "version_cmd=0x68",
+    "answers=0x80:6401",
+    "freq_cmd=0x5d",
+    "status_cmd=0x81",
+    "monitor_cmd=0x71",
+    "specstore_cmd=0x56",
+    "speccheck_cmd=0x55",
+    "strength_cmd=0x60",
+    "quality_cmd=0x61",
+    "atv=2",
+]
+
+[[soc.modules]]
+name = "dtv_soc"

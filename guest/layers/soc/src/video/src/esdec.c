@@ -209,6 +209,17 @@ static gboolean emulator_sink(GstElement *e)
     return FALSE;
 }
 
+#if !GST_CHECK_VERSION(1, 4, 0)
+/* A GstPlaySinkAudioConvert's use-converters (1.2's has it): audioconvert and audioresample for
+ * raw audio */
+static gboolean converts(GstObject *bin)
+{
+    gboolean on = FALSE;
+    g_object_get(bin, "use-converters", &on, NULL);
+    return on;
+}
+#endif
+
 /* What takes the data a source pad pushes: follows links through bins' ghost pads and through
  * elements in between (queues, LG's decproxy and decbridge, converters) to the sinks. SINK when
  * every sink reached is the emulator's; PIXELS when any other sink is (an appsink, a fakesink,
@@ -228,6 +239,20 @@ static gint consumer_of(GstPad *src, int depth)
         return ES_CONSUMER_UNKNOWN;
     }
     if (GST_IS_PROXY_PAD(peer)) {
+#if !GST_CHECK_VERSION(1, 4, 0)
+        /* Playsink's audio converter bin holds an identity until raw caps reach it, and puts
+         * audioconvert in its place then (gstplaysinkconvertbin.c, setcaps), when its
+         * use-converters is set (no native-audio flag). The caps reach it through playsink's
+         * queue, after the decoder's first buffer has been looked at: the identity is still
+         * there, and the stream's first frames went on to the sink as they were. */
+        GstObject *bin = GST_OBJECT_PARENT(peer);
+        if (bin && !strcmp(G_OBJECT_TYPE_NAME(bin), "GstPlaySinkAudioConvert") && converts(bin)) {
+            syslog(LOG_INFO, "a decoder's output reaches %s (%s), which converts raw audio",
+                   GST_OBJECT_NAME(bin), G_OBJECT_TYPE_NAME(bin));
+            gst_object_unref(peer);
+            return ES_CONSUMER_PIXELS;
+        }
+#endif
         /* a bin's sink ghost pad: on to its inside; the inside of a bin's source ghost pad: on
          * from the ghost pad */
         GstPad *next = GST_PAD(gst_proxy_pad_get_internal(GST_PROXY_PAD(peer)));
@@ -245,6 +270,17 @@ static gint consumer_of(GstPad *src, int depth)
     }
     if (emulator_sink(e))
         result = ES_CONSUMER_SINK;
+#if !GST_CHECK_VERSION(1, 4, 0)
+    /* GStreamer 1.2's audioconvert rewrites the samples even between equal caps (it converts
+     * through 32 bits and dithers back: measured on W16P, S16LE stereo in and out), so a stream
+     * passed through under PCM caps does not survive it. Playsink puts one before the audio sink
+     * where LG's playbin sets no flags (W16P's gstcool): what follows it needs real samples. */
+    else if (!strcmp(G_OBJECT_TYPE_NAME(e), "GstAudioConvert")) {
+        result = ES_CONSUMER_PIXELS;
+        syslog(LOG_INFO, "a decoder's output reaches %s (%s), which rewrites samples",
+               GST_OBJECT_NAME(e), G_OBJECT_TYPE_NAME(e));
+    }
+#endif
     else if (GST_OBJECT_FLAG_IS_SET(e, GST_ELEMENT_FLAG_SINK) || !e->numsrcpads) {
         result = ES_CONSUMER_PIXELS;
         syslog(LOG_INFO, "a decoder's output reaches %s (%s), not an emulator sink",

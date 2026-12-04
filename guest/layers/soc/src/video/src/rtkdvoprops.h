@@ -1,8 +1,58 @@
 // SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* dvovideosink's properties on W19P, W20L and W21P after GstBaseSink's: GstVideoSink's
+/* dvovideosink's properties on W16P, W17P, W19P, W20L and W21P after GstBaseSink's: GstVideoSink's
  * show-preroll-frame, then GstDvoVideoSink's in their installation order (the stock class's
- * GParamSpecs, read under qemu-user). */
+ * GParamSpecs, read under qemu-user). W16P's and W17P's were
+ * read in the live guest (the stock plugins loaded by the firmware's own GStreamer, the classes'
+ * templates and GParamSpecs printed), where the stock instances are made too. */
+#if RTK_REL == 16
+/* W16P */
+static const struct prop_def props[] = {
+    {"show-preroll-frame", "Whether to render video frames during preroll", G_TYPE_BOOLEAN, 1, NULL,
+     0},
+    {"zero-copy", "If true it will be zero copy mode", G_TYPE_BOOLEAN, 1, NULL, 0},
+    {"resource-info", "Hold resource values for resource manager query", PROP_STRUCTURE, 0, NULL,
+     0},
+    {"current-pts", "The current presentation timestamp", G_TYPE_UINT64, 0, NULL, R},
+    {"app-type", "The current application type", G_TYPE_STRING, 0, NULL, 0},
+    {"low-delay", "If this property is true, AV synchronization is disable", G_TYPE_BOOLEAN, 0,
+     NULL, 0},
+    {"interleaving-type", "Specific the 3D type if there's no 3D information in SEI data",
+     G_TYPE_INT, 0, NULL, 0},
+    {"vsink-async-handling", "The vsink async handling", G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"vsink-sync-on-clock", "The vsink sync on clock", G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"eos-stay-time", "Specific the stay time after EOS event", G_TYPE_UINT, 0, NULL, 0},
+    {"displayed-frames", "The number of rendered frames accumulated until now on", G_TYPE_INT, 0,
+     NULL, R},
+    {"dropped-frames", "The number of dropped frames", G_TYPE_INT, 0, NULL, R},
+    {"user-step-mode", "Plays frames by frame", G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"server-side-trick", "Server side trick playing; Decodes key frames only", G_TYPE_BOOLEAN, 0,
+     NULL, 0},
+};
+#endif
+#if RTK_REL == 17
+/* W17P */
+static const struct prop_def props[] = {
+    {"show-preroll-frame", "Whether to render video frames during preroll", G_TYPE_BOOLEAN, 1, NULL,
+     0},
+    {"zero-copy", "If true it will be zero copy mode", G_TYPE_BOOLEAN, 1, NULL, 0},
+    {"resource-info", "Hold resource values for resource manager query", PROP_STRUCTURE, 0, NULL,
+     0},
+    {"current-pts", "The current presentation timestamp", G_TYPE_UINT64, 0, NULL, R},
+    {"app-type", "The current application type", G_TYPE_STRING, 0, NULL, 0},
+    {"low-delay", "If this property is true, AV synchronization is disable", G_TYPE_BOOLEAN, 0,
+     NULL, 0},
+    {"interleaving-type", "Specific the 3D type if there's no 3D information in SEI data",
+     G_TYPE_INT, 0, NULL, 0},
+    {"vsink-async-handling", "The vsink async handling", G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"vsink-sync-on-clock", "The vsink sync on clock", G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"eos-stay-time", "Specific the stay time after EOS event", G_TYPE_UINT, 0, NULL, 0},
+    {"displayed-frames", "The number of rendered frames accumulated until now on", G_TYPE_INT, 0,
+     NULL, R},
+    {"dropped-frames", "The number of dropped frames", G_TYPE_INT, 0, NULL, R},
+    {"user-step-mode", "Plays frames by frame", G_TYPE_BOOLEAN, 0, NULL, 0},
+};
+#endif
 #if RTK_REL == 19
 /* W19P */
 static const struct prop_def props[] = {

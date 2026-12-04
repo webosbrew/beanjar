@@ -125,7 +125,7 @@ class Native:
             output = console.send(
                 line,
                 wait=seconds + 1,
-                sock=os.path.join(self.vm.run_dir, "console.sock"),
+                sock=base.sock_path(self.vm.run_dir, "console.sock"),
                 log=self.vm.console_log,
                 tree=paths.Tree(self.vm.library.repo),
             )

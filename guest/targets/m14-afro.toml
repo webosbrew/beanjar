@@ -1,0 +1,52 @@
+# WT1M is LG's 2014 M14 line (LB6x/LB7x LCD and EC93xx OLED sets) on the LG1311 (M14): webOS 1.4
+# "Rockhopper" afro-ashley, WT1H's release and kernel build (3.10.19-32.afro.6) over the M14 chip
+# W15M runs, with a PowerVR SGX GPU. Only a European DVB build is archived
+# (HE_DTV_WT1M_AFAAABAA, 05.05.90).
+models = ["WT1M"]
+
+# The chip is W15M's M14 B0 (soc/m14.toml: chip_rev, platform 0x1000 an FHD set, KADP_PE_Init's
+# "chip plt is FHD"; 136 GPIO pins), but the userland over lg115x.ko is WT1H's generation: WT1M's
+# libkadaptor.so.0.0.0 uses H13's ioctl numbers throughout (its every ioctl-shaped constant is in
+# WT1H's KADP; it lacks only KADP_DE_Set4kResize and KADP_UVD_Set_Audio_Channel/_Format), so
+# the logm objects are 76 bytes (KADP_LOGM_WriteLog), the back end's GET_FIRMWARE_INFO_ADDR and
+# REG_ACCESS nr 21 and 19 (0x80084415, 0xc0104413), and the audio master as H13's with
+# SetSpdifOutput nr 3 (0x40044d03). Its HAL never asks KADP_DE_GetCapacity, and its VTM slots
+# are H13's 84 bytes (KADP_DE_SetVTM 0x40546131), mapped through /dev/mem by KADP itself: no
+# display engine parameters, as on WT1H. RELEASE.cfg: "[i2c]MICOM:2:0x52:0", "[i2c]NVM:5:0xA0:1"
+# and the default amplifier NTP7514 on channel 1 ("NTP7514:1:0x54:1"). The two SPI chip selects of
+# its device_table; bootd's Logger::getHWTime is WT1H's and W15M's (198 MHz).
+[soc]
+base = "m14"
+# WT1M's own board: its lxboot (V3.04.07) prints H13's seven tool option words, not W15M's eight
+board_cmdline = "/etc/emulator/board-afro.cmdline"
+
+[[soc.modules]]
+name = "lg115x"
+params = [
+    "chip_rev=0x14b0",
+    "ace_rev=0x14b0",
+    "platform=0x1000",
+    "graphic_res=0x07800438",
+    "i2c=micom:1:0x52,nvm:4:0xa0,amp:0:0x54",
+    "spi_cs=2",
+    "logm_obj=76",
+    "gpio_pins=136",
+    "amst=17:41:20",
+    "amst_se=16",
+    "amst_spdif=3",
+    "be=21:19",
+    "timer_hz=198000000",
+]
+
+# Media APIs seen passing on WT1M firmware, scripts/regress --tv --media, the current judges:
+# - audio and lgnc in run new-media-2 on the Raspberry Pi 5 (KVM); smp in run smp-old-11; web in runs i466-m14-1 to i466-m14-3 (its mse case restarted the page before the vdecsink release fix).
+[capabilities]
+media.audio = "works"
+media.web = "works"
+media.lgnc = "works"
+capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }
+media.smp = "works"
+media.ndl1 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+media.ndl2 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }

@@ -1,0 +1,35 @@
+# The board of W17X (03.00.09, HE_PJT_W17X_AAAAGLAA, dreadlocks2-drto 3.7.0), the PF50KG projector
+# on M2R, in the format of guest/layers/soc/m2r/rootfs/etc/emulator/board.cmdline (W17R's MBoot's
+# order); every value is W17X's own, none W17R's. Its MBoot (boot.pak, second boot
+# "projector", "PROJECTOR DB") prints hwopt= from constants and reads its 15 pins only into
+# modelopt=.
+#
+# The model is the PF50KG, RELEASE.cfg's tool type TOOL_PF50KG (the retail name), INCH_105; the
+# values are host/tools/research/model-config.py's from W17X's own tables with no --set (RELEASE.cfg
+# is that series' factory default); they are not read from a real set.
+#
+# chip=M2RA0 is a constant in this MBoot.
+ethaddr=a8:23:fe:12:34:56
+# 15 pins, as W17R's MBoot reads them (its pin order): all 0 but pad 43 (the last), high, the
+# external micom (RELEASE.cfg's eMICOMType MICOM_NEC and "[i2c]MICOM:1:0x52"): libkadaptor's
+# MAdp_SYS_UsePM51 reads it, as on W17R (guest/targets/soc/m2r.toml). Inferred from the micom
+# type, not read from a set.
+modelopt=000000000000001
+# MBoot's constant, printed with %x (every set of this build prints it)
+hwopt=101100102001006000
+# 9 tool option words (TOOL_OPTIONn_T of W17X's tvconfig-gen), RELEASE.cfg's PF50KG defaults:
+# ToolOpt1 34809 = INCH_105 25, TOOL_PF50KG 63, LVDS bit; ToolOpt2 input row 1 (HDMI x3), USB_CTL2,
+# 2 USB; ToolOpt3 AMP_DTA2010M_1AMP 6 (RELEASE.cfg "[i2c]DTA2010M:4:0x54", MStar port 0, the same
+# slave as W17R's NTP7515: targets.py's amp:0x0054), headphone, luminance up; no local key
+ToolOpt=34809:1056801:32790:64773:33829:134667:754315:0:16
+# 4 = EU (RELEASE.cfg szCountryGroupCode EU; libdile_boardinfo's group)
+countryGrp=4
+# 3 = DEBUG, as every board here
+debugMode=3
+# modelName: the tool type's retail name; serialNum: the firmware's default ModelInfoDB record's
+# (tvservice's gModelInfoDB, "SKJY1107"); a VM's own SERIAL replaces it
+modelName=PF50KG serialNum=SKJY1107
+devtmpfs.mount=1 chip=M2RA0
+# 7.5 GB eMMC, as M2's (the state disks' sizes are the launcher's, not this)
+emmc_size=0x1d2000000
+cmdEnd

@@ -20,6 +20,10 @@
 #                                         layers to fill in
 #   emulator-pulseaudio-ptts.conf         system.pa's ptts sink on hw:0,7 as a null sink: the
 #                                         virtio-sound card has hw:0,6 only
+#   airplay-adaptor.override              manual: the adaptor starts the airplay daemon, whose MFi
+#                                         path needs Apple keys in the TEE (none here), and on W18H
+#                                         (which ships the daemon; W18R does not) its "Set Up AirPlay
+#                                         and HomeKit" popup covers the foreground app
 # The jailer's nodes are the chip's (guest/layers/soc/<chip>): W18R's jail_device.conf has a branch per
 # SoC. goldilocks2 (guest/layers/webos/goldilocks2) names this directory its base.
 # The gl layer takes wayland_server_compat from here: W18R's Wayland server is 1.11, a superset of

@@ -36,13 +36,18 @@ static GstStaticPadTemplate sink_template =
 
 #define R G_PARAM_READABLE
 #define W G_PARAM_WRITABLE
-/* As gst-inspect-1.0 lists GstLxVideoSink's own (W17H, under qemu-user), after GstBaseSink's. */
+/* As gst-inspect-1.0 lists GstLxVideoSink's own (W17H, under qemu-user), after GstBaseSink's.
+ * W19H's (LX_M16P3: libgstlxvideosink.so; gst-inspect of W19H 05.50.00) adds thumbnail-stretch,
+ * preroll-pts, is-svp and the non-flushable frame counts. */
 #ifdef O22N2_MEDIA
 #include "o22n2-lxvideosink-props.h"
 #else
 enum {
     P_LOW_DELAY = 1,
     P_THUMBNAIL_MODE,
+#ifdef LX_M16P3
+    P_THUMBNAIL_STRETCH,
+#endif
     P_LIPSYNC_OFFSET,
     P_WINDOW_ID,
     P_LOW_LATENCY_TEMP,
@@ -52,10 +57,20 @@ enum {
     P_RESOURCE_INFO,
     P_INTERLEAVING_TYPE,
     P_CURRENT_PTS,
+#ifdef LX_M16P3
+    P_PREROLL_PTS,
+#endif
     P_APP_TYPE,
     P_SVP_VERSION,
+#ifdef LX_M16P3
+    P_IS_SVP,
+#endif
     P_DISPLAYED_FRAMES,
     P_DROPPED_FRAMES,
+#ifdef LX_M16P3
+    P_NF_DISPLAYED_FRAMES,
+    P_NF_DROPPED_FRAMES,
+#endif
     P_ATSC3_MODE,
     P_DISPLAY_PREROLL,
     P_CLOCK_SOURCE,
@@ -64,6 +79,9 @@ enum {
 static const struct prop_def props[N_PROPS] = {
     {"low-delay", "VDEC low delay", G_TYPE_UINT, 0},
     {"thumbnail-mode", "video thumbnail decoding mode toggle property", G_TYPE_BOOLEAN, 0},
+#ifdef LX_M16P3
+    {"thumbnail-stretch", "video thumbnail aspect ratio property", G_TYPE_BOOLEAN, 0},
+#endif
     {"lipsync-offset", "lipsync offset(msec) of video", G_TYPE_UINT, 400},
     {"window-id", "DE window ID", G_TYPE_INT, 0},
     {"low-latency-temp", "low latency flag", G_TYPE_INT, 0},
@@ -74,14 +92,27 @@ static const struct prop_def props[N_PROPS] = {
      PROP_STRUCTURE, 0, NULL, W},
     {"interleaving-type", "support vudu 3D", G_TYPE_INT, 0},
     {"current-pts", "Get current PTS", G_TYPE_UINT64, 0, NULL, R},
+#ifdef LX_M16P3
+    {"preroll-pts", "Get preroll PTS", G_TYPE_UINT64, 0, NULL, R},
+#endif
     {"app-type", "Set application type", G_TYPE_STRING, 0},
     {"svp-version",
      "Secure Video Path. 0 for normal play, 10 for WebOS 1.0 SVP, 20 for WebOS 1.5 SVP.",
      G_TYPE_UINT, 0},
+#ifdef LX_M16P3
+    {"is-svp", "Secure Video Path. 0 for normal play, 10 for WebOS 1.0 SVP, 20 for WebOS 1.5 SVP.",
+     G_TYPE_UINT, 0},
+#endif
     {"displayed-frames", "Get number of displayed frames from last check for Amazon", G_TYPE_UINT,
      0, NULL, R},
     {"dropped-frames", "Get number of dropped frames from last check for Amazon", G_TYPE_UINT, 0,
      NULL, R},
+#ifdef LX_M16P3
+    {"non-flushable-displayed-frames", "Get number of displayed frames from last check for Amazon",
+     G_TYPE_UINT, 0, NULL, R},
+    {"non-flushable-dropped-frames", "Get number of dropped frames from last check for Amazon",
+     G_TYPE_UINT, 0, NULL, R},
+#endif
     {"atsc3-mode", "Work for ATSC3.0 rendering", G_TYPE_BOOLEAN, 0},
     {"display-preroll", "Display preroll frame", G_TYPE_BOOLEAN, 1},
     {"clock-source", "Clock Source", G_TYPE_STRING, 0, "default"},
@@ -171,8 +202,14 @@ static void gst_lx_video_sink_get_property(GObject *obj, guint id, GValue *value
     GST_OBJECT_LOCK(self);
     switch (id) {
     case P_DISPLAYED_FRAMES:
+#ifdef LX_M16P3
+    case P_NF_DISPLAYED_FRAMES:
+#endif
         g_value_set_uint(value, ES_SINK(self)->rendered);
         break;
+#ifdef LX_M16P3
+    case P_NF_DROPPED_FRAMES:
+#endif
     case P_DROPPED_FRAMES:
         g_value_set_uint(value, 0);
         break;
@@ -219,6 +256,13 @@ static void gst_lx_video_sink_class_init(GstLxVideoSinkClass *klass)
                  G_TYPE_BOOLEAN, 0);
     g_signal_new("clock-calibrated", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION,
                  0, NULL, NULL, g_cclosure_marshal_VOID__VOID, G_TYPE_NONE, 0);
+#elif defined(LX_M16P3)
+    /* W19H's two actions, with the same NULL/FALSE defaults as the modern sink's */
+    g_signal_new("last-sample", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION, 0,
+                 NULL, NULL, g_cclosure_marshal_generic, GST_TYPE_BUFFER, 1, GST_TYPE_CAPS);
+    g_signal_new("render-prerolled-frame", G_TYPE_FROM_CLASS(klass),
+                 G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION, 0, NULL, NULL, g_cclosure_marshal_generic,
+                 G_TYPE_BOOLEAN, 0);
 #endif
     gst_element_class_add_pad_template(element, gst_static_pad_template_get(&sink_template));
     gst_element_class_set_static_metadata(
@@ -253,7 +297,16 @@ static gboolean plugin_init(GstPlugin *plugin)
                                 gst_lx_video_sink_plain_get_type());
 }
 
+#ifdef LX_OMX_BUNDLE
+/* One plugin with the other LX video element (src/lxomx.c: W15H's libgstomx-1.0.so) */
+gboolean lxvideosink_register(GstPlugin *plugin);
+gboolean lxvideosink_register(GstPlugin *plugin)
+{
+    return plugin_init(plugin);
+}
+#else
 #define PACKAGE "beanjar"
 GST_PLUGIN_DEFINE(GST_VERSION_MAJOR, GST_VERSION_MINOR, lxvideosink,
                   "LG's LX video sink for the emulator", plugin_init, "1.0", "LGPL", PACKAGE,
                   "Beanjar")
+#endif

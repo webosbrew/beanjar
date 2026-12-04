@@ -1,9 +1,23 @@
 models = ["W25O"]
-bring_up = ["W25O"]
-tested = false
-lg_scaler = [3840, 2160]
+lg_scaler = true
 v4l2_capture = true
 de_histogram = true
+
+[capabilities]
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, lxboot.pak, otncabi.pak, otycabi.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, lxboot.pak, otncabi.pak, otycabi.pak, tzfw.pak" }
+soundbar.cec = "works"
+soundbar.earc = "works"
+gles = { state = "works", version = "3.2" }
+# tuner.arib: map, scan, watch and the BML page (d and the blue key) pass in board run bml484-c
+# (2026-12-03); tracks is an ATSC item.
+tuner.arib = "works"
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.ndl2 = "works"
+capture.histogram = "works"
 
 # W25O queue-qilian (44.00.67) exists only as the Japanese ARIB build (HE_DTV_W25O_AFABJAAA): its
 # model_id.json says region ARIB, so it boots the Japanese board (soc/o24n.toml). It keeps O24

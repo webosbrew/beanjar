@@ -16,8 +16,8 @@ viewer's normal remote but POWER (beanjar_ui/viewer/remote.py: the codes the rem
 checks the Linux key tvservice injects for each (its _gKeyTable); the
 firmware acts on each (menus open, channels change, the volume goes up and down again).
 --keys service does the same with the service remote, except POWER, P-ONLY and IN STOP (power
-only mode and the factory in-stop change the set's factory state). ir.sock takes one client:
-stop the viewer first.
+only mode and the factory in-stop change the set's factory state). ir.sock takes a viewer's
+connection beside this one; keep its remote untouched meanwhile.
 """
 
 import os
@@ -30,6 +30,7 @@ from pathlib import Path
 
 TOP = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(TOP / "host/core"))
+from beanjar import base
 from beanjar.guestside import share
 
 SWEEP = None
@@ -132,7 +133,7 @@ command = (
     rf"""{{print $i; exit}}}}' /proc/bus/input/devices); timeout {seconds} cat /dev/input/$ev """
     r"""> /host/out/ir-input-test.bin 2>/run/ir-input-test.log &"""
 )
-env = {"SOCK": str(RUN / "console.sock"), "LOG": str(LOGS / "console.log")}
+env = {"SOCK": base.sock_path(str(RUN), "console.sock"), "LOG": str(LOGS / "console.log")}
 subprocess.run(
     [str(TOP / "host/scripts/vm-launcher"), "console", command, "1"],
     check=True,
@@ -154,7 +155,7 @@ def record(down, code):
 
 if SWEEP:
     with socket.socket(socket.AF_UNIX) as sock:
-        sock.connect(str(RUN / "ir.sock"))
+        sock.connect(base.sock_path(str(RUN), "ir.sock"))
         for name, code in sweep:
             sock.sendall(record(True, code))
             time.sleep(TAP_S)

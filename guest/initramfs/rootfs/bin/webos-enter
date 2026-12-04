@@ -2,7 +2,15 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Run a command (default: a login shell) inside the webOS namespaces and chroot,
-# with the plain environment an Upstart job gets.
+# with the plain environment an Upstart job gets. `webos-enter --initramfs CMD...` runs CMD here in
+# the initramfs instead, as the debug console does: how a `beanjar shell` session (whose words are
+# this script's arguments, guest/initramfs/src/virtio-shell.c) reaches the initramfs, before webOS
+# has started too (scripts/regress's guest steps, tests/regress/step.py).
+if [ "$1" = --initramfs ]; then
+	shift
+	[ $# -gt 0 ] || set -- /bin/sh -l
+	exec "$@"
+fi
 pid=
 for s in /proc/[0-9]*/status; do
 	if grep -q "^NSpid:[[:space:]]*[0-9][0-9]*[[:space:]][[:space:]]*1$" "$s" 2>/dev/null; then

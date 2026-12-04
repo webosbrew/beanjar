@@ -24,11 +24,12 @@ gbm_deps = [dependency('gbm', required: host_cross), dependency('libdrm', requir
 have_vnc_gbm = gbm_deps[0].found() and gbm_deps[1].found()
 if have_vnc
   vnc_sources = ['main.c', 'keysym.c', 'audio.c', 'v4l2.c', 'tilediff.c', 'thumb.c', 'rate.c',
-                 'video.c', 'h264v4l2.c', 'yuv.c']
+                 'video.c', 'h264v4l2.c', 'yuv.c', 'remote.c', 'remote-server.c', 'stream-proto.c']
   vnc_args = ['-DHAVE_VIDEO']
   vnc_deps = video_deps + [neatvnc_ffmpeg, vendor_deps['neatvnc'], vendor_deps['aml1'], opus_dep,
               dependency('pixman-1'), dependency('egl'), dependency('glib-2.0'),
-              dependency('threads'), dependency('glesv2')]
+              dependency('threads'), dependency('glesv2'),
+              meson.get_compiler('c').find_library('m')]               # yuv.c's floor
   if have_vnc_gbm
     vnc_sources += ['frames.c']
     vnc_args += '-DHAVE_GBM'
@@ -44,6 +45,14 @@ if have_vnc
     override_options: ['c_std=c11', 'debug=true'],
     build_by_default: true)
   published += [['file', vnc.full_path(), 'vnc/beanjar-vnc']]
+  # The program in the build directory, which the tests run, finds neatvnc and FFmpeg where a
+  # published one does, ../neatvnc/lib and ../ffmpeg/lib (its RUNPATH): links to the unpacked
+  # trees, else it would load the system's, whose neatvnc lacks the VMware cursor the headers
+  # promise (NVNC_HAS_VMWARE_ALPHA_CURSOR).
+  foreach program : ['neatvnc', 'ffmpeg']
+    run_command('ln', '-sfn', vendor[program], meson.current_build_dir() / '..' / program,
+                check: true)
+  endforeach
   publish_depends += vnc
 else
   warning('opus not found: beanjar-vnc is not built (apt install beanjar-build-deps-host)')

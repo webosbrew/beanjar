@@ -60,7 +60,7 @@ grep -q '"state":"installed"' "$T/install.out" && pass "installed $APP_ID ($(bas
 
 rm -rf "$OUT"; mkdir -p "$OUT"
 helper_start=$(stat -c %s "$HELPER_LOG" 2>/dev/null || echo 0)
-[ "$VIEWER" = none ] || "$VIEWER" "unix:path=$TOP/build/dbus.sock" --headless --seconds "$RUN" --size 960x540 --no-audio \
+[ "$VIEWER" = none ] || "$VIEWER" "unix:path=$(readlink -f $TOP/build/sockets)/dbus.sock" --headless --seconds "$RUN" --size 960x540 --no-audio --tv-volume follow \
 	${HWDEC:+--hwdec $HWDEC} --media-wav "$OUT/media.wav" --screenshot "$OUT/shot.ppm" \
 	--screenshot-every 1000 > "$OUT/viewer.log" 2>&1 &
 [ "$VIEWER" = none ] || viewer=$!

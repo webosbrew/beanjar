@@ -5,12 +5,41 @@ packet size and PIDs, CRC-32/MPEG, the lineup's physical channel and service eve
 inputs and PID remapping for a channel's services, and the rewriting of a TDT/TOT's time as
 the stream is sent. No generator imports another."""
 
+import math
+import os
+import shlex
+import subprocess
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 
 class Error(Exception):
     pass
+
+
+TOOL_TAIL = 2000  # characters of a failed tool's output an Error keeps
+
+
+def run_tool(cmd):
+    """Run an external tool (ffmpeg, tsp, tstabcomp...), Error with its whole command line, its exit
+    status and the tail of its output if it fails (ffmpeg says why last), or cannot be run."""
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", check=False)
+    except OSError as e:
+        raise Error(f"{shlex.join(cmd)}: cannot run: {e}") from None
+    if r.returncode:
+        tail = (r.stderr or r.stdout or "").strip()[-TOOL_TAIL:]
+        raise Error(f"{shlex.join(cmd)}: exit status {r.returncode}: {tail or 'no output'}")
+
+
+def cache_lock(cache, prefix):
+    """The lock (on the hidden file .<prefix>lock in the directory cache) under which a channel's
+    stream, whose names start with prefix, is made and its older ones removed: VMs of one machine
+    share the cache, and two that need the same stream at once would otherwise make it into the
+    same temporary files. Whoever gets the lock second finds the stream made."""
+    from ..paths import file_lock
+
+    return file_lock(os.path.join(cache, f".{prefix}lock"))
 
 
 NULL_PID = 0x1FFF
@@ -107,13 +136,20 @@ def _label_text(text):
     return text.replace("'", "\u2019").replace("\\", "/").replace("%", "\uff05")
 
 
-def av_inputs(services, v, dur, label_of):
+def av_inputs(services, v, dur, label_of, scratch=None):
     """ffmpeg's inputs and maps of the services' pictures and sounds, dur seconds each: a test
     pattern or a tone is a lavfi source; an image, or a video or audio file (looped), an input
     whose picture is scaled into the size (letterboxed) at the rate. A service with label has
-    label_of(service) drawn in the middle. (args, maps): the maps a video stream and an audio
-    stream a sound track of each service, in order (streams())."""
+    label_of(service) drawn in the middle. A service with a code (a lineup with codes = true,
+    lineup.stream_name) has its QR codes on its picture and each sound track with a code its DTMF
+    in it (beanjar/mediacode.py), their files written into the folder scratch. (args, maps): the
+    maps a video stream and an audio stream a sound track of each service, in order (streams())."""
+    from fractions import Fraction
+
+    from .. import mediacode
+
     args, maps, graphs = [], [], []
+    w, h = v["size"].split("x")
     n = 0
     for i, s in enumerate(services):
         pic, snd = s["picture"], s["sound"]
@@ -123,7 +159,8 @@ def av_inputs(services, v, dur, label_of):
                 f",drawtext=fontfile={FONT}:text='{_label_text(label_of(s))}':"
                 "fontsize=44:fontcolor=white:box=1:boxcolor=black@0.6:x=(w-tw)/2:y=h/2-th"
             )
-        if "pattern" in pic:
+        code = s.get("code")
+        if "pattern" in pic and not code:
             args += [
                 "-f",
                 "lavfi",
@@ -132,18 +169,39 @@ def av_inputs(services, v, dur, label_of):
             ]
             maps += ["-map", f"{n}:v"]
         else:
-            if "image" in pic:
-                args += ["-loop", "1", "-framerate", v["fps"], "-t", str(dur), "-i", pic["image"]]
+            if "pattern" in pic:
+                args += [
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    f"{pic['pattern']}=s={v['size']}:r={v['fps']}:d={dur}",
+                ]
+                graph = f"[{n}:v:0]format=yuv420p{draw}"
             else:
-                args += ["-stream_loop", "-1", "-t", str(dur), "-i", pic["video"]]
-            w, h = v["size"].split("x")
-            graphs.append(
-                f"[{n}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,"
-                f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={v['fps']},format=yuv420p{draw}[v{i}]"
-            )
+                if "image" in pic:
+                    args += ["-loop", "1", "-framerate", v["fps"], "-t", str(dur)]
+                    args += ["-i", pic["image"]]
+                else:
+                    args += ["-stream_loop", "-1", "-t", str(dur), "-i", pic["video"]]
+                graph = (
+                    f"[{n}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                    f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={v['fps']},format=yuv420p{draw}"
+                )
+            if code:
+                frames = math.ceil(dur * Fraction(v["fps"]))
+                try:
+                    pattern = mediacode.write_qr(os.path.join(scratch, f"qr{i}"), code, frames)
+                except mediacode.Error as e:
+                    raise Error(f"{label_of(s)}: the codes (codes = true): {e}") from None
+                n += 1
+                args += mediacode.qr_input(pattern, v["fps"])
+                graphs.append(f"{graph}[p{i}]")
+                graphs.append(mediacode.qr_overlay(f"p{i}", f"{n}:v", f"v{i}", int(w), int(h)))
+            else:
+                graphs.append(f"{graph}[v{i}]")
             maps += ["-map", f"[v{i}]"]
         n += 1
-        for tr in snd:
+        for k, tr in enumerate(snd):
             if "tone" in tr:
                 args += [
                     "-f",
@@ -151,10 +209,19 @@ def av_inputs(services, v, dur, label_of):
                     "-i",
                     f"sine=frequency={tr['tone']}:sample_rate=48000:duration={dur}",
                 ]
-                maps += ["-map", f"{n}:a"]
+                sound = f"{n}:a"
             else:
                 args += ["-stream_loop", "-1", "-t", str(dur), "-i", tr["file"]]
-                maps += ["-map", f"{n}:a:0"]
+                sound = f"{n}:a:0"
+            if tr.get("code") is not None:
+                wav = os.path.join(scratch, f"dtmf{i}-{k}.wav")
+                mediacode.write_dtmf(wav, tr["code"], dur)
+                n += 1
+                args += ["-i", wav]
+                graphs.append(mediacode.dtmf_mix(sound, f"{n}:a", f"a{i}k{k}"))
+                maps += ["-map", f"[a{i}k{k}]"]
+            else:
+                maps += ["-map", sound]
             n += 1
     return args + (["-filter_complex", ";".join(graphs)] if graphs else []), maps
 

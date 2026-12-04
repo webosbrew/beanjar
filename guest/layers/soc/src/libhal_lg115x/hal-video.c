@@ -14,6 +14,17 @@
  *       {UINT16 x, y, w, h} by value (r1 = x | y << 16, r2 = w | h << 16), the output in display
  *       pixels (tv.display/setDisplayWindow after video_calcOsdRectToVideoRect), the input the
  *       source crop (0 x 0: the whole source)
+ *   HAL_VSC_SetInputOutputRegion(wId, rotation, &input, &output)
+ *       both at once, by pointer: how W18H's tvservice sets a window
+ *   HAL_VSC_SetOutput / SetInput(wId, VIDEO_RECT_T, VIDEO_RECT_T)
+ *       W16M's names for SetOutputRegion and SetInputRegion, with a second rect after the first
+ *   HAL_VSC_VDO_Connect / VDO_Disconnect(VSC_VDO_PORT_T vdo_port, UINT16 vdec_port)
+ *       the feeder from a VDEC port to the window of the same number (mw_video_vsc_FeederConnect,
+ *       before HAL_VSC_Connect): where tvservice has it (W19H, W19O, W19K), the VDEC port of a
+ *       media pipeline comes only here, the connect's attr being 1 for every port. The stock call
+ *       fails without the hardware (-1, and -5 on the disconnect), and on a failed disconnect
+ *       VSM leaves the scaler connected, so the next pipeline's window is never connected:
+ *       here both answer OK, and the window's port is the feeder's
  *   HAL_VSC_SetWinBlank(wId, on, VIDEO_DDI_WIN_COLOR_T)
  *       the window's video mute: tv.avblock/startAvMute and stopAvMute, around a connect and a
  *       disconnect, and while an input has no signal
@@ -67,6 +78,8 @@ struct window {
     int has_out;
     unsigned x, y, w, h; /* output region */
     unsigned in_w, in_h; /* input region size */
+    int fed;             /* a VDEC port fed to it (HAL_VSC_VDO_Connect) */
+    unsigned feeder;     /* that port */
 };
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -148,7 +161,7 @@ static void context_of(unsigned i, struct webos_video_context *c)
     c->width = w->in_w;
     c->height = w->in_h;
     c->input = w->input;
-    c->input_port = w->attr;
+    c->input_port = w->input == VSC_INPUT_VDEC && w->fed ? w->feeder : w->attr;
 }
 
 static int shown(const struct webos_video_context *c)
@@ -402,20 +415,66 @@ int HAL_VSC_Disconnect(unsigned wid, unsigned input, unsigned attr, unsigned mod
     return rc;
 }
 
+/* The VDEC feeder of VDO port vdo, the window of that number. The stock result is logged and an
+ * OK answered (the emulator has no feeder; the viewer matches the window to the stream by port). */
+static int vdo(const char *name, unsigned port, unsigned vdec, int connect)
+{
+    fn4 *f = (fn4 *)dlsym(RTLD_NEXT, name);
+    int rc = f ? f(port, vdec, 0, 0) : -1;
+    if (rc)
+        hal_log("video: stock %s(%u, %u) = %d, answered OK", name, port & 0xff, vdec & 0xffff, rc);
+    WINDOW(port, HAL_OK);
+    pthread_mutex_lock(&lock);
+    if (connect || (windows[port].fed && windows[port].feeder == (vdec & 0xffff))) {
+        windows[port].fed = connect;
+        windows[port].feeder = vdec & 0xffff;
+        if (windows[port].connected)
+            changed(connect ? WEBOS_VIDEO_CONNECT : WEBOS_VIDEO_DISCONNECT, port);
+    }
+    pthread_mutex_unlock(&lock);
+    return HAL_OK;
+}
+
+int HAL_VSC_VDO_Connect(unsigned port, unsigned vdec)
+{
+    return vdo("HAL_VSC_VDO_Connect", port, vdec, 1);
+}
+
+int HAL_VSC_VDO_Disconnect(unsigned port, unsigned vdec)
+{
+    return vdo("HAL_VSC_VDO_Disconnect", port, vdec, 0);
+}
+
+/* called with lock held: window wid's output region, the window on the screen */
+static void set_output(unsigned wid, unsigned x, unsigned y, unsigned w, unsigned h)
+{
+    struct window *win = &windows[wid];
+    if (!win->has_out || win->x != x || win->y != y || win->w != w || win->h != h) {
+        win->has_out = 1;
+        win->x = x;
+        win->y = y;
+        win->w = w;
+        win->h = h;
+        changed(WEBOS_VIDEO_RECT, wid);
+    }
+}
+
+/* called with lock held: the size of window wid's input region, the source crop */
+static void set_input(unsigned wid, unsigned w, unsigned h)
+{
+    struct window *win = &windows[wid];
+    if (win->in_w != w || win->in_h != h) {
+        win->in_w = w;
+        win->in_h = h;
+        changed(WEBOS_VIDEO_INFO, wid);
+    }
+}
+
 int HAL_VSC_SetOutputRegion(unsigned wid, unsigned xy, unsigned wh)
 {
     WINDOW(wid, HAL_OK);
     pthread_mutex_lock(&lock);
-    struct window *w = &windows[wid];
-    if (!w->has_out || w->x != (xy & 0xffff) || w->y != xy >> 16 || w->w != (wh & 0xffff) ||
-        w->h != wh >> 16) {
-        w->has_out = 1;
-        w->x = xy & 0xffff;
-        w->y = xy >> 16;
-        w->w = wh & 0xffff;
-        w->h = wh >> 16;
-        changed(WEBOS_VIDEO_RECT, wid);
-    }
+    set_output(wid, xy & 0xffff, xy >> 16, wh & 0xffff, wh >> 16);
     pthread_mutex_unlock(&lock);
     return HAL_OK;
 }
@@ -425,12 +484,44 @@ int HAL_VSC_SetInputRegion(unsigned wid, unsigned xy, unsigned wh)
     (void)xy;
     WINDOW(wid, HAL_OK);
     pthread_mutex_lock(&lock);
-    struct window *w = &windows[wid];
-    if (w->in_w != (wh & 0xffff) || w->in_h != wh >> 16) {
-        w->in_w = wh & 0xffff;
-        w->in_h = wh >> 16;
-        changed(WEBOS_VIDEO_INFO, wid);
-    }
+    set_input(wid, wh & 0xffff, wh >> 16);
+    pthread_mutex_unlock(&lock);
+    return HAL_OK;
+}
+
+/* W16M's names for the two (its DIL_VSC_SetOutputRegion and SetInputRegion call only these):
+ *   HAL_VSC_SetOutput(wId, VIDEO_RECT_T outRegion, VIDEO_RECT_T previous)
+ *   HAL_VSC_SetInput(wId, VIDEO_RECT_T inRegion, VIDEO_RECT_T originalInput)
+ * the first rect as SetOutputRegion's (r1, r2), the second in r3 and on the stack, not used here
+ * (the stock SetOutput ignores it too). */
+int HAL_VSC_SetOutput(unsigned wid, unsigned xy, unsigned wh)
+{
+    return HAL_VSC_SetOutputRegion(wid, xy, wh);
+}
+
+int HAL_VSC_SetInput(unsigned wid, unsigned xy, unsigned wh)
+{
+    return HAL_VSC_SetInputRegion(wid, xy, wh);
+}
+
+/* Both regions in one call, by pointer (W18H's tvservice; webOS 5's hal_vsc.h):
+ *   HAL_VSC_SetInputOutputRegion(wId, VSC_ROTATE_T rotation, VSC_INPUT_REGION_T *pInputRegion,
+ *                                VIDEO_RECT_T *pOutputRegion)
+ * VSC_INPUT_REGION_T is {VIDEO_RECT_T inRegion, originalInput}, VIDEO_RECT_T {UINT16 x, y, w, h}.
+ * Where its HAL has this call, tvservice sets a window's regions only with it. The rotation is
+ * not modelled: the viewer draws the picture upright. */
+int HAL_VSC_SetInputOutputRegion(unsigned wid, unsigned rotation, const uint16_t *in,
+                                 const uint16_t *out)
+{
+    WINDOW(wid, HAL_OK);
+    if (rotation)
+        hal_log("video: %s rotated by %u degrees, drawn upright", wid ? "SUB" : "MAIN",
+                rotation * 90);
+    pthread_mutex_lock(&lock);
+    if (in)
+        set_input(wid, in[2], in[3]);
+    if (out)
+        set_output(wid, out[0], out[1], out[2], out[3]);
     pthread_mutex_unlock(&lock);
     return HAL_OK;
 }

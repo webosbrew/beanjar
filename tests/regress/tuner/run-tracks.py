@@ -15,24 +15,39 @@ system setting caption/captionEnable), watches the channel in Live TV and checks
 - setAudioLanguage to the second one makes it the current one and the audio decoder's filter
   moves to that track's PID (dtv_soc's last started PIDs, /proc/dtv_soc), and back;
 - the video decoder sends the pictures' user data (dtv_soc's vdec userdata count grows) and the
-  service says the channel has captions (legacybroadcast.subtitle/getSubtitleState).
+  service says the channel has captions (legacybroadcast.subtitle/getSubtitleState);
+- on a lineup with codes (codes = true, map-channels.py sets the key), through a headless viewer
+  of its own (tests/regress/lib/mediawatch.py): the DTMF marks heard before each phase are the
+  track's that should play: the first, the second after setAudioLanguage, the first again (the
+  channel's QR codes on screen are reported only: the WATCH pipeline the check opens leaves Live
+  TV without a picture). With another viewer holding the media (one at a time), the sound is not
+  heard and the check says SKIP.
 
-With --shots, keeps screenshots there: captions on, on the second track, captions off. Prints the
-numbers as JSON and PASS or FAIL; the exit status is 0 only for PASS. NAME may be HOST/NAME."""
+With --shots, keeps screenshots there: captions on, on the second track, captions off; and the
+check's viewer's captures and media audio in its watch/. Prints the
+numbers as JSON and PASS, FAIL, or SKIP when it could not hear the tracks; the exit status is 0
+for PASS and SKIP. NAME may be HOST/NAME."""
 
 import argparse
 import json
 import os
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOP = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 sys.path.insert(0, os.path.join(TOP, "host", "core"))
 
-from beanjar.tuner import atsc, lineup
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
+
+import hostshell  # noqa: E402
+import mediawatch  # noqa: E402
+from beanjar.tuner import atsc, lineup  # noqa: E402
 
 BEANJAR = os.environ.get("BEANJAR", "beanjar")
+PHASE_S = 3.0  # the marks heard this long before a phase are its track's
+CHANGE_S = 5.0  # after the changeChannel's answer, the channel is on screen (the guest waits 15 s)
 
 # The guest's half: one script, so the Live TV watch it opens stays subscribed throughout. It
 # prints KEY=VALUE lines; "phase=NAME" lines are where the host takes a screenshot (it answers by
@@ -42,8 +57,9 @@ L="luna-send -n 1 -w 30000"
 U=luna://com.webos.service.utp.broadcast
 mono() { cut -d. -f1 /proc/uptime; }
 # the PIDs whose filters started in the next 5 s (the guide's section filters restart all the time,
-# so the audio filter's start is looked for among them)
-started() { for i in 1 2 3 4 5 6 7 8 9 10; do sed -n 's/.*the last PIDs //p' /proc/dtv_soc; sleep 0.5; done |
+# so the audio filter's start is looked for among them); whole seconds only: the busybox of some
+# firmware (kisscurl) takes "sleep 0.5" for no time at all
+started() { for i in 1 2 3 4 5; do sed -n 's/.*the last PIDs //p' /proc/dtv_soc; sleep 1; done |
 	tr ' ' '\n' | sort -u | tr '\n' ' '; }
 wait_go() { rm -f /tmp/tracks-go; echo "phase=$1"; t=$(mono);
 	while [ ! -e /tmp/tracks-go ] && [ $(($(mono) - t)) -lt 120 ]; do sleep 1; done; }
@@ -63,7 +79,16 @@ AM=luna://com.webos.service.applicationmanager
 $L $AM/closeByAppId '{"id":"com.webos.app.livetv"}' </dev/null >/dev/null
 sleep 5
 $L $AM/launch '{"id":"com.webos.app.livetv"}' </dev/null >/dev/null
-sleep 10
+# wait for the relaunched Live TV's own broadcast: the subtitle service names its pipeline
+# (activePipelineId). A WATCH pipeline opened before that waits ~100 s for its resources and its
+# changeChannel fails BROADCAST_ERROR_1005.
+t=$(mono)
+until $L luna://com.webos.service.legacybroadcast.subtitle/getSubtitleState '{"broadcastId":"-"}' \
+	</dev/null | grep -q '"activePipelineId": *"[^"]'; do
+	[ $(($(mono) - t)) -lt 60 ] || { echo "error=Live TV had no broadcast of its own 60 s after its relaunch"; exit 1; }
+	sleep 1
+done
+echo "livetv_broadcast_s=$(($(mono) - t))"
 luna-send -i $U/open '{"subscribe":true,"options":{"appId":"com.webos.app.livetv","windowId":"","purpose":"WATCH"}}' \
 	</dev/null > /tmp/tracks-watch.out 2>&1 &
 WATCH=$!
@@ -113,15 +138,8 @@ def env():
 
 
 def shell(name, command, timeout=60):
-    return subprocess.run(
-        [BEANJAR, "ares-shell", "--root", "-d", name, "-r", command],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        env=env(),
-        stdin=subprocess.DEVNULL,
-        check=False,
-    ).stdout
+    """The guest's stdout; a failed beanjar call is a HostCommandError (a FAIL), never an empty answer."""
+    return hostshell.shell(BEANJAR, name, command, timeout, env()).stdout
 
 
 def answer(text):
@@ -163,37 +181,88 @@ def main():
     if len(want) < 2 or not svc.get("captions"):
         print(f"FAIL: {a.channel} has no second sound track or no captions in the lineup")
         return 1
-    if a.shots:
-        os.makedirs(a.shots, exist_ok=True)
+    stream = lineup.stream_name(lu, _rf, svc)
+    codes = mediawatch.lineup_codes(a.name)
+    if not codes:
+        print("FAIL: the VM's lineup has no codes (codes = true; map-channels.py sets the key)")
+        return 1
+    tracks = mediawatch.tracks_of(codes, stream)
+    # with --shots, the viewer's captures and recording are kept there too (watch/)
+    watch = mediawatch.Watch(a.name, os.path.join(a.shots, "watch") if a.shots else None)
+    shots_dir = a.shots or watch.dir
+    os.makedirs(shots_dir, exist_ok=True)
+    watch.open()
 
     script = GUEST.replace("@NAME@", a.channel)
     p = subprocess.Popen(
-        [BEANJAR, "ares-shell", "--root", "-d", a.name, "-r", script],
+        hostshell.shell_argv(BEANJAR, a.name, script),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
         env=env(),
         stdin=subprocess.DEVNULL,
     )
-    got, shots = {}, []
+    got, shots, phases, other = {}, [], [], []
+    t_change = time.time()  # the changeChannel's answer, when it comes
     for line in p.stdout:
         line = line.rstrip("\n")
         key, _, value = line.partition("=")
         if not _:
+            other.append(line)
             continue
         got[key] = value
+        if key == "change":
+            t_change = time.time()
         if key == "phase":
-            if a.shots:
-                shot = os.path.join(a.shots, f"{len(shots) + 1:02d}-{value}.png")
-                subprocess.run(
-                    [BEANJAR, "screenshot", a.name, shot],
-                    capture_output=True,
-                    env=env(),
-                    check=False,
-                )
-                shots.append(shot)
+            t0 = time.time()
+            shot = os.path.join(shots_dir, f"{len(shots) + 1:02d}-{value}.png")
+            subprocess.run(
+                [BEANJAR, "screenshot", a.name, shot],
+                capture_output=True,
+                env=env(),
+                check=False,
+            )
+            if os.path.exists(shot):
+                shots.append(((t0 + time.time()) / 2, shot))
+            phases.append((value, t0))
             shell(a.name, "touch /tmp/tracks-go")
     p.wait(timeout=600)
+    watch.close()
+    # stderr is merged into the output: beanjar's own failure is the one line it prints
+    why = hostshell.beanjar_error(p.returncode, "\n".join(other))
+    if why:
+        raise hostshell.HostCommandError(f"beanjar shell exited {p.returncode}: {why}")
+    if watch.refused:
+        # the check's viewer has no media: the phases' screenshots are the pictures, no sound
+        seen = mediawatch.pictures([x for x in shots if x[0] >= t_change + CHANGE_S])
+        heard = []
+    else:
+        # the channel's pictures: from CHANGE_S after its changeChannel on
+        seen = mediawatch.pictures(watch.captures(since=t_change + CHANGE_S))
+        heard = watch.heard()
+    # what is on screen is reported, not judged: the second WATCH pipeline this check opens leaves
+    # Live TV without a picture (docs/research/tuner-emulation.md, W23P), so the channel is known
+    # by its sound here; run-watch.py judges the picture
+    picture, _ = mediawatch.judge_picture(seen, codes, stream)
+    picture_fails = []
+    # the track that plays before each phase: the first, the second after setAudioLanguage, the
+    # first again; the marks of the PHASE_S before it, when the change is long done
+    phase_track = {"captions": 0, "second": 1, "off": 0}
+    heard_at, sound_fails = {}, []
+    for phase, t in phases:
+        k = phase_track.get(phase)
+        if k is None or watch.refused or k >= len(tracks):
+            continue
+        got_tracks = mediawatch.track_of(heard, t - PHASE_S, t)
+        heard_at[phase] = {mediawatch.label(codes, n): c for n, c in got_tracks.items()}
+        expected = mediawatch.label(codes, tracks[k])
+        others = [mediawatch.label(codes, n) for n in got_tracks if n != tracks[k]]
+        if not got_tracks:
+            sound_fails.append(f"{phase}: nothing heard, {expected} expected")
+        elif others:
+            sound_fails.append(f"{phase}: track {expected} expected, {', '.join(others)} heard")
+    av = mediawatch.av_offset(seen, heard, codes, tracks[0]) if tracks else None
+    watch.cleanup()
 
     before = answer(got.get("audio_list", ""))
     after = answer(got.get("audio_list_after", ""))
@@ -210,12 +279,17 @@ def main():
         "pids_started_back": [hex(p) for p in pids(got.get("pids_back", ""))],
         "userdata_events": ud[-1] - ud[0] if len(ud) == 2 else None,
         "closed_caption_exist": sub.get("isClosedCaptionExist", sub.get("closedCaptionExist")),
-        "shots": shots,
+        "shots": [p for _t, p in shots] if a.shots else [],
+        "picture": picture,
+        "heard": heard_at if not watch.refused else {"not_recorded": watch.refused},
+        "av_offset_ms": av,
     }
     print(json.dumps(numbers))
     if os.environ.get("TRACKS_RAW"):
         print(json.dumps(got, indent=1))
     fails = []
+    if got.get("error"):
+        fails.append(f"the guest stopped: {got['error']}")
     if len(listed) != len(want) or not all(
         w in c or c.startswith(w[:2]) for w, (_i, c) in zip(want, listed, strict=False)
     ):
@@ -232,12 +306,18 @@ def main():
         fails.append("the service sees no captions")
     if "done" not in got:
         fails.append("the guest's script did not finish")
+    fails += picture_fails + sound_fails
     if fails:
         print("FAIL: " + "; ".join(fails))
         return 1
+    if watch.refused:
+        # the tracks heard are what this check is for: with no recording of the media audio it has
+        # not heard them, whatever the guest's filters say
+        print(f"SKIP: the tracks heard not checked ({watch.refused}); the rest passed")
+        return 0
     print("PASS")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(hostshell.guarded(main))

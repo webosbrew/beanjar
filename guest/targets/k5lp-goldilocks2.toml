@@ -1,1 +1,16 @@
 models = ["W19P"]
+
+# What scripts/regress --tv has seen this target do on the Raspberry Pi (KVM): ES 3.0 on the Pi's V3D under the TV's 3.2.
+# Media APIs seen passing on W19P firmware, scripts/regress --tv --media, the current judges:
+# - audio, web, smp, ndl1 and lgnc in run pre5-media-a4 on a ROCK Pi 4 (KVM).
+[capabilities]
+gles = { state = "works", version = "3.2" }
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.ndl1 = "works"
+media.lgnc = "works"
+capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture.so.1 in rootfs.pak, bsppart-dvb.pak, fonts.pak, license.pak, otncabi-dvb.pak, otycabi-dvb.pak, tvservice-dvb.pak" }
+capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }
+media.ndl2 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectMediaLoad, NDL_DirectMediaUnload" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, bsppart-dvb.pak, fonts.pak, license.pak, otncabi-dvb.pak, otycabi-dvb.pak, tvservice-dvb.pak" }

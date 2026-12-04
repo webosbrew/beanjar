@@ -3,16 +3,22 @@
 """Other machines' VMs: the CLI runs the remote machine's own `beanjar ... --json` over plain SSH
 (host/core/README.md, "Several machines"; docs/dev/architecture/manager.md, "Several machines").
 
-No server, no daemon and no protocol of ours: a host is a name and an ssh:// URI in this machine's
-config.toml ([hosts.NAME]); a call is the system `ssh` running `beanjar COMMAND ...` there, its
-stdout parsed here, its stderr passed on. The one function that touches the network is
-`transport`; the tests replace it."""
+No server and no daemon: a host is a name and an ssh:// URI in this machine's config.toml
+([hosts.NAME]); a call is the system `ssh` running `beanjar COMMAND ...` there, its stdout parsed
+here, its stderr passed on. The one function that touches the network is `transport`; the tests
+replace it.
+
+What the two beanjars say to each other is one protocol, numbered compat.PROTOCOL
+(docs/dev/architecture/manager.md, "The protocol between hosts"): before anything runs on a host,
+check_protocol compares its number (its `beanjar --version --json`, identity) with this one's and
+refuses another."""
 
 import json
 import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -34,8 +40,22 @@ ALIVE_INTERVAL = 5
 ALIVE_COUNT = 3
 VERSION_TIMEOUT = 10  # seconds the version probe of a forwarded command may take (identity)
 PERSIST = 60  # seconds a shared connection stays open after its last use
+COPY_CHUNK = 1 << 20  # bytes of a file object transport writes at a time
 LIST_TIMEOUT = 30  # seconds a remote list (or a name probe) may take: then the host is left out
 REMOTE_PROGRAM = "beanjar"
+
+
+class HostUri(str):
+    """A host's URI (the string every remote call takes) that also says the host's library: the
+    library path on that host its beanjar is told with --library (the host's `library` in
+    [hosts.NAME]; None: its own default)."""
+
+    library = None
+
+    def __new__(cls, uri, library=None):
+        self = super().__new__(cls, uri)
+        self.library = library
+        return self
 
 
 class HostError(Error):
@@ -45,6 +65,22 @@ class HostError(Error):
         super().__init__(f"host {host}: {reason}")
         self.host = host
         self.reason = reason
+
+
+class ProtocolError(HostError):
+    """A host whose beanjar speaks another cross-host protocol than this one (check_protocol)."""
+
+    def __init__(self, host, found, expected):
+        known = isinstance(found, int) and not isinstance(found, bool)
+        newer = known and found > expected
+        Error.__init__(
+            self,
+            f"{host} runs protocol {found if known else 'none'}, this machine {expected}: "
+            f"update {'this machine' if newer else host}",
+        )
+        self.host = host
+        self.reason = str(self)
+        self.protocol = {"host": host, "found": found if known else None, "expected": expected}
 
 
 class Target(NamedTuple):
@@ -95,20 +131,27 @@ def hosts():
             parse_uri(entry["uri"])
         except Error as e:
             raise Error(f"{path}: [hosts.{name}]: {e}") from None
-        found[name] = entry["uri"]
+        library = entry.get("library")
+        if library is not None and (not isinstance(library, str) or not os.path.isabs(library)):
+            raise Error(f"{path}: [hosts.{name}]: library must be an absolute path on the host")
+        found[name] = HostUri(entry["uri"], library)
     return found
 
 
-def add_host(name, uri):
+def add_host(name, uri, library=None):
+    """Add host name at uri; library, the absolute path of the library its beanjar works in
+    (beanjar is told --library PATH there), else the host's own default."""
     check_name(name)
     parse_uri(uri)
+    if library is not None and not os.path.isabs(library):
+        raise Error(f"the host's library {library!r} is not an absolute path (on the host)")
     cfg = base.read_toml(hostconfig.global_config_path(), {})
     table = cfg.setdefault("hosts", {})
     if name in table:
         raise Error(
             f"host {name} exists ({table[name].get('uri')}): beanjar host remove {name} first"
         )
-    table[name] = {"uri": uri}
+    table[name] = {"uri": uri, **({"library": library} if library else {})}
     hostconfig.write_global_config(cfg)
 
 
@@ -139,18 +182,41 @@ def control_dir():
 
 
 def ssh_argv(uri, remote_argv, control=None, tty=False):
-    """The ssh command line that runs `beanjar REMOTE_ARGV` on the host of uri (shell_argv)."""
-    return shell_argv(uri, shlex.join([REMOTE_PROGRAM, *remote_argv]), control, tty)
+    """The ssh command line that runs `beanjar REMOTE_ARGV` on the host of uri (shell_argv), with
+    --library PATH first where the host has a library of its own (HostUri)."""
+    library = getattr(uri, "library", None)
+    front = ["--library", library] if library else []
+    return shell_argv(uri, shlex.join([REMOTE_PROGRAM, *front, *remote_argv]), control, tty)
 
 
 def shell_argv(uri, command, control=None, tty=False):
     """The ssh command line that runs the shell command on the host of uri: no prompts, a
     connect timeout, and one connection shared by the calls of the next PERSIST seconds. No
     terminal (-T), or with tty one (-t: an interactive tool on this side's terminal)."""
+    return _ssh_argv(uri, ["-t" if tty else "-T"], [command], control)
+
+
+def stream_argv(uri, socket_path, control=None):
+    """The ssh command line that connects its stdin and stdout to the Unix socket at the absolute
+    socket_path on the host of uri (ssh -W): a stream forward on the shared connection, with no
+    program run on the host. A socket that is not there, or not served, refuses the open
+    (status 255, STREAM_REFUSED on stderr)."""
+    return _ssh_argv(uri, ["-W", socket_path], [], control)
+
+
+STREAM_REFUSED = "open refused by peer"
+
+
+def stream_refused(status, stderr):
+    """Whether an ssh -W (stream_argv) ended because the socket on the host would not take it."""
+    return status == 255 and STREAM_REFUSED in (stderr or "")
+
+
+def _ssh_argv(uri, mode, command, control):
     t = parse_uri(uri)
     argv = [
         "ssh",
-        "-t" if tty else "-T",
+        *mode,
         "-o",
         "BatchMode=yes",
         "-o",
@@ -170,7 +236,7 @@ def shell_argv(uri, command, control=None, tty=False):
         argv += ["-p", str(t.port)]
     if t.user:
         argv += ["-l", t.user]
-    return argv + ["--", t.host, command]
+    return argv + ["--", t.host, *command]
 
 
 def control_argv(uri, op, *args, control=None):
@@ -219,7 +285,8 @@ def ensure_master(name, uri):
 
 
 def transport(argv, stdin=None, on_stderr=None, timeout=None):
-    """Runs argv: (status, stdout bytes, stderr text). stdin (bytes) is written to it; on_stderr,
+    """Runs argv: (status, stdout bytes, stderr text). stdin (bytes, or a file object, copied in
+    pieces: an image too big for memory) is written to it; on_stderr,
     if given, is called with each stderr line as it comes. A status from a signal is negative."""
     proc = subprocess.Popen(
         argv,
@@ -245,7 +312,11 @@ def transport(argv, stdin=None, on_stderr=None, timeout=None):
     try:
         if stdin is not None:
             try:
-                proc.stdin.write(stdin)
+                if isinstance(stdin, bytes | bytearray):
+                    proc.stdin.write(stdin)
+                else:
+                    while piece := stdin.read(COPY_CHUNK):
+                        proc.stdin.write(piece)
                 proc.stdin.close()
             except BrokenPipeError:
                 pass
@@ -283,7 +354,14 @@ def remote_error(text):
 
 def call(name, uri, argv, stdin=None, on_stderr=None, timeout=None):
     """Runs `beanjar ARGV` on host name (uri): (status, stdout bytes, stderr text) of the remote
-    beanjar. A host that cannot be reached, or has no beanjar, is a HostError."""
+    beanjar. A host that cannot be reached, or has no beanjar, is a HostError; one of another
+    protocol is refused before ARGV runs (check_protocol)."""
+    check_protocol(name, uri)
+    return _call(name, uri, argv, stdin, on_stderr, timeout)
+
+
+def _call(name, uri, argv, stdin=None, on_stderr=None, timeout=None):
+    """call, unchecked: the identity probe's."""
     rc, out, err = transport(ssh_argv(uri, argv), stdin, on_stderr, timeout)
     if rc == 255:
         seen = on_stderr is not None and err.strip()
@@ -306,7 +384,9 @@ def call(name, uri, argv, stdin=None, on_stderr=None, timeout=None):
 
 def shell(name, uri, command, stdin=None, timeout=None):
     """The stdout of a shell command run on host name (a helper step: a temporary directory, a
-    copy); its failure, or the host's, is a HostError."""
+    copy); its failure, or the host's, is a HostError, and a host of another protocol is refused
+    (check_protocol)."""
+    check_protocol(name, uri)
     rc, out, err = transport(shell_argv(uri, command), stdin, None, timeout)
     if rc:
         reason = err.strip().removeprefix("ssh: ") or f"exited with status {rc}"
@@ -316,8 +396,14 @@ def shell(name, uri, command, stdin=None, timeout=None):
 
 def attach(name, uri, argv, tty=False):
     """Runs `beanjar ARGV` on host name with this process's stdin, stdout and stderr (a terminal
-    with tty): its exit status, as ssh gives it."""
-    return subprocess.call(ssh_argv(uri, argv, tty=tty))
+    with tty), by replacing this process with ssh: no Python parent waits on it, and ssh's exit
+    status and signals are the command's own. It does not return; a host of another protocol is
+    refused before (check_protocol)."""
+    check_protocol(name, uri)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    argv = ssh_argv(uri, argv, tty=tty)
+    os.execvp(argv[0], argv)
 
 
 def own(vm):
@@ -326,33 +412,28 @@ def own(vm):
     return f"{LOCAL}/{vm}"
 
 
-def call_json(name, uri, argv, timeout=LIST_TIMEOUT):
+def call_json(name, uri, argv, timeout=LIST_TIMEOUT, checked=True):
     """The JSON a successful `beanjar ARGV --json` on the host prints. Anything else is a
-    HostError: a failed command (a usage error: an older beanjar, to update), output that is not
-    JSON."""
-    rc, out, err = call(name, uri, [*argv, "--json"], timeout=timeout)
-    if rc == 2:
-        reason = remote_error(err) or "usage error"
-        raise HostError(name, f"{reason} (is it an older beanjar? update it on the host)")
+    HostError: a failed command, output that is not JSON. checked False skips check_protocol (the
+    version probe itself)."""
+    rc, out, err = (call if checked else _call)(name, uri, [*argv, "--json"], timeout=timeout)
     if rc != 0:
         raise HostError(name, remote_error(err) or f"beanjar exited with status {rc}")
     try:
         return json.loads(out)
     except ValueError:
-        raise HostError(
-            name, "its beanjar printed no JSON (is it an older beanjar? update it on the host)"
-        ) from None
+        raise HostError(name, "its beanjar printed no JSON") from None
 
 
-def identity(name, uri):
-    """Host name's `beanjar --version --json` object (cli.common.version_info; an older beanjar
-    gives {"name", "version"} only), or None when it cannot be asked or answers with no object.
-    Kept for PERSIST seconds in control_dir(), so that a run of commands asks once; a host that
-    does not answer within VERSION_TIMEOUT is kept as None too, so that it delays one command a
-    minute at most."""
+def identity(name, uri, fresh=False):
+    """Host name's `beanjar --version --json` object (cli.common.version_info): {} when its beanjar
+    answers with anything else (it says no protocol), None when it cannot be asked (no connection,
+    no beanjar there). Kept for PERSIST seconds in control_dir(), so that a run of commands asks
+    once (fresh: asked again all the same); a host that does not answer within VERSION_TIMEOUT is
+    kept as None too, so that it delays one command a minute at most."""
     path = os.path.join(control_dir(), f"version-{name}.json")
     try:
-        if time.time() - os.stat(path).st_mtime < PERSIST:
+        if not fresh and time.time() - os.stat(path).st_mtime < PERSIST:
             with open(path) as f:
                 cached = json.load(f)
             if isinstance(cached, dict) and cached.get("uri") == uri:
@@ -360,11 +441,16 @@ def identity(name, uri):
     except (OSError, ValueError):
         pass
     try:
-        info = call_json(name, uri, ["--version"], timeout=VERSION_TIMEOUT)
+        rc, out, _err = _call(name, uri, ["--version", "--json"], timeout=VERSION_TIMEOUT)
     except Error:
         info = None
-    if not isinstance(info, dict):
-        info = None
+    else:
+        try:
+            info = json.loads(out) if rc == 0 else {}
+        except ValueError:
+            info = {}
+        if not isinstance(info, dict):
+            info = {}
     try:
         with open(path + ".tmp", "w") as f:
             json.dump({"uri": uri, "info": info}, f)
@@ -372,6 +458,20 @@ def identity(name, uri):
     except OSError:
         pass  # a cache only
     return info
+
+
+def check_protocol(name, uri):
+    """Refuses host name (a ProtocolError) when its beanjar's protocol (identity's "protocol";
+    none from a beanjar that predates the number) is not compat.PROTOCOL. A refusal from the kept
+    identity is asked again first: the host may just have been updated. A host that cannot be
+    asked passes: the command's own call says why."""
+    from ..guestside import compat
+
+    info = identity(name, uri)
+    if info is not None and info.get("protocol") != compat.PROTOCOL:
+        info = identity(name, uri, fresh=True)
+    if info is not None and info.get("protocol") != compat.PROTOCOL:
+        raise ProtocolError(name, info.get("protocol"), compat.PROTOCOL)
 
 
 def list_rows(name, uri, show_all=False):

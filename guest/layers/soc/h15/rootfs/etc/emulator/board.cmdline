@@ -1,0 +1,57 @@
+# Board parameters the LG bootloader (lxboot) puts on the kernel command line, parsed by
+# libdile_boardinfo, tvservice and the Upstart jobs. The initramfs appends these to the real
+# cmdline and bind-mounts the result over /proc/cmdline inside webOS.
+# Formats and order follow W15H's lxboot (V4.01.19, an AArch64 image) format strings; the values
+# describe a 55UF950V, a model that runs W15H, in W15H's own encodings; they are not read from a
+# real set. lxboot's kernel-only parameters (root=, mem=, lpj=, console=, rootwait, sbkey=,
+# skew_tick=1, the kdrv_lg1210.h15_pms_* defaults it leaves out) are left out, and so are
+# portProtection, factory and the snapshot/art parameters, which it adds only in those modes.
+#
+# rev=1 is a constant in this lxboot, bver= its own version (sver=, the first-stage loader's, is
+# left out). chip= is <family><rev>: lxboot reads A0, A1 or B0 from the chip, but
+# libdile_boardinfo's table and tvservice's SoC revisions know only H15A1 and H15B0, so B0.
+# mknod.conf creates the /etc/device_table nodes only with devtmpfs.mount=1.
+ethaddr=a8:23:fe:12:34:56 rev=1 chip=H15B0 bver=4.01.19 devtmpfs.mount=1
+# 0x + 9 hex digits; parsers drop the last 2 digits and read KB. 7.5 GB eMMC, as the others (the
+# state disks' sizes are the launcher's, not this)
+emmc_size=0x1d2000000
+# 11 model-option straps, '0'/'1' each, as W15H's lxboot reads its GPIOs 3 4 5 6 9 10 11 12 13 14
+# 15: "10" EU, '0' a UD panel, '1' no external EDID chip, "01" an URSA9 FRC chip, "01" T2+S single
+# tuner, '0' no optical output strap, '1' not the 8K 98UF9800, '0' the last (printed only). No DDR
+# or panel-row straps on H15. The URSA: a UD set needs its FRC chip for the screen mute
+# (tvservice's DIL_VBE_DISP_SetMute fails a UD panel without OSA_MD_IsSupport_URSA, so tv.power's
+# turnOnAv and turnOffAv would answer POWER_ERROR_0005), and W15H's RELEASE.cfg names the URSA9's
+# DDC ("[i2c]FRCURSA9DDC:3:0x48:1") beside both ursa9 and ursa11 paks; which one a 55UF950V has
+# is not in the firmware, so the URSA9 is inferred from that DDC entry. The emulator models no FRC chip: its DDC writes go unanswered.
+modelopt=10010101010
+# 18 digits, as this lxboot prints them for those straps and W15H's tvservice (SystemHdrInit)
+# decodes them: EU (d0 2), no external EDID (d1 0), V-by-One (d2 2, a constant), UD (d3 2), FRC
+# (d4 1: with an URSA), panel type NONE (d5 4: lxboot prints V12-V14 only from a paneltype env,
+# which a stock set's is not in the firmware), T2+S single (d8 1, gmodelopt_H15_tuner_comb[EU][1]),
+# DDR 3 GB (d11 4, a constant in lxboot: DDR_SIZE_3G), URSA present (d13 1), graphic resolution
+# 1920x1080 (d14 2: the OSD plane stays FHD on the UHD set), URSA9 (d17 2)
+hwopt=202214001004012002
+# lxboot prints 8 tool option words, ToolOption1..7 and ToolOption9 (W15M's layout), which the
+# launcher programs into a new EEPROM (host/core/beanjar/board/nvm.py, targets.py's Nvm). From
+# W15H's RELEASE.cfg (series TOOL_UF95, the firmware's factory default, OSA_MD_InitToolOption)
+# with the model's inch and tool type, by host/tools/research/model-config.py:
+# Opt1 34470 = INCH_55, TOOL_UF95, maker LGD, LVDS bit 1; Opt2 12818 = external video input row 2
+# (HDMI x3, component, SCART, AV), audio index 1, edge LED, USB field 2 (three ports), the SIL9679
+# HDMI switch; Opt3 25274 = AMP_NTP15_3AMP, headphone, logo light, DVR ready, ISF, dual view, local
+# dimming and its menu; Opt4 19737 = demodulators TCS_COMBO, DVB_SI2169C, SI2178B, sub digital 6,
+# SI2151 (no tuner or demodulator chip is modelled); Opt5 11044 = wifi 11ac combo, camera ready,
+# the built-in MR15 Magic Remote, mirror mode, component/RCA common, 3D in 2D/3D, scanning
+# backlight; Opt6 2374 = backlight 70 as the factory scales it, motion eye care MIDDLE1, audio
+# power 1, speaker wattage 1; Opt7 47247 = the MAC, ESN, CI and Widevine keys, EDID DTS, edge LED
+# bar 6, 100/120 Hz PWM; ToolOption9 0.
+ToolOpt=34470:12818:25274:19737:11044:2374:47247:0
+# 4 = EU
+countryGrp=4
+# 3 = DEBUG, 4 = EVENT, 5 = RELEASE (webOS 2's lginit_app and tvservice jobs start the reboot job
+# when they end in RELEASE)
+debugMode=3
+# modelName <= 12 chars, serialNum <= 16 chars (lxboot field sizes)
+modelName=55UF950V-ZA serialNum=505RAXX00001
+# lxboot always ends with cmdEnd. It also guarantees a space after every value: tvservice and
+# libdile_crypto copy emmc_size= and ethaddr= up to the next space.
+cmdEnd

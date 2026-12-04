@@ -1,8 +1,78 @@
 // SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* The properties of Realtek's GstOMXVideoDec and GstOMXAudioDec on W19P, W20L and W21P, with
- * those its GstVideoDecoder and GstAudioDecoder add, in their installation order (the stock
- * classes' GParamSpecs, read under qemu-user as for rtkomxclasses.h). */
+/* The properties of Realtek's GstOMXVideoDec and GstOMXAudioDec on W16P, W17P, W19P, W20L and W21P,
+ * with those its GstVideoDecoder and GstAudioDecoder add, in their installation order (the stock
+ * classes' GParamSpecs, read under qemu-user as for rtkomxclasses.h). W16P's and W17P's were
+ * read in the live guest (the stock plugins loaded by the firmware's own GStreamer, the classes'
+ * templates and GParamSpecs printed), where the stock instances are made too. */
+#if RTK_REL == 16
+/* W16P */
+static const struct prop_def vprops[] = {
+    {"resource-info", "Hold resource values for resource manager query", PROP_STRUCTURE, 0, NULL,
+     0},
+    {"decoded-size",
+     "The total amount of video decoder element's decoded video es after constructing pipeline or "
+     "flushing pipeline",
+     G_TYPE_UINT64, 0, NULL, R},
+    {"undecoded-size", "video decoder element's total undecoded data", G_TYPE_UINT64, 0, NULL, R},
+    {"app-type", "The application type", G_TYPE_STRING, 0, NULL, 0},
+    {"svp-version", "The version of secure video path", G_TYPE_UINT, 0, NULL, 0},
+    {"server-side-trick", "Server side trick playing; Decodes key frames only", G_TYPE_BOOLEAN, 0,
+     NULL, 0},
+};
+static const struct prop_def aprops[] = {
+    {"min-latency", "Aggregate output data to a minimum of latency time (ns)", G_TYPE_INT64, 0,
+     NULL, 0},
+    {"tolerance", "Perfect ts while timestamp jitter/imperfection within tolerance (ns)",
+     G_TYPE_INT64, 0, NULL, 0},
+    {"plc", "Perform packet loss concealment (if supported)", G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"resource-info", "Hold resource values for resource manager query", PROP_STRUCTURE, 0, NULL,
+     0},
+    {"decoded-size",
+     "The total amount of audio decoder element's decoded audio es after constructing pipeline or "
+     "flushing pipeline",
+     G_TYPE_UINT64, 0, NULL, R},
+    {"undecoded-size", "audio decoder element's total undecoded data", G_TYPE_UINT64, 0, NULL, R},
+    {"app-type", "Set application type", G_TYPE_STRING, 0, NULL, 0},
+    {"dts-seamless", "Specific if DTS audio codec stream's data block size is not constant",
+     G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"dual-mono", "Specific the output mode if it's dual-mono stream", G_TYPE_UINT, 0, NULL, 0},
+};
+#endif
+#if RTK_REL == 17
+/* W17P */
+static const struct prop_def vprops[] = {
+    {"resource-info", "Hold resource values for resource manager query", PROP_STRUCTURE, 0, NULL,
+     0},
+    {"decoded-size",
+     "The total amount of video decoder element's decoded video es after constructing pipeline or "
+     "flushing pipeline",
+     G_TYPE_UINT64, 0, NULL, R},
+    {"undecoded-size", "video decoder element's total undecoded data", G_TYPE_UINT64, 0, NULL, R},
+    {"app-type", "The application type", G_TYPE_STRING, 0, NULL, 0},
+    {"svp-version", "The version of secure video path", G_TYPE_UINT, 0, NULL, 0},
+    {"server-side-trick", "Server side trick playing; Decodes key frames only", G_TYPE_BOOLEAN, 0,
+     NULL, 0},
+};
+static const struct prop_def aprops[] = {
+    {"min-latency", "Aggregate output data to a minimum of latency time (ns)", G_TYPE_INT64, 0,
+     NULL, 0},
+    {"tolerance", "Perfect ts while timestamp jitter/imperfection within tolerance (ns)",
+     G_TYPE_INT64, 0, NULL, 0},
+    {"plc", "Perform packet loss concealment (if supported)", G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"resource-info", "Hold resource values for resource manager query", PROP_STRUCTURE, 0, NULL,
+     0},
+    {"decoded-size",
+     "The total amount of audio decoder element's decoded audio es after constructing pipeline or "
+     "flushing pipeline",
+     G_TYPE_UINT64, 0, NULL, R},
+    {"undecoded-size", "audio decoder element's total undecoded data", G_TYPE_UINT64, 0, NULL, R},
+    {"app-type", "Set application type", G_TYPE_STRING, 0, NULL, 0},
+    {"dts-seamless", "Specific if DTS audio codec stream's data block size is not constant",
+     G_TYPE_BOOLEAN, 0, NULL, 0},
+    {"dual-mono", "Specific the output mode if it's dual-mono stream", G_TYPE_UINT, 0, NULL, 0},
+};
+#endif
 #if RTK_REL == 19
 /* W19P */
 static const struct prop_def vprops[] = {

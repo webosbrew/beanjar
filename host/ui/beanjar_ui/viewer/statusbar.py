@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The status bar: CPU, GPU, memory, Disk and Network indicators on the right with numbers in
 tooltips (the layout is ui/statusbar.blp and ui/statusfield.blp), styled as a libadwaita bottom bar. The Remote toggle and the window's buttons are in the window's header
-bar. Nothing in it takes keyboard focus."""
+bar; the device buttons (USB, Sound, Tuner; devices_ui.py) are in this bar, left of the indicators. For a VM on another
+host the bar has the link field alone, its signal bars from link.py. Nothing in it takes keyboard focus."""
 
 import gi
 
@@ -14,6 +15,7 @@ from gi.repository import Gdk, Graphene, Gtk  # noqa: E402
 from . import stats as statslib  # noqa: E402
 from . import statusfmt as fmt  # noqa: E402
 from . import ui  # noqa: E402
+from .link import tooltip as link_tooltip  # noqa: E402
 
 # libadwaita's colours (its CSS variables): the bar is coloured as a header bar, as a
 # ToolbarView's bottom bar would be. An indicator is dimmed idle, dimmer unavailable, and in its
@@ -31,7 +33,15 @@ CSS = """
   color: oklab(from var(--accent-purple) var(--standalone-color-oklab)); }
 .wv-statusbar .field.active.memory .meter {
   color: oklab(from var(--accent-blue) var(--standalone-color-oklab)); }
+.wv-statusbar .device { padding: 0; min-height: 0; min-width: 0; }
+.wv-statusbar .device > button { padding: 0; min-height: 0; min-width: 0; background: none;
+                                 box-shadow: none; color: inherit; }
+.wv-statusbar .device image { opacity: 0.55; }
+.wv-statusbar .device:hover image, .wv-statusbar .device:checked image { opacity: 1; }
 .wv-statusbar .field.off image, .wv-statusbar .field.off .meter { opacity: 0.25; }
+.wv-statusbar .field.link.bars-3 image { opacity: 1; color: var(--success-color); }
+.wv-statusbar .field.link.bars-2 image { opacity: 1; }
+.wv-statusbar .field.link.bars-1 image { opacity: 1; color: var(--warning-color); }
 """
 KINDS = ("cpu", "gpu", "memory", "disk", "net")  # a field's style class, in statslib's order
 
@@ -123,8 +133,19 @@ class StatusBar(Gtk.Box):
     memory = Gtk.Template.Child()
     disk = Gtk.Template.Child()
     net = Gtk.Template.Child()
+    link = Gtk.Template.Child()
+    devices_box = Gtk.Template.Child()
+    usb_button = Gtk.Template.Child()
+    usb_popover = Gtk.Template.Child()
+    sound_button = Gtk.Template.Child()
+    sound_popover = Gtk.Template.Child()
+    tuner_button = Gtk.Template.Child()
+    tuner_popover = Gtk.Template.Child()
 
-    def __init__(self, stats):
+    def __init__(self, stats, link_host=None):
+        """link_host: a VM on another host's, whose bar has the link field (update_link) instead of
+        the indicators, which read the VM's run directory on this machine; the indicators of the
+        host's numbers (stats.fed) show beside it once they come."""
         super().__init__()
         provider = Gtk.CssProvider()
         provider.load_from_string(CSS)
@@ -134,9 +155,34 @@ class StatusBar(Gtk.Box):
         # in statslib's order
         self.fields = [self.cpu, self.gpu, self.memory, self.disk, self.net]
         self.stats = stats
-        self.update()
+        self.link_host = link_host
+        if link_host:
+            for f in self.fields:
+                f.set_visible(False)  # until the host's numbers come (update)
+            self.link.set_visible(True)
+            self.update_link(None)
+        else:
+            self.update()
+
+    def update_link(self, reading):
+        """The link field for link.Reading reading (None: nothing measured yet)."""
+        bars = reading.bars if reading else 0
+        self.link.icon.set_from_icon_name(f"beanjar-link-{bars}-symbolic")
+        self.link.set_css_classes(["field", "link", f"bars-{bars}"] + ([] if bars else ["off"]))
+        self.link.set_tooltip_text(
+            link_tooltip(reading, self.link_host)
+            if reading
+            else f"Connection to {self.link_host}: not measured yet"
+        )
 
     def update(self):
+        if self.link_host:
+            fed = bool(self.stats and self.stats.fed)
+            for kind, f in enumerate(self.fields):
+                f.set_visible(fed)
+                if fed:
+                    f.update(self.stats.src[kind], kind)
+            return
         for kind, f in enumerate(self.fields):
             f.update(self.stats.src[kind] if self.stats else statslib.Source(), kind)
             if not self.stats:

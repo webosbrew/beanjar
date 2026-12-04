@@ -1,0 +1,40 @@
+# The board of H18M (02.00.70, HE_IDD_H18M_AHAAAAAA, goldilocks-gayasan 4.0.0), a hotel set on
+# M16PP, in the format of guest/layers/soc/m16pp/rootfs/etc/emulator/board.cmdline (W18H's lxboot);
+# every value is H18M's own, none W18H's. H18M's EPK ships its own lxboot (V4.03.65, commercial),
+# which the collection does not hold: it prints 18 straps, a 24-digit hwopt= and, after
+# serialNum=, MicomHWOpt=, commercial=y and SubPlatformType=.
+#
+# No retail model is known for this line (the models DB has none): RELEASE.cfg's tool type is
+# TOOL_SK85, INCH_65, its factory default Korean (szCountryGroupCode KR, BOARD_M16PP_ATSC_KR), kept
+# as it is: the region is the firmware's own. The values are host/tools/research/model-config.py's
+# from H18M's own tables with --set tuner=none (the ATSC demodulator is ToolOpt4's), given "65SK85"
+# (that tool type and inch) as its model input only; they are not read from a real set.
+ethaddr=a8:23:fe:12:34:56 rev=1 chip=M16PC0 bver=4.03.65 devtmpfs.mount=1
+# 7.5 GB eMMC, as the others (the state disks' sizes are the launcher's, not this)
+emmc_size=0x1d2000000
+# 18 straps (H18M's lxboot reads 18; W18H's 16): the DDR and panel straps as the target's board
+# (DDR 1.5 GB, a UD FRC V-by-One panel: the 65" SK85 class), the others 0, the default
+modelopt=001001000000000000
+# 24 digits, as H18M's lxboot prints them (its format: 24 %x). Digits 0-17 as H18M's tvconfig-gen
+# (SystemHdrInit) decodes them for the KR group (d0 1, gmodelopt_country_type), V-by-One UD, panel
+# V18, no DVB tuner, DDR 1.5 GB, graphic resolution 2, the tool's proposal; digits 18-21 the
+# commercial fields H18M's tvconfig-gen and libdile_boardinfo read: d18 1 (commer micom NEC, chip
+# TI: lxboot prints 1 or 3, never 0), d19 0 (lxboot never sets the hotel platform digit), d20 0
+# (no set-top box), d21 0; d22 and d23 0.
+hwopt=102217000003002000100000
+# 9 tool option words (TOOL_OPTIONn_T of H18M's tvservice), RELEASE.cfg's SK85 defaults: ToolOpt1
+# 65777 = INCH_65, TOOL_SK85; ToolOpt3 AMP_NTP7518_2AMP (RELEASE.cfg "[i2c]NTP2AMP_M:1:0x54" and
+# "_W:1:0x56", the target's), the one-key local key; ToolOpt8 1106048 the commercial options
+# (PROIDIOM_SW, splash image, dual tuner, external speaker)
+ToolOpt=65777:119603299:385363:64818:117029:134027:942731:1106048:2236550
+# 1 = KR (libdile_boardinfo's group)
+countryGrp=1
+# 3 = DEBUG, as every board here
+debugMode=3
+# modelName and serialNum: the firmware's default ModelInfoDB record's (tvservice's gModelInfoDB,
+# "WEBOS4.0" and "SKJY1107"), what a blank set holds; no retail name is known. A VM's own SERIAL
+# replaces the serial.
+modelName=WEBOS4.0 serialNum=SKJY1107
+# lxboot's commercial words, always printed (MicomHWOpt=, the micom's own answer, is left out)
+commercial=y SubPlatformType=0
+cmdEnd

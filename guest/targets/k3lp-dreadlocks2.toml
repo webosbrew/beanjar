@@ -1,5 +1,19 @@
 models = ["W17P"]
 
+# Media APIs seen passing on W17P firmware, scripts/regress --tv --media, the current judges:
+# - audio in run media-m1 on the Raspberry Pi (KVM).
+# - H.264 with <video> and Media Source, smp, ndl1 and lgnc in run om-final2-k3lp on the Raspberry Pi (KVM).
+[capabilities]
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.ndl1 = "works"
+media.lgnc = "works"
+capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture.so.1 in rootfs.pak, bsppart.pak, fonts.pak, license.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }
+media.ndl2 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectMediaLoad, NDL_DirectMediaUnload" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, bsppart.pak, fonts.pak, license.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+
 # W17P dreadlocks2 (06.10.75, "dreadlocks2-dudhwa" 3.9.3, HE_DTV_W17P_AFADABAA, the DVB build; no
 # ATSC build of W17P exists): dreadlocks2's paks, mount points and EEPROM layout (W17P's tvservice
 # places its ModelInfoDB, ToolOptionDB and ContinentOptionDB as W17H's). Its partition table is

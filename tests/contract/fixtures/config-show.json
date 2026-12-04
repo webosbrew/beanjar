@@ -1,0 +1,40 @@
+{
+  "note": "beanjar config show local/NAME --json on the host (cli/settings.py): remote.has_vm's probe, the manager's settings (manager/hosts.py), clone",
+  "sample": {
+    "fw": null,
+    "broadcast": null,
+    "model": null,
+    "country": null,
+    "mem": null,
+    "smp": 4,
+    "free_page_reporting": null,
+    "userland": null,
+    "guest_kernel": null,
+    "hwdec": null,
+    "debug_mode": null,
+    "updatable": null,
+    "try_capabilities": null,
+    "layers": [
+      "normal",
+      "gl"
+    ],
+    "link": "nat",
+    "mode": "mitm",
+    "display": "dbus",
+    "gpu": null,
+    "audio": "dbus",
+    "mac": "a8:23:fe:00:00:01",
+    "serial": "000AAAA00000",
+    "listen": null,
+    "forward": null,
+    "address": null,
+    "lan_access": null,
+    "lg_services": null,
+    "mitm_flows": null,
+    "mitm_flow_bytes": null,
+    "tv_volume": null,
+    "tags": [
+      "contract"
+    ]
+  }
+}

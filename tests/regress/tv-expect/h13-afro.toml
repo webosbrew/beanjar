@@ -176,12 +176,11 @@ tas = []
 [audio]
 alsa_hw = { device = "hw:0,6", present = true, source = "rootfs.pak:/etc/pulse/system.pa: pcm_output is module-alsa-sink device=hw:0,6; player rootfs.pak:/usr/bin/aplay" }
 api = { present = true, source = "com.webos.audio by usr/share/ls2/roles/prv/com.webos.audio.json, usr/share/ls2/roles/pub/com.webos.audio.json -> /usr/sbin/audiod; getVolume, setMuted, volumeUp, volumeDown in rootfs.pak:/usr/sbin/audiod (and 5 libraries of the firmware they NEED); player rootfs.pak:/usr/bin/pacat" }
-aplay = { present = true, source = "rootfs.pak:/etc/asound.conf: pcm.!default type pulse, device pdefaultapp; player rootfs.pak:/usr/bin/aplay" }
 readback = { source = "no master/getVolume in the firmware (no usr/share/luna-service2/api-permissions.d/com.webos.service.audio.api.json)", uri = "luna://com.webos.audio/getVolume" }
 service = "luna://com.webos.audio"
 webaudio = { level_db = 0.0, level_source = "rootfs.pak:/usr/lib/libQt5WebKit.so.5.0.0 names no LG device for its ALSA output (pdefaultapp, at 0 dB as pcm_output)", present = true, source = "rootfs.pak:/usr/lib/libQt5WebKit.so.5.0.0 names AudioContext" }
 
-[decode]
+[web]
 "file.av1" = { present = false, source = "rootfs.pak:/mnt/lg/res/lglib/gstreamer-1.0/libgstlxvdecbin-1.0.so: no video/x-av1 in its pad caps; rootfs.pak:/mnt/lg/res/lglib/gstreamer-1.0/libgstadecsink-1.0.so: no audio/x-opus in its pad caps" }
 "file.h264" = { present = true, source = "rootfs.pak:/usr/lib/gstreamer-1.0/libgstisomp4.so; rootfs.pak:/mnt/lg/res/lglib/gstreamer-1.0/libgstlxvdecbin-1.0.so pad caps name video/x-h264 at 0x856e; rootfs.pak:/mnt/lg/res/lglib/gstreamer-1.0/libgstadecsink-1.0.so pad caps name audio/mpeg at 0x2013c" }
 "file.hevc" = { present = true, source = "rootfs.pak:/usr/lib/gstreamer-1.0/libgstisomp4.so; rootfs.pak:/mnt/lg/res/lglib/gstreamer-1.0/libgstlxvdecbin-1.0.so pad caps name video/x-h265 at 0x857b; rootfs.pak:/mnt/lg/res/lglib/gstreamer-1.0/libgstadecsink-1.0.so pad caps name audio/mpeg at 0x2013c" }
@@ -195,13 +194,35 @@ webaudio = { level_db = 0.0, level_source = "rootfs.pak:/usr/lib/libQt5WebKit.so
 "mse.vp9-opus" = { present = false, source = "rootfs.pak:/usr/lib/libQt5WebKit.so.5.0.0 names no vp09 or vp9 codec string; rootfs.pak:/mnt/lg/res/lglib/gstreamer-1.0/libgstlxvdecbin-1.0.so: no video/x-vp9 in its pad caps; rootfs.pak:/mnt/lg/res/lglib/gstreamer-1.0/libgstadecsink-1.0.so: no audio/x-opus in its pad caps" }
 
 [smp]
-missing = ["_ZN17StarfishMediaAPIsC1EPKc", "_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_"]
-present = false
-source = "rootfs.pak:/usr/lib/libplayerAPIs.so.1.0.0 exports no _ZN17StarfishMediaAPIsC1EPKc, _ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_"
+abi = "old"
+driven = true
+present = true
+source = "rootfs.pak:/usr/lib/libplayerAPIs.so.1.0.0 exports no _ZN17StarfishMediaAPIsC1EPKc, _ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_, but all 8 StarfishMediaAPIs symbols of the webOS 1 and 2 ABI the app looks up"
 
 [histogram]
 present = false
 source = "no usr/lib/libvtcapture.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak"
+
+[ndl]
+esplayer = { present = false, source = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+lgnc = { present = true, source = "rootfs.pak:/usr/lib/liblgncopenapi.so.2.2.0 exports all 10 LGNC DIRECTVIDEO/DIRECTAUDIO symbols the app looks up" }
+ndl1 = { present = false, source = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+ndl2 = { present = false, source = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+
+[media_files]
+stock = [
+    { path = "mnt/lg/res/lglib/gstreamer-1.0/libgstadecsink-1.0.so" },
+    { path = "mnt/lg/res/lglib/gstreamer-1.0/libgstlxvdecbin-1.0.so" },
+]
+
+[screensaver]
+gate = false
+screenmanager = false
+source = "rootfs.pak:/usr/palm/applications/com.webos.app.inputcommon/qml/Model/DisplayVideoModel.qml has no closeScreenSaver and isScreenSaverRequested"
+
+[standby]
+lginput2_prepare_suspend = true
+source = "rootfs.pak:/usr/sbin/lginput2 has no xpa_power_registerPrepareSuspendSubscribe and xpa_wbs_gap_responseBtPrepareSuspendDone"
 
 [sources]
 absent-by-design-no-855283 = "absent by design: no Wi-Fi/BT hardware (out of scope) (rootfs.pak:/usr/lib/nyx/modules/nyxDeviceInfoMain.module (case 3))"

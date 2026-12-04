@@ -13,11 +13,21 @@
  * of them do not survive (lm21ann's legacy-broadcast-dvb: its XCAS init then blocks the broadcast
  * service's start for good, docs/research/lm21ann-xcas-tee-stall.md).
  *
- * The device: TEE_IOC_VERSION (OP-TEE, GlobalPlatform; no registered memory, so the client takes
- * its shared memory from SHM_ALLOC and copies registered buffers through it), SHM_ALLOC (an fd
- * whose mapping is the memory; the id lives as long as the fd or a mapping of it), OPEN_SESSION,
- * INVOKE, CANCEL (nothing is ever pending) and CLOSE_SESSION. A TA answers at once; a UUID without
- * one is TEEC_ERROR_ITEM_NOT_FOUND from the TEE, as OP-TEE answers a TA it cannot load.
+ * The device: TEE_IOC_VERSION (OP-TEE, GlobalPlatform, registered memory), SHM_ALLOC (an fd whose
+ * mapping is the memory; the id lives as long as the fd or a mapping of it), SHM_REGISTER (an fd
+ * for a range of the caller's own memory), OPEN_SESSION, INVOKE, CANCEL (nothing is ever pending)
+ * and CLOSE_SESSION. A TA answers at once; a UUID without one is TEEC_ERROR_ITEM_NOT_FOUND from the
+ * TEE, as OP-TEE answers a TA it cannot load.
+ *
+ * Registered memory, as the mainline driver's: with it, upstream libteec registers a temporary
+ * memref's buffer where it otherwise allocates a shadow and copies the whole buffer into it before
+ * the invoke, whatever its direction, then copies back what the TA wrote. That first copy reads
+ * the size the caller declares, which can pass the end of its buffer: W24P's kadp_histogram_get
+ * declares 16 blocks over libvtcapture's stack buffer of the preset's 14, and the copy faulted past
+ * the stack's end. Unlike the mainline driver, which pins the range, a registration here only
+ * records it: an invoke copies an input memref's bytes from the caller into a buffer of its own
+ * for the TA, and back only the bytes a TA that succeeded wrote to an output memref, so no page
+ * beyond those is touched.
  *
  * No key material of any set is involved: the TAs' secrets are made here at random (tee-ta.c). */
 #define pr_fmt(fmt) KBUILD_MODNAME ": tee: " fmt
@@ -32,6 +42,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/sched.h>
+#include <linux/sched/mm.h>
 #include <linux/slab.h>
 #include <linux/tee.h>
 #include <linux/uaccess.h>
@@ -61,7 +72,9 @@ struct tee_ctx {
 
 struct tee_shm {
     struct tee_ctx *ctx;
-    void *va;
+    void *va;             /* SHM_ALLOC's; NULL for registered memory */
+    struct mm_struct *mm; /* registered memory: the caller's address space and address */
+    u64 addr;
     size_t size;  /* the client's */
     size_t alloc; /* page-rounded */
     int id;
@@ -83,12 +96,20 @@ static void ctx_free(struct kref *ref)
 
 /* ---- shared memory ---- */
 
+static void shm_free(struct tee_shm *shm)
+{
+    if (shm->mm)
+        mmdrop(shm->mm);
+    vfree(shm->va);
+    kfree(shm);
+}
+
 static int shm_mmap(struct file *file, struct vm_area_struct *vma)
 {
     struct tee_shm *shm = file->private_data;
     unsigned long len = vma->vm_end - vma->vm_start;
 
-    if (vma->vm_pgoff || len > shm->alloc)
+    if (!shm->va || vma->vm_pgoff || len > shm->alloc)
         return -EINVAL;
     return remap_vmalloc_range(vma, shm->va, 0);
 }
@@ -101,8 +122,7 @@ static int shm_release(struct inode *inode, struct file *file)
     idr_remove(&shm->ctx->shms, shm->id);
     mutex_unlock(&tee_lock);
     kref_put(&shm->ctx->ref, ctx_free);
-    vfree(shm->va);
-    kfree(shm);
+    shm_free(shm);
     return 0;
 }
 
@@ -111,6 +131,28 @@ static const struct file_operations shm_fops = {
     .mmap = shm_mmap,
     .release = shm_release,
 };
+
+/* shm's id in ctx and its fd, or an error (shm then the caller's to free) */
+static int shm_install(struct tee_ctx *ctx, struct tee_shm *shm)
+{
+    int fd;
+
+    shm->ctx = ctx;
+    mutex_lock(&tee_lock);
+    shm->id = idr_alloc(&ctx->shms, shm, 1, 0, GFP_KERNEL);
+    mutex_unlock(&tee_lock);
+    if (shm->id < 0)
+        return shm->id;
+    kref_get(&ctx->ref);
+    fd = anon_inode_getfd("tee_shm", &shm_fops, shm, O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        mutex_lock(&tee_lock);
+        idr_remove(&ctx->shms, shm->id);
+        mutex_unlock(&tee_lock);
+        kref_put(&ctx->ref, ctx_free);
+    }
+    return fd;
+}
 
 static long shm_alloc(struct tee_ctx *ctx, void __user *uarg)
 {
@@ -132,22 +174,10 @@ static long shm_alloc(struct tee_ctx *ctx, void __user *uarg)
         kfree(shm);
         return -ENOMEM;
     }
-    shm->ctx = ctx;
-    mutex_lock(&tee_lock);
-    shm->id = idr_alloc(&ctx->shms, shm, 1, 0, GFP_KERNEL);
-    mutex_unlock(&tee_lock);
-    if (shm->id < 0) {
-        fd = shm->id;
-        goto fail;
-    }
-    kref_get(&ctx->ref);
-    fd = anon_inode_getfd("tee_shm", &shm_fops, shm, O_RDWR | O_CLOEXEC);
+    fd = shm_install(ctx, shm);
     if (fd < 0) {
-        mutex_lock(&tee_lock);
-        idr_remove(&ctx->shms, shm->id);
-        mutex_unlock(&tee_lock);
-        kref_put(&ctx->ref, ctx_free);
-        goto fail;
+        shm_free(shm);
+        return fd;
     }
     data.id = shm->id;
     if (copy_to_user(uarg, &data, sizeof(data))) {
@@ -155,17 +185,73 @@ static long shm_alloc(struct tee_ctx *ctx, void __user *uarg)
         return -EFAULT;
     }
     return fd;
+}
 
-fail:
-    vfree(shm->va);
-    kfree(shm);
+/* the mainline ABI: no input flags; id and length out, the fd the result. Only the range is
+ * checked: its pages are neither pinned nor touched here (the header comment). */
+static long shm_register(struct tee_ctx *ctx, void __user *uarg)
+{
+    struct tee_ioctl_shm_register_data data;
+    struct tee_shm *shm;
+    int fd;
+
+    if (copy_from_user(&data, uarg, sizeof(data)))
+        return -EFAULT;
+    if (data.flags || !data.length || data.length > SHM_MAX ||
+        !access_ok(u64_to_user_ptr(data.addr), data.length))
+        return -EINVAL;
+    shm = kzalloc(sizeof(*shm), GFP_KERNEL);
+    if (!shm)
+        return -ENOMEM;
+    shm->size = data.length;
+    shm->addr = data.addr;
+    shm->mm = current->mm;
+    mmgrab(shm->mm);
+    fd = shm_install(ctx, shm);
+    if (fd < 0) {
+        shm_free(shm);
+        return fd;
+    }
+    data.id = shm->id;
+    if (copy_to_user(uarg, &data, sizeof(data)))
+        return -EFAULT; /* as shm_alloc's */
     return fd;
 }
 
 /* ---- parameters: the client's (struct tee_ioctl_param) to a TA's (struct lgemu_ta_param) ---- */
 
+/* a memref in registered memory: the TA's buffer for it and where it is in the caller */
+struct reg_ref {
+    void *buf;
+    u64 addr;
+    size_t len;
+};
+
+static void refs_free(struct reg_ref *r)
+{
+    for (u32 i = 0; i < PARAMS_MAX; i++)
+        kvfree(r[i].buf);
+}
+
+/* an input's bytes come from the caller; an output's buffer starts zeroed, none read */
+static u32 ref_in(const struct tee_shm *shm, u32 type, u64 offset, u64 size, struct reg_ref *r)
+{
+    if (shm->mm != current->mm)
+        return TEEC_ERROR_BAD_PARAMETERS;
+    r->addr = shm->addr + offset;
+    r->len = size;
+    r->buf = kvzalloc(max_t(size_t, size, 1), GFP_KERNEL);
+    if (!r->buf)
+        return TEEC_ERROR_OUT_OF_MEMORY;
+    if (type != TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_OUTPUT &&
+        copy_from_user(r->buf, u64_to_user_ptr(r->addr), size))
+        return TEEC_ERROR_BAD_PARAMETERS;
+    return TEEC_SUCCESS;
+}
+
+/* r: zeroed by the caller, freed by it (refs_free) whatever the result */
 static u32 params_in(struct tee_ctx *ctx, const struct tee_ioctl_param *up, u32 n,
-                     struct lgemu_ta_param *p)
+                     struct lgemu_ta_param *p, struct reg_ref *r)
 {
     memset(p, 0, sizeof(*p) * PARAMS_MAX);
     for (u32 i = 0; i < n; i++) {
@@ -194,7 +280,15 @@ static u32 params_in(struct tee_ctx *ctx, const struct tee_ioctl_param *up, u32 
             shm = idr_find(&ctx->shms, (int)up[i].c);
             if (!shm || up[i].a > shm->size || up[i].b > shm->size - up[i].a)
                 return TEEC_ERROR_BAD_PARAMETERS;
-            p[i].buf = (u8 *)shm->va + up[i].a;
+            if (shm->va) {
+                p[i].buf = (u8 *)shm->va + up[i].a;
+            } else {
+                u32 ret = ref_in(shm, type, up[i].a, up[i].b, &r[i]);
+
+                if (ret)
+                    return ret;
+                p[i].buf = r[i].buf;
+            }
             break;
         default:
             return TEEC_ERROR_BAD_PARAMETERS;
@@ -203,8 +297,13 @@ static u32 params_in(struct tee_ctx *ctx, const struct tee_ioctl_param *up, u32 
     return TEEC_SUCCESS;
 }
 
-static void params_out(struct tee_ioctl_param *up, u32 n, const struct lgemu_ta_param *p)
+/* ret: the TA's; registered memory gets back what a TA that succeeded wrote, p's size, and
+ * nothing past it. TEEC_ERROR_BAD_PARAMETERS where the caller's memory took none of it. */
+static u32 params_out(struct tee_ioctl_param *up, u32 n, const struct lgemu_ta_param *p,
+                      const struct reg_ref *r, u32 ret)
 {
+    u32 out = TEEC_SUCCESS;
+
     for (u32 i = 0; i < n; i++) {
         switch (p[i].type) {
         case TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_OUTPUT:
@@ -215,9 +314,13 @@ static void params_out(struct tee_ioctl_param *up, u32 n, const struct lgemu_ta_
         case TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_OUTPUT:
         case TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INOUT:
             up[i].b = p[i].size;
+            if (r[i].buf && ret == TEEC_SUCCESS && p[i].size <= r[i].len &&
+                copy_to_user(u64_to_user_ptr(r[i].addr), r[i].buf, p[i].size))
+                out = TEEC_ERROR_BAD_PARAMETERS;
             break;
         }
     }
+    return out;
 }
 
 /* the argument of OPEN_SESSION and INVOKE: a struct with num_params parameters after it */
@@ -265,6 +368,7 @@ static void ta_unknown(const u8 *uuid)
 static long open_session(struct tee_ctx *ctx, void __user *uarg)
 {
     struct lgemu_ta_param p[PARAMS_MAX];
+    struct reg_ref r[PARAMS_MAX] = {};
     struct tee_ioctl_open_session_arg *arg;
     struct tee_ioctl_param *up;
     struct tee_sess *sess = NULL;
@@ -289,7 +393,7 @@ static long open_session(struct tee_ctx *ctx, void __user *uarg)
             ta_unknown(arg->uuid);
         goto out;
     }
-    arg->ret = params_in(ctx, up, n, p);
+    arg->ret = params_in(ctx, up, n, p, r);
     if (arg->ret)
         goto out;
     sess = kzalloc(sizeof(*sess), GFP_KERNEL);
@@ -302,6 +406,13 @@ static long open_session(struct tee_ctx *ctx, void __user *uarg)
     arg->ret = ta->open ? ta->open(&sess->state, p) : TEEC_SUCCESS;
     if (arg->ret)
         goto out;
+    if (params_out(up, n, p, r, arg->ret)) {
+        arg->ret_origin = TEEC_ORIGIN_TEE;
+        arg->ret = TEEC_ERROR_BAD_PARAMETERS;
+        if (ta->close)
+            ta->close(sess->state);
+        goto out;
+    }
     err = idr_alloc(&ctx->sessions, sess, 1, 0, GFP_KERNEL);
     if (err < 0) {
         if (ta->close)
@@ -311,9 +422,9 @@ static long open_session(struct tee_ctx *ctx, void __user *uarg)
     arg->session = err;
     err = 0;
     sess = NULL;
-    params_out(up, n, p);
 out:
     mutex_unlock(&tee_lock);
+    refs_free(r);
     kfree(sess);
     if (!err && copy_to_user(ubuf, arg, len))
         err = -EFAULT;
@@ -324,6 +435,7 @@ out:
 static long invoke(struct tee_ctx *ctx, void __user *uarg)
 {
     struct lgemu_ta_param p[PARAMS_MAX];
+    struct reg_ref r[PARAMS_MAX] = {};
     struct tee_ioctl_invoke_arg *arg;
     struct tee_ioctl_param *up;
     struct tee_sess *sess;
@@ -342,14 +454,18 @@ static long invoke(struct tee_ctx *ctx, void __user *uarg)
         goto out;
     }
     arg->ret_origin = TEEC_ORIGIN_TEE;
-    arg->ret = params_in(ctx, up, n, p);
+    arg->ret = params_in(ctx, up, n, p, r);
     if (arg->ret)
         goto out;
     arg->ret_origin = TEEC_ORIGIN_TRUSTED_APP;
     arg->ret = sess->ta->invoke(sess->state, arg->func, p);
-    params_out(up, n, p);
+    if (params_out(up, n, p, r, arg->ret)) {
+        arg->ret_origin = TEEC_ORIGIN_TEE;
+        arg->ret = TEEC_ERROR_BAD_PARAMETERS;
+    }
 out:
     mutex_unlock(&tee_lock);
+    refs_free(r);
     if (!err && copy_to_user(ubuf, arg, len))
         err = -EFAULT;
     kfree(arg);
@@ -388,12 +504,14 @@ static long tee_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
         struct tee_ioctl_version_data v = {
             .impl_id = TEE_IMPL_ID_OPTEE,
             .impl_caps = TEE_OPTEE_CAP_TZ,
-            .gen_caps = TEE_GEN_CAP_GP,
+            .gen_caps = TEE_GEN_CAP_GP | TEE_GEN_CAP_REG_MEM,
         };
         return copy_to_user(uarg, &v, sizeof(v)) ? -EFAULT : 0;
     }
     case TEE_IOC_SHM_ALLOC:
         return shm_alloc(ctx, uarg);
+    case TEE_IOC_SHM_REGISTER:
+        return shm_register(ctx, uarg);
     case TEE_IOC_OPEN_SESSION:
         return open_session(ctx, uarg);
     case TEE_IOC_INVOKE:

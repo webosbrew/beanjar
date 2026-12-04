@@ -28,11 +28,15 @@ and the web server never opens a VM's socket itself.
 - In standby (Quick Start+) the keys go the same way: the micom's always-on part on the host
   (ir_relay.py, behind the front end's ir.sock) wakes the guest on POWER and drops the other keys
   (docs/dev/architecture/suspend.md).
+- status_pipe: a JSON line a second on stdout, the VM's CPU, GPU, memory, disk and network numbers
+  and its standby state and micom status, as the viewer's status bar shows them
+  (runtime/vmstats.py Snapshot.line); it ends with the VM, or at the end of stdin.
 - layout: the VM's remote (beanjar.devices.remote_layouts, the GTK remote's data) as JSON.
 """
 
 import os
 import re
+import select
 import selectors
 import socket
 import sys
@@ -42,6 +46,7 @@ import time
 from ..base import Error
 from . import dbus, framing
 from .dbus import SCREENSHOT_NAME, SCREENSHOT_PATH
+from .runvm import RunVm
 
 CHUNK = 1 << 16
 PRESS_HOLD = 0.1  # seconds a `remote press` holds each key: a short press
@@ -51,6 +56,9 @@ def vm_layout(vm):
     """The layout the GTK viewer would show for vm: its firmware's remote, the Japanese one on an
     ARIB board (tuner.vm_broadcast, as the launch writes it to vm-info.toml)."""
     from ..devices import remote_layouts as lib
+
+    if isinstance(vm, RunVm):  # the launch's own record of it: no firmware to look up
+        return lib.LAYOUTS[lib.remote_layout("auto", vm.run_info())]
     from ..firmware import targets
     from ..tuner import antenna
 
@@ -128,14 +136,40 @@ def video_pipe(vm, stdin=0, stdout=1):
     return _relay(vm, vm.video_local_sock, "video", stdin, stdout)
 
 
+def status_pipe(vm, stdin=0, stdout=1, interval=1.0, sampler=None):
+    """A Snapshot line (vmstats) of vm on stdout every interval seconds, until it stops, stdin
+    ends or stdout is closed. The VM must be running when it starts."""
+    from ..runtime import vmstats
+
+    _running(vm)
+    sampler = sampler or vmstats.Sampler(vm.run_dir)
+    try:
+        while True:
+            started = time.monotonic()
+            if vm.pid() is None:
+                return 0
+            data = (sampler.sample().line() + "\n").encode()
+            view = memoryview(data)
+            while view:
+                view = view[os.write(stdout, view) :]
+            wait = max(0.0, interval - (time.monotonic() - started))
+            ready, _, _ = select.select([stdin], [], [], wait)
+            if ready and not os.read(stdin, CHUNK):
+                return 0
+    except (BrokenPipeError, ConnectionResetError):
+        return 0
+    finally:
+        sampler.close()
+
+
 class FrontEnd:
     """The VM's org.beanjar.Display1, served by the front end that owns its display."""
 
     def __init__(self, vm, timeout=5.0):
+        self.vm = vm
+        _running(vm)  # before Gio is loaded for a bus that is not there
         dbus.gio("the remote")
         self.ms = int(timeout * 1000)
-        self.vm = vm
-        _running(vm)
         self.conn = dbus.Bus(vm.dbus_sock)
         (owned,) = self._call(
             "org.freedesktop.DBus",
@@ -168,6 +202,9 @@ class FrontEnd:
                     "predates it; update beanjar on that host, then restart beanjar-vnc "
                     "(or reopen the viewer)"
                 ) from None
+            if e.remote == SCREENSHOT_NAME + ".Error.NotSent":
+                # the front end is there, the VM's ir.sock is not (a restart): this edge only
+                raise Error(f"{self.vm.name}: {e.message}") from None
             raise Error(f"the display's front end: {e.message}") from None
 
 
@@ -176,8 +213,19 @@ class Remote(FrontEnd):
 
     def __init__(self, vm, timeout=5.0):
         super().__init__(vm, timeout)
-        self.layout = vm_layout(vm)
+        self._layout = None
         self.held = None
+
+    @property
+    def layout(self):
+        """The VM's remote layout, looked up when a key's name first needs it."""
+        if self._layout is None:
+            self._layout = vm_layout(self.vm)
+        return self._layout
+
+    @layout.setter
+    def layout(self, value):
+        self._layout = value
 
     def code(self, word):
         """A key's IR code: a number (0x7c, 124; a Japanese remote's extended code 0xdb30) or a name of
@@ -239,10 +287,10 @@ def remote_pipe(vm, stdin=None, stdout=None):
             said(text)
 
     watching = threading.Event()
-    if rotation_reported(vm):
-        threading.Thread(target=watch_rotation, args=(vm, say, watching), daemon=True).start()
     try:
-        say("ready")
+        say("ready")  # first, as beanjar-vnc's remote socket: then the rotation
+        if rotation_reported(vm):
+            threading.Thread(target=watch_rotation, args=(vm, say, watching), daemon=True).start()
         for raw in stdin:
             words = raw.decode(errors="replace").split()
             if not words:

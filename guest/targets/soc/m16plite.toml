@@ -16,6 +16,11 @@ continent = [10, 14, 5]
 # W17M's RELEASE.cfg (SJ85 defaults), read by host/tools/research/model-config.py
 inputs = [1, 2, 3, 4, 1, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 4, 3, 2, 1, 0, 0, 0, 0]
 
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W17M 06.10.55's libmali.so.0.1 is W17H's file (the same md5) and prints "OpenGL
+# ES 3.2 v1.r12p0-04rel0"
+gles = "3.2"
+
 # M16P's lg115x.ko parameters with the one amplifier
 [[modules]]
 name = "lg115x"

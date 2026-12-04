@@ -6,8 +6,8 @@
 # (host/core/beanjar/board/countries.py). Set once per value, as the settings app's change of country
 # sets it (W23P com.palm.app.settings main.js: setSystemSettings option country), through LG's
 # settings service; devicereset (webOS 5 on) sees the change ("country is updated to ...") and
-# writes lowlevelstorage's factory countryName, from which it restores settings' country on every
-# boot, so the two agree. The smart service country (option smartServiceCountryCode2/3, sdx's)
+# writes lowlevelstorage's factory countryName, so the two agree (it never reads that item back;
+# a new state takes the VM's country as configd's default country: guest/initramfs/rootfs/init). The smart service country (option smartServiceCountryCode2/3, sdx's)
 # follows where FirstUse's has been stored already (not "other": a set past FirstUse), and so
 # does the time zone, as the settings app's change of country sets it (its JR: settings category
 # time timeZone, the country's default zone from time defaultTimeZone, else its first; kept where

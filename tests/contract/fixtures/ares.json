@@ -1,0 +1,15 @@
+{
+  "note": "beanjar _ares local/NAME [--root] --json on the host (cli/main.py ares_query, base.target): read by ares.remote_vm for ares-TOOL -d HOST/NAME",
+  "sample": {
+    "name": "tv",
+    "layers": [
+      "normal",
+      "gl"
+    ],
+    "running": true,
+    "address": "127.0.1.1",
+    "port": 9922,
+    "key": "KEY\n",
+    "lan": null
+  }
+}

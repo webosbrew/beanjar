@@ -8,5 +8,3 @@
 # the board (etc/emulator/board.cmdline).
 
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
-# W19K's libmali is O18's Bifrost r4p0 ("OpenGL ES 3.2 v1.r4p0-01rel0")
-gl_es_version = '3.2'

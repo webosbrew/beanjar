@@ -526,8 +526,9 @@ class LlsTest(unittest.TestCase):
 
     def test_board_items(self):
         """The probe's items: the debugstatus of debugMode=, the factory jig's model name, serial
-        and tool options, and the In-Stop done that every set leaves the factory with, a
-        JSON boolean as devicereset's setInstopCompleted writes it."""
+        and tool options, the In-Stop done that every set leaves the factory with, a
+        JSON boolean as devicereset's setInstopCompleted writes it, and panelcontroller's panel
+        maker code where the firmware has the item (optional: '?')."""
         args = lls._board_items("debugMode=3 modelName=OLED55C2 serialNum=123ABC ToolOpt=7:8")
         self.assertEqual(args[:2], ["debugstatus", "3"])
         self.assertEqual(
@@ -553,6 +554,10 @@ class LlsTest(unittest.TestCase):
                 "system",
                 "instop_completed",
                 "true",
+                "?number",
+                "panel",
+                "panelMakerCode",
+                "88",
             ],
         )
         with self.assertRaisesRegex(lls.Error, "debugMode"):

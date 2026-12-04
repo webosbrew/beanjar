@@ -1,6 +1,21 @@
 models = ["W23H"]
-bring_up = ["W23H"]
 v4l2_capture = true
+
+# Media APIs seen passing on W23H firmware, scripts/regress --tv --media, the current judges:
+# - audio, smp and ndl2 in run media-m1 on the Raspberry Pi (KVM) (smp and ndl re-judged offline from the run's evidence with the current judges).
+# - web: H.264 with <video> and Media Source in run media-m1 on the Raspberry Pi (KVM), judged before the loosening in df1acb87, 61b26fa6 and feba7d46.
+[capabilities]
+media.audio = "works"
+media.web = "works"
+capture.histogram = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libvtcapture.so.1.0.0 exports no vtCapture_initHistogram (screen-capture-webos 1.0.0-48-r5)" }
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+tuner.atsc = "works"
+tuner.dvb = "works"
+soundbar.earc = "works"
+media.smp = "works"
+media.ndl2 = "works"
 
 [release]
 base = "number1"

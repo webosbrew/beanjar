@@ -66,6 +66,8 @@ sym usr/lib/libgobject-2.0.so.0 g_type_class_adjust_private_offset func
 sym usr/lib/libgobject-2.0.so.0 g_type_class_peek_parent func
 sym usr/lib/libgobject-2.0.so.0 g_type_name func
 sym usr/lib/libgobject-2.0.so.0 g_type_parent func
+sym usr/lib/libgobject-2.0.so.0 g_type_query func
+sym usr/lib/libgobject-2.0.so.0 g_type_register_static func
 sym usr/lib/libgobject-2.0.so.0 g_type_register_static_simple func
 sym usr/lib/libgobject-2.0.so.0 g_value_array_get_type func
 sym usr/lib/libgobject-2.0.so.0 g_value_copy func
@@ -171,6 +173,7 @@ sym usr/lib/libgstreamer-1.0.so.0 gst_pad_set_activatemode_function_full func
 sym usr/lib/libgstreamer-1.0.so.0 gst_pad_set_chain_function_full func
 sym usr/lib/libgstreamer-1.0.so.0 gst_pad_set_event_function_full func
 sym usr/lib/libgstreamer-1.0.so.0 gst_pad_template_get_caps func
+sym usr/lib/libgstreamer-1.0.so.0 gst_pad_template_new func
 sym usr/lib/libgstreamer-1.0.so.0 gst_pad_use_fixed_caps func
 sym usr/lib/libgstreamer-1.0.so.0 gst_proxy_pad_get_internal func
 sym usr/lib/libgstreamer-1.0.so.0 gst_proxy_pad_get_type func

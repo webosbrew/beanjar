@@ -1,0 +1,80 @@
+{
+  "note": "beanjar show local/NAME --json on the host (cli/vms.py): read by cli/forward.py (gpu, dir), the viewer (state, vnc, dir, platform, broadcast, fw), the manager (manager/hosts.py), shell (pid, dir), clone",
+  "sample": {
+    "name": "tv",
+    "state": "Running",
+    "detail": "",
+    "pid": 4242,
+    "viewer": null,
+    "vnc": {
+      "pid": 4243,
+      "url": "vnc://127.0.1.1:5901",
+      "password_file": "/srv/beanjar/vms/tv/identity/vnc.password"
+    },
+    "uptime": 12.5,
+    "dir": "/srv/beanjar/vms/tv",
+    "socket_dir": "/run/user/1000/beanjar/0123456789",
+    "unit": null,
+    "reason": {
+      "text": "contract sample",
+      "set": "2026-11-28T12:00:00+0000",
+      "user": "me",
+      "by": "tests"
+    },
+    "fw": null,
+    "broadcast": null,
+    "model": null,
+    "country": null,
+    "mem": null,
+    "smp": 4,
+    "free_page_reporting": null,
+    "userland": null,
+    "guest_kernel": null,
+    "hwdec": null,
+    "debug_mode": null,
+    "updatable": null,
+    "try_capabilities": null,
+    "layers": [
+      "normal",
+      "gl"
+    ],
+    "link": "nat",
+    "mode": "mitm",
+    "display": "dbus",
+    "gpu": {
+      "enabled": false,
+      "available": false,
+      "driver": "",
+      "engines": {},
+      "headline": null,
+      "resident_memory_kib": null,
+      "total_memory_kib": null
+    },
+    "audio": "dbus",
+    "mac": "a8:23:fe:00:00:01",
+    "serial": "000AAAA00000",
+    "listen": null,
+    "forward": null,
+    "address": "127.0.1.1",
+    "lan_access": null,
+    "lg_services": null,
+    "mitm_flows": 5000,
+    "mitm_flow_bytes": "0",
+    "tags": [
+      "contract"
+    ],
+    "slot": 1,
+    "lan_address": null,
+    "lan_hostname": null,
+    "platform": "webOS",
+    "tv_ram": 3072,
+    "guest_ram": 3072,
+    "host_swap": 0,
+    "model_key": false,
+    "identity": "/srv/beanjar/vms/tv/identity",
+    "vnc_password_file": "/srv/beanjar/vms/tv/identity/vnc.password",
+    "ssh": {},
+    "inspector": null,
+    "presents": []
+  }
+}

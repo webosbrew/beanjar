@@ -348,34 +348,21 @@ def target(vm, root=False):
 def remote_vm(host, uri, name, root=False):
     """(its layers, whether it runs, its address on host, its key as bytes or None, the port to
     forward to or None, its own LAN address with link lan and mode direct: "" while unknown, None
-    for any other) of VM name on host: target there, one call over the host's shared connection.
-    A host whose beanjar predates the query is told to update it."""
+    for any other) of VM name on host: target there, one call over the host's shared connection."""
     words = [remote.ARES_QUERY, remote.own(name), *([ROOT_OPTION] if root else []), "--json"]
     rc, out, err = remote.call(host, uri, words, timeout=remote.LIST_TIMEOUT)
-    if rc == 2:
-        raise remote.HostError(
-            host,
-            f"its beanjar has no `{remote.ARES_QUERY}` query, which ares-TOOL -d {host}/NAME "
-            f"needs: update beanjar on {host}",
-        )
     if rc:
         raise remote.HostError(host, remote.remote_error(err) or f"beanjar exited with status {rc}")
-    try:
-        got = json.loads(out)
-        key, port = got["key"], got["port"]
-        lan = got.get("lan")
-        if (
-            not (key is None or isinstance(key, str))
-            or not (port is None or isinstance(port, int))
-            or not (lan is None or isinstance(lan, str))
-        ):
-            raise TypeError
-        return got["layers"], bool(got["running"]), got["address"], key and key.encode(), port, lan
-    except (ValueError, KeyError, TypeError):
-        raise remote.HostError(
-            host,
-            f"its beanjar's `{remote.ARES_QUERY}` answer is not what this one reads: update it",
-        ) from None
+    got = json.loads(out)
+    key = got["key"]
+    return (
+        got["layers"],
+        bool(got["running"]),
+        got["address"],
+        key and key.encode(),
+        got["port"],
+        got["lan"],
+    )
 
 
 def free_port():

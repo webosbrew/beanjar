@@ -7,6 +7,10 @@ base = "lm21a"
 board_cmdline = "/etc/emulator/board-atsc.cmdline"
 broadcast_boards = { atsc = "/etc/emulator/board-atsc.cmdline", dvb = "/etc/emulator/board-dvb.cmdline" }
 
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W22A 04.60.90: libmali.so.0.1 prints "OpenGL ES 3.2 v1.r23p0-01rel0.Bifrost-20240617.5cf8bc6"
+gles = "3.2"
+
 # gpio_usb_vbus and gpio_level: the USB ports' power switches and overcurrent inputs
 # (soc/k6lp.toml says how they were read)
 [[modules]]

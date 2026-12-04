@@ -1,0 +1,9 @@
+{
+  "note": "beanjar sensor show rotate local/NAME --json on the host (devices/rotation.py): read by beanjar-web (rotation, saved)",
+  "sample": {
+    "name": "tv",
+    "portrait": true,
+    "rotation": 90,
+    "saved": 90
+  }
+}

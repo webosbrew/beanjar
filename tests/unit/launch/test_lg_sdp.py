@@ -117,14 +117,16 @@ def test_names_not_answered_get_no_certificate_of_their_own(https):
     assert not (https[3] / "certs" / "www.youtube.com.pem").exists()
 
 
-def test_unknown_path_is_404_empty_json_and_logged(https):
+def test_unknown_path_is_404_echo_and_logged(https):
     _server, lines, _client, _ca = https
     status, headers, body, _ = request(
         https, "us.lgtvsdp.com", "POST", "/rest/sdp/v99.9/nothing?id=SECRET", body=b"a=1"
     )
     assert status == lg_answers.DEFAULT["status"] == 404
-    assert json.loads(body) == {}
-    assert headers["content-type"].startswith("application/json")
+    assert headers["content-type"] == "text/plain;charset=UTF-8"
+    text = body.decode()
+    assert text.startswith("Mocked result\nPOST /rest/sdp/v99.9/nothing?id=SECRET\n")
+    assert text.endswith("\n") and "a=1" not in text  # no request body
     assert "x-server-time" not in headers  # LG's server sends it on success only
     assert any(
         line == "unknown POST https://us.lgtvsdp.com/rest/sdp/v99.9/nothing?id 404"
@@ -166,7 +168,10 @@ def test_plain_http_online_check_and_answered_hosts():
         conn = http.client.HTTPConnection(*server.server_address, timeout=5)
         conn.request("GET", "/img/a.png", headers={"Host": "aic-ngfts.lge.com"})
         r = conn.getresponse()
-        assert r.status == 404 and r.read() == b"{}"
+        assert r.status == 404
+        assert r.read() == (
+            b"Mocked result\nGET /img/a.png\nAccept-Encoding: identity\nHost: aic-ngfts.lge.com\n"
+        )
         conn.close()
         assert "unknown GET http://aic-ngfts.lge.com/img/a.png 404" in lines
     finally:
@@ -397,3 +402,17 @@ def test_v51_answers():
     a, _ = lg_sdp.lookup("GET", "EU7.lgtvsdp.com", "/rest/sdp/v5.1/services")
     s = json.loads(lg_sdp.render(a, {}, "x")[2])["services"]
     assert all(u["switch"] == "off" for u in s["loggingStatus"]["logUnit"])
+
+
+def test_unknown_answer_echoes_request_line_and_headers_in_order():
+    answer, known = lg_sdp.lookup("GET", "US.lgtvsdp.com", "/nothing/here")
+    headers = {"Host": "us.lgtvsdp.com", "X-Zeta": "1", "Accept": "*/*", "X-Alpha": "2"}
+    status, out, body = lg_sdp.render(
+        answer, headers, "US.lgtvsdp.com", method="GET", path="/nothing//here?b=2&a=1"
+    )
+    assert not known and status == 404
+    assert ("Content-Type", "text/plain;charset=UTF-8") in out
+    assert body.decode() == (
+        "Mocked result\nGET /nothing//here?b=2&a=1\n"
+        "Host: us.lgtvsdp.com\nX-Zeta: 1\nAccept: */*\nX-Alpha: 2\n"
+    )

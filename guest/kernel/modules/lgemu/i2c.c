@@ -41,6 +41,12 @@
  *     read 0x80 (RTC)            seven binary YMDHMS bytes from rtc0, independent of guest
  *                                system time; RTC failures are not answered with a fake date.
  *     write 0x24 (RTC)           unsupported: the ninth payload byte is not verified.
+ *     read 0x8C (fan tach)       with fans=N (a projector's micom: W16Z, W17X, W17Z), one raw byte
+ *                                per fan, 0x28 (about 3000 rpm), and read 0x90 (NTC level) two
+ *                                levels of 40 (about 25 C): their tvservice's fan monitor
+ *                                (API_FAN_CheckSystemAbnormal) counts a fan byte below 2 as stopped
+ *                                and powers the set off ("fan2", reason 105) after 31 polls, and a
+ *                                level below about -20 C as a failed sensor ("hightemp", 106).
  *     other reads                fail, as tvservice tolerates (version, image type, ...).
  *     write 25 00 <reason>       power off (API_DDM_POWER_micomShutdownSystem), 200 ms later.
  *     write 44 <delay> <reason>  restart (DIL_MICOM_SetAutoPowerOffOn from
@@ -79,7 +85,7 @@
  *   The speaker amplifier. tvservice writes its registers at start-up, on every volume change
  *   and around turnOffAv/turnOnAv, and fails the Luna call when a write is not acknowledged.
  *   Writes are acknowledged and not kept: the volume the recording follows is the sound
- *   engine's (snd.c, the playback gain). A read is not acknowledged.
+ *   engine's (snd.c, the TV volume). A read is not acknowledged.
  *
  *   The tuner, a Silicon Labs Si21xx (W15U's Si2178B, the RF tuner its analog front end has on
  *   every board: TU_PAL_SI2178B_PLLInitialize initialises it unconditionally, and with no chip
@@ -1187,6 +1193,15 @@ static bool micom_trace;
 module_param(micom_trace, bool, 0644);
 MODULE_PARM_DESC(micom_trace, "log every micom read and its answer");
 
+/* fans=N: the board's micom monitors N fans and an NTC sensor, read 0x8C and 0x90 (above); 0, a
+ * set without them, leaves both unanswered */
+static unsigned int fans;
+module_param(fans, uint, 0444);
+MODULE_PARM_DESC(fans, "fans the micom reports (read 0x8C), with its NTC level (0x90); 0: none");
+
+#define FAN_RAW   0x28 /* the tach byte of a fan at about 3000 rpm (60000 / (raw >> 1)) */
+#define NTC_LEVEL 40   /* the NTC level of about 25 C in the firmware's table */
+
 static int micom_answer(const u8 *sub, unsigned int subsize, u8 *buf, unsigned int len);
 
 static int micom_read(const u8 *sub, unsigned int subsize, u8 *buf, unsigned int len)
@@ -1229,6 +1244,17 @@ static int micom_answer(const u8 *sub, unsigned int subsize, u8 *buf, unsigned i
         memset(buf, 0, len);
         if (len > MIC_SWITCH_PIN)
             buf[MIC_SWITCH_PIN] = 1;
+        return 0;
+    case 0x8C: /* DIL_MICOM_GetFanRPM: one raw tach byte per fan (W16Z: fan 1, fan 2) */
+        if (!fans || !len)
+            return -EREMOTEIO;
+        memset(buf, 0, len);
+        memset(buf, FAN_RAW, min(len, fans));
+        return 0;
+    case 0x90: /* DIL_MICOM_GetNTCLevel: the NTC sensors' levels */
+        if (!fans || !len)
+            return -EREMOTEIO;
+        memset(buf, NTC_LEVEL, len);
         return 0;
     case 0x9A: /* DIL_MICOM_GetPowerOnMode */
         if (!len)

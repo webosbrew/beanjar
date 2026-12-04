@@ -6,8 +6,8 @@
   run-gamepad.py NAME|HOST/NAME [--presses 10] [--control a] [--hold 100ms]
 
 Plugs the pad in (beanjar io usb gamepad attach NAME: a wired Xbox 360 controller, 045e:028e,
-served on the VM's host) and checks, in the guest (beanjar shell) and in LG's PDM (beanjar
-ares-shell --root: the VM needs the rootssh layer):
+served on the VM's host) and checks, in the guest (beanjar shell) and in LG's PDM (beanjar shell
+too):
   1. within 10 s: the USB device 045e:028e in /sys/bus/usb/devices, its interface bound to xpad,
      an input device of it with an event and a js node, and udev's ID_INPUT_JOYSTICK=1 on the
      event node (waited for in the guest);
@@ -27,6 +27,9 @@ import re
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+import hostshell  # noqa: E402
 
 BEANJAR = os.environ.get("BEANJAR", "beanjar")
 VID, PID = "045e", "028e"
@@ -67,6 +70,12 @@ probe() {
   done
 }
 cs() { read u _ < /proc/uptime; echo $(( ${u%.*} * 100 + 1${u#*.} - 100 )); }  # centiseconds
+# a tenth of a second where the busybox takes fractions (some firmware's returns at once from
+# "sleep 0.1"), else a second; probed on the first call
+nap() {
+  if [ -z "$FRAC" ]; then a=$(cs); sleep 0.2; [ $(( $(cs) - a )) -ge 15 ] && FRAC=1 || FRAC=0; fi
+  if [ $FRAC = 1 ]; then sleep 0.1; else sleep 1; fi
+}
 start=$(cs); end=$((start + WAIT * 100))
 while :; do
   probe
@@ -75,7 +84,7 @@ while :; do
   else [ -n "$dev" ] && [ $xpad = 1 ] && [ $joystick = 1 ] && case "$nodes" in *event*js*|*js*event*) true;; *) false;; esac && break
   fi
   [ $now -ge $end ] && break
-  sleep 0.1
+  nap
 done
 echo "waited_ms=$(( (now - start) * 10 ))"
 echo "device=$dev"
@@ -120,10 +129,8 @@ def probe(name, wait, gone=False):
 
 def pdm(name):
     """PDM's entries for the pad: [deviceType...]; None if PDM did not answer."""
-    rc, out, _err = run(
-        [BEANJAR, "ares-shell", "--root", "-d", name, "-r", PDM_LIST],
-        timeout=60,
-    )  # fmt: skip
+    r = hostshell.shell(BEANJAR, name, PDM_LIST, 60, env())
+    rc, out = r.returncode, r.stdout
     m = re.search(r"\{.*\}", out, re.DOTALL)
     if rc or not m:
         return None
@@ -222,7 +229,7 @@ def main():
             time.sleep(0.5)
             dump = shell(
                 a.name,
-                f"kill $(cat {CAPTURE_PID}) 2>/dev/null; sleep 0.3; od -A n -t x1 -v {CAPTURE}; "
+                f"kill $(cat {CAPTURE_PID}) 2>/dev/null; sleep 1; od -A n -t x1 -v {CAPTURE}; "
                 f"rm -f {CAPTURE} {CAPTURE_PID}",
             )
             raw = bytes.fromhex("".join(dump.split()))
@@ -262,4 +269,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(hostshell.guarded(main))

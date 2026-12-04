@@ -58,6 +58,22 @@ if gst_check_dep.found() and gst_app_dep.found()
     c_args: ['-Wno-unused-parameter'])
   test('check-sink-lead', check_sink_lead, suite: ['unit', 'media'], timeout: 10, protocol: 'tap')
 endif
+# vdecsink's request pads (guest/layers/soc/src/video/src/vdecsink.c): a bin dropped with its pads
+# still requested touches no freed sink (AddressSanitizer reports one)
+gst_video_dep = dependency('gstreamer-video-1.0', required: false)
+if gst_video_dep.found()
+  video_src = '../../guest/layers/soc/src/video/src/'
+  check_vdecsink_release = executable('check-vdecsink-release',
+    ['media/check-vdecsink-release.c', video_src / 'esdec.c', video_src / 'streaminfo.c',
+     video_src / 'mediaport.c'],
+    dependencies: [gst_video_dep, dependency('gstreamer-base-1.0')],
+    override_options: ['c_std=gnu11', 'warning_level=2', 'werror=true'],
+    c_args: ['-Wno-unused-parameter', '-Wno-unused-function', '-Wno-deprecated-declarations',
+             '-Wno-missing-field-initializers', '-fsanitize=address'],
+    link_args: ['-fsanitize=address'])
+  test('check-vdecsink-release', check_vdecsink_release, suite: ['unit', 'media'], timeout: 10,
+    protocol: 'tap')
+endif
 check_media_unavailable = executable('check-media-unavailable', 'media/check-unavailable.c',
   '../../host/media/ipc.c',
   override_options: ['c_std=gnu11', 'warning_level=2', 'werror=true'])
@@ -90,16 +106,33 @@ if have_vnc
   check_vnc_rate = executable('check-vnc-rate', 'vnc/check-rate.c', '../../host/vnc/rate.c',
     override_options: ['c_std=c11', 'warning_level=2', 'werror=true'])
   test('check-vnc-rate', check_vnc_rate, suite: ['unit', 'vnc'], timeout: 10)
+  # its remote socket's lines (host/vnc/remote.c), as remote pipe answers them
+  check_vnc_remote = executable('check-vnc-remote', 'vnc/check-remote.c', '../../host/vnc/remote.c',
+    '../../host/viewer/core/remote-proto.c',
+    override_options: ['c_std=c11', 'warning_level=2', 'werror=true'])
+  test('check-vnc-remote', check_vnc_remote, suite: ['unit', 'vnc'], timeout: 10)
 endif
 # the output rate's pacing (host/viewer/core/pace.h): the viewer's and beanjar-vnc's pictures
 check_pace = executable('check-pace', 'viewer/check-pace.c',
   override_options: ['c_std=c11', 'warning_level=2', 'werror=true'])
 test('check-pace', check_pace, suite: ['unit', 'viewer'], timeout: 10)
+# a VM on another host's byte formats (host/viewer/core/remote-proto.c): beanjar-vnc's video and
+# audio streams, the keyboard's RFB handshake, remote pipe's lines
+check_remote_proto = executable('check-remote-proto', 'viewer/check-remote-proto.c',
+  '../../host/viewer/core/remote-proto.c',
+  override_options: ['c_std=c11', 'warning_level=2', 'werror=true'])
+test('check-remote-proto', check_remote_proto, suite: ['unit', 'viewer'], timeout: 10)
 # the remote's infrared records (host/viewer/core/ir.c): data codes, a Japanese remote's extended
 # codes, its one-touch 11 and 12 per broadcast type
 check_ir = executable('check-ir', 'viewer/check-ir.c', '../../host/viewer/core/ir.c',
   override_options: ['c_std=c11', 'warning_level=2', 'werror=true'])
 test('check-ir', check_ir, suite: ['unit', 'viewer'], timeout: 10)
+# the viewer core's calls to QEMU's console (host/viewer/core/input.c) against a stand-in that answers
+# late: one pointer position unanswered at a time, the latest sent next, a button after the position
+check_input = executable('check-input', 'viewer/check-input.c', '../../host/viewer/core/input.c',
+  dependencies: [dependency('gio-2.0')],
+  override_options: ['c_std=c11', 'warning_level=2', 'werror=true'])
+test('check-input', check_input, suite: ['unit', 'viewer'], timeout: 10)
 # QEMU's display Disable taken as provisional (host/viewer/core/disable.h): a stray one before a
 # scanout leaves the picture, a real one blanks it after the wait
 check_disable = executable('check-disable', 'viewer/check-disable.c',

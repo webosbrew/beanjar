@@ -37,17 +37,20 @@ import zlib
 from datetime import UTC, datetime
 from xml.sax.saxutils import quoteattr
 
+from ..mediacode import scratch_dir
 from .mux import (
     FF_PID0,
     NULL_PID,
     PACKET,
     Error,
     av_inputs,
+    cache_lock,
     channel,
     crc32_mpeg,
     events,
     ff_programs,
     ff_remap,
+    run_tool,
 )
 
 GPS_EPOCH = 315964800  # 1980-01-06 in Unix seconds
@@ -210,12 +213,6 @@ def _tables(rf, now, timezone):
     return t
 
 
-def _run(cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode:
-        raise Error(f"{' '.join(cmd[:2])} failed: {(r.stderr or r.stdout).strip()[-400:]}")
-
-
 def _write_tables(rf, d, now, timezone):
     os.makedirs(d, exist_ok=True)
     tables = _tables(rf, now, timezone)
@@ -228,7 +225,7 @@ def _write_tables(rf, d, now, timezone):
         put(name, body)
     sizes, versions = {}, {}
     for n in ["tvct", "rrt"] + [f"eit{k}" for k in range(4)] + [f"ett{k}" for k in range(4)]:
-        _run(["tstabcomp", "-o", os.path.join(d, n + ".bin"), os.path.join(d, n + ".xml")])
+        run_tool(["tstabcomp", "-o", os.path.join(d, n + ".bin"), os.path.join(d, n + ".xml")])
         sizes[n] = os.path.getsize(os.path.join(d, n + ".bin"))
         # the MGT lists each table at the version the table itself carries (_tables)
         v = re.search(r'version="(\d+)"', tables[n]) if n[:3] in ("eit", "ett") else None
@@ -307,24 +304,29 @@ def _caption_carrier(lu, s, path):
 
     v, dur = lu["video"], lu["loop_seconds"]
     fps = Fraction(v["fps"])
-    inputs, maps = av_inputs([s], v, dur, lambda x: f"{x['major']}.{x['minor']} {x['name']}")
-    es = path + ".es"
-    _run(
-        ["ffmpeg", "-v", "error", "-y"]
-        + inputs
-        + maps[:2]
-        + ["-c:v", "mpeg2video", "-q:v", "2", "-g", "1", "-bf", "0", "-pix_fmt", "yuv420p"]
-        + ["-f", "mpeg2video", es]
-    )
-    with open(es, "rb") as f:
-        data = f.read()
-    os.unlink(es)
-    frames = round(dur * fps)
-    data, pictures = with_cc(data, cc_pairs(s["captions"]["file"], frames, fps))
-    if not pictures:
-        raise Error(f"{s['name']}: no pictures in the captions' carrier")
-    with open(path, "wb") as f:
-        f.write(data)
+    with scratch_dir(path) as tmp:
+        # the picture only: its sound tracks' DTMF goes into the loop
+        quiet = {**s, "sound": [{**t, "code": None} for t in s["sound"]]}
+        inputs, maps = av_inputs(
+            [quiet], v, dur, lambda x: f"{x['major']}.{x['minor']} {x['name']}", tmp
+        )
+        es = path + ".es"
+        run_tool(
+            ["ffmpeg", "-v", "error", "-y"]
+            + inputs
+            + maps[:2]
+            + ["-c:v", "mpeg2video", "-q:v", "2", "-g", "1", "-bf", "0", "-pix_fmt", "yuv420p"]
+            + ["-f", "mpeg2video", es]
+        )
+        with open(es, "rb") as f:
+            data = f.read()
+        os.unlink(es)
+        frames = round(dur * fps)
+        data, pictures = with_cc(data, cc_pairs(s["captions"]["file"], frames, fps))
+        if not pictures:
+            raise Error(f"{s['name']}: no pictures in the captions' carrier")
+        with open(path, "wb") as f:
+            f.write(data)
 
 
 def _make_loop(lu, rf, path):
@@ -338,12 +340,14 @@ def _make_loop(lu, rf, path):
             carrier = f"{path}.cc{i}.m2v"
             _caption_carrier(lu, s, carrier)
             carriers.append(carrier)
-            s = {**s, "picture": {"video": carrier}, "label": False}
+            # the carrier has the label and the QR codes already
+            s = {**s, "picture": {"video": carrier}, "label": False, "code": None}
         services.append(s)
+    tmp = scratch_dir(path)
     try:
         cmd = ["ffmpeg", "-v", "error", "-y"]
         inputs, maps = av_inputs(
-            services, v, dur, lambda s: f"{s['major']}.{s['minor']} {s['name']}"
+            services, v, dur, lambda s: f"{s['major']}.{s['minor']} {s['name']}", tmp.name
         )
         cmd += inputs
         progs = ff_programs(services, lambda s: s["name"])
@@ -391,8 +395,9 @@ def _make_loop(lu, rf, path):
                 path,
             ]
         )
-        _run(cmd)
+        run_tool(cmd)
     finally:
+        tmp.cleanup()
         for c in carriers:
             if os.path.exists(c):
                 os.unlink(c)
@@ -420,7 +425,7 @@ def _tsp(lu, rf, d, loop, out):
     for k in range(4):
         a += inject(eit_pid(k), [(f"eit{k}", 500 if k == 0 else 3000)])
         a += inject(ett_pid(k), [(f"ett{k}", 1000 if k == 0 else 3000)])
-    _run(a + ["-O", "file", out])
+    run_tool(a + ["-O", "file", out])
 
 
 def tools():
@@ -483,8 +488,16 @@ def make(cache, lu, ch, now):
     missing = tools()
     if missing:
         raise Error(f"no {', '.join(missing)} on this host: install TSDuck and ffmpeg")
-    rf = channel(lu, ch)
     os.makedirs(cache, exist_ok=True)
+    with cache_lock(cache, stream_prefix(lu, ch)):
+        if not os.path.exists(path):
+            _make_locked(cache, path, lu, ch, now)
+    return path
+
+
+def _make_locked(cache, path, lu, ch, now):
+    """make's work, under the channel's cache_lock."""
+    rf = channel(lu, ch)
     work = path + ".work"
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
@@ -512,7 +525,6 @@ def make(cache, lu, ch, now):
         full = os.path.join(cache, name)
         if name.endswith(".ts") and full != path and name.startswith(stream_prefix(lu, ch)):
             os.unlink(full)
-    return path
 
 
 NAMES = {

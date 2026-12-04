@@ -28,7 +28,7 @@ def test_gtk(artefact, artefacts, run_check):
             HERE / "check-gtk.py",
             artefact("viewer_core"),
         ],
-        120,
+        300,  # 63 s alone; a loaded host needs more, and check-gtk's own watchdog is 240 s
         env=env,
     )
 

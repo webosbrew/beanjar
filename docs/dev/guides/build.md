@@ -152,8 +152,9 @@ before booting (not on the Pi, which does not build the guest, nor for a VM dire
 
 **The build lock.** `build/.build.lock` keeps a build from replacing outputs that another command
 is reading. The tools take it themselves (`scripts/buildlock.py`, an `flock`): `scripts/build.sh`
-holds it exclusive for its whole run, since every step writes the build's outputs, and
-`scripts/regress` holds it shared for its whole run (below), exclusive while it builds first.
+holds it exclusive for its whole run, since every step writes the build's outputs (and forgets
+`build/.build.state.json`, below), and `scripts/regress` holds it shared for its whole run (below),
+exclusive only while it builds.
 Each holder writes its pid, mode and command into `build/.build.lock.who`. A command that has to
 wait prints one line naming the holders (from `/proc/locks`, with their `.who` lines) and then
 waits, for example `waiting for build/.build.lock (exclusive): held by pid 4242 shared: scripts/regress
@@ -224,8 +225,22 @@ The checkout root has no `firmware/` directory.
 
 ## Regression runs
 
-`scripts/regress` runs the smoke checks over every supported target, one VM at a time, from this
-machine against a VM host over ssh (`--host HOST` or `REGRESS_HOST`; it has no built-in default; the checkout there is `DEST`, default `beanjar`, in its home; `REGRESS_SYNC` names the executable that copies this checkout to it; `--local` boots here instead):
+`scripts/regress` runs the smoke checks over every supported target, one VM at a time. Without a host it boots them on this machine; with `--host HOST` or `hosts` in the settings file (no built-in default) it drives a VM host over ssh from this machine (the checkout there is `dest`, default `beanjar`, in its home; `sync` names the executable that copies this checkout to it). A run needs no environment. This machine's settings are in `tests/regress.local.toml`, which git ignores and neither sync touches, so it is never committed and never reaches another clone. One example with every key:
+
+```toml
+coordinator = "lab.example:20408"        # the labgrid coordinator, HOST:PORT (below)
+hosts = ["pi", "rock@board-1.example"]   # VM hosts, ssh destinations; absent or empty: run on this machine
+sync = "/home/someone/bin/sync-checkout" # the executable that copies this checkout to a VM host
+dest = "beanjar"                         # the VM hosts' checkout folder, in their homes (default beanjar)
+
+[via]                                    # optional: a host whose checkout is a directory on another host's disk
+"rock@board-1.example" = "pi:/srv/rockpi4/state/board-1/home/someone/beanjar"
+```
+
+A host named in `[via]` has its checkout on the disk of another host, which exports it (a board whose home is a directory on the Pi). When that other host is in the run, the build's outputs (and with `--working-tree` the tree) are sent to it once, over the network, and then copied into the board's checkout on its own disk with the same files, excludes and protections as the direct sync (`host/scripts/sync-pi.sh` run there with `TO=<path>`; the board still writes only inside its own state). The board's copy waits for the other host's sync, and the other host keeps `build/publish-arm64` as a directory for it. A host without an entry, or whose serving host is not in the run, is synced directly.
+
+An unknown key or a value of the wrong type stops the run, naming the file and the key. For one run the environment overrides the file (`REGRESS_COORDINATOR`, `REGRESS_HOST` as a comma- or space-separated list, `REGRESS_SYNC`, `REGRESS_VIA` as `HOST=OTHER:/PATH` entries separated by spaces or commas, `DEST`), and `--host` overrides both: option, then environment, then file. `--host local` (or `REGRESS_HOST=local`) runs on this machine even where the file names hosts; it cannot be combined with other hosts. The file is read from the main checkout of the clone, also when the runner runs in a linked git worktree (found through `git rev-parse --git-common-dir`); a worktree's own copy is not read. A tree that is not a git repository, such as a VM host's synced checkout, reads the file in that tree. When a run sends a VM host's tree it writes that host's own `tests/regress.local.toml` with this machine's `coordinator` alone if the host has no such file (a file the host has is never overwritten, and `hosts`, `sync` and `dest` are never copied: on the host they would make its own runs reach out to other hosts); a run with no coordinator writes nothing.
+
 
 ```sh
 scripts/regress --host pi        # build each target's guest, sync, then every target on the host `pi` (not those in bring-up, `targets.BRING_UP`, nor untested targets, `tested = false`: name them with --target)
@@ -233,6 +248,24 @@ scripts/regress -n               # dry run: print every command, run nothing
 scripts/regress --target m2-dreadlocks --no-build --no-sync --keep-going --timeout 600
 scripts/regress --tv --viewer    # graphics: each VM also in the viewer on the VM host's desktop
 ```
+
+A run can claim its machines through a labgrid coordinator first, so two runs never share a
+board and anyone can see which run holds which host. It is opt-in: the run reads the coordinator's address from
+`coordinator` in `tests/regress.local.toml` (above), or from `REGRESS_COORDINATOR` for one run, which overrides the file. `LG_COORDINATOR` in the
+environment is ignored, so a user's own labgrid lab never opts a run in. Without an address the run claims nothing
+and says so at its start. With one it needs `python3-labgrid` (Debian trixie-backports; a development requirement
+of `scripts/regress` only: no beanjar package depends on or recommends it), and a coordinator that cannot be
+reached stops the run at its start. Each VM host has a place of the same name on the coordinator
+(`labgrid-client -p NAME create`, tag `kind=vm-host`; `user@` and the domain of a host entry are
+left off, and `REGRESS_PLACE_PREFIX` goes in front of the name for tests); a host without a place stops the run.
+A run on this machine claims the place named after this machine's short host name the same way, and says once
+and goes on without a claim when there is none. A dry run (`-n`) claims nothing. The run reserves and locks the
+places in name order, waits in the queue (saying who holds the place) while another run has one, and keeps
+each place's comment current, `media-m2 @9286d1de  run 14/26 done, 2 failed  |  here: k8hp-queue ndl (3/9)`
+(`labgrid-client monitor` or `-v places`). It releases the places at its end, on an error, Ctrl-C, SIGTERM
+and SIGHUP too. A run killed hard leaves its lock: the next run names the holder while it waits, and
+`labgrid-client -p NAME release --kick` frees a lock whose run is dead. The runner's own host checks
+(memory admission, the media tools, the build lock) stay; the coordinator is only the claim and the status.
 
 A run over ssh tests a commit, not this checkout's working tree: several agents edit the checkout
 at once, and a run that copied it could test someone's half-finished edit without saying so. By
@@ -247,7 +280,7 @@ finding about `paths.txt`, not something to work around in the run.
 Each VM host keeps a bare repository, `beanjar-src.git` in its home, made on first use. The run
 pushes the commit there where the host lacks it (`git push`: only the objects it lacks) and checks it
 out into `DEST` exactly (`tests/regress/lib/hostsrc.py`): files the commit does not have go, except the
-host's own `.git/` (a repository of its own, if it keeps one there), `build/`, `local/`, `scratch/` and what Meson unpacks or caches under `subprojects/` (what
+host's own `.git/` (a repository of its own, if it keeps one there), `build/`, `scratch/`, `tests/regress.local.toml` and what Meson unpacks or caches under `subprojects/` (what
 `host/scripts/sync-pi.sh` never deleted either), and unchanged files keep their modification times, so
 the host's build stays incremental. A push never changes `DEST`; `scripts/publish/host-push.py` pushes
 ahead of a run from a post-commit hook (`host-push.py install`; commits on `main` only, hosts from `git
@@ -255,31 +288,37 @@ config beanjar.hosts`, a host that does not answer skipped with a line in `host-
 directory), which only saves time: the run pushes what is missing itself.
 
 What the build publishes is not in git: `build/Image`, the components and layers and
-`build/publish-arm64` still go by the command `REGRESS_SYNC` names (`SRC=none`), from this checkout's
+`build/publish-arm64` still go by the command `sync` (or `REGRESS_SYNC`) names (`SRC=none`), from this checkout's
 `build/`, which is built from its whole working tree, private parts and uncommitted changes included.
 So a public-tree run tests the published host side and scripts against guest outputs built from the
 private tree. `--working-tree` sends this checkout as it is instead of a commit, through the same
-command (`SRC` is the checkout).
+command (`SRC` is the checkout). The host has no `.git`, so the run works out the checkout's source identity here (commit and a dirty marker) and writes it beside the tree (`source-identity.toml`), where the host build reads it.
 
 The run holds each VM host's lock, `DEST.lock` in its home (`flock`), from before the checkout to its
 end, over its checkout, build and lanes; a second run, or `host/scripts/sync-pi.sh` run by hand, fails
 at once and names the holder. Here it holds this checkout's build lock ("The build lock" above), taken
-before the hosts' locks: shared for the whole run, which reads, syncs and (with `--local`) boots
-the build's outputs. A run that builds here first (not `--no-build`: the guests on x86_64, the host
-with `--local`) takes it exclusive, runs `scripts/build.sh` with `BUILD_LOCKED=1` under it, and
-then lets it down to shared for the rest. `flock` converts a lock by letting it go and taking it
-again, so another build may come in between; the run then waits for it, saying so. A dry run takes
+before the hosts' locks: shared for the whole run, which reads, syncs and (on this machine) boots
+the build's outputs. A run that builds here (not `--no-build`: the guests on x86_64, the host
+on this machine) first looks at `build/.build.state.json`, where a run that built left the id of the
+working tree it built from (git's tree of everything not ignored, the commit's tree where it is
+clean) and the parts built. Runs at the same tree share: what the run needs is listed, so it builds
+nothing and starts at once, while the run that built is still testing. Otherwise it takes the lock
+exclusive, which waits until no run holds it (a run at another tree waits for every run at the
+tree in the build), looks again, runs `scripts/build.sh` with `BUILD_LOCKED=1` under it, records
+what it built and lets it down to shared for the rest. `flock` converts a lock by letting it go and
+taking it again, so another build may come in between; the run then waits for it, saying so. While
+it waits, its place comment on the labgrid coordinator names the lock and its holders. A dry run takes
 none and prints the mode. The run directory's `source.json` says what was tested: the commit, the
-tree (`public`, `private`, `working-tree`; `checkout` with `--local`), whether it was `filtered`, the
+tree (`public`, `private`, `working-tree`; `checkout` for a run on this machine), whether it was `filtered`, the
 `host_commit` the hosts checked out, whether this checkout had uncommitted changes (tracked or
-untracked, not ignored: left out of a commit's run, tested by `--working-tree` and `--local`), the
+untracked, not ignored: left out of a commit's run, tested by `--working-tree` and a run on this machine), the
 `hosts`, and each host's installed `packages` (its `beanjar --version --json`, `null` without one);
 with `--no-sync` the commit is `null`. `summary.txt` ends with the same in a line, and
 `summary.json` has each target's `commit`. The runner itself, its judges and the test apps it packs run
 from this checkout.
 
 One run can spread its targets across several KVM hosts: `--host` repeated or comma-separated, or
-`REGRESS_HOST` as a comma- or space-separated list (`--host pi,board1,board2`). Every host
+`hosts` in the file (or `REGRESS_HOST`) as a list (`--host pi,board1,board2`). Every host
 gets the same commit, is held and checked for leftovers before and after. The trees go first, host by
 host, which is quick; then each host syncs the build's outputs and builds its host side on its own,
 side by side with the others, and starts its lanes as soon as its own preparation ends, so a slow first
@@ -298,8 +337,8 @@ code. A graphics target goes only to a host with that render node, with `--viewe
 only to one with a desktop too, and any target only to a host whose firmware collections have its
 firmware; a target no host can take fails without booting, with each host's reason under "not run:". A
 host without a toolchain (a ROCK Pi 4 board) builds nothing: the sync ships it this checkout's
-cross-built `build/publish-arm64` (`scripts/build.sh host-arm64`), which must be there, as `--no-build`
-would. The targets go from one queue, in their order, to the first host with a free slot that can run
+cross-built `build/publish-arm64`; the build phase makes it (`scripts/build.sh host-arm64`, incremental)
+whenever an aarch64 VM host is in the run, and `--no-build` skips that like the other builds. The targets go from one queue, in their order, to the first host with a free slot that can run
 them; each host takes `-j N` at once (graphics: one), capped by its own CPUs and `MemAvailable` as a
 single host's are, and a target whose RAM is more than a host's `MemAvailable` less `HEADROOM_MB` goes to
 the hosts it fits where there are any (a 4 GB board ends up with one VM at a time; a headless target with a measured peak books less than its RAM: "Memory per lane" below). A failure without
@@ -309,8 +348,8 @@ column, and the slots per host on its `wall` line when there are several; `summa
 
 `--viewer` (graphics only) opens `build/viewer/beanjar-viewer` on the VM's D-Bus display on the VM
 host's desktop (its Wayland socket in `XDG_RUNTIME_DIR`, else X `:0`) once the VM has started, with
-`--no-audio --no-media` and no remote (`ir.sock` takes one client, the run's `ir-key.py`: the viewer's
-`--ir-socket` is a path that does not exist), and closes it before the VM stops (output in the target's
+`--no-audio --no-media` and the remote on the VM's `ir.sock` (the IR relay takes the run's `ir-key.py`
+beside it), and closes it before the VM stops (output in the target's
 `host/viewer.log`). The screenshots, grabs and QEMU's audio recording are taken as without it.
 
 The targets are `targets.MODELS`' (`host/scripts/vm-launcher config TARGETS`), each with the firmware that resolves to
@@ -318,7 +357,7 @@ it (its model code and the release its rootfs names) found in the host's firmwar
 (`firmware_dirs`, above; the default firmware first; `--fw NAME`
 where there are several), so a target added there is picked up. Before booting it runs
 `FW=<fw> scripts/build.sh guest` per target (`--no-build` only checks the published files),
-the sync command (`REGRESS_SYNC`) and the VM host's `scripts/build.sh host` (`--no-sync` skips both). The VM host
+the sync command (`sync`) and the VM host's `scripts/build.sh host` (`--no-sync` skips both). The VM host
 boots each target's firmware from its own firmware collections (its `firmware_dirs`, by default the
 shared read-only `/srv/beanjar/firmware`; `host/scripts/vm-launcher config FIRMWARE_DIRS` there),
 looked up by the name chosen here, which is the collection directory's (the manifest's `name`).
@@ -326,9 +365,9 @@ Nothing is copied to the VM host: a target whose firmware is not in its collecti
 ("firmware X not in the host's firmware collections", under "not run:" in the summary). Then, per target, the checkout VM with `FW=<fw> STATE=none LAYERS=normal,gl
 DISPLAY_BACKEND=dbus` (`NET_LINK` and `NET_MODE` as given, nat and direct by default; `LAYERS`,
 `DISPLAY_BACKEND`, `NET_LINK`, `NET_MODE`, `AUDIO`,
-`ACCEL`, `PMLOG_DEBUG`, `MEM`, `SMP`, `KERNEL_ARGS`, `QEMU_EXTRA`, `GPU_DEVICE`, `GUEST_KERNEL`, `MEDIA_HWDEC` pass through, and those not given are passed
+`ACCEL`, `PMLOG_DEBUG`, `MEM`, `SMP`, `KERNEL_ARGS`, `QEMU_EXTRA`, `GPU_DEVICE`, `GUEST_KERNEL`, `MEDIA_HWDEC`, `COUNTRY` pass through, and those not given are passed
 empty, the launcher's defaults, so a target's development VM never brings back what its `vm.toml` kept from an
-earlier run; `KERNEL_ARGS` are extra kernel cmdline words, e.g. `mstar_utopia.mbx_trace=1`, a module parameter `/init` passes on; `QEMU_EXTRA` extra QEMU arguments, e.g. `-trace virtio_snd_*`; `MEDIA_HWDEC=none` decodes media in software, as on a host without a hardware decoder): boot-done (`tests/regress/guest.sh`, the guest's uptime at
+earlier run; `KERNEL_ARGS` are extra kernel cmdline words, e.g. `mstar_utopia.mbx_trace=1`, a module parameter `/init` passes on; `QEMU_EXTRA` extra QEMU arguments, e.g. `-trace virtio_snd_*`; `COUNTRY=DEU` is the TV's country (vm.toml `firmware.country`; without it the board's group default, GBR on a DVB board); `MEDIA_HWDEC=none` decodes media in software, as on a host without a hardware decoder): boot-done (`tests/regress/guest.sh`, the guest's uptime at
 it), tvservice's `tv-ready` in bootd's own `/var/log/bootd.log` (`guest.sh tv-ready`, within 60 s of
 boot-done, times 4 under TCG: the same signal the headless ready step requires, below; the run
 directory's `saved/*/var-log/bootd.log` keeps it), `guest/scripts/check-m1.sh`, `tests/regress/tvservice/app-calls.sh`, the bring-up checklist (below), HOME on the remote once the
@@ -380,7 +419,7 @@ stop; it is SKIP in the other network modes. A valid empty pcap passes: `NET_LIN
 guest's NIC link down before boot. This checks traffic visible at that NIC; the link-down
 network topology is what prevents egress.
 
-`--headless` is a system sanity run with no GPU at all, on the Pi or with `--local` on this PC
+`--headless` is a system sanity run with no GPU at all, on the Pi or on this PC without a host
 under TCG: `LAYERS=normal,headless DISPLAY_BACKEND=none`, and no HOME or screenshot. Headless,
 Normal's boot-done is not about the system: it follows the first app (the headless layer's Live TV
 stand-in, which sends bootd's `banner-ready` at its launch as the stock app does at its first
@@ -411,9 +450,9 @@ and `tvservice` where the default has boot-done and the screenshot:
 
 ```sh
 scripts/regress --headless --keep-going                  # every target on the Pi
-scripts/regress --headless --local --target h13-afro --timeout 900   # this PC, TCG: slow, give it time
-scripts/regress --headless --local -j 6 --keep-going --timeout 900 # this PC: six VMs at once
-GUEST_KERNEL=x86-64 scripts/regress --headless --local --target kf23f-number1  # this PC: x86-64 kernel under KVM, the ARM userland under qemu-user
+scripts/regress --headless --target h13-afro --timeout 900   # this PC, TCG: slow, give it time
+scripts/regress --headless -j 6 --keep-going --timeout 900 # this PC: six VMs at once
+GUEST_KERNEL=x86-64 scripts/regress --headless --target kf23f-number1  # this PC: x86-64 kernel under KVM, the ARM userland under qemu-user
 ```
 
 On an x86-64 PC, `GUEST_KERNEL=x86-64` runs the lanes on the x86-64 guest kernel under KVM with the
@@ -423,7 +462,7 @@ render node. It does not apply to NetCast and SimpleSmart, which the launcher re
 
 #### Parallel headless runs on this PC
 
-`--local --headless` runs its targets in parallel, `-j N` at once (default 2, each VM at SMP 4; "Two lanes" below). Graphics runs stay one
+`--headless` without a host runs its targets in parallel, `-j N` at once (default 2, each VM at SMP 4; "Two lanes" below). Graphics runs stay one
 VM at a time (`-j` is refused). On the Pi the default is `-j 2` (`-j 1` is one VM in the default instance,
 as before; see "Parallel headless runs on the Pi" below). Each target boots in an *instance* of its own,
 `INSTANCE=<target>` (`host/scripts/vm-launcher --help`, `launch.instance_env`), so that several checkout VMs run
@@ -450,13 +489,19 @@ ssh, at the start of the run): by the host's CPUs over 4 vCPUs per VM (`SMP`; no
 by the number of targets, and by memory: the RAM of the guests that run together (each target's model RAM,
 `targets.ram` through `nvm.board_ram`, or `MEM` for all) must fit in `MemAvailable` less a headroom of 1 GiB
 for the host and a GUI (`HEADROOM_MB`); a headless target whose peak has been measured counts its booking instead of its RAM ("Memory per lane" below). The test is on the worst case: the `-j` largest guests among the targets. The vCPU and the memory caps both
-apply, on the Pi and with `--local`, and the run says which one capped. (A Pi running two guests by vCPUs alone has been seen 1.8 GB into swap with a standby 9.3 s late; the memory cap prevents that.)
+apply, on the Pi and on this machine, and the run says which one capped. (A Pi running two guests by vCPUs alone has been seen 1.8 GB into swap with a standby 9.3 s late; the memory cap prevents that.)
 On this PC (24 threads, 31 GB) that is at most 6. Targets start in `TARGETS` order as slots free up; a failure (without
 `--keep-going`) or a leftover process starts no further target, and the running ones finish. Each target's
 leftover check covers only its own instance and runs on the VM host (processes whose command line
 names its `RUN_DIR` in that host's checkout, its unit there), so the Pi's lane never takes this PC's
 same-named instances for its own; after the run the whole host is checked as before. The summary has each target's `total`
-seconds (start to stopped) and the run's wall time; `<target>/host/meminfo-{start,ready,end}.txt`
+seconds (start to stopped) and the run's wall time, and below the grid a timing table: for each target every step
+the runner ran (start, boot, each suite step, the app installs, the stop, the log copies and the device
+census) with its seconds, the remainder no step covers and the lane's total, then the run's own phases (build, tree
+sends, host preparation, the wait for a host). `summary.json` has the same under each target's `timing` (every step's
+`start` and `end` in UTC ISO 8601, `seconds`, `depth`, and `remainder_seconds`), and the run's phases are in
+`run-timing.json` beside it. A step's seconds are measured on a monotonic clock; the launcher's own firmware copy and
+layer image build are inside `start`; `<target>/host/meminfo-{start,ready,end}.txt`
 hold the host's `free -m` and `/proc/meminfo` at the start, at ready and before the stop.
 
 #### Memory per lane
@@ -518,7 +563,9 @@ booking and the host's reserve, or it waits for a running lane to end (a host wi
 the slots' "at least one"); this is what protects the ROCK Pi boards, which have no swap. And a host
 whose swap use has grown by more than 512 MB since the run began (`SWAP_GROWTH_MB`) starts no lane while
 its running ones finish (a stopped QEMU's swapped pages go with it), and takes no more lanes if it is
-still over then; its targets go to another host, or fail under "not run:". Within about 100 earlier
+still over then and its `MemAvailable` does not hold the next lane; its targets go to another host, or
+fail under "not run:". If the lane fits, the swap left is cold pages (a desktop host's, never read back
+by themselves) and growth counts from there. Within about 100 earlier
 Pi runs the growth was at most 252 MB, over a swap that sat at 1–2 GB from before the runs, so 512 MB is
 a host short of memory and not noise.
 
@@ -547,7 +594,7 @@ The measured local default is `-j 2` with the VM's default four vCPUs.
 
 Every change is verified on both lanes: KVM on the Pi
 (`scripts/regress --headless`, `-j 2` is fine) and TCG on this PC (`scripts/regress --headless
---local -j N`). A failure that is only a timeout under TCG load (bootd's `core-boot-done` timeout,
+-j N`, no host). A failure that is only a timeout under TCG load (bootd's `core-boot-done` timeout,
 a step's `--timeout`, a standby CPU over `STANDBY_CPU`) gets a solo re-run (`--target <target>`, `-j 1`)
 before it counts; a failure that stays in the solo run counts.
 
@@ -586,12 +633,12 @@ service starts late and answers slowly while the guest is saturated, not because
 (docs/research/country-setting.md, "eula-service's settings timeout").
 The three share `guest/layers/webos/src/scale-preload.h`.
 
-`scripts/regress` takes the same factor for the VM host's accelerator (`--local`: the one the launcher
+`scripts/regress` takes the same factor for the VM host's accelerator (no host: the one the launcher
 picks here, TCG on x86 for the arm64 kernel, KVM with `GUEST_KERNEL=x86-64`; the Pi: KVM; `ACCEL` as given). Its own deadlines exist to catch hangs, so it stretches
 them all by that factor: `--timeout` (each step, start, stop and the ready/boot wait) and the 20 s
 past it, check-m1's boot-done wait, home-idle's 60 s, the standby's 60 s waits for the standby and
-the wake, and `guest.sh resumed`'s 30 s. The steps get it as `TIME_SCALE=` on the line typed on the
-console, and `guest.sh`, `check-m1.sh` and `app-calls.sh` stretch their own luna-send limits and
+the wake, and `guest.sh resumed`'s 30 s. The steps get it as `TIME_SCALE=` on the command line their
+session (tests/regress/step.py) runs, and `guest.sh`, `check-m1.sh` and `app-calls.sh` stretch their own luna-send limits and
 poll budgets by it. Under KVM it is 1 and nothing changes.
 
 #### NetCast line
@@ -622,6 +669,7 @@ judges the facts here. Each item gets PASS, WARN or FAIL and a one-line reason:
 | `sysprops` | luna-prefs' `getAllSysProperties` does not answer, answers an error, or has no `storageCapacity` (it fails as a whole when `/proc/partitions` has no `mmcblk0` line) | |
 | `eeprom` | tvservice's `modelName` is empty (the ModelInfoDB was not read), or it differs from the bootloader's `modelName=` | |
 | `modules` | lgemu.ko or a `SOC_MODULES` module is not loaded; its vermagic is not `uname -r`; dmesg has a stale-build sign (symbol version, unknown symbol, `i2c_adapters: cannot register`); or the kernel is tainted F (forced load) | |
+| `media` | For a target with a media API that works (a `media.<api>` state `works` in `[capabilities]`): a stock media plugin file of the firmware (the target's `tests/regress/tv-expect` `[media_files]` `stock`) is not our stand-in in the guest (the file webOS sees differs from the soc layer's), or a decoder or sink gstcool.conf picks (`picks`) resolves, by the firmware's `gst-inspect-1.0`, to a stock one of those files | The same for a target with none working; a pick that resolves to no plugin or to a file outside the list; no `gst-inspect-1.0`. The item is left out where the run's firmware is not the expected table's |
 
 The broadcast line is the firmware's own: its `model_id.json` region (`targets.firmware_broadcast`);
 for a firmware before jhericurl, which has none, its pak names (`-dvb`, `-atsc` or `-arib`, as in
@@ -674,14 +722,25 @@ it), and the lines under it give each target's numbers; `summary.json` has them 
 
 `scripts/regress --tv` tests what the TV offers beyond the boot, separate from the default run so
 that one does not get slower. It boots as the default run does (`--headless` too, `-j` and
-`--local` as there), then runs its steps in place of the boot checks (`luna-info`, `network`,
-`apps`, `tee`, in graphics `draw`, `histogram` and `gles`, `audio`, `decode` and `smp`; `--tv-steps LIST` runs only some), and stops:
+no host, as there), then runs its steps in place of the boot checks (`luna-info`, `network`,
+`tee`, in graphics `draw`, `histogram`, `capture-screen`, `capture-vt` and `gles`, `audio`, `web`, `smp`, `ndl`, and the capability lanes `tuner`, `soundbar` and `mic`; `--tv-steps LIST` runs only some, and runs `apps`, the stock apps' smoke test, which the default suite leaves out; `--codecs LIST` the codecs of `decode`), and stops:
 
 ```sh
 scripts/regress --tv --headless --keep-going             # every target on the Pi, two at a time
 scripts/regress --tv --keep-going                        # graphics: one at a time
-scripts/regress --tv --headless --local --keep-going     # this PC, TCG
+scripts/regress --tv --headless --keep-going     # this PC, TCG
+scripts/regress --tv --media --keep-going                # the media steps on every tested target
 ```
+
+The media steps (`audio`, `web`, `smp`, `ndl`) cover every tested webOS target, each its own SoC and
+release pair: the graphics run without `--target` takes `media_set` in `scripts/regress`, the tested
+targets of the releases in `WEBOS_ORDER`, and a target of it that the run would otherwise leave out (a
+tested target in bring-up) runs the media steps only. `--media` runs only those targets, with only
+those steps. The run prints a grid at its start and in its summary: a row a release, a column a SoC
+family, each cell the target and, in the summary, its audio, web, smp and ndl as P, F or S (`-`
+not run). The summary's grid is also the run directory's `media-matrix.txt`, and each target's entry
+in `summary.json` has its cell under `media_matrix`. All of it is derived from the targets list.
+The judges run on the VM host (`zbarimg`, `multimon-ng`, `ffmpeg`, `ffprobe`, `qrencode`: Debian `zbar-tools`, `multimon-ng`, `ffmpeg`, `qrencode`): a run with media steps refuses a host that lacks one, naming the packages, rather than failing every case.
 
 The suite needs `NET_LINK=nat NET_MODE=direct` (the VM's own network namespace: the guest is 10.0.2.15, the router
 slirp4netns's 10.0.2.2, DNS the LG services mock's 10.0.2.254; [network.md](../architecture/network.md)), which `--tv`
@@ -745,7 +804,8 @@ volume and puts it back.
   its name resolving). `dns` and `online` depend on the VM host's own network; the HTTP fetch does
   not.
 
-Every check is PASS or FAIL; there is no WARN. A check is SKIP only where the expected table,
+Every check is PASS or FAIL, or GAP for a capability whose state is not `works` yet (it never fails the
+run; Gaps, under the capability lanes below); there is no WARN. A check is SKIP only where the expected table,
 `tests/regress/tv-expect/<target>.toml`, says that firmware does not have the API, method, key or nyx query,
 and the SKIP cites the table's evidence. A check the table does not list fails. The table is
 generated, not written: `tests/regress/tv-expect-gen.py` reads each target's firmware (the one the
@@ -763,14 +823,25 @@ check and, for each check, `present` and its `source`. It claims absence only on
 A string being there proves only that the check runs: an API the firmware lacks some other way
 shows as a FAIL, to be looked at. Regenerate after adding a target or changing a check
 (`tests/regress/tv-expect-gen.py`, `--target` for one; it rewrites only the files of the targets it
-runs for). A target's file has one line for each check, decode case and part of an app (an inline
+runs for). A target's file has one line for each check, web case and part of an app (an inline
 table, its keys sorted), so a fix across many targets is a `sed` or a short script and its diff is
 small; a check's `source` names an entry of the file's `[sources]`, which holds each evidence
 string once, and the suite prints the evidence. Such hand edits are fine, but the generator is the
 source of truth: make the same change there. `tests/unit/regress/test_tvsuite.py` tests the
 judging, the generator's parsing and the files.
 
-- `apps`: each stock app the table names for the target (the table's `apps`, from the
+The file's `[media_files]` lists the firmware's stock media plugin files (`stock`: the vendor's
+hardware decoders and sinks in the rootfs's GStreamer plugin directories, by name), with the
+elements of each that gstcool.conf ranks or makes a default sink, and the decoders and sinks the
+players pick (`picks`). `tests/unit/regress/test_media_files.py` compares them, with no VM, with the
+plugin files the target's soc layer installs (`tests/regress/lib/mediafiles.py` reads
+`gst_plugin_dir` and `gst_elements` from the chip's meson tables with the firmware facts): a target
+with a media API that works fails on any stock file without a stand-in at its path, naming the
+target and the file; the gaps of a target with none working are only listed (`MEDIA_GAPS=1` prints them). The
+checklist's `media` item checks the same in the booted guest.
+
+- `apps` (only with `--tv-steps apps`: the default suite leaves it out, its launches, keys and
+  screenshots taking about 8 minutes a target): each stock app the table names for the target (the table's `apps`, from the
   firmware's `usr/palm/applications/<id>/appinfo.json`), Settings first: Settings
   (`com.palm.app.settings`), the web browser (`com.webos.app.browser`), Live TV
   (`com.webos.app.livetv`), the input picker (`com.webos.app.inputpicker` on webOS 1,
@@ -791,8 +862,12 @@ judging, the generator's parsing and the files.
   answered true); its close must answer true and leave the same pid running. Then our test web app
   (`tests/regress/tvapp`, packed here by `ares-package` into the run directory) is installed as
   `ares-install` does, with appinstalld's `dev/install` (developer mode: the `devmode` layer), and
-  launched the same way; it is removed with `dev/remove` once the steps are done (`app.install`,
-  `app.remove`). No crash report (crashd's `/var/log/reports/librdx`) of the app's process (its
+  launched the same way. Every test app the selected steps need (this one, the `smp` and `ndl`
+  check apps below, whichever apply to the target) is installed once, after the boot and before the
+  first step that needs one (`install-<app>.txt` in the target's directory: `tvsuite`, `smpcheck`,
+  `ndlcheck`), and never removed: the lane's state (`STATE=none`) is thrown away when the run
+  ends. The first step that uses an app reports its `app.install` item; a failed install fails only
+  the steps that need that app. No crash report (crashd's `/var/log/reports/librdx`) of the app's process (its
   executable, or the binary its launcher script execs: the table's `process`, the browser's
   `chrome`; WebAppMgr for a web app, `qml-runner` for a QML app) or the compositor's may appear
   from its launch to its close; other processes' reports are named in the reason. LG's own
@@ -833,7 +908,7 @@ judging, the generator's parsing and the files.
   patch's middle within 48 of each channel); a black screen, the UI over black, or the page's
   no-WebGL colour fails. The page logs what it drew to the console (`TVSUITE ...` in the
   guest's messages).
-- `histogram` (graphics; headless SKIP): libvtcapture's histogram calls (screen-capture-webos
+- `histogram` (graphics; headless not run): libvtcapture's histogram calls (screen-capture-webos
   1.0.0-56 on), as a TV app reads them. The test app shows its histogram picture
   (`{"mode":"histogram"}`: four flat quadrants, white, red, blue and grey 128, their edges on the
   histogram's 160 × 90 sample grid), and `tv.sh histogram` runs the firmware's own calls through
@@ -843,10 +918,50 @@ judging, the generator's parsing and the files.
   sets presets 1, 2, 3 and 0, each read once its layout has arrived. `tests/regress/lib/vthist.py`
   judges: the calls answer, each preset's block count, indices and sample totals are a real set's
   (an OLED C2 on ponytail, `docs/research/video/capture-histogram.md`), and every block's R, G and B
-  bins are exactly the picture counted over that set's region map; no crash report. SKIP where the
+  bins are exactly the picture counted over that set's region map; no crash report. It follows the
+  target's `capture.histogram` state (`tvsuite.histogram_plan`): `works` runs, `unknown` and
+  `unimplemented` run as a gap, and only `unsupported` SKIPs, citing its evidence. Where the
   table's `histogram` row (`tv-expect-gen.py`: libvtcapture exports `vtCapture_initHistogram` and
   `VtHistogram::initHistogram` is not -54's `movs r0, #7; bx lr` stub) says the firmware has no
-  working calls. The screenshot is `apps/histogram.png`.
+  working calls, an `unknown` state is a gap not run ("record unsupported") and `works` FAILs; a
+  firmware without `vtCaptureTestSuite` FAILs for `works`, a gap otherwise. The screenshot is
+  `apps/histogram.png`.
+- `capture-screen` (graphics; headless not run): the system screenshot API, as a tool on the set
+  calls it. The test app shows its canvas pattern (as in `draw`), and `tv.sh capture-screen` asks
+  the release's API as root with `luna-send` for the composed screen at 320 × 180 in BMP:
+  tvservice's `com.webos.service.tv.capture/executeOneShot` with `SCREEN` up to goldilocks2 (afro
+  to W19P), captureservice's `com.webos.service.capture/executeOneShot` with `BLENDED` from
+  jhericurl on (`tvsuite.screen_api`). The file is copied to the share (`capture/screen.bmp` in the
+  target's directory) and judged on the VM host as the draw step judges its screenshot: the answer
+  is true, the picture is the size asked, every patch and the background are where the pattern puts
+  them (`tvsuite.judge_capture_screen`, `capture.screen.blended`); no crash report
+  (`capture.screen.crash`). Video only (`VIDEO`) is not checked: it needs a playing video, which this
+  step does not start. It follows the target's `capture.screen` state (`tvsuite.capture_plan`):
+  `works` runs, `unknown` and `unimplemented` run as a gap, `unsupported` SKIPs. On a failure the
+  step also grabs the screen (`capture/capture-screen-screen.png`) for the reader.
+- `capture-vt` (graphics; headless not run): libvtcapture's frame capture, as an app reads a
+  frame. With the same canvas pattern in front, `tv.sh capture-vt` runs
+  `tests/regress/capture/vt-probe.so` (the guest build's `build/tests/regress/capture/`) preloaded
+  into the firmware's `vtCaptureTestSuite`, as the histogram step does (where a luna role names
+  it, 1.0.0-56 on; before, the suite has none and the library's resource manager client throws
+  "LSRegisterPubPriv FAILED", so the probe runs in `luna-send`, whose privileged role allows any
+  name, and opens the library itself): one 320 × 180 frame of the
+  blended screen through the library's own calls in the suite's order (create, init, preprocess,
+  capabilityInfo, planeInfo, process, currentCaptureBuffInfo, stop, postprocess, finalize,
+  release), its planes written packed to `capture/vt.yuv`. On the VM host `tvsuite.vt_image` makes
+  it RGB (NV12 or NV16 as the probe says, BT.601 limited range, video60's conversion) into
+  `capture/vt.png`; `tvsuite.judge_capture_vt`: every call returns 0 (`capture.vt.calls`, else the
+  first that did not), the frame shows the pattern (`capture.vt.blended`), no crash report
+  (`capture.vt.crash`). The location is blended (3) where the library has `vtCapture_initEx`
+  (1.0.0-56 on); 1.0.0-29 and -38 take only 0 to 2 (their `preprocess` keeps 2, video, for 3), so
+  there the step makes a second pass on the video location: the test app plays the web step's
+  H.264 clip (`file.h264`, made with the app as for `web`, with a headless viewer of the step's own
+  to decode it), the probe runs until it gets a frame (ten tries 2 s apart: the window has no
+  picture before the clip's first) at 960 × 540, and `tvsuite.vt_codes` reads the clip's QR code on
+  it (`capture.vt.video`); the calls judged are that pass's. It follows `capture.vt` as
+  `capture-screen` follows its key; the releases before jhericurl have no libvtcapture and record
+  it unsupported. No caller gate applies to frame capture (`vt_devmode` is the histogram calls'
+  only): the library's permission flag starts true unless `capturepermission` says otherwise.
 - `gles` (graphics): the OpenGL ES version an app gets on this host. `tv.sh gles` runs the gl
   layer's `tests/gl/gles-version` (each client version 2.0 to 3.2, then the highest context's
   `GL_RENDERER`, which names the host's renderer, and its extensions) and reads the TV's own
@@ -855,7 +970,61 @@ judging, the generator's parsing and the files.
   and the level is min(the TV's, the host's) where `tests/regress/gles-hosts.toml` has a measured
   level for that renderer. A host not in the table SKIPs with the guest's level and the extensions
   Mesa's ES 3.2 rule wants that are missing, so a run on a new host is the measurement its row
-  comes from; the table takes measured values only.
+  comes from; the table takes measured values only. It follows the target's `gles` state: `works`
+  names the version (`gles = { state = "works", version = "3.2" }`, the chip's), which the gl
+  layer's TV version must equal (`gles.claim`) and the level expected is the minimum of with the
+  host's; `unknown` and `unimplemented` run as a gap; `unsupported` SKIPs.
+- `tuner`, `soundbar` and `mic`, the presentation lanes: each follows the target's state of it
+  (`[capabilities]`, `docs/dev/architecture/firmware-targets.md`): `tuner.<the board's standard>`,
+  `soundbar.cec` and `soundbar.earc` (a bus each), `mic`. `works` runs, a failure a regression;
+  `unsupported`, or a board without the wiring, SKIPs, saying why; `unknown` and `unimplemented` are
+  gaps, not run ("--try-gaps runs it"). `--try-gaps` runs them, a failure there a GAP that never
+  fails the run, which is how the evidence for a state is made: `works` is written into the
+  target's file once the lane has passed on the Pi. The lanes' checks are the
+  hand-run scripts, run on the VM host against the instance's VM: `tests/regress/instance.py` says
+  its library and name (`runtime/development.py` `locations()`), the check gets
+  `BEANJAR_LIBRARY=<library>` and `BEANJAR=tests/regress/beanjar` (this checkout's CLI) in its own
+  environment only, and the name on its command line. A target whose tuner lane runs (a `tuner.*`
+  `works`, or `--try-gaps` on a wired tuner) starts with the `rootssh` layer added to the run's.
+  `--broadcast STANDARD` (`dvb`, `atsc` or `arib`; one per run, run again for another) boots every
+  target on its board of that standard, as the VM's `firmware.broadcast` does (the launcher's
+  `BROADCAST`: the board's NVM, region and default country follow it). A target whose chip has no board of
+  it SKIPs, naming the boards it has. The tuner lane then plans, runs and records the `tuner.<STANDARD>` key alone, so
+  `tuner.dvb` comes from a `--broadcast dvb` run, with `COUNTRY=DEU` (the built-in DVB lineup's country; the board's default GBR numbers the services differently):
+  `scripts/regress --tv --tv-steps tuner --try-gaps --broadcast dvb --target k24-ponytail`.
+    The tuner, camera and gamepad checks run `beanjar shell` on the VM host (no SDK tool needed
+    there). A host-side command that fails
+    (beanjar exits nonzero with its reason on stderr) is a FAIL with that exit status and line, never
+    an `ABSENT` or "not steady" verdict on the guest.
+  - the media APIs (`media.<api>` in `[capabilities]`: `audio`, `web`, `smp`, `ndl1`, `ndl2`,
+    `esplayer`, `lgnc`) run without the option: the media steps run every API each target's firmware
+    has, one that `works` failing the run and an `unknown` or `unimplemented` one a GAP. `works` is
+    written once the API has passed with the current judges.
+  - `tuner`: the lineup's channels are mapped (`tests/regress/tuner/map-channels.py`; for a VM on
+    another host from the machine running the suite, through the real `io tuner map HOST/NAME`, whose
+    feed lives for the lane: the host entry carries the instance's library, in a configuration of the
+    run's own). Then `run-tune.py` tunes each mapped terrestrial channel directly as the set's Manual
+    Tuning screen does (Live TV launched with `{"id":"channelChange","channelId":"1_<RF>_<RF>_0_0_0_0"}`
+    and the decoder streaming; then, with Live TV in front, a broadcast opened as it and
+    `saveAtscManualTuning`, iepg's channel list and a current program), where
+    the firmware has those calls (ATSC air: verified on W21P); on one that has not it says ABSENT and
+    the automatic scan, `run-scan.py`, runs instead. `run-watch.py` (graphics), `run-tracks.py` (the
+    ATSC lineup) and `run-bml.py` (graphics, the ARIB lineup) follow.
+  - `soundbar`: `tests/regress/soundbar/run-soundbar.py` for each bus that runs (`cec`, `earc`): the
+    user's settings put as for a set (HDMI-CEC on, sound out on HDMI(ARC), eARC Support on for
+    `earc` and off for `cec`) and restored at the end; attach; poll `io soundbar show` until
+    arccontroller's `arcActivation` is `eARC` (`earc`) or `ARC` (`cec`; eim's `arcActivation` true on
+    firmware without arccontroller); detach and poll until the activation drops (not `arcSADs`, which
+    stays). Firmware before W20L and W20H has neither service: its sound bar is `unsupported`.
+  - `mic`: `tests/regress/voice/run-hey-lg.py`.
+  - Gaps: every gap of the run, a state `unknown` or `unimplemented` whose step was in the run, is a
+    line of `summary.txt`'s Gaps section (the target and key, the state in words with its reason or,
+    where `tests/unit/gaps/gap-issues.toml` is there, its private issue, then not run, passed:
+    record works, or failed: why); `summary.json` has each target's `gaps` (`capability`, `state`,
+    `reason`, `issue`, `ran`, `outcome`, `why`), and the summary's last line their number. A GAP
+    never changes the exit status. The media grid marks each media step `P` pass, `F` fail, `S` skip,
+    `p` a gap that ran and passed (record works), `f` a gap that ran and failed, `g` a gap not run,
+    `-` not run.
 
 - `audio`: the guest plays tones through LG's own sound path while QEMU records the card on the VM
   host: `tests/regress/audio/capture.py` starts HMP `wavcapture` (over QMP) on the card's audiodev, whatever
@@ -867,32 +1036,33 @@ judging, the generator's parsing and the files.
   `pdefaultapp`'s volume, every later one 100 %), then plays a 2 s, -12 dBFS tone with `paplay`
   (PulseAudio, as a native client) per phase, each phase its own frequency so the recording tells
   them apart: the set's volume (1000 Hz), after five `volumeDown` (750 Hz), muted with `setMuted`
-  (1250 Hz), unmuted and five `volumeUp` (500 Hz), each change read back with `getVolume`, the
-  public hub's calls where there are two. At the set's volume it also plays one with `aplay` to
-  ALSA's `default` (875 Hz; LG's `asound.conf`: the pulse plugin on `pdefaultapp`, the route a
-  browser's ALSA output takes) and, once PulseAudio has suspended `pcm_output`, one with `aplay -D
-  hw:0,6` straight to that PCM (1125 Hz; `system.pa`'s `module-alsa-sink` device; PulseAudio
-  bypassed), both as a webOS 6 set does (its `aplay` plays both routes). In graphics the test app
+  (1250 Hz), then unmutes and makes five `volumeUp` with no tone (the set put back for the steps
+  after it), the public hub's calls where there are two. At the set's volume it also plays, once
+  PulseAudio has suspended `pcm_output`, one with `aplay -D hw:0,6` straight to that PCM (1125 Hz;
+  `system.pa`'s `module-alsa-sink` device; PulseAudio bypassed), as a webOS 6 set's `aplay` does. In graphics the test app
   (`tvapp`, `{"mode":"audio"}`) then plays a 660 Hz WebAudio oscillator at the same peak level,
   recorded on its own. The VM host
   measures each frequency's level (`tvsuite.py tones`: the windows of 46 ms that carry 80 % of
   their energy in it, their median level) and `tvsuite.judge_audio` checks: `audio.native` (the
-  first tone heard), `audio.readback` (getVolume 5 lower, then muted, then back unmuted),
-  `audio.volumeDown` (at least 1 dB lower), `audio.muted` (no 1250 Hz above -90 dBFS),
-  `audio.restored` (within 0.5 dB of the first tone), `audio.calls` (a setter refused),
-  `audio.aplay` (within 1 dB of the native tone), `audio.alsa-hw` (heard) and in graphics
+  first tone heard), `audio.volumeDown` (at least 1 dB lower), `audio.muted` (no 1250 Hz above
+  -90 dBFS), `audio.calls` (a setter refused), `audio.alsa-hw` (heard) and in graphics
   `audio.webaudio` (heard, within 1 dB of the native tone plus the row's `level_db`: W21P's
   Chromium opens ALSA `feedback`, PulseAudio's `pfeedback`, which audiod keeps at policy level 80,
   palm-policy's -8.08 dB, as on a webOS 6 set; the others open `default`, 0 dB). The volume follows the model's
-  own curve in every target (lgemu.ko's playback gain). WebAudio is compiled into every firmware's engine (QtWebKit's
+  own curve in every target (lgemu.ko reports it, the player applies it). WebAudio is compiled into every firmware's engine (QtWebKit's
   `AudioDestinationGStreamer`, Chromium's ALSA output, to PulseAudio's `pdefaultapp`, W21P's to
   `pfeedback`); HTML5
-  media goes through umediaserver and is the decode step's.
+  media goes through umediaserver and is the web step's.
 
-- `decode` (graphics; headless SKIPs every case: no web engine or viewer there): the test app
-  plays clips made at test time (`tests/regress/video/make-clips.sh --decode`, packed with a copy of the
-  app in the run directory, never committed): 20 s of testsrc2 at 960x540 25 fps with the case's
-  name and the media time burned in and a beeping 1 kHz tone. `<video>` cases (`file.*`) play a
+- `web` (graphics; headless SKIPs every case: no web engine or viewer there): the test app
+  plays H.264 only by default, once as a file and once through MSE (`web.file.h264`,
+  `web.mse.h264`); `--codecs LIST` (`h264`, `hevc`, `vp9`, `mpeg2`, `vp9-opus`, `av1`, comma-separated,
+  or `all`) picks the codecs, each as a file and through MSE where the table has both, and a codec the
+  target's firmware does not list stays SKIP. The cases of a run play in one launch of the app, one
+  after another, each reported on its own. The clips are made at test time (`tests/regress/video/make-clips.sh --web`, packed with a copy of the
+  app in the run directory, never committed): 10 s of testsrc2 at 960x540 25 fps with the case's
+  name and the media time burned in, a QR code `bj:<case>:<frame>` in every picture and a 1 kHz
+  tone with DTMF marks of the case's number each second (`host/core/beanjar/mediacode.py`). `<video>` cases (`file.*`) play a
   file: H.264+AAC and HEVC+AAC in MP4, VP9, VP9+Opus and AV1+Opus in WebM, MPEG-2+AAC in TS; MSE cases (`mse.*`, the
   page's own Media Source player: one SourceBuffer per track, the init segment and 2 s fMP4 or
   WebM segments appended in turn, then `endOfStream`, through whichever API the engine has:
@@ -903,27 +1073,37 @@ judging, the generator's parsing and the files.
   start to stop, or, without `--viewer`, a headless one for the step. The case records the helper's
   decoder log, the viewer's presentation log and media audio (`--media-silent
   --media-wav`: heard nowhere) and, while the run dir's `regress-capture.ctl` names a case's
-  directory, a 480x270 capture a second there. For each case `scripts/regress` notes both logs'
-  and the audio's sizes, launches the app with `{"mode":"decode","case":...}`, waits for the page's
-  end, closes it, and gives the case its parts of both logs and the audio (`tvsuite.py slice`). The page logs every event (and `canPlayType`/`isTypeSupported` of its MIME
+  directory, a 960x540 capture a second there (the clips' QR codes readable in them). `scripts/regress` launches the app once with
+  `{"mode":"web","cases":[...]}`. The page waits for the step's go before each case (it polls the
+  suite's server for `go/N` as an image, which the server answers once the step has written N to its
+  `.go` file); for each case the step notes both logs' and the audio's sizes, points the captures at
+  the case's directory, says go, waits for the page's `end` line, and cuts the case's parts of both
+  logs and the audio (`tvsuite.py slice`). The app is closed after the last case, and the cases are
+  judged then. The page logs every event (and `canPlayType`/`isTypeSupported` of its MIME
   types, the MSE calls, `error` codes) to the console and, since not every firmware's WebAppMgr puts
   the console in PmLog (WT1H's does not), as image GETs to the suite's server
   in the VM's namespace (`http-token.py`, at 10.0.2.254). `tvsuite.media_facts` (on the VM host) and
-  `tvsuite.judge_decode` check, per case: the page's `playing`, `currentTime` to within 1.5 s of
+  `tvsuite.judge_web` check, per case: the page's `playing`, `currentTime` to within 1.5 s of
   the clip's end, `ended` and no `error`; the host's decoder for the case's codec, 75 % of the
   clip's pictures shown with their pts spanning the clip, the video's end of stream, a scaler
-  window received and pictures drawn into it; at least 3 captures with a decoded picture at the
-  page's video rect (colourful, not black, not the milestone 1 pattern; frames during the app's
-  open transition simply do not count) and 2 changes between consecutive ones, and at least 3 with
+  window received and pictures drawn into it; the clip's QR code read in the captures of the
+  screen (the page over the video, as a user sees it), its own and no other clip's, its frame
+  numbers advancing at half the clip's rate or more, never frozen, to within 2.5 s of its end
+  (none read while the viewer presented pictures: "decoded, not shown"), the code where the
+  page's video element puts it (`mediacode.code_place`: its centre within a quarter of its side,
+  its side within 10 %, turned with the screen on a portrait set; the same for the smp and ndl
+  apps' whole screen and the tuner watch's Live TV), and at least 3 with
   the whole clip picture filling that rect (`tvsuite.whole_picture`: the six testsrc2 bars in
   order, the picture at each edge of the rect, the label box), so a picture drawn too large, too
   small or offset fails; for cases with audio (AAC or Opus) the
-  audio decoded for all but 2 s of the clip and recorded above -40 dBFS; no new crash report.
+  audio decoded for all but 2 s of the clip and recorded above -40 dBFS, and its DTMF marks heard,
+  the case's number alone, every second of it (the A/V offset of the marks against the frames on
+  screen is reported, to about 100 ms); no new crash report.
   Neither `ended` nor the end of stream is wanted where the case's row has `"ended": {"expected":
   false}`: W16R's engine (Chromium 38's `TvRenderer`, `libcbe.so`) pushes the pipeline's end of
   stream and reports the end only after the audio stream's, so an MSE stream without audio plays
   to its last frame and the page gets `waiting` (`tv-expect-gen.py`'s `mse_audio_eos_of` finds
-  that gate in the engine's code). A case is SKIP where the table's `decode` row says the firmware's stack does not take it,
+  that gate in the engine's code). A case is SKIP where the table's `web` row says the firmware's stack does not take it,
   citing why: `tv-expect-gen.py` reads the stock decoder elements' claim (gst-omx's
   `/etc/xdg/gstomx.conf` codec sections on MStar and Realtek, else the sink pad caps of LG's
   `vdecsink`/`omx_lxvideodec` and `adecsink`/`audio_dec`), umediaserver's
@@ -934,13 +1114,14 @@ judging, the generator's parsing and the files.
   stock elements (`omxopusdec`/`omxav1dec` sections, `audio/x-opus`/`video/x-av1` pad caps) or
   umediaserver's table (`OPUS`, `AV1`) do not have them, which leaves out WT1H, W15M, W16R, W17H,
   W18R and the LM21A sets (no `OPUS` in their table; every new case has Opus), and W19P's AV1. Each case's files are in the target's
-  `decode/<case>/` (media-helper.log, viewer.log, media.wav, and of its captures only `sheet-<ms>.png`, the one about
-  10 s after its first decoded picture) and `decode/<case>.*.txt`; `decode-sheet.png` in the run
+  `web/<case>/` (media-helper.log, viewer.log, media.wav, and of its captures only `sheet-<ms>.png`, the one about
+  10 s after its first decoded picture) and `web/<case>.*.txt`; `web-sheet.png` in the run
   directory puts them side by side, labelled target and case, for a look at what played.
 - `smp` (graphics; headless SKIP): a native app's own media pipeline, as moonlight-tv's (ss4s)
   plays its stream. `tests/regress/smp/pack.sh` packs the SMP check app (`tests/regress/smp`: `smpcheck`, the
   guest build's `build/tests/regress/smp/smpcheck`, with an 8 s 720p30 H.264 clip made at test time) with
-  `ares-package`; it is installed with `dev/install` and sam launches it (`tv.sh smp`). It opens a
+  `ares-package`; it is installed with `dev/install` (once for the target, with the other test
+  apps) and sam launches it (`tv.sh smp`). It opens a
   full-screen transparent window as SDL's webOS window does (the app is then the foreground one),
   registers with ACB (`libAcbAPI`: media id, full-screen display window, sink, states) and loads
   `libplayerAPIs`' StarfishMediaAPIs with a BUFFERSTREAM H.264 payload, feeds the clip's access
@@ -949,12 +1130,38 @@ judging, the generator's parsing and the files.
   at least twice a second of feeding, never going back and reaching the clip's last frame within
   0.5 s, the viewer showing 75 % of the clip's frames in a window, no crash report. SKIP, without
   installing, where the table's `smp` row says the firmware's `libplayerAPIs.so.1` does not
-  export a name of each of the app's `SYM()` lookups (`tv-expect-gen.py` reads its `.dynsym`:
-  webOS 1's has no `StarfishMediaAPIs(const char *)`, webOS 2's `Load` takes no user data), or
-  the app finds no library. Then `dev/remove`. The run's lines are in the target's
+  export the names of either ABI the app looks up (`tv-expect-gen.py` reads its `.dynsym`), or
+  the app finds no library. webOS 1 and 2 have the older ABI (webOS 1's has no
+  `StarfishMediaAPIs(const char *)`, webOS 2's `Load` takes no user data), which the app drives
+  too, chosen at run time by the names the library exports (the row's `abi = "old"`; no
+  ACB client, no FRAMEREADY event): its item is `smp.frameready.old`, which asserts LOADCOMPLETED
+  (type 21 or 22), the playing (25) and end-of-stream (27) events, every Feed answered Ok, and
+  type 0 (currentTime) advancing to within 1.5 s of the clip's end, besides the host's frames and
+  the clip's codes on screen. The run's lines are in the target's
   `smp/run.txt`, the viewer's in `smp/viewer.log`, and one capture in `smp/sheet-<ms>.png`. The
   jail a native app runs in has the SoC's device directory `/dev/lg` but no `/dev/vport*`: the
   media ports are `/dev/lg/webos.media.<n>` (the initramfs makes them).
+- `ndl` (graphics; headless SKIP): the direct media APIs native apps play through (moonlight-tv's
+  ss4s backends). `tests/regress/ndl/pack.sh` packs the direct media check app (`tests/regress/ndl`:
+  `ndlcheck`, the guest build's `build/tests/regress/ndl/ndlcheck`, with a 10 s 720p30 H.264 clip and its
+  sound as S16LE 48 kHz PCM and as AAC (NDL Esplayer's), made at test time with `host/core/beanjar/mediacode.py clip`: a QR code
+  `bj:ndl:<frame>` in every picture, DTMF track 20 every second). It has one file per API, each
+  `dlopen`ing the firmware's library and looking up what it calls (`SYM()`): NDL DirectMedia v2 and v1
+  (`libNDL_directmedia.so.1`), NDL Esplayer (`libndl-directmedia2.so.1`) and LGNC
+  (`liblgncopenapi.so.2`). The expected table's `ndl` row says which the firmware has (`tv-expect-gen.py
+  ndl_of` reads each library's `.dynsym`); the step plays the newest of them, and LGNC too where it
+  is there besides (`tvsuite.ndl_plan`), each a launch by sam with `{"api": ..., "run": <token>}`
+  (`tv.sh ndl`). The app opens a full-screen transparent window (`tests/regress/smp/wlwindow.c`, as
+  `smpcheck`'s; for NDL v2 also its exported video region, whose id goes to `NDL_DirectMediaSetWindowId`, else Load fails "Invalid Load Parameter"), initialises the API as the app, opens both decoders with the video on the whole
+  screen, feeds the access units and PCM chunks in PTS order in real time (a refused unit offered
+  again, 5 s at most), drains 2 s, ends and closes, logging to PmLog (`NDLCHECK`). While it plays the
+  viewer decodes and records what the guest sends and QEMU records the sound card (the sound may go
+  either way). `tvsuite.judge_ndl`: every unit taken, NDL v1's done callbacks for 75 % of the units,
+  the viewer showing 75 % of the clip's frames, its QR codes on screen advancing to the end
+  (`judge_screen`), its DTMF heard every second in the media audio or else the card's (`judge_heard`),
+  no crash report; the callbacks, the A/V offset and where the sound came out are recorded. SKIP
+  where the row has none of the APIs. Each API's files are in the target's `ndl/<api>/` (viewer.log,
+  media-helper.log, media.wav, card.wav, media.json, one capture) and its lines in `ndl/<api>.run.txt`.
 
 Each target's screenshots, with the facts of each launch, keys and close, are in its result
 directory's `apps/` (`<role>.png`, `testapp.png`, `draw-canvas.png`, `draw-webgl.png`), and
@@ -1133,7 +1340,12 @@ sudo apt install ./build/packages/beanjar-build-deps-host_*_all.deb
   that needs a newer GTK or libadwaita than the host's fails to build.
 - Tests: `python3-pytest` runs them ([testing](testing.md)); `python3-cryptography`
   (`test_device_id.py`); `xvfb` and the X Test library for the GTK checks (`check-gtk.py`,
-  `check-gui.py`); Qt 5's public and private (QPA) headers for `test_native_input_qt.py`.
+  `check-gui.py`); Qt 5's public and private (QPA) headers for `test_native_input_qt.py`;
+  `qrencode`, `zbar-tools` and `multimon-ng`, which make and read the codes in the test streams
+  (`host/core/beanjar/mediacode.py`: a QR code in each picture, DTMF in the sound). The regress
+  checks that read them (`tests/regress/tuner/run-watch.py`, `run-tracks.py`) run on the VM's host,
+  so a host that runs regress VMs needs `zbar-tools` and `multimon-ng` too; `qrencode` comes with
+  `beanjar`'s Recommends, beside `ffmpeg`, for the tuner's streams.
 - Running: `dbus-daemon` (the D-Bus display's private bus), and for `NET_MODE=mitm` the network
   namespace's `slirp4netns` and `ip` (`host/core/beanjar/network/netns.py`),
   plus `python3-dnspython` for LAN SSDP/mDNS discovery independently of the optional proxy,

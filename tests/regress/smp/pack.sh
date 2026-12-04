@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Pack the SMP check app (app/, build/tests/regress/smp/smpcheck, an 8 s 720p30 H.264 clip with access
-# unit delimiters) with ares-package into OUT_DIR, for the guest's dev/install:
+# unit delimiters and a QR code in every picture) with ares-package into OUT_DIR, for the guest's dev/install:
 #   tests/regress/smp/pack.sh OUT_DIR      (after scripts/build.sh guest; prints the .ipk's path)
 set -e
 top=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -13,7 +13,11 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp -r "$top/tests/regress/smp/app" "$tmp/app"
 cp "$top/build/tests/regress/smp/smpcheck" "$tmp/app/"
-ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30 -t 8 -c:v libx264 -profile:v main \
+# testsrc2 with a QR code bj:smp:<frame> in every picture (host/core/beanjar/mediacode.py; qrencode),
+# sized to be read in the run's 960x540 captures of the full-screen video
+python3 "$top/host/core/beanjar/mediacode.py" clip "$tmp/raw.mkv" --stream smp --size 1280x720 \
+	--fps 30 --seconds 8 --shown 540 --no-sound
+ffmpeg -loglevel error -i "$tmp/raw.mkv" -c:v libx264 -profile:v main \
 	-pix_fmt yuv420p -g 30 -bf 0 -bsf:v h264_metadata=aud=insert -f h264 "$tmp/app/clip.h264"
 mkdir -p "$out"
 "$tool" -o "$out" "$tmp/app" >&2

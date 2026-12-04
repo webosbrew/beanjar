@@ -60,7 +60,7 @@ beanjar shell tv1 -- uname -a
 cat app.ipk | beanjar shell tv1 -- sh -c 'cat > /tmp/app.ipk'
 ```
 
-Whoever can open the VM's `run/shell.sock` (its owner) is root in it, as with the serial console.
+Whoever can open the VM's `run/sockets/shell.sock` (its owner) is root in it, as with the serial console.
 Details: [the VM manager](../../host/core/README.md#shell).
 
 ## Second-screen apps and other machines

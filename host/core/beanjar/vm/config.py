@@ -24,9 +24,11 @@ FIELDS = {
     "userland": ("hardware", "userland"),
     "guest_kernel": ("hardware", "guest_kernel"),
     "hwdec": ("hardware", "hwdec"),
+    "try_capabilities": ("hardware", "try_capabilities"),
     "display": ("display", "backend"),
     "gpu": ("display", "gpu"),
     "audio": ("audio", "backend"),
+    "tv_volume": ("audio", "tv_volume"),
     "link": ("network", "link"),
     "mode": ("network", "mode"),
     "listen": ("network", "listen"),
@@ -123,6 +125,7 @@ def decode(doc):
         "display",
         "gpu",
         "audio",
+        "tv_volume",
         "link",
         "mode",
         "mac",
@@ -156,6 +159,11 @@ def decode(doc):
                 "(USA, GBR)",
                 "country",
             )
+    tried = cfg.get("try_capabilities")
+    if tried is not None and (
+        not isinstance(tried, list) or not all(isinstance(k, str) for k in tried)
+    ):
+        _fail("hardware.try_capabilities must be an array of strings", "try_capabilities")
     env = doc.get("advanced", {}).get("env", {})
     if not isinstance(env, Mapping):
         _fail("advanced.env must be a table")

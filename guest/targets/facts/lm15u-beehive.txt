@@ -10,6 +10,8 @@ lib usr/lib/libgstreamer-1.0.so.0 libgstreamer-1.0.so.0
 lib usr/lib/libgstvideo-1.0.so.0 libgstvideo-1.0.so.0
 lib usr/lib/libluna-service2.so.3 libluna-service2.so.3
 path usr/lib/libdile_gal.so.1.0.2 yes
+path usr/lib/libhal_audio_direct.so.1.0.0 yes
+path usr/lib/libhal_vdec_direct.so.1.0.0 yes
 path usr/lib/libkadaptor.so.1.0.0 yes
 path usr/lib/libsestore.so.0.1.0 no
 path usr/lib/nyx/modules/nyxSecureStore.module no

@@ -122,7 +122,7 @@ if grep -q /dev/cec0 /usr/lib/libcecp.so.1* 2>/dev/null; then
 fi
 # The far-field voice stack (webOS 6 and 7's ponytail, queue, ombre): the firmware's own probe
 # (hw-option-gen's supportVoiceLongDistance, from the micom's 0x16) and lgemu's LGSIC capture card
-# both follow the model's own fact (targets.Soc.mic, lgemu mic=1), so they must agree: with
+# both follow lgemu mic=1, which the host gives a VM that presents the microphone, so they must agree: with
 # the microphone voiceinput_sound takes the card, which has no usbid; without it there is none.
 if [ -x /usr/sbin/voiceinput_sound ]; then
 	if grep -q '"supportVoiceLongDistance": *true' /var/run/tvconfig/hwoption/tv.hw.json 2>/dev/null; then

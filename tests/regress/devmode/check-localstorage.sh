@@ -83,7 +83,7 @@ launch)
 	echo "$r" | grep -q '"returnValue":true' || { echo "FAIL launch: $r"; exit 1; }
 	sleep 6
 	if [ -n "${GRAB:-}" ]; then
-		python3 "$TOP/tests/regress/virgl/dbus-grab.py" --bus "unix:path=$TOP/build/dbus.sock" "$GRAB" 3 >/dev/null 2>&1 && echo "screenshot: $GRAB"
+		python3 "$TOP/tests/regress/virgl/dbus-grab.py" --bus "unix:path=$(readlink -f $TOP/build/sockets)/dbus.sock" "$GRAB" 3 >/dev/null 2>&1 && echo "screenshot: $GRAB"
 	fi
 	dm "luna-send-pub -n 1 luna://com.webos.applicationManager/dev/closeByAppId '{\"id\":\"$APP_ID\"}' </dev/null" >/dev/null
 	sleep 3

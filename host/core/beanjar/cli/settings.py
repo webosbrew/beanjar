@@ -26,6 +26,7 @@ def settings_view(vm):
     NAME's default named), which is no setting of its own."""
     c = vm.config_unchecked  # a bad broadcast still shows, to be fixed
     out = {k: c.get(k) for k in settings.SETTINGS}
+    out["tv_volume"] = c.get("tv_volume")
     out["tags"] = c.get("tags") or None
     versions = layer_versions(c.get("layers"))
     if versions:
@@ -75,19 +76,22 @@ def set_or_unset(a, group, keys, unsettable, apply, name=None):
     apply(values)
 
 
-CONFIG_KEYS = (*settings.SETTINGS, "tags")
+CONFIG_KEYS = (*settings.SETTINGS, "tv_volume", "tags")
 
 
 def cmd_config(lib, a):
     """A VM's config: shown, set or unset (back to the default); its settings while it is off, its
-    tags whether it runs or not."""
-    unsettable = [k for k, h in settings.SETTING_HELP.items() if h[3]] + ["tags"]
+    tv_volume and tags whether it runs or not."""
+    unsettable = [k for k, h in settings.SETTING_HELP.items() if h[3]] + ["tv_volume", "tags"]
     changed = []
 
     def apply(values):
         tags = values.pop("tags", None)
+        tv_volume = values.pop("tv_volume", None)
         if values:
             changed.append(lib.configure(a.name, out=progress, **values))
+        if tv_volume is not None:
+            lib.set_tv_volume(a.name, tv_volume.strip())
         if tags is not None:
             lib.set_tags(a.name, tags or [])
 
@@ -107,8 +111,8 @@ def settings_help():
         return textwrap.fill(text, width=94, initial_indent="      ", subsequent_indent="      ")
 
     lines = [
-        "Settings change only while the VM is off, tags whether it runs or not. Each KEY, its",
-        "values, its default, and what `unset` brings back where it has one:",
+        "Settings change only while the VM is off, tv_volume and tags whether it runs or not. Each",
+        "KEY, its values, its default, and what `unset` brings back where it has one:",
         "",
     ]
     for k, (values, default, what, unset) in settings.SETTING_HELP.items():
@@ -116,6 +120,16 @@ def settings_help():
         lines.append(
             described(f"{what}; default {default}" + (f"; unset: {unset}" if unset else ""))
         )
+    lines.append(f"  tv_volume={'|'.join(settings.TV_VOLUMES)}")
+    lines.append(
+        described(
+            "whether the TV's own volume level applies to the sound the viewers and beanjar-vnc "
+            "play: follow multiplies it with this computer's volume; ignore plays at full scale, so "
+            "only this computer's volume decides, while the TV's mute still mutes; a running VM's "
+            f"players follow a change at once; default {settings.DEFAULT_TV_VOLUME}; unset: "
+            f"{settings.DEFAULT_TV_VOLUME}"
+        )
+    )
     lines.append("  tags=TAG[,TAG...]")
     lines.append(
         described(
@@ -182,8 +196,13 @@ def cmd_host_config(lib, a):
 
 
 def cmd_host_add(lib, a):
-    remote.add_host(a.host_name, a.uri)
-    return emit(a, {"name": a.host_name, "uri": a.uri}, f"added host {a.host_name} ({a.uri})")
+    remote.add_host(a.host_name, a.uri, a.remote_library)
+    where = f", library {a.remote_library}" if a.remote_library else ""
+    return emit(
+        a,
+        {"name": a.host_name, "uri": a.uri, "library": a.remote_library},
+        f"added host {a.host_name} ({a.uri}{where})",
+    )
 
 
 def cmd_host_remove(lib, a):
@@ -192,8 +211,9 @@ def cmd_host_remove(lib, a):
 
 
 def cmd_host_show(lib, a):
-    """host show NAME: the host's beanjar and guest payload (its `beanjar --version --json`, asked
-    now) and what differs from this beanjar (compat.drift)."""
+    """host show NAME: the host's beanjar, its protocol and guest payload (its `beanjar --version
+    --json`, asked now, whatever its protocol), whether this beanjar can talk to it (compat.PROTOCOL)
+    and what differs from this beanjar (compat.drift)."""
     from ..guestside import compat
     from .common import version_info
 
@@ -201,31 +221,37 @@ def cmd_host_show(lib, a):
     if a.host_name not in hosts:
         raise Error(f"no host named {a.host_name} (beanjar host list)")
     uri = hosts[a.host_name]
-    info = remote.call_json(a.host_name, uri, ["--version"])
+    info = remote.call_json(a.host_name, uri, ["--version"], checked=False)
     if not isinstance(info, dict) or not isinstance(info.get("version"), str):
         raise remote.HostError(a.host_name, "its beanjar --version --json is not an object")
+    data = {"name": a.host_name, "uri": str(uri), "library": uri.library, "beanjar": info}
+    lines = [f"name: {a.host_name}", f"uri: {uri}"]
+    if uri.library:
+        lines.append(f"library: {uri.library}")
+    if info.get("protocol") != compat.PROTOCOL:
+        refused = remote.ProtocolError(a.host_name, info.get("protocol"), compat.PROTOCOL)
+        data |= {"protocol": refused.protocol, "refused": str(refused)}
+        lines += [f"beanjar: {compat.label(info)}", f"refused: {refused}"]
+        return emit(a, data, "\n".join(lines))
     drift = compat.drift(version_info(), info, a.host_name)
-    data = {"name": a.host_name, "uri": uri, "beanjar": info, "drift": drift}
-    guest = info.get("guest") if isinstance(info.get("guest"), dict) else {}
-    lines = [
-        f"name: {a.host_name}",
-        f"uri: {uri}",
-        f"beanjar: {compat.label(info)}" + (f" ({info['source']})" if info.get("source") else ""),
-        f"beanjar-guest: {compat.label(guest) if guest else 'unknown (an older beanjar)'}",
+    data |= {"protocol": compat.PROTOCOL, "drift": drift}
+    lines += [
+        f"beanjar: {compat.label(info)} ({info['source']})",
+        f"protocol: {compat.PROTOCOL}",
+        f"beanjar-guest: {compat.label(info['guest'])}",
     ]
     lines += [f"drift: {compat.drift_text(d)}" for d in drift] or ["drift: none"]
     return emit(a, data, "\n".join(lines))
 
 
 def cmd_host_list(lib, a):
-    rows = [{"name": n, "uri": u} for n, u in remote.hosts().items()]
+    rows = [{"name": n, "uri": str(u), "library": u.library} for n, u in remote.hosts().items()]
     if a.json or not rows:
         return emit(a, rows, "no hosts (beanjar host add NAME ssh://[USER@]HOST[:PORT])")
-    return emit(
-        a,
-        rows,
-        table(rows, [("NAME", lambda r: r["name"], False), ("URI", lambda r: r["uri"], False)]),
-    )
+    columns = [("NAME", lambda r: r["name"], False), ("URI", lambda r: r["uri"], False)]
+    if any(r["library"] for r in rows):
+        columns.append(("LIBRARY", lambda r: r["library"] or "-", False))
+    return emit(a, rows, table(rows, columns))
 
 
 def cmd_host_prune_layer_images(lib, a):
@@ -285,8 +311,8 @@ def config_verbs(cli, g, func, what, usage_name, keys_help="", epilog=None, vm=F
 def register_vm_settings(cli):
     g = cli.group(
         "config",
-        "a VM's config, kept in its vm.toml: its settings (changed while it is off) and its tags "
-        "(whenever); show it, set KEY=VALUE or unset KEY (back to the default). The keys: "
+        "a VM's config, kept in its vm.toml: its settings (changed while it is off), its "
+        "tv_volume and its tags (whenever); show it, set KEY=VALUE or unset KEY (back to the default). The keys: "
         "beanjar config set --help",
         dest="verb",
     )
@@ -350,9 +376,18 @@ def register_config(cli):
         g,
         "add",
         "add a remote host: beanjar runs its own beanjar there over ssh (key-based login). URI is "
-        "ssh://[USER@]HOST[:PORT]; HOST may be an alias of ~/.ssh/config",
+        "ssh://[USER@]HOST[:PORT]; HOST may be an alias of ~/.ssh/config. With --remote-library "
+        "PATH, the host's beanjar works in the library at PATH there (every command sent to it "
+        "carries --library PATH) instead of its own default: HOST/NAME is then a VM of that "
+        "library; change it with host remove, then add",
         cmd_host_add,
-        usage="beanjar host add NAME URI [--json]",
+        usage="beanjar host add NAME URI [--remote-library PATH] [--json]",
+    )
+    s.add_argument(
+        "--remote-library",
+        metavar="PATH",
+        help="the library on that host its beanjar works in, an absolute path there (every command "
+        "sent to the host carries --library PATH); default: the host's own",
     )
     s.add_argument(
         "host_name", metavar="NAME", help=f"the host's name ({remote.LOCAL!r} is this machine)"

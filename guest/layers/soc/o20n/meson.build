@@ -22,12 +22,14 @@ hal_stock += {
   'libhalgal': ['libhalgal.so.2', 'libhalgal.so.2.0.1',
                ['libhalgal.so', 'libhalgal.so.0'], 'bsppart'],
 }
-gst_plugin_dir = ''
+# The media elements under the stock names: W21O's and W21K's libgstlxvideodec, libgstlxvideosink,
+# libgstlxaudiodec and libgstlxaudiosink need the VDEC, /dev/vo and the audio DSP, so no stock
+# pipeline played (decode, SMP, NDL v2: media-m1). They are the modern LX elements of O22 under the
+# older audio names (src/video/meson.build: lx-o20).
+gst_plugin_dir = 'usr/lib/gstreamer-1.0'
+gst_elements = 'lx-o20'
 soc_phys_base = '0xA0000000u' # emulator scratch arena, not a retail memory layout
 gl_vendor_stubs = []
 gl_vendor_gl = 'mali'
 gl_vendor_gl_needs = ['EGL', 'GLESv2', 'GLESv1_CM']
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
-# The OpenGL ES version of the chip's GPU (gl_es_version), at most which the gl layer's Mesa
-# gives a context: W21O 03.70.05's bsppart libmali.so.0.1 prints "OpenGL ES 3.2 v1.r9p0-01rel0"
-gl_es_version = '3.2'

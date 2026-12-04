@@ -18,6 +18,29 @@ off), Rename, Clone, Wipe, New Identity and Delete. The main menu (☰) has the 
 option and About, and the title's tooltip shows the library's folder. Right-clicking a VM in the
 list gives every action at once. Closing the window or a viewer never stops a VM.
 
+Once a host is added (see [Other machines](#other-machines)), the list shows this machine's VMs
+first and then one section per host, headed by the host's name. The window asks each host every
+10 seconds, and again after an action on one of its VMs, through the same `beanjar` command line
+(`list --host`), so a host that does not answer shows a short warning under its name, not an error.
+A host's VM can be started (also with a reason or with Connect), shut down or unplugged, renamed,
+deleted, **Take Screenshot** (saved in the Pictures folder) and **Connect**ed, which opens the
+viewer on this machine; **Settings…** has the few settings `beanjar config set` takes (CPUs,
+memory, display, audio, network link and mode, tags). Its Summary shows what `show` gives, without
+the tiles, the picture, the traffic inspector, the VNC address and the VM's files, which are of this
+machine's VMs only. **New VM** always makes a VM on this machine.
+
+Long lists are narrowed with search and filters, which combine (a VM must pass all of them). **Ctrl+F**,
+or just typing into the list, opens a search bar above it; it matches the VM's name, its firmware
+and its platform ("webOS 23") without regard to case, and Escape closes and clears it. The funnel
+button in the header bar has two choices: the **Machine** (All, This machine, or a host; shown once
+a host is added) and the **State** (All, Running for anything that is not off, or Off). A host
+whose VMs are all filtered out disappears with its heading, and a host that does not answer keeps
+its warning while Machine is All or that host. While anything is filtered, the funnel is blue and a
+line under the search says "N of M VMs"; when nothing is left the list says **No VMs Match** with a
+**Clear Filters** button. The selected VM stays selected as long as it passes; otherwise the Summary
+is empty until it passes again or another VM is picked. The Machine and State choices last as long
+as the window is open; the search text is not kept.
+
 The Summary, the first page, starts with four tiles: the VM's state (with QEMU's detail, such as
 paused or standby, and "Viewer open"), then, while it runs, its uptime, CPU use and QEMU's memory
 on the host (with the GPU's use where the host reports it), the figures its list row shows each
@@ -89,19 +112,27 @@ beanjar stop tv1
   connects it over eARC and reads its formats from its eARC capability, with no CEC needed; with
   the HDMI-CEC setting on, the TV also finds it over CEC, and turns ARC on with eARC Support off or
   for a bar made `--arc-only`. `io soundbar detach NAME` unplugs it, `io soundbar show NAME` shows
-  both sides ([manager README](../../host/core/README.md#sound-bar)).
-- `io mic play NAME FILE` plays a sound file (any format ffmpeg reads; `-` for stdin) once to
+  both sides ([manager README](../../host/core/README.md#sound-bar)). The viewer's **Sound**
+  button in its status bar does the same with a switch.
+- `io mic play NAME FILE` plays a sound file (any format ffmpeg reads; `-` for stdin; the
+  package recommends ffmpeg, and the command says so when the host has none) once to
   the built-in far-field microphone of a TV model that has one (the one "Hey LG" wakes; the O22
   family's OLED C2 boards), at real time, as its capture card records it; it returns when the
   file has been sent, with up to about 4 s still to be heard. With nothing played the microphone
   hears silence; no microphone of the host is ever captured. A model without the microphone gives
-  an error. Only on this machine's VMs (run it on the VM's host)
-  ([manager README](../../host/core/README.md#built-in-microphone)).
+  an error. For `HOST/NAME` the file is read on this machine and sent to the host
+  ([manager README](../../host/core/README.md#built-in-microphone)). The viewer's **Sound**
+  button has it as "Play a sound to the microphone".
 - `io usb gamepad attach NAME` plugs a virtual gamepad, a wired Xbox 360 controller, into the
   running TV; it stays plugged in until `io usb gamepad detach NAME`. `io usb gamepad press NAME a
   b down` presses and releases its buttons, triggers and d-pad in turn (`--hold 500ms` for longer
   presses), for scripted tests of games and apps; the TV's own driver and device list see it as
-  the real pad ([manager README](../../host/core/README.md#usb-devices)).
+  the real pad ([manager README](../../host/core/README.md#usb-devices)). The viewer's **USB**
+  button plugs the pad in and out, and also the virtual camera, a disk image as a stick and a USB
+  device of this machine; pressing the pad's buttons stays on the command line.
+  `io usb attach --image FILE` plugs a disk image in as a stick; for `HOST/NAME` the file is on
+  this machine and is copied to the VM's host first, so the stick is a copy: what the guest writes
+  stays on the host, and `io usb detach` removes the copy. An image over 64 GiB is refused.
 - `stop` saves the guest's logs and sends the TV's own power-off; a guest that cannot take it is
   synced and stopped instead. `stop --unplug` cuts the power at once and may lose data.
 - `wipe NAME` blanks the state disks (a factory-fresh TV, first-use setup included unless the
@@ -118,13 +149,14 @@ Every command takes `--json` for scripts.
 ## Settings
 
 `beanjar config show NAME` shows a VM's settings and tags, and `config set NAME KEY=VALUE` or
-`config unset NAME KEY` changes them, settings while it is off (`beanjar config set --help` lists
-every key):
+`config unset NAME KEY` changes them, settings while it is off, `tv_volume` and tags whenever
+(`beanjar config set --help` lists every key):
 
 ```sh
 beanjar config set tv1 mem=1536 layers=normal,gl,devmode
 beanjar config unset tv1 broadcast
 beanjar config set tv1 country=CAN    # a country of the board's group (board-profiles.md)
+beanjar config set tv1 tv_volume=ignore   # only this computer's volume; the TV's mute still mutes
 ```
 
 The layers add to the stock firmware; the first listed wins where two have the same file:
@@ -197,6 +229,17 @@ beanjar config set tv1 hwdec=none
 beanjar config unset tv1 hwdec    # back to auto
 ```
 
+A VM is given the tuner, a sound bar connection or the built-in microphone where its board is wired
+for it, its TV model is not known to lack it, and the capability is not marked `not supported on
+this model` or `not implemented in beanjar yet` for its firmware (`beanjar target show
+CHIP-RELEASE` lists each board and what it is given). `try_capabilities` gives one that is not
+implemented in beanjar yet anyway, to try it; it refuses one that is not supported:
+
+```sh
+beanjar config set tv1 try_capabilities=mic
+beanjar config unset tv1 try_capabilities
+```
+
 ## Network
 
 These settings decide a VM's network ([guest networking](../dev/architecture/network.md)):
@@ -263,5 +306,6 @@ Secure-store items beyond the model key go in the VM's `identity/sestore.toml`; 
 ## Other machines
 
 A VM on another host is `HOST/NAME` in every command once the host is added with
-`beanjar host add NAME ssh://[USER@]HOST`; `beanjar list` then asks every host. See
+`beanjar host add NAME ssh://[USER@]HOST`; `beanjar list` and the manager window then ask every
+host. See
 [Several machines](../../host/core/README.md#several-machines).

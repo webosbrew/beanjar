@@ -266,3 +266,18 @@ def test_report_and_text():
     ]
     empty = soundout.report(None, None, None)
     assert (empty["outputs"], empty["selected"], empty["streams"]) == (None, None, [])
+
+
+def test_read_malformed_table_is_an_error_not_a_traceback(monkeypatch, tmp_path):
+    """A table with a field that is no number gives the audio object an error line."""
+    import contextlib
+    import types
+
+    from beanjar.access import guestshell
+
+    monkeypatch.setattr(guestshell, "local_socket", lambda vm: contextlib.nullcontext())
+    monkeypatch.setattr(
+        guestshell, "output", lambda sock, argv, timeout: (0, "generation x\n" + soundout.SEPARATOR)
+    )
+    out = soundout.read(types.SimpleNamespace(run_dir=str(tmp_path)))
+    assert out["generation"] is None and "malformed" in out["error"]

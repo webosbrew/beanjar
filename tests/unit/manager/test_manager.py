@@ -111,8 +111,10 @@ def cleanup(tmp):
 @pytest.fixture(autouse=True, scope="module")
 def _units():
     """The test units stopped however the run ends (testunits): installed when the tests run, not
-    when they are collected."""
-    testunits.install(lambda: [cleanup(t) for t in list(ACTIVE)])
+    when they are collected; the signal handlers back as the module ends."""
+    restore = testunits.install(lambda: [cleanup(t) for t in list(ACTIVE)])
+    yield
+    restore()
 
 
 # What identity/ has after create (beanjar/vm/keys.py).
@@ -395,6 +397,16 @@ class ManagerTest(unittest.TestCase):
             (1024, "off", "mitm", ["gl", "devmode"]),
         )
         self.assertEqual(self.listing()["tv1"]["network"], "off")
+        # tv_volume: kept in [audio], shown, unset back to follow; an empty set names unset
+        out = self.cli("config", "set", "tv1", "tv_volume=ignore", "--json")
+        self.assertEqual(json.loads(out)["tv_volume"], "ignore")
+        cfg = tload(os.path.join(self.lib_dir, "vms", "tv1", "vm.toml"))
+        self.assertEqual(cfg["tv_volume"], "ignore")
+        self.assertIn("unset", self.cli("config", "set", "tv1", "tv_volume=", ok=False))
+        self.assertIn("one of", self.cli("config", "set", "tv1", "tv_volume=off", ok=False))
+        self.cli("config", "unset", "tv1", "tv_volume")
+        cfg = tload(os.path.join(self.lib_dir, "vms", "tv1", "vm.toml"))
+        self.assertNotIn("tv_volume", cfg)
         self.assertIn("one of", self.cli("config", "set", "tv1", "link=bogus", ok=False))
         self.assertIn("one of", self.cli("config", "set", "tv1", "mode=off", ok=False))
         self.assertIn("KEY one of", self.cli("config", "set", "tv1", "net=off", ok=False))
@@ -828,57 +840,6 @@ class ManagerTest(unittest.TestCase):
             self.assertEqual(read("tv1", f), old[f], f"{f}: kept")
         self.assertEqual(os.stat(os.path.join(ident["tv1"], "id_ed25519")).st_mode & 0o777, 0o600)
         self.assertEqual(keys.ensure(ident["tv1"], warn=said.append), [], "nothing more to make")
-
-    def test_authorized_keys(self):
-        """beanjar identity authorized-keys show|reset|add NAME: what the guest gets, each key with
-        whose it is. A new VM has only its own client key; add --mine adds the user's ~/.ssh/*.pub (certificates and
-        private keys left out) without their comments; reset takes them out again, as for a VM
-        made when their keys went in by default."""
-        self.cli("create", "tv1", "--import", "--firmware", self.fw_src)
-        ident = os.path.join(self.lib_dir, "vms", "tv1", "identity")
-        path = os.path.join(ident, "authorized_keys")
-
-        def show(verb="show", *more):
-            return json.loads(self.cli("identity", "authorized-keys", verb, "tv1", *more, "--json"))
-
-        def whose(r):
-            return [(k["type"], k["whose"]) for k in r["keys"]]
-
-        self.assertEqual(whose(show()), [("ssh-ed25519", "vm")])
-        self.assertEqual(show()["path"], path)
-        self.assertEqual(whose(show("add", "--mine")), [
-            ("ssh-ed25519", "mine"), ("ssh-rsa", "mine"), ("ssh-ed25519", "vm")
-        ])  # fmt: skip
-        self.assertEqual(whose(show("add", "--mine")), whose(show()), "each key once")
-        with open(path) as f:
-            text = f.read()
-        self.assertNotIn("me@pc", text)
-        self.assertIn("ssh-rsa AAAArsa\n", text)
-        self.assertNotIn("AAAAcert", text)
-        self.assertNotIn("PRIVATE", text)
-        self.assertEqual(whose(show("reset")), [("ssh-ed25519", "vm")])
-        with open(path) as f:
-            self.assertEqual(f.read(), keys.AUTHORIZED_HEADER)
-        # a VM made when the user's keys went in by default, comments and all
-        with open(path, "a") as f:
-            f.write("ssh-rsa AAAArsa me@pc\nssh-ed25519 AAAAother someone@else\n")
-        self.assertEqual(
-            whose(show()), [("ssh-rsa", "mine"), ("ssh-ed25519", "other"), ("ssh-ed25519", "vm")]
-        )
-        guest = keys.guest_authorized(ident)
-        self.assertNotIn("@", guest, "no key's comment goes into the guest")
-        self.assertIn("beanjar tv1", slurp(os.path.join(ident, "id_ed25519.pub")))
-        self.assertIn(
-            "reset: 2 key(s) removed", self.cli("identity", "authorized-keys", "reset", "tv1")
-        )
-        self.assertEqual(whose(show()), [("ssh-ed25519", "vm")])
-        # a line that is not a key is refused rather than handed over as it is
-        with open(path, "a") as f:
-            f.write("me@pc\n")
-        self.assertIn(
-            "not a public key line",
-            self.cli("identity", "authorized-keys", "show", "tv1", ok=False),
-        )
 
     def test_ca(self):
         """The mode=mitm proxy's CA is the library's, <library>/ca (0700; ca.key 0600), made with its
@@ -1537,62 +1498,6 @@ class ManagerTest(unittest.TestCase):
         # --epk is gone: a .epk is --firmware's
         self.assertIn("unrecognized arguments", self.newvm("tv4", "--epk", self.epk, ok=False))
 
-    def test_epk_cli(self):
-        """The CLI's create takes a .epk as --firmware, with or without --import (it is always the
-        VM's own), and keeps only the paks the VM reads: epk2extract's other paks and kernel.pak's
-        intermediates go with the scratch."""
-        before = sorted(os.listdir(self.src))
-        out = self.cli("create", "tv1", "--firmware", self.epk)
-        self.assertIn("saved PAK", out)
-        self.assertIn("created tv1", out)
-        d = os.path.join(self.lib_dir, "vms", "tv1", "firmware")
-        self.assertEqual(sorted(os.listdir(d)), sorted(["manifest.toml"] + PAKS))
-        for gone in ("kernel.pak", "tzfw.pak", "lxboot.pak"):
-            self.assertNotIn(gone, PAKS)  # written by the fake, not needed by an h13-afro VM
-        self.assertFalse(os.path.exists(os.path.join(self.lib_dir, "vms", "tv1", ".import")))
-        self.assertEqual(tload(os.path.join(d, "manifest.toml"))["paks"], PAKS)
-        self.assertNotIn("fw", self.vm_toml("tv1"))
-        self.assertEqual(
-            sorted(os.listdir(self.src)), before, "the source directory was written to"
-        )
-        self.assertEqual(self.leftovers(), [])
-        # --import as well; a .epk named without a '/' is a path (here, in the working directory)
-        p = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "beanjar",
-                "--repo",
-                self.repo,
-                "create",
-                "tv2",
-                "--import",
-                "--firmware",
-                "fw.epk",
-            ],
-            env=self.env,
-            cwd=self.src,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=60,
-        )
-        self.assertEqual(p.returncode, 0, p.stdout)
-        d2 = os.path.join(self.lib_dir, "vms", "tv2", "firmware")
-        self.assertEqual(sorted(os.listdir(d2)), sorted(["manifest.toml"] + PAKS))
-        # refusals, and nothing left of them
-        missing = os.path.join(self.src, "none.epk")
-        self.assertIn(
-            f"no file {missing}", self.cli("create", "tv3", "--firmware", missing, ok=False)
-        )
-        fail = dict(self.env, FAKE_EPK_FAIL="1")
-        self.assertIn(
-            "epk2extract failed",
-            self.cli("create", "tv3", "--firmware", self.epk, env=fail, ok=False),
-        )
-        self.assertFalse(os.path.exists(os.path.join(self.lib_dir, "vms", "tv3")))
-        self.assertEqual(self.leftovers(), [])
-
     def test_epk_refusals(self):
         # a firmware of a target this tree does not boot is refused, not imported with its layers guessed
         for model in ("XXXX", "YYYY"):
@@ -1745,7 +1650,7 @@ class ManagerTest(unittest.TestCase):
                 )
             )
         path = hostconfig.global_config_path()
-        self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
+        self.addCleanup(testunits.reset_config)
         self.cli("host", "config", "set", f"firmware_dirs={self.tmp}/none:{coll}")
         for d in (fw, coll):
             os.chmod(d, 0o555)
@@ -1870,60 +1775,6 @@ class ManagerTest(unittest.TestCase):
         )
         self.assertFalse(os.path.exists(os.path.join(self.lib_dir, "firmware")))
         self.assertEqual(self.leftovers(), [])
-
-    def test_tags(self):
-        """Tags: create --tag, tag NAME +T -T (also while it runs), list --tag (all must match),
-        list, info and --json, kept in vm.toml's metadata.tags, copied by clone; invalid refused."""
-        self.cli("create", "a", "--import", "--firmware", self.fw_src, "--tag", "Scratch",
-                 "--tag", "camera", "--tag", "scratch")  # fmt: skip
-        self.cli("create", "b", "--import", "--firmware", self.fw_src)
-        self.assertEqual(self.vm_toml("a")["tags"], ["scratch", "camera"])
-        self.assertNotIn("tags", self.vm_toml("b"))
-        with open(os.path.join(self.lib_dir, "vms", "a", "vm.toml")) as f:
-            self.assertIn('tags = ["scratch", "camera"]', f.read())
-        rows = self.listing()
-        self.assertEqual((rows["a"]["tags"], rows["b"]["tags"]), (["scratch", "camera"], []))
-        self.assertEqual(self.info("a")["tags"], ["scratch", "camera"])
-        self.assertIn("tags: scratch,camera", self.cli("show", "a"))
-        self.assertIn("scratch,camera", self.cli("list"))
-        names = lambda *w: [r["name"] for r in self.cli_json("list", *w)]
-        self.assertEqual(names("--tag", "scratch"), ["a"])
-        self.assertEqual(names("--tag", "SCRATCH", "--tag", "camera"), ["a"])
-        self.assertEqual(names("--tag", "scratch", "--tag", "keep"), [])
-        self.assertIn("tagged keep", self.cli("list", "--tag", "keep"))
-        # tags are a config key: shown, set (in place of the ones it has) and unset
-        self.assertIn("tags: (default)", self.cli("config", "show", "b"))
-        self.assertIsNone(self.cli_json("config", "show", "b")["tags"])
-        self.assertEqual(
-            self.cli_json("config", "set", "b", "tags=keep,Lab-2,keep")["tags"], ["keep", "lab-2"]
-        )
-        self.assertIn("tags: camera,keep", self.cli("config", "set", "a", "tags=camera,keep"))
-        self.assertEqual(names("--tag", "keep"), ["a", "b"])
-        for bad in ("-x", "a_b", "x" * 33, "a,,b"):
-            with self.subTest(bad):
-                self.assertIn("tag ", self.cli("config", "set", "b", f"tags={bad}", ok=False))
-        self.assertIn("unset b tags", self.cli("config", "set", "b", "tags=", ok=False))
-        self.assertIn("tag 'a b'", self.cli("create", "c", "--firmware", self.fw_src,
-                                             "--tag", "a b", ok=False))  # fmt: skip
-        self.assertIn("tag", self.cli("list", "--tag", "-x", ok=False))
-        # while it runs, and the launch does not see them
-        self.cli("start", "b")
-        self.assertEqual(self.cli_json("config", "set", "b", "tags=lab-2")["tags"], ["lab-2"])
-        self.assertEqual(self.listing()["b"]["tags"], ["lab-2"])
-        self.assertIn("not off", self.cli("config", "set", "b", "tags=x", "smp=2", ok=False))
-        self.assertEqual(self.listing()["b"]["tags"], ["lab-2"], "nothing changed")
-        self.cli("stop", "b")
-        self.assertIsNone(self.cli_json("config", "unset", "b", "tags")["tags"])
-        self.assertNotIn("tags", self.vm_toml("b"))
-        # clone copies them; a hand-edited vm.toml with a bad tag is refused on reading
-        self.cli("clone", "a", "d")
-        self.assertEqual(self.listing()["d"]["tags"], ["camera", "keep"])
-        path = os.path.join(self.lib_dir, "vms", "d", "vm.toml")
-        with open(path) as f:
-            text = f.read()
-        with open(path, "w") as f:
-            f.write(text.replace('tags = ["camera", "keep"]', 'tags = ["Camera"]'))
-        self.assertIn("lower-case", self.cli("show", "d", ok=False))
 
     def test_reason(self):
         """Why a VM runs (start --reason, status set NAME reason=TEXT): in list, show, status show
@@ -2109,84 +1960,6 @@ class ManagerTest(unittest.TestCase):
         )
         return p.returncode, p.stdout, p.stderr
 
-    def test_cli_conventions(self):
-        """The CLI for scripts and agents (host/core/README.md): every reporting command's --json
-        stdout parses, progress stays on stderr; exit status 0, 1 for a failed operation, 2 for a
-        usage error, and with --json the error is a JSON object on stderr."""
-        self.cli("create", "a", "--import", "--firmware", self.fw_src)
-        self.assertEqual(
-            self.cli_json("create", "b", "--import", "--firmware", self.fw_src)["name"], "b"
-        )
-        self.assertEqual([r["name"] for r in self.cli_json("list")], ["a", "b"])
-        info = self.info("a")
-        for k in ("name", "state", "pid", "vnc", "dir", "model_key", "identity", "ssh"):
-            self.assertIn(k, info)
-        settings = self.cli_json("config", "show", "a")
-        self.assertEqual(set(settings), {*vm_settings.SETTINGS, "tags"})
-        self.assertIsNone(settings["mem"], "unset: the default")
-        self.assertEqual(self.cli_json("config", "set", "a", "smp=2")["smp"], 2)
-        self.assertIsNone(self.cli_json("config", "unset", "a", "listen")["listen"])
-        # broadcast has an unset: the firmware's own, else the chip's default board
-        self.assertIsNone(self.cli_json("config", "unset", "a", "broadcast")["broadcast"])
-        # model too: the board of the broadcast standard
-        self.assertIsNone(self.cli_json("config", "unset", "a", "model")["model"])
-        self.assertIn("mac_prefix", self.cli_json("library", "config", "show"))
-        self.assertEqual(
-            self.cli_json("host", "config", "show"),
-            {
-                "max_running": None,
-                "firmware_dirs": ["/srv/beanjar/firmware"],
-                "memory_headroom_mib": capacity.START_HEADROOM_MIB,
-                "runner": "auto",
-            },
-        )
-        where = {"password_file": self.cli_json("show", "a")["vnc_password_file"]}
-        self.assertEqual(
-            self.cli_json("vnc", "password", "show", "a")["password"],
-            slurp(where["password_file"]).strip(),
-        )
-        self.assertEqual(
-            set(self.cli_json("vnc", "password", "reset", "a")), {"name", "password_file"}
-        )
-        self.assertFalse(self.cli_json("key", "model", "show", "a")["model_key"])
-        self.assertEqual(self.cli_json("key", "list", "a")["name"], "a")
-        self.assertEqual(self.cli_json("wipe", "a")["parts"], None)
-        self.assertEqual(self.cli_json("identity", "reset", "b")["name"], "b")
-        started = self.cli_json("start", "a")
-        self.assertEqual((started["name"], started["state"]), ("a", "running"))
-        self.assertTrue(started["pid"])
-        self.assertEqual(self.cli_json("vnc", "stop", "a"), {"name": "a", "stopped": False})
-        self.assertEqual(self.cli_json("viewer", "close", "a"), {"name": "a", "closed": False})
-        # a failed operation: 1; text on stderr, nothing on stdout
-        rc, out, err = self.run_cli("config", "set", "a", "mem=1")
-        self.assertEqual((rc, out), (1, ""))
-        self.assertIn("beanjar: VM a is not off", err)
-        error = self.cli_json("config", "set", "a", "mem=1", ok=False)
-        self.assertIn("not off", error["error"])
-        self.assertNotIn("usage", error)
-        self.assertEqual(self.cli_json("stop", "a"), {"name": "a", "state": "off"})
-        self.assertIn("no VM named", self.cli_json("show", "nope", ok=False)["error"])
-        # usage errors: 2, from argparse and from the commands' own checks alike
-        for argv in (
-            ["bogus"],
-            ["config", "set", "a"],
-            ["config", "set", "a", "fw="],
-            ["config", "unset", "a", "mem"],
-            ["config", "set", "a", "nokey=1"],
-            ["vnc", "password", "show", "a", "F"],
-            ["key", "model", "set", "a"],
-        ):
-            with self.subTest(argv):
-                rc, out, err = self.run_cli(*argv, "--json")
-                self.assertEqual((rc, out), (2, ""), err)
-                self.assertTrue(json.loads(err)["usage"])
-                rc, out, err = self.run_cli(*argv)
-                self.assertEqual((rc, out), (2, ""), err)
-        rc, out, err = self.run_cli("config", "set", "a", "fw=")
-        self.assertIn("beanjar config unset a fw", err)
-        self.cli("delete", "b", "--json")
-        self.assertEqual([r["name"] for r in self.cli_json("list")], ["a"])
-
     def test_global_config(self):
         """The machine's settings ($XDG_CONFIG_HOME/beanjar/config.toml, the test's own: testunits.isolate):
         `host config` shows and sets max_running, a whole number from 1, `unset max_running` removes it;
@@ -2198,7 +1971,9 @@ class ManagerTest(unittest.TestCase):
         self.assertEqual(self.env["XDG_CONFIG_HOME"], cfg_home)
         path = os.path.join(cfg_home, "beanjar", "config.toml")
         self.assertEqual(hostconfig.global_config_path(), path)
-        self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
+        # without isolate's firmware_dirs = []
+        self.addCleanup(testunits.reset_config)
+        os.unlink(path)
         self.assertIn("max_running: (not set: no limit)", self.cli("host", "config", "show"))
         self.assertFalse(os.path.exists(self.lib_dir), "host config makes no library")
         self.assertIn("max_running: 2", self.cli("host", "config", "set", "max_running=2"))
@@ -2258,7 +2033,7 @@ class ManagerTest(unittest.TestCase):
     def test_memory_headroom(self):
         """A host override governs admission, claims and KVM limits; unset restores 1 GiB."""
         path = hostconfig.global_config_path()
-        self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
+        self.addCleanup(testunits.reset_config)
         self.assertEqual(capacity.memory_headroom_mib(), 1024)
         self.assertEqual(self.cli_json("host", "config", "show")["memory_headroom_mib"], 1024)
         hostconfig.write_global_config({"hosts": {"lab": {"uri": "ssh://example.invalid"}}})
@@ -2328,7 +2103,7 @@ class ManagerTest(unittest.TestCase):
         if not self.systemd:
             self.skipTest("the count is of the units in beanjar.slice: needs a user systemd")
         path = hostconfig.global_config_path()
-        self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
+        self.addCleanup(testunits.reset_config)
         for n in ("a", "b", "c"):
             self.cli("create", n, "--import", "--firmware", self.fw_src)
         self.cli("host", "config", "set", "max_running=2")
@@ -2591,6 +2366,29 @@ class ManagerTest(unittest.TestCase):
         self.assertEqual(self.cli("ares-fake", "-d", "tv1", "x", ok=None, env=env), "")
         self.assertEqual(jload(seen)["argv"], [os.path.join(cargo, "ares-fake"), "x"])
 
+    def test_launcher_env_of_settings(self):
+        """lg_services, lan_access and debug_mode as the launcher gets them (NET_LG_SERVICES,
+        NET_LAN_ACCESS, DEBUG_MODE); their CLI is in tests/e2e/test_settings.py."""
+        self.cli("create", "a", "--import", "--firmware", self.fw_src)
+        path = os.path.join(self.lib_dir, "vms", "a", "vm.toml")
+        self.cli("config", "set", "a", "lg_services=real", "lan_access=on", "debug_mode=release")
+        env = vm_settings.vm_launcher_env(path)
+        self.assertEqual(
+            (env["NET_LG_SERVICES"], env["NET_LAN_ACCESS"], env["DEBUG_MODE"]),
+            ("real", "on", "release"),
+        )
+
+    def test_guest_authorized_keys(self):
+        """What the guest gets of authorized_keys (keys.guest_authorized): no key's comment; the
+        CLI is in tests/e2e/test_settings.py."""
+        self.cli("create", "tv1", "--import", "--firmware", self.fw_src)
+        ident = os.path.join(self.lib_dir, "vms", "tv1", "identity")
+        with open(os.path.join(ident, "authorized_keys"), "a") as f:
+            f.write("ssh-rsa AAAArsa me@pc\nssh-ed25519 AAAAother someone@else\n")
+        guest = keys.guest_authorized(ident)
+        self.assertIn("AAAArsa", guest)
+        self.assertNotIn("@", guest, "no key's comment goes into the guest")
+
     def test_listen(self):
         """listen (network.listen, LISTEN_ADDRESS): where every TV-service port of the VM listens
         (VM.listeners, from layermeta.forwards), validated and normalised by set, `listen=` the
@@ -2651,43 +2449,6 @@ class ManagerTest(unittest.TestCase):
         self.assertNotIn("listen", slurp(path))
         self.assertEqual(self.lib().vm("a").listeners()[0], ("127.0.1.1", 3000))
 
-    def test_lg_services(self):
-        """lg_services (network.lg_services, NET_LG_SERVICES): real written out, mock the default
-        and not written, a bad value refused."""
-        self.cli("create", "a", "--import", "--firmware", self.fw_src)
-        path = os.path.join(self.lib_dir, "vms", "a", "vm.toml")
-        self.assertNotIn("lg_services", slurp(path))
-        self.cli("config", "set", "a", "lg_services=real")
-        self.assertIn('lg_services = "real"', slurp(path))
-        self.assertEqual(vm_settings.vm_launcher_env(path)["NET_LG_SERVICES"], "real")
-        self.assertIn("lg_services", self.cli("config", "set", "a", "lg_services=on", ok=False))
-        self.cli("config", "set", "a", "lg_services=mock")
-        self.assertNotIn("lg_services", slurp(path))
-        self.cli("config", "set", "a", "lg_services=real")
-        self.cli("config", "unset", "a", "lg_services")
-        self.assertNotIn("lg_services", slurp(path))
-
-    def test_lan_access(self):
-        """lan_access (network.lan_access, NET_LAN_ACCESS): on written out, off the default and
-        not; `unset` brings off back; a link=lan VM refuses it."""
-        self.cli("create", "a", "--import", "--firmware", self.fw_src)
-        path = os.path.join(self.lib_dir, "vms", "a", "vm.toml")
-        self.assertNotIn("lan_access", slurp(path))
-        self.cli("config", "set", "a", "lan_access=on")
-        self.assertIn('lan_access = "on"', slurp(path))
-        self.assertEqual(vm_settings.vm_launcher_env(path)["NET_LAN_ACCESS"], "on")
-        self.assertIn("lan_access", self.cli("config", "set", "a", "lan_access=yes", ok=False))
-        self.cli("config", "set", "a", "lan_access=off")
-        self.assertNotIn("lan_access", slurp(path))
-        self.cli("config", "set", "a", "lan_access=on")
-        self.cli("config", "unset", "a", "lan_access")
-        self.assertNotIn("lan_access", slurp(path))
-        self.cli("config", "set", "a", "lan_access=on")
-        self.assertIn(
-            "lan_access is for link=nat",
-            self.cli("config", "set", "a", "link=lan", ok=False),
-        )
-
     def test_forward(self):
         """forward (network.forward, FORWARD): the VM's own guest ports, normalised by set
         and checked against its layers' and beanjar's own ports (also when the layers change), in
@@ -2732,29 +2493,6 @@ class ManagerTest(unittest.TestCase):
         self.assertNotIn("forward", slurp(path))
         self.assertEqual([p for _a, p in self.lib().vm("a").listeners()], [3000, 3001])
         self.assertIn("unset a forward", self.cli("config", "set", "a", "forward=", ok=False))
-
-    def test_debug_mode_setting(self):
-        """debug_mode: debug is the default and is not written out; event and release are, as
-        DEBUG_MODE; unset (or debug) brings the default back; anything else is refused."""
-        self.cli("create", "a", "--import", "--firmware", self.fw_src)
-        path = os.path.join(self.lib_dir, "vms", "a", "vm.toml")
-        self.assertIsNone(self.cli_json("config", "show", "a")["debug_mode"])
-        self.assertEqual(
-            self.cli_json("config", "set", "a", "debug_mode=release")["debug_mode"], "release"
-        )
-        self.assertIn('debug_mode = "release"', slurp(path))
-        self.assertEqual(vm_settings.vm_launcher_env(path)["DEBUG_MODE"], "release")
-        self.assertEqual(self.info("a")["debug_mode"], "release")
-        self.assertIn("debug_mode", self.cli("config", "set", "a", "debug_mode=quiet", ok=False))
-        self.assertIn("unset", self.cli("config", "set", "a", "debug_mode=", ok=False))
-        self.assertEqual(
-            self.cli_json("config", "set", "a", "debug_mode=event")["debug_mode"], "event"
-        )
-        self.assertIsNone(self.cli_json("config", "unset", "a", "debug_mode")["debug_mode"])
-        self.assertNotIn("debug_mode", slurp(path))
-        self.cli("config", "set", "a", "debug_mode=release")
-        self.cli("config", "set", "a", "debug_mode=debug")
-        self.assertNotIn("debug_mode", slurp(path))
 
     def test_concurrent_starts_admitted_once(self):
         """Two starts at the same moment with memory for one: the admission lock makes the second
@@ -2811,6 +2549,36 @@ class ManagerTest(unittest.TestCase):
             with mock.patch.dict(os.environ, BEANJAR_MEMINFO=self.env["BEANJAR_MEMINFO"]):
                 self.assertIsNone(capacity.admission(self.lib().vm("a")))
 
+    def test_admission_keeps_the_host_reserve(self):
+        """A VM whose RAM and the host's reserve (capacity.HOST_RESERVE_MIB) exceed the host's
+        MemTotal is not started, however much is free, and the refusal says what would fit; the
+        RAM a new VM may get (host_ram_cap_mib) leaves the reserve too."""
+        self.cli("create", "a", "--import", "--firmware", self.fw_src)
+        self.cli("config", "set", "a", "mem=2560")
+        path = os.path.join(self.lib_dir, "vms", "a", "vm.toml")
+        with open(path, "a") as f:
+            f.write('\n[advanced.env]\nACCEL = "kvm"\n')
+        meminfo = self.env["BEANJAR_MEMINFO"]
+        r = capacity.HOST_RESERVE_MIB
+        with mock.patch.dict(os.environ, BEANJAR_MEMINFO=meminfo):
+            for total, refused in ((2560 + r - 1, True), (2560 + r, False)):
+                with open(meminfo, "w") as f:
+                    f.write(f"MemTotal: {total * 1024} kB\nMemAvailable: {total * 1024} kB\n")
+                why = capacity.admission(self.lib().vm("a"))
+                if refused:
+                    self.assertIn("VM a does not fit this host: its 2560 MiB of RAM", why)
+                    self.assertIn(f"the {r} MiB the host keeps for itself", why)
+                    self.assertIn(f"more than its {total} MiB of memory", why)
+                    self.assertIn("give the VM at most 2304 MiB", why)
+                else:
+                    self.assertNotIn("does not fit", why or "")
+                self.assertLessEqual(capacity.host_ram_cap_mib(), total - r)
+            # the last total fits the reserve but not the headroom: the usual refusal
+            self.assertIn("not enough free memory to start VM a", self.cli("start", "a", ok=False))
+            with open(meminfo, "w") as f:
+                f.write(f"MemTotal: {(2560 + r - 1) * 1024} kB\nMemAvailable: 65536 kB\n")
+            self.assertIn("VM a does not fit this host", self.cli("start", "a", ok=False))
+
     def test_claims(self):
         """A VM that is off claims nothing; one that runs, its reservation less what it holds."""
         self.cli("create", "a", "--import", "--firmware", self.fw_src)
@@ -2821,50 +2589,6 @@ class ManagerTest(unittest.TestCase):
         self.assertTrue(0 < claim <= capacity.reservation_mib(vm.mem(), vm.launch_env()), claim)
         self.cli("stop", "a")
         self.assertEqual(capacity.claim_mib(self.lib().vm("a")), 0)
-
-    def test_starting_state_and_qmp(self):
-        self.cli("create", "a", "--import", "--firmware", self.fw_src)
-        env = dict(self.env, FAKE_BOOT_DELAY="3", FAKE_QMP_STATUS="paused")
-        self.cli("start", "a", env=env)
-        row = self.listing()["a"]
-        self.assertEqual((row["state"], row["detail"]), ("Starting", "paused"))
-        self.assertTrue(wait_for(lambda: self.listing()["a"]["state"] == "Running"))
-        self.cli("stop", "a")
-
-    def test_failed_start_releases_lock(self):
-        self.cli("create", "a", "--import", "--firmware", self.fw_src)
-        open(os.path.join(self.lib_dir, "vms", "a", "fail-start"), "w").close()
-        self.assertIn("did not start", self.cli("start", "a", ok=False))
-        self.assertFalse(os.path.exists(os.path.join(self.lib_dir, "vms", "a", "start.lock")))
-
-    def test_stale_pidfile_and_lock(self):
-        self.cli("create", "a", "--import", "--firmware", self.fw_src)
-        self.cli("create", "b", "--import", "--firmware", self.fw_src)
-        dead = subprocess.Popen(["true"])
-        dead.wait()
-        run = os.path.join(self.lib_dir, "vms", "a", "run")
-        os.makedirs(run)
-        for n in ("qemu.pid", "viewer.pid"):
-            with open(os.path.join(run, n), "w") as f:
-                f.write(f"{dead.pid}\n")
-        # A live pid that is not a QEMU (ours) is stale too: the pid was reused.
-        run_b = os.path.join(self.lib_dir, "vms", "b", "run")
-        os.makedirs(run_b)
-        with open(os.path.join(run_b, "qemu.pid"), "w") as f:
-            f.write(f"{os.getpid()}\n")
-        lock = os.path.join(self.lib_dir, "vms", "a", "start.lock")
-        with open(lock, "w") as f:
-            json.dump({"pid": dead.pid}, f)
-        rows = self.listing()
-        self.assertEqual((rows["a"]["state"], rows["b"]["state"]), ("Off", "Off"))
-        self.assertEqual(os.listdir(run), [])
-        self.assertEqual(os.listdir(run_b), [])
-        self.assertFalse(os.path.exists(lock))
-        with open(lock, "w") as f:
-            json.dump({"pid": dead.pid}, f)
-        self.cli("start", "a")
-        self.assertEqual(jload(lock)["pid"] != dead.pid, True, "a stale lock is taken over")
-        self.cli("stop", "a")
 
     def test_force_stop(self):
         """stop --unplug: QEMU killed at once, without logs or a sync."""
@@ -2973,7 +2697,11 @@ class ManagerTest(unittest.TestCase):
         )
         self.assertTrue(wait_for(lambda: self.listing()["a"]["state"] == "Off"))
         self.assertUnitGone("a")
-        self.assertFalse(os.path.exists(os.path.join(self.lib_dir, "vms", "a", "run", "dbus.sock")))
+        self.assertFalse(
+            os.path.exists(
+                base.sock_path(os.path.join(self.lib_dir, "vms", "a", "run"), "dbus.sock")
+            )
+        )
         self.assertIsNone(self.lib().vm("a").lock_owner(), "its start lock is stale")
         self.cli("start", "a")  # the lock went with it
         self.cli("stop", "a")
@@ -3030,257 +2758,63 @@ class ManagerTest(unittest.TestCase):
         )
         self.assertEqual(sorted(os.listdir(os.path.join(self.lib_dir, "vms"))), ["a"])
 
-    def test_wipe(self):
-        self.cli("create", "a", "--import", "--firmware", self.fw_src)
-        state = os.path.join(self.lib_dir, "vms", "a", "state")
-        os.makedirs(state)
-
-        def fill():
-            for p in STATE_PARTS:
-                open(os.path.join(state, p + ".img"), "w").close()
-
-        fill()
-        self.cli("vnc", "password", "set", "a", input="throwaway-kept\n")
-        lgudid = slurp(os.path.join(self.lib_dir, "vms", "a", "identity", "lgudid.toml"))
-        self.cli("wipe", "a", "--part", "db8", "--part", "appstore")
-        self.assertEqual(
-            sorted(os.listdir(state)),
-            sorted(p + ".img" for p in STATE_PARTS if p not in ("db8", "appstore")),
-        )
-        self.assertIn(
-            "unknown partition bogus (one of db8, cmn_data, appstore, nvram, eeprom, partinfo, authcxt, "
-            "sestore, sedata)",
-            self.cli("wipe", "a", "--part", "bogus", ok=False),
-        )
-        self.cli("wipe", "a")
-        self.assertFalse(os.path.exists(state) and os.listdir(state))
-        # the state goes, the identity's VNC password and LGUDID stay
-        self.assertEqual(self.cli("vnc", "password", "show", "a"), "throwaway-kept\n")
-        self.assertEqual(
-            slurp(os.path.join(self.lib_dir, "vms", "a", "identity", "lgudid.toml")), lgudid
-        )
-
     # ---------------------------------------------------------------- viewer
-    def test_view_unview(self):
+    def test_vnc_as_a_unit(self):
+        """A VM that runs as a unit gets its beanjar-vnc as a unit of its own beside it, in its
+        slice, bound to it, under capacity.VNC_MEMORY_HIGH_MIB, its output appended to vnc.log, its
+        main process in the pidfile: not a child of the caller's session (a forwarded vnc start
+        runs in an ssh session). systemd-run's failure is the start's error."""
         self.cli("create", "a", "--import", "--firmware", self.fw_src)
-        self.cli("create", "h", "--import", "--firmware", self.fw_src, "--display", "egl-headless")
-        self.assertIn("not running", self.cli("viewer", "open", "a", ok=False))
-        self.cli("start", "a")
-        out = self.cli("viewer", "open", "a", "--remote")
-        vpid = int(out.split()[-1])
-        self.assertTrue(base.proc_alive(vpid, "beanjar-viewer"))
-        self.assertIn("already open", self.cli("viewer", "open", "a", ok=False))
-        self.assertTrue(self.listing()["a"]["viewer"])
-        self.assertTrue(
-            wait_for(
-                lambda: (
-                    os.path.getsize(os.path.join(self.lib_dir, "vms", "a", "logs", "viewer.log"))
-                    > 0
-                )
-            )
-        )
-        log = slurp(os.path.join(self.lib_dir, "vms", "a", "logs", "viewer.log"))
-        self.assertIn(
-            "unix:path=" + os.path.join(self.lib_dir, "vms", "a", "run", "dbus.sock") + " --remote",
-            log,
-        )
-        self.assertIn("viewer closed", self.cli("viewer", "close", "a"))
-        self.assertTrue(wait_for(lambda: not base.proc_alive(vpid, "beanjar-viewer")))
-        self.assertIn("no viewer open", self.cli("viewer", "close", "a"))
-        # stop also closes a viewer that stays
-        vpid = int(self.cli("viewer", "open", "a").split()[-1])
-        self.cli("stop", "a")
-        self.assertTrue(wait_for(lambda: not base.proc_alive(vpid, "beanjar-viewer")))
-        self.cli("start", "h")
-        self.assertIn("needs dbus", self.cli("viewer", "open", "h", ok=False))
-        self.cli("stop", "h")
+        lib = self.lib()
+        vm = lib.vm("a")
+        vm_unit = "beanjar-vm-lib_abc123-a"
+        log = os.path.join(vm.logs_dir, "vnc.log")
+        os.makedirs(vm.run_dir, exist_ok=True)  # as a running VM has it
+        ran = []
 
-    def test_vnc_start_stop(self):
-        """beanjar-vnc on the VM's own address, never beside the viewer (both take QEMU's single-client
-        chardevs), always behind the VM's own password: the owner-only identity/vnc.password, made
-        random at the first start and kept across starts, vnc stop and stop; never in its argv.
-        status shows where it is and the password's file. It names a listener that holds its port."""
+        def run(cmd, **kw):
+            ran.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
 
-        def free_port(address):
-            with socket.socket() as s:
-                s.bind((address, 0))
-                return s.getsockname()[1]
-
-        self.cli("create", "a", "--import", "--firmware", self.fw_src)
-        self.assertIn("not running", self.cli("vnc", "start", "a", ok=False))
-        self.cli("start", "a")
-        address = self.listing()["a"]["address"]
-        self.assertRegex(address, r"^127\.0\.1\.\d+$")
-        self.assertIsNone(self.info("a")["vnc"])
-        run = os.path.join(self.lib_dir, "vms", "a", "run")
-        password_file = os.path.join(self.lib_dir, "vms", "a", "identity", "vnc.password")
-        self.assertFalse(os.path.exists(password_file), "made at the first start, not at create")
-        port = free_port(address)
-        # the port after the name, among beanjar-vnc's own options; a random password
-        out = self.cli("vnc", "start", "a", "--port", str(port), "--fps", "15")
-        pid = int(out.split()[3].rstrip(","))
-        self.assertIn(f"vnc://{address}:{port}, password in {password_file}", out)
-        self.assertEqual(os.stat(password_file).st_mode & 0o777, 0o600)
-        first = slurp(password_file).strip()
-        self.assertRegex(first, r"^[2-9a-hjkmnp-z]{20}$")
-        self.assertTrue(base.proc_alive(pid, "beanjar-vnc"))
-        self.assertEqual(self.listing()["a"]["vnc"], pid)
-        self.assertEqual(
-            self.info("a")["vnc"],
-            {"pid": pid, "url": f"vnc://{address}:{port}", "password_file": password_file},
-        )
-        self.assertIn("already serving", self.cli("vnc", "start", "a", ok=False))
-        self.assertIn("already serving", self.cli("viewer", "open", "a", ok=False))
-        log = os.path.join(self.lib_dir, "vms", "a", "logs", "vnc.log")
-        self.assertIn(
-            "unix:path="
-            + os.path.join(run, "dbus.sock")
-            + f" --listen {address} --port {port} --local {run}/rfb-local.sock"
-            + f" --audio-local {run}/audio-local.sock --video-local {run}/video-local.sock"
-            + f" --password-file {password_file} --name a --fps 15",
-            slurp(log),
-        )
-        self.assertNotIn(first, slurp(log))
-        self.assertIn("beanjar-vnc stopped", self.cli("vnc", "stop", "a"))
-        self.assertTrue(wait_for(lambda: not base.proc_alive(pid, "beanjar-vnc")))
-        self.assertEqual(slurp(password_file).strip(), first, "kept after vnc stop")
-        self.assertIn("no beanjar-vnc running", self.cli("vnc", "stop", "a"))
-        # the default port, 5900, unless a listener holds it (the Pi desktop's wayvnc on *:5900);
-        # the same password each start
-        held = hostprocs.port_conflict(address, 5900)
-        out = self.cli("vnc", "start", "a", ok=not held)
-        if held:
-            self.assertIn("is taken", out)
-        else:
-            self.assertIn(f"vnc://{address}:5900, password in", out)
-            self.assertEqual(slurp(password_file).strip(), first)
-            self.cli("vnc", "stop", "a")
-        # a port another listener holds: named, and nothing started
-        with socket.socket() as other:
-            other.bind((address, 0))
-            other.listen()
-            taken = other.getsockname()[1]
-            out = self.cli("vnc", "start", "a", "--port", str(taken), ok=False)
-        self.assertIn(f"port {taken} is taken: ", out)
-        self.assertIn(f"(pid {os.getpid()}) listens on {address}:{taken}", out)
-        self.assertIn("--port N", out)
-        self.assertIsNone(self.listing()["a"]["vnc"])
-        # --port 0, as beanjar-web starts it: any free port, also with 5900 held; info and
-        # run/vnc.json say which
-        with socket.socket() as other:
-            if not held:
-                other.bind((address, 5900))
-                other.listen()
-            out = self.cli("vnc", "start", "a", "--port", "0", "--fps", "15")
-        chosen = int(re.search(rf"vnc://{re.escape(address)}:(\d+), password in", out).group(1))
-        self.assertNotIn(chosen, (0, 5900))
-        self.assertEqual(self.info("a")["vnc"]["url"], f"vnc://{address}:{chosen}")
-        self.assertEqual(json.loads(slurp(os.path.join(run, "vnc.json")))["port"], chosen)
-        self.assertIn(f"--listen {address} --port {chosen} ", slurp(log))
-        self.cli("vnc", "stop", "a")
-        # a password set with vnc password, also off loopback; it reaches beanjar-vnc only in the file
-        self.cli("vnc", "password", "set", "a", input="throwaway pass\n")
-        out = self.cli("vnc", "start", "--listen", "192.0.2.1", "a", "--port", str(port))
-        self.assertIn(f"vnc://192.0.2.1:{port}, password in {password_file}", out)
-        self.assertEqual(slurp(password_file), "throwaway pass\n")
-        vpid = self.listing()["a"]["vnc"]
-        self.assertIn(
-            f"--listen 192.0.2.1 --port {port} --local {run}/rfb-local.sock "
-            f"--audio-local {run}/audio-local.sock --video-local {run}/video-local.sock "
-            f"--password-file {password_file} --name a",
-            slurp(log),
-        )
-        self.assertEqual(self.info("a")["vnc"]["url"], f"vnc://192.0.2.1:{port}")
-        # a change while it runs: written, and beanjar-vnc keeps its own until it restarts
-        out = self.cli("vnc", "password", "reset", "a")
-        self.assertIn(f"beanjar-vnc (pid {vpid}) keeps the old password until it restarts", out)
-        self.assertIn("takes effect at the next beanjar vnc start", out)
-        self.assertTrue(base.proc_alive(vpid, "beanjar-vnc"))
-        self.cli("vnc", "stop", "a")
-        # an emptied file is made random again, never none
-        open(password_file, "w").close()
-        self.cli("vnc", "start", "a", "--port", str(port))
-        self.assertRegex(slurp(password_file), r"^[2-9a-hjkmnp-z]{20}\n$")
-        self.cli("vnc", "stop", "a")
-        # the viewer open: no beanjar-vnc
-        vpid = int(self.cli("viewer", "open", "a").split()[-1])
-        self.assertIn("viewer is already open", self.cli("vnc", "start", "a", ok=False))
-        self.cli("viewer", "close", "a")
-        self.assertTrue(wait_for(lambda: not base.proc_alive(vpid, "beanjar-viewer")))
-        # stop also ends a beanjar-vnc that stays, and keeps its password
-        kept = slurp(password_file)
-        pid = int(self.cli("vnc", "start", "a", "--port", str(port)).split()[3].rstrip(","))
-        self.cli("stop", "a")
-        self.assertTrue(wait_for(lambda: not base.proc_alive(pid, "beanjar-vnc")))
-        self.assertEqual(slurp(password_file), kept)
-        self.assertFalse(os.path.exists(os.path.join(run, "vnc.password")), "no copy in run/")
-
-    def test_vnc_password(self):
-        """vnc password: identity/vnc.password (0600), made random the first time it is shown and
-        kept; set from stdin or a file (never argv), checked; reset; show prints it alone."""
-        self.cli("create", "a", "--import", "--firmware", self.fw_src)
-        ident = os.path.join(self.lib_dir, "vms", "a", "identity")
-        path = os.path.join(ident, "vnc.password")
-        self.assertFalse(os.path.exists(path))
-        out = self.cli("show", "a")
-        self.assertIn(f"vnc_password_file: {path}\n", out)
-        self.assertFalse(os.path.exists(path), "show names it, makes none")
-        first = self.cli("vnc", "password", "show", "a")
-        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
-        self.assertEqual(slurp(path), first)
-        self.assertRegex(first, r"^[2-9a-hjkmnp-z]{20}\n$")
-        self.assertNotIn(first.strip(), self.cli("show", "a"), "not printed by show NAME")
-        self.assertEqual(self.cli("vnc", "password", "show", "a"), first, "persistent")
-        self.assertEqual(slurp(path), first)
-        # set from stdin (no FILE, or -) and from a file; a CRLF line end is not part of it
-        out = self.cli("vnc", "password", "set", "a", input="Throwaway 1!\n")
-        self.assertIn("takes effect at the next beanjar vnc start", out)
-        self.assertNotIn("Throwaway", out)
-        self.assertEqual(slurp(path), "Throwaway 1!\n")
-        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
-        self.cli("vnc", "password", "set", "a", "-", input="throwaway-2\r\n")
-        self.assertEqual(self.cli("vnc", "password", "show", "a"), "throwaway-2\n")
-        src = os.path.join(self.tmp, "pw")
-        with open(src, "w") as f:
-            f.write("throwaway-3")
-        self.cli("vnc", "password", "set", "a", src)
-        self.assertEqual(self.cli("vnc", "password", "show", "a"), "throwaway-3\n")
-        # refused, and the password kept: empty, not one line, not printable ASCII, a space at
-        # an end, longer than RSA-AES's 255 bytes
-        for given, why in (
-            ("", "empty"),
-            ("\n", "empty"),
-            ("one\ntwo\n", "one line"),
-            ("caf\u00e9\n", "printable ASCII"),
-            ("tab\there\n", "printable ASCII"),
-            (" lead\n", "begin or end with a space"),
-            ("trail \n", "begin or end with a space"),
-            ("x" * 256 + "\n", "RSA-AES takes 255"),
+        with (
+            mock.patch.object(type(vm), "unit_name", return_value=vm_unit),
+            mock.patch.object(vm_library.subprocess, "run", run),
+            mock.patch.object(vm_library.vmunits, "unit_show", return_value={"MainPID": "4242"}),
+            mock.patch.object(vm_library.cpus, "on_big", lambda argv: list(argv)),
+            mock.patch.object(lib, "vnc_server", return_value=sys.executable),
         ):
-            self.assertIn(
-                why, self.cli("vnc", "password", "set", "a", input=given, ok=False), given
-            )
-        self.assertIn(
-            "cannot read", self.cli("vnc", "password", "set", "a", src + ".none", ok=False)
+            self.assertEqual(lib._vnc_unit_open(vm, ["unix:path=/bus", "--name", "a"], log), 4242)
+        (cmd,) = ran
+        self.assertEqual(cmd[:2], ["systemd-run", "--user"])
+        for word in (
+            "--unit=beanjar-vnc-lib_abc123-a",
+            "--slice=beanjar-lib_abc123.slice",
+            f"--property=BindsTo={vm_unit}.service",
+            f"--property=After={vm_unit}.service",
+            f"--property=MemoryHigh={capacity.VNC_MEMORY_HIGH_MIB}M",
+            f"--property=StandardOutput=append:{log}",
+            f"--property=StandardError=append:{log}",
+        ):
+            self.assertIn(word, cmd)
+        self.assertEqual(
+            cmd[cmd.index("--") + 1 :], [sys.executable, "unix:path=/bus", "--name", "a"]
         )
-        self.assertEqual(slurp(path), "throwaway-3\n")
-        self.cli("vnc", "password", "set", "a", input="x" * 255 + "\n")
-        # reset: a new random one, printed only by show
-        out = self.cli("vnc", "password", "reset", "a")
-        self.assertIn("a new random VNC password in", out)
-        new = slurp(path)
-        self.assertRegex(new, r"^[2-9a-hjkmnp-z]{20}\n$")
-        self.assertNotIn(new.strip(), out)
-        self.cli("vnc", "password", "reset", "a")
-        shown = self.cli("vnc", "password", "show", "a")
-        self.assertRegex(shown, r"^[2-9a-hjkmnp-z]{20}\n$")
-        self.assertNotEqual(shown, new)
-        self.assertEqual(slurp(path), shown)
+        self.assertEqual(slurp(vm.vnc_pidfile).strip(), "4242")
+
+        def failed(cmd, **kw):
+            return subprocess.CompletedProcess(cmd, 1, "", "Failed to start transient unit: no\n")
+
+        with (
+            mock.patch.object(type(vm), "unit_name", return_value=vm_unit),
+            mock.patch.object(vm_library.subprocess, "run", failed),
+            mock.patch.object(lib, "vnc_server", return_value=sys.executable),
+        ):
+            with self.assertRaises(base.Error) as e:
+                lib._vnc_unit_open(vm, [], log)
         self.assertIn(
-            "unrecognized arguments",
-            self.cli("vnc", "password", "reset", "a", "x", ok=False),
+            "could not start beanjar-vnc as beanjar-vnc-lib_abc123-a.service", str(e.exception)
         )
-        self.assertIn("no VM named", self.cli("vnc", "password", "show", "nope", ok=False))
+        self.assertIn("Failed to start transient unit: no", str(e.exception))
 
 
 class LayersTest(unittest.TestCase):
@@ -3916,7 +3450,7 @@ class CliParseTest(unittest.TestCase):
 
         from beanjar.cli import dispatch
 
-        keys = {"name", "version", "commit", "source", "dirty", "guest"}
+        keys = {"name", "version", "commit", "source", "dirty", "protocol", "guest"}
         for argv, check, lines in (
             (
                 ["--version"],
@@ -4009,6 +3543,8 @@ class CliParseTest(unittest.TestCase):
             self.assertIn(f"\n  {k}=", p.stdout)
         self.assertIn("unset: dhcp", p.stdout)
         self.assertIn("\n  tags=TAG[,TAG...]", p.stdout)
+        self.assertIn("\n  tv_volume=follow|ignore", p.stdout)
+        self.assertIn("the TV's mute still mutes", " ".join(p.stdout.split()))
         self.assertEqual(set(vm_settings.SETTING_HELP), set(vm_settings.SETTINGS))
 
 
@@ -4052,10 +3588,12 @@ class ScreenshotTest(unittest.TestCase):
         if not shutil.which("dbus-daemon"):
             self.skipTest("no dbus-daemon")
         with tempfile.TemporaryDirectory() as d:
+            base.make_sock_dir(d)
+            self.addCleanup(base.remove_sock_dir, d)
             daemon = unit.start_bus(d)
             self.addCleanup(daemon.wait)
             self.addCleanup(daemon.terminate)
-            bus = os.path.join(d, "dbus.sock")
+            bus = base.sock_path(d, "dbus.sock")
             ask = lambda: vm_library.Library._screenshot_ask(bus, "/x y/shot.ppm", 1280, 720, 5)
             self.assertFalse(ask(), "no owner: the headless path")
             seen = []

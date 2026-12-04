@@ -23,6 +23,7 @@ import socket
 import subprocess
 import time
 
+from .. import base
 from ..base import Error
 
 PROGRAM = "beanjar-virtpad"
@@ -60,7 +61,7 @@ def check_controls(names):
 
 
 def control_path(vm, id_):
-    return os.path.join(vm.run_dir, f"usb-{id_}-pad.sock")
+    return base.sock_path(vm.run_dir, f"usb-{id_}-pad.sock")
 
 
 def log_path(vm, id_):

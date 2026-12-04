@@ -1,0 +1,17 @@
+# beanjar-vnc's --local socket (`beanjar vnc pipe`, `ssh -W rfb-local.sock`): RFB 3.8, security
+# None, and ClientCutText markers that are never clipboard text ("marker NAME TEXT"), the planes'
+# answer as a ServerCutText ("answer TEXT"), and the input the viewer core sends ("key QNUM DOWN
+# HEX": QEMU's extended key event, "pointer X Y BUTTONS HEX": a PointerEvent). Recognised by
+# host/vnc/main.c (host/vnc/stream-proto.h), sent by host/viewer/core/remote-proto.c and
+# beanjar-web (beanjar_web/rfbpause.py).
+version RFB 003.008
+marker pause beanjar:rfb-pause
+marker resume beanjar:rfb-resume
+marker planes beanjar:planes=
+marker ask beanjar:planes?
+answer beanjar:planes=5
+key 28 1 ff000001000000000000001c
+key 28 0 ff000000000000000000001c
+key 200 1 ff00000100000000000000c8
+pointer 640 360 1 050102800168
+pointer 1 2 24 051800010002

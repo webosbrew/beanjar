@@ -18,7 +18,3 @@ gl_standard_abi = false
 gl_vendor_mali_pixmap = false
 
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
-# The OpenGL ES version of the chip's GPU (gl_es_version), at most which the gl layer's Mesa
-# gives a context: W23L 13.50.75: libmali.so.0.17.0 prints "OpenGL ES 3.2 v1.r17p0-01rel0" (Bifrost; the
-# fitted part is not named)
-gl_es_version = '3.2'

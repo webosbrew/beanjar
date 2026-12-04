@@ -20,6 +20,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "host/core"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_usb
+from beanjar import base
 from beanjar.devices import gamepad, usb
 from test_usb import FakeQemu
 
@@ -92,12 +93,15 @@ class GamepadTest(test_usb.Base):
             os.kill(rec["pid"], signal.SIGKILL)
 
     def guest_takes(self, id_):
-        """The pad's client connects and the guest attaches it, as soon as the device is there."""
+        """The pad's client connects and the guest attaches it, as soon as the device is there and
+        the program listens on its control socket (it does before it connects: on a loaded host
+        the stand-in takes a while to start, and attach returns once the guest has the pad)."""
+        control = base.sock_path(self.vm.run_dir, f"usb-{id_}-pad.sock")
 
         def run():
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 15
             while time.monotonic() < deadline:
-                if usb.chardev_id(id_) in self.qemu.chardevs:
+                if usb.chardev_id(id_) in self.qemu.chardevs and os.path.exists(control):
                     self.qemu.connect(id_)
                     return
                 time.sleep(0.02)
@@ -114,9 +118,9 @@ class GamepadTest(test_usb.Base):
             {k: data[k] for k in ("name", "id", "device", "product")},
             {"name": "tv", "id": "1", "device": "045e:028e", "product": "Controller"},
         )
-        sock = os.path.join(self.vm.run_dir, "usb-1.sock")
+        sock = base.sock_path(self.vm.run_dir, "usb-1.sock")
         self.assertEqual(data["socket"], sock)
-        self.assertEqual(data["control"], os.path.join(self.vm.run_dir, "usb-1-pad.sock"))
+        self.assertEqual(data["control"], base.sock_path(self.vm.run_dir, "usb-1-pad.sock"))
         self.assertEqual(
             self.lines()[0],
             f"argv --unix {sock} --control {data['control']} --retry {gamepad.RETRY}",
@@ -235,6 +239,15 @@ class GamepadCliTest(unittest.TestCase):
         rc, _o, err = self.beanjar("io", "usb", "gamepad", "press", "pi/tv", "a", "--hold", "100")
         self.assertEqual(rc, 2)
         self.assertIn("invalid duration", err)
+        for hold in ("0ms", "2m"):  # out of its range: a usage error too
+            rc, _o, err = self.beanjar(
+                "io", "usb", "gamepad", "press", "pi/tv", "a", "--hold", hold
+            )
+            self.assertEqual(rc, 2, err)
+            self.assertIn("--hold: from 1ms to 60s", err)
+        rc, _o, err = self.beanjar("io", "usb", "attach", "pi/tv", "--camera", "--pattern", "nope")
+        self.assertEqual(rc, 2, err)
+        self.assertIn("invalid --pattern 'nope'", err)
         self.assertEqual(self.calls, [])  # refused here, before the host
 
     def test_rows(self):

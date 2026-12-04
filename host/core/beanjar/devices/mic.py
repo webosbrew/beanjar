@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The sound a running VM's built-in microphone hears: `beanjar io mic play NAME FILE`.
 
-A model with LG's far-field microphone (targets.Soc.mic: lgemu's mic=1, its LGSIC capture card)
-always has it: the webos.mic virtio-serial port (qemu.py), whose host side is the socket SOCK in
+A VM that presents LG's far-field microphone (firmware/capability.py: its board wired for it,
+targets.Soc.mic_wired; its model not without one; the target's mic state works or unknown) has
+lgemu's mic=1, its LGSIC capture card, and the webos.mic virtio-serial port (qemu.py), whose host
+side is the socket SOCK in
 the VM's run directory. What arrives there is the sound around the set, 48 kHz stereo S16_LE
 (guest/kernel/modules/lgemu/mic.c, "the air"): the guest's pump (guest/initramfs/src/virtio-mic.c)
 writes it to lgemu, which plays it at real time into every capture of the card's microphone PCM,
@@ -20,6 +22,7 @@ import socket
 import subprocess
 import time
 
+from .. import base
 from ..base import Error
 
 SOCK = "mic.sock"
@@ -33,7 +36,7 @@ PAN = "pan=stereo|FL=FL+FC|FR=FR+FC"
 
 
 def sock_path(run_dir):
-    return os.path.join(run_dir, SOCK)
+    return base.sock_path(run_dir, SOCK)
 
 
 def decode_command(path):
@@ -45,14 +48,13 @@ def decode_command(path):
 
 
 def need_mic(vm):
-    """Error unless vm runs and its model has the microphone; the socket's path."""
-    from ..firmware import targets
+    """Error unless vm runs and presents the microphone (capability.vm_presents), saying why not;
+    the socket's path."""
+    from ..firmware import capability
 
-    if not targets.soc(vm.target()).mic:
-        raise Error(
-            f"VM {vm.name}: its TV model has no built-in microphone (LG's far-field voice), so "
-            "there is no microphone to play a sound to"
-        )
+    ok, why = capability.vm_presents(vm, "mic")
+    if not ok:
+        raise Error(capability.refusal(vm.name, "mic", why, vm.target(), _broadcast(vm)))
     if not vm.pid():
         raise Error(f"VM {vm.name} is not running: beanjar start {vm.name}")
     sock = sock_path(vm.run_dir)
@@ -62,6 +64,12 @@ def need_mic(vm):
             "version of beanjar"
         )
     return sock
+
+
+def _broadcast(vm):
+    from ..tuner import antenna
+
+    return antenna.vm_broadcast(vm)
 
 
 def send(stream, sock):
@@ -101,12 +109,15 @@ def play(vm, path, run=subprocess.Popen):
         if not os.path.isfile(path):
             raise Error(f"{path}: no such file")
     start = time.monotonic()
-    proc = run(
-        decode_command(path),
-        stdin=None if path == "-" else subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
+    try:
+        proc = run(
+            decode_command(path),
+            stdin=None if path == "-" else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except FileNotFoundError:
+        raise Error("io mic play needs ffmpeg (apt install ffmpeg)") from None
     try:
         frames = send(proc.stdout, sock)
     finally:

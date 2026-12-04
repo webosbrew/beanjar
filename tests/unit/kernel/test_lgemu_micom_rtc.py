@@ -30,6 +30,11 @@ def test_packet_source_errors_and_context(tmp_path):
     source = (MODULE / "i2c.c").read_text()
     start = source.index("static int micom_answer(", source.index("static int micom_read("))
     dispatch = source[start : source.index("static DECLARE_BITMAP(micom_logged", start)]
+    # the projector micom's fans=N and its readings, as the module declares them
+    fans_start = source.index("/* fans=N:")
+    fans = source[
+        fans_start : source.index("\n", source.index("#define NTC_LEVEL", fans_start)) + 1
+    ]
     write_start = source.index("static int micom_write(")
     write_dispatch = source[write_start : source.index("/* ---- the NVM EEPROM ----", write_start)]
     runner = root / "runner.c"
@@ -72,7 +77,11 @@ int rtc_read_time(struct rtc_device *rtc, struct rtc_time *tm)
     assert(rtc == &device); reads++; *tm = supplied; return error;
 }
 void rtc_class_close(struct rtc_device *rtc) { assert(rtc == &device); closes++; }
+#define module_param(name, type, perm)
+#define MODULE_PARM_DESC(name, text)
+#define min(a, b) ((a) < (b) ? (a) : (b))
 """
+        + fans
         + dispatch
         + r"""
 #define WRITE_ONCE(x, value) ((x) = (value))

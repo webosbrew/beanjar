@@ -50,6 +50,8 @@ beanjar config set NAME KEY=VALUE              # change one
 beanjar snapshot create NAME SNAP              # save a set-up VM that is off
 beanjar snapshot reset NAME SNAP               # put it back before a test run
 beanjar delete NAME                            # remove a VM that is off
+beanjar target list [--sort=release] [--reverse] # firmware targets: boot state, each capability's state
+beanjar target show CHIP-RELEASE               # one target: each capability's state, its boards and what each presents
 ```
 
 Get a shell on a running VM (the easiest way in — prefer it over ares for quick checks):

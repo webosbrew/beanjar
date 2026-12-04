@@ -30,6 +30,10 @@ light_bus = 1
 # fancontroller.service is in every W23M release, as O22's
 thermal = true
 
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa gives a
+# context: W23M's libmali is O22's file per release, "OpenGL ES 3.2" (o22's table)
+gles = "3.2"
+
 [[modules]]
 name = "lg115x"
 params = [

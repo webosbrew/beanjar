@@ -19,8 +19,9 @@
 #define TEEC_ORIGIN_TRUSTED_APP   4
 
 /* a parameter as a TA sees it: type is TEE_IOCTL_PARAM_ATTR_TYPE_*; a value's a and b; a memref's
- * buffer (in the client's shared memory) and size, which an output memref sets to what it wrote
- * (or, with TEEC_ERROR_SHORT_BUFFER, to what it needs) */
+ * buffer (the client's allocated shared memory, or tee.c's copy of its registered memory) and
+ * size, which an output memref sets to what it wrote (or, with TEEC_ERROR_SHORT_BUFFER, to what it
+ * needs) */
 struct lgemu_ta_param {
     u32 type;
     u32 a, b;

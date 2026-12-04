@@ -12,7 +12,8 @@
  * - Character devices at a vendor's fixed major (or a dynamic one).
  * - GPIO lines: the SoC's pins in the kernel's global numbering, for /sys/class/gpio.
  * - The graphics memory (gfx.c): the fops of the SoC's gfx node.
- * - The secondary screen's frame buffer (fb.c). */
+ * - The secondary screen's frame buffer (fb.c).
+ * - The capture histogram (capture-histogram.c). */
 #ifndef LGEMU_DRV_H
 #define LGEMU_DRV_H
 #include <linux/cdev.h>
@@ -230,6 +231,28 @@ int lgemu_capture_frame(u32 mode, u32 width, u32 height, u8 *rgba);
  * even. */
 void lgemu_capture_to_yc(const u8 *rgba, u32 width, u32 height, u8 *y_plane, u8 *uv_plane,
                          u32 stride, bool yc420);
+
+/* ---- the capture histogram (capture-histogram.c) ---- */
+
+/* The histogram of the composed picture that libvtcapture's calls read (video60's controls, or
+ * a SoC module's stand-in for its vendor's path, rtk.ko's histogram TA): up to LGEMU_HIST_BLOCKS
+ * blocks of LGEMU_HIST_BLOCK bytes, each a le32 index and then 256 R, 256 G and 256 B le16
+ * counts, in one of four presets' layouts. One worker counts them for every user; started is a
+ * user's own flag (an open file's, a session's), which start sets and stop clears, each only
+ * once. The preset is global to every user, as on the set. */
+#define LGEMU_HIST_BLOCKS 16
+#define LGEMU_HIST_BLOCK  1540
+/* how often the blocks are counted anew */
+#define LGEMU_HIST_PERIOD_MS 100
+void lgemu_capture_histogram_start(bool *started);
+void lgemu_capture_histogram_stop(bool *started);
+/* a preset's block count (16, 16, 16, 14), 0 for no preset */
+unsigned int lgemu_capture_histogram_count(u32 preset);
+/* 0, or -EINVAL when not started or not a preset (0..3); the layout follows with an update */
+int lgemu_capture_histogram_preset(bool *started, u32 preset);
+/* n blocks of the latest update into buf, numbered 0..n-1, at once: 0, -EINVAL when not started,
+ * or -ENODATA before the first update with data */
+int lgemu_capture_histogram_blocks(bool *started, u8 *buf, unsigned int n);
 
 /* ---- the V4L2 capture node (v4l2-capture.c) ---- */
 

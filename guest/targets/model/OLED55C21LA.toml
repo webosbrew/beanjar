@@ -1,0 +1,2 @@
+# LG OLED evo C2 55", W22O's global (DVB) board (o22's board-dvb.cmdline)
+mic = { has = "yes", source = "C2 service manual: the IR & EYE board carries the wake-on-voice PDM target (WOV_PDMO_DATAIN, WOV_PDM_CLKOUT)" }

@@ -1,4 +1,5 @@
-models = ["W18H"]
+models = ["W18H", "H18M"]
+bring_up = ["H18M"]
 # tv.capture's video frames: lg115x.ko's de0 fills the frozen VT frame from the viewer, as on W17H
 viewer_capture = true
 
@@ -64,3 +65,19 @@ bsppart = "bsppart"
 license = "license"
 wossestore = "wossestore"
 uhdcp = "uhdcp"
+
+# Media APIs seen passing on W18H firmware, scripts/regress --tv --media, the current judges:
+# - web, smp, ndl1 and lgnc in run m16pp-fix-3 on the Raspberry Pi 5 (KVM); audio's volume and
+#   mute do not reach the host.
+# - web (web.file.h264, web.mse.h264) in run t09-m16pp-airplay-1 on a ROCK Pi 4 board, once the
+#   airplay daemon no longer started (its setup popup had covered the video).
+[capabilities]
+capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture.so.1 in rootfs.pak, bsppart-atsc.pak, fonts.pak, license.pak, otncabi-atsc.pak, otycabi-atsc.pak, tvservice-atsc.pak" }
+capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }
+media.ndl2 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectMediaLoad, NDL_DirectMediaUnload" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, bsppart-atsc.pak, fonts.pak, license.pak, otncabi-atsc.pak, otycabi-atsc.pak, tvservice-atsc.pak" }
+media.smp = "works"
+media.ndl1 = "works"
+media.lgnc = "works"
+media.audio = "works"
+media.web = "works"

@@ -1,7 +1,21 @@
 models = ["W23M"]
-lg_scaler = [3840, 2160]
+lg_scaler = true
 v4l2_capture = true
 de_histogram = true
+
+[capabilities]
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, lxboot.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, lxboot.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+tuner.atsc = "works"
+tuner.dvb = { state = "unimplemented", reason = "the DVB board's scan starts no pass and Live TV starts no video decoder" }
+soundbar.cec = "works"
+gles = { state = "works", version = "3.2" }
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.ndl2 = "works"
+capture.histogram = "works"
 
 # W23M ponytail-papikonda (33.31.61, the global build): W22O ponytail's paks (fonts-global) and
 # fstab and jail pins, the state partitions at p56-p58 (partmap/m23-ponytail.toml). Its

@@ -1,0 +1,37 @@
+# Board parameters the LG bootloader (lxboot) puts on the kernel command line, as on M16P
+# (guest/layers/soc/m16p/rootfs/etc/emulator/board.cmdline says who reads them). W16M's lxboot
+# (lxboot.pak 05.70.45: V4.02.34, built from an m16plite tree) has W17H's format ("%s ethaddr=%s
+# rev=1 console=... chip=%s", sver, bver, emmc_size, modelopt, hwopt, ToolOpt, countryGrp,
+# debugMode, modelName, serialNum, ..., cmdEnd) and one chip string, M16B0, which the M16 kernel's
+# BASE_ProbeChipRev looks up as id 0x18 (targets.py's lg115x chip_rev 0x18b0). bver= is its version.
+#
+# The values describe a 65UH9500, a US model the models DB lists for this firmware's OTA ID
+# (HE_DTV_W16M_AFADATAA), proposed by host/tools/research/model-config.py from W16M 05.70.45's own
+# tables with szCountryGroupCode=US continent=10 eLanguageCountry=LANG_COUNTRY_US
+# eHWSettingGroup=HWSETTING_US tuner=none; they are not read from a real set. This ATSC firmware's
+# RELEASE.cfg is the factory default of a Korean UH66 (BOARD_M16_ATSC_KR): the region values here
+# are the US group's of the same tables.
+ethaddr=a8:23:fe:12:34:56 rev=1 chip=M16B0 bver=4.02.34 devtmpfs.mount=1
+# 7.5 GB eMMC, as the others (the state disks' sizes are the launcher's, not this)
+emmc_size=0x1d2000000
+# 19 straps, all 0 but strap 14 '1': the M16 kernel's board option reads strap 14 for the DDR ('1':
+# 1.5 GB) and straps 9-10 for the SoC combination ("00": M16+F16, the FRC chip of RELEASE.cfg's
+# FRC_CHIP_LG1154 on a UD panel): BOARD_OPT 0x23222. The board's DDR is a strap, not in the firmware.
+modelopt=0000000000000010000
+# 18 digits, as W16M's tvconfig-gen decodes them: US (d0, MODELOPT_COUNTRY_US), V-by-One (d2 2), UD
+# panel (d3 2), FRC (d4 1: RELEASE.cfg's FRC_CHIP_LG1154 on a UD panel), panel V16 (d5 6, the newest
+# of 2016), tuner column 1 of gmodelopt_H15_tuner_comb's US row (d8 1; the ATSC demodulator is
+# ToolOpt4's), DDR 1.5 GB (d11 2, the straps' default, as modelopt), graphic resolution 1920x1080 (d14 2)
+hwopt=002216001002002000
+# 9 tool option words (TOOL_OPTIONn_T of W16M's tvservice), RELEASE.cfg's UH66 defaults with the
+# model's inch and tool type: ToolOpt1 33937 = INCH_65 17, TOOL_UH95 36, LGD, LVDS bit; ToolOpt2 input
+# row 7, edge LED; ToolOpt3 AMP_NTP7515_1AMP ("[i2c]NTP7515:1:0x54", iic0), headphone, DVR ready, ISF,
+# local dimming; ToolOpt4 DTV_SOC_T2 with the SI2178B analog demodulator; ToolOpt5 the 11ac combo,
+# camera ready, MR16, TV link, 2D only, WOL; ToolOpt9 WCG, RGBW, HDR.
+ToolOpt=33937:10279:57682:64814:42376:134828:918155:0:71809
+# 2 = US (libdile_boardinfo's group, configd's USA RMM group)
+countryGrp=2
+# 3 = DEBUG, as every board here
+debugMode=3
+modelName=65UH9500 serialNum=605RAXX00001
+cmdEnd

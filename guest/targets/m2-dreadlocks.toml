@@ -1,3 +1,18 @@
-models = ["W16R"]
+models = ["W16R", "W16Z"]
+bring_up = ["W16Z"]
 # tv.capture's DIP (the libkadaptor shim) reads the viewer's video picture through video60
 v4l2_capture = true
+
+# Media APIs seen passing on W16R firmware, scripts/regress --tv --media, the current judges:
+# - audio, web and smp in run pre5-media-a4 on a ROCK Pi 4 (KVM).
+# - all four again, lgnc included, in run m2-lgnc-2 on the Raspberry Pi (KVM).
+[capabilities]
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.lgnc = "works"
+capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture.so.1 in rootfs.pak, bsppart.pak, fonts.pak, license.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }
+media.ndl1 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, boot.pak, bsppart.pak, fonts.pak, license.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+media.ndl2 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, boot.pak, bsppart.pak, fonts.pak, license.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bsppart.pak, fonts.pak, license.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }

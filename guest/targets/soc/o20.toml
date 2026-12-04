@@ -1,0 +1,52 @@
+# The LG O20 (lxboot's chip=O20; the firmware's machine name o20), W20O's SoC, on webOS 5
+# (jhericurl): O20N's platform (guest/targets/soc/o20n.toml says where each value comes from), each
+# value checked in W20O 04.74.00's own files. Stated whole rather than over o20n, because W20O has
+# no light sensor channel to inherit.
+# - Kernel 4.4.84-219.jcl4tvmr.6 (AArch64), W21O's kernel tree a release earlier: its BASE chip
+#   table has O20 at 0x24, so CHIP_REV and ACE_REV 0x24a0 (A0 virtual, as O20N's; lxboot builds
+#   chip= with the same format). BE_LED_HW_O20_Get_RegInfo returns W21O's block and offsets, and
+#   libkadaptor's KADP_BE_LED_GetRegInfo uses 0x8038442d (nr 45). SE_InitCfg gives 0x24 row 0
+#   (0x7d300000:0x1100000, TZFW 0x7e400000:0x1c00000); se-kadpd opens netlink family 31.
+# - bsppart's libhal_lg115x is the same full-KADP HAL (1437 HAL_* exports and 783 KADP imports
+#   against W21O's 1441 and 761: W20O keeps the PVR, PNG and MJPEG paths, W21O adds VENC Ex calls).
+# - I2C: libdile_i2c has two tables by chip revision (gsI2cAllConf_A0 and _B0); both put the NVM at
+#   7/0xa0 and DILE_I2C_Initialize opens /dev/i2c-0 to -9. Neither has a LIGHT_SENSOR row, so no
+#   light_bus. The micom is the UCOM's (/dev/lg/ucom0 in libkadaptor).
+# - gpio_lines and gpio_level: libdile_gpio's tables are O20N's (highest line 108, FAN_FAULT;
+#   GPIO_RD_ON_RF_DONE 16, GPIO_RD_USB1..3_OCD 91, 94, 85).
+# - cec=1, v4l2_hdmi=1, earc=1, snd_ctls=1: libcecp opens /dev/cec0, arccontroller and
+#   libhdmi-conn-protocol /dev/video12, arccontroller and extinput-integration /dev/earc0, and the
+#   sound engine and libumi write "LGSE Var Fn009" and "Mute Output", as on O20N.
+# - thermal: fancontroller reads /proc/thermalinfo/soc_temperature.
+# - fb=1:512x2160: W20O's surface-manager.d/product.env gives the compositor two screens
+#   (WEBOS_COMPOSITOR_DISPLAYS=2, QT_QPA_EGLFS_FB=/dev/fb0:/dev/fb1, an extra 512x2160 window on
+#   fb1), as W20L's does; without fb1 the compositor never draws a frame, so no client gets a frame
+#   callback and WebAppMgr's in-process GPU thread waits on its first swap until WebAppMgr aborts.
+
+board_cmdline = "/etc/emulator/board-atsc.cmdline"
+lgemu = [
+    "i2c_buses=0,1,2,3,4,5,6,7,8,9", "i2c_dev=nvm:7:0x50", "cec=1", "v4l2_hdmi=1", "earc=1",
+    "snd_ctls=1", "fb=1:512x2160",
+]
+thermal = true
+
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W20O 04.74.00's bsppart libmali.so.0.1 prints "OpenGL ES 3.2 v1.r9p0-01rel0"
+gles = "3.2"
+
+[[modules]]
+name = "lg115x"
+params = [
+    "chip_rev=0x24a0",
+    "ace_rev=0x24a0",
+    "platform=0x2000",
+    "graphic_res=0x07800438",
+    "ucom=1",
+    "gpio_lines=109",
+    "gpio_level=16:1,91:1,94:1,85:1",
+    "be_led=45:0xc9020000:0xc9020000:0x4c0:0x4c4:0x4c8:0x4e4:0x4e8:0x4dc:0x4e0:0x4cc:0x4d0:0x4d4:0x4d8:0x290",
+    "se_mem=0x7d300000:0x1100000",
+    "se_tzfw=0x7e400000:0x1c00000",
+    "se_netlink=31",
+]

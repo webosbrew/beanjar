@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The regression runner's guest side (scripts/regress puts it into the VM's share with `host/scripts/vm-launcher
-# put` and types it on the serial console, in the background). Runs in the initramfs debug shell:
+# put` and runs it in a session of the VM's shell channel, tests/regress/step.py). Runs in the initramfs:
 #   sh /host/tests/regress/guest.sh boot SECONDS      wait for boot-done: "BOOTDONE <guest uptime>"
 #                                                     (boot and ready add /proc/meminfo's totals)
 #   sh /host/tests/regress/guest.sh ready SECONDS     headless: wait for core-boot-done from tvservice's
@@ -27,15 +27,31 @@
 #                                                     "STANDBY READY <tvservice's pids> <tvpowerd's
 #                                                     pid>", or "STANDBY SKIP ..." where the
 #                                                     firmware or the model has no Quick Start+
-#   sh /host/tests/regress/guest.sh screensaver [S]   graphics, before the standby: two rounds of
-#                                                     tvpower's turnOnScreenSaver, each until the
-#                                                     state is Screen Saver with nothing processing,
-#                                                     then turnOnScreen until Active: "SCREENSAVER N
-#                                                     <s to Screen Saver> <s to Active>" a round,
-#                                                     then "SCREENSAVER PASS"; "SCREENSAVER SKIP
-#                                                     <why>" where tvpower has no such request; a
+#   sh /host/tests/regress/guest.sh screensaver [S [GATE [SM]]]  graphics, before the standby: two rounds
+#                                                     of tvpower's turnOnScreenSaver, each until the
+#                                                     power state subscription shows Screen Saver
+#                                                     (tests/regress/luna-watch.sh: a short one
+#                                                     shows too), then turnOnScreen until Active:
+#                                                     "SCREENSAVER N <s to Screen Saver> <s to Active>"
+#                                                     a round, then "SCREENSAVER PASS"; "SCREENSAVER
+#                                                     SKIP <why>" where tvpower has no such request,
+#                                                     or GATE is 1 (tv-expect's screensaver gate)
+#                                                     and tvpowerd's log shows Live TV's or acb's
+#                                                     NACK and no Screen Saver, or SM is 1
+#                                                     (tv-expect's screensaver screenmanager) and
+#                                                     the firmware ends the saver while a window
+#                                                     is unblocked and full screen, as its
+#                                                     screenmanager does; a
 #                                                     state that stays (Screen Saver Ready, busy)
-#                                                     past S s (default 60): "SCREENSAVER FAIL"
+#                                                     past S s (default 60), or a Screen Saver the
+#                                                     firmware otherwise ends first: "SCREENSAVER FAIL"
+#   sh /host/tests/regress/guest.sh standby-watch SECS [prepare-suspend]  before the power-off: starts
+#                                                     tests/regress/standby-watch.sh in webOS, in the
+#                                                     background, for SECS s: the log lines that say why a
+#                                                     power-off does not suspend, into
+#                                                     /host/out/regress/standby-evidence.txt: "WATCHING"
+#   sh /host/tests/regress/guest.sh reboot            sync, then the guest's restart (a power cycle that
+#                                                     keeps the state), a second later, in the background
 #   sh /host/tests/regress/guest.sh power-off         tvpower's powerOff (reason remoteKey), a
 #                                                     second later, in the background (headless)
 #   sh /host/tests/regress/guest.sh resumed PIDS PID [SECONDS]  after the wake: tvpowerd Active
@@ -47,30 +63,42 @@
 #   sh /host/tests/regress/guest.sh network URL NAME  scripts/regress --tv: tests/regress/tv.sh network
 #   sh /host/tests/regress/guest.sh app-* ARGS...     scripts/regress --tv's apps and draw steps:
 #                                                     tests/regress/tv.sh app-* (launch, state,
-#                                                     close, install, remove)
+#                                                     close, install)
 #   sh /host/tests/regress/guest.sh tee LIB SSTORE TA...  scripts/regress --tv's tee step:
 #                                                     tests/regress/tv.sh tee (with build/tests/regress/tee)
 #   sh /host/tests/regress/guest.sh histogram SUITE  scripts/regress --tv's histogram step:
 #                                                     tests/regress/tv.sh histogram (with build/tests/regress/histogram)
+#   sh /host/tests/regress/guest.sh capture-screen SVC METHOD FORMAT W H  scripts/regress --tv's
+#                                                     capture-screen step: tests/regress/tv.sh capture-screen
+#   sh /host/tests/regress/guest.sh capture-vt SUITE W H [DUMP [NAME [TRIES]]]  scripts/regress --tv's capture-vt step:
+#                                                     tests/regress/tv.sh capture-vt (with build/tests/regress/capture)
 #   sh /host/tests/regress/guest.sh gles              scripts/regress --tv's gles step: tests/regress/tv.sh
 #                                                     gles (with build/tests/gl/gles-version)
 #   sh /host/tests/regress/guest.sh audio DIR SVC N RB HW  scripts/regress --tv's audio step:
 #                                                     tests/regress/tv.sh audio (the host records)
-#   sh /host/tests/regress/guest.sh decode-log CASE   scripts/regress --tv's decode step: tests/regress/tv.sh
-#                                                     decode-log (the page's and the media stack's lines)
+#   sh /host/tests/regress/guest.sh unmute SVC     scripts/regress --tv's web step: tests/regress/tv.sh
+#                                                     unmute (the Audio API's setMuted false)
+#   sh /host/tests/regress/guest.sh web-log CASE   scripts/regress --tv's web step: tests/regress/tv.sh
+#                                                     web-log (the page's and the media stack's lines)
 #   sh /host/tests/regress/guest.sh smp ID SECONDS    scripts/regress --tv's smp step: tests/regress/tv.sh
 #                                                     smp (the SMP check app's run and its lines)
+#   sh /host/tests/regress/guest.sh ndl ID SECONDS PARAMS  scripts/regress --tv's ndl step: tests/regress/tv.sh
+#                                                     ndl (the direct media check app's run and its lines)
 #   sh /host/tests/regress/guest.sh idle-cpu SECONDS WINDOWS  every process's and thread's CPU and
 #                                                     context switches, WINDOWS+1 snapshots SECONDS
 #                                                     apart (judged by tests/regress/lib/idlecpu.py)
 #   sh /host/tests/regress/guest.sh idle-threads TIDS SAMPLES  threads TIDS (comma-joined):
 #                                                     state, wchan, syscall, SAMPLES times
-#   sh /host/tests/regress/guest.sh checklist [LASTINPUT]  the bring-up checklist's facts, one
-#                                                     "name=value" a line, judged on the host
+#   sh /host/tests/regress/guest.sh checklist [LASTINPUT [FILES [PICKS]]]  the bring-up checklist's
+#                                                     facts, one "name=value" a line, judged on the host
 #                                                     (tests/regress/lib/checklist.py); LASTINPUT: the
-#                                                     EEPROM's Last_Input_info DB offset (0: none)
+#                                                     EEPROM's Last_Input_info DB offset (0: none);
+#                                                     FILES: the stock media plugin files, PICKS: the
+#                                                     elements the players pick (KIND=ELEMENT), both
+#                                                     comma-joined, - for none (tests/regress/lib/mediafiles.py)
 # Each step's output goes to /host/out/regress/STEP.txt and its exit status to STEP.rc, written
-# last: the host waits for STEP.rc (RUN_DIR/share/out/regress on the VM host).
+# last: the host waits for STEP.rc (RUN_DIR/share/out/regress on the VM host). With REGRESS_STREAM=1
+# (run in a `beanjar shell` session, tests/regress/step.py) both are the session's instead.
 # TIME_SCALE (the environment, default 1; scripts/regress passes its qemu.TIME_SCALE, 4 under TCG)
 # stretches every limit of the step's own (its luna-send timeouts and poll budgets) and goes on to
 # check-m1.sh and app-calls.sh; the limits given as arguments come already stretched.
@@ -97,12 +125,17 @@ up() { cut -d' ' -f1 /proc/uptime; }
 mem() { grep -E '^(MemTotal|MemFree|MemAvailable|Cached|SwapTotal):' /proc/meminfo; }
 boot() { # with the normal layer (LAYERS=normal,...) bootd ends at boot-done, its FirstUse completed
 	# by the layer on a new state; FirstUse without it never sends boot-done
+	# bootd's subscription tells of boot-done as it comes (tests/regress/wait-line.sh's luna_wait, in
+	# webOS); before webOS's hub answers (the subscription fails), again a second later
 	end=$(($(up | cut -d. -f1) + $1))
 	while [ "$(up | cut -d. -f1)" -lt $end ]; do
-		s=$(wt $((10 * scale)) luna-send -n 1 luna://com.webos.bootManager/getBootStatus '{}' </dev/null 2>/dev/null)
-		case $s in *'"boot-done":true'*) echo "BOOTDONE $(up)"; mem; return 0 ;; esac
+		if webos-enter sh /mnt/host/tests/regress/wait-line.sh luna $((end - $(up | cut -d. -f1) + 1)) 2 \
+			'"boot-done": *true' luna://com.webos.bootManager/getBootStatus </dev/null >/dev/null 2>&1; then
+			echo "BOOTDONE $(up)"; mem; return 0
+		fi
 		sleep 1
 	done
+	s=$(wt $((10 * scale)) luna-send -n 1 luna://com.webos.bootManager/getBootStatus '{}' </dev/null 2>/dev/null)
 	echo "no boot-done within $1 s; last status: $s"
 	return 1
 }
@@ -300,7 +333,8 @@ tvservice() {
 	fi
 }
 # Quick Start+ (docs/dev/architecture/suspend.md): the firmware offers it where tvpowerd opens /dev/lgib
-# (W15M on; WT1H's has no such string) and the model where tvservice's instantBooting says so. The
+# (W15M on; WT1H's has no such string) and the model where tvservice's instantBooting says so (webOS 11
+# and later: the config service's tv.model.instantBoot, tv.systemproperty being tvservicemock). The
 # setting is on, and the set out of factory state (systemproperty checkFactoryState: tvpowerd
 # refuses the suspend in it).
 standby_prep() {
@@ -310,6 +344,13 @@ standby_prep() {
 	# the model's (ToolOpt7's instant boot, as tvservice gives it to tvpowerd): "quickStartPlus"
 	# (webOS 3 on) or "true" (webOS 2); W15M's 42LF652V-ZA says "false"
 	ib=$(in_webos "luna-send -n 1 luna://com.webos.service.tv.systemproperty/getProperties '{\"keys\":[\"instantBooting\"]}'")
+	# webOS 11 and later: tv.systemproperty is tvservicemock, which knows neither instantBooting nor
+	# checkFactoryState (ERROR_06). The same ToolOpt7 value is the config service's
+	# tv.model.instantBoot, and the factory state is factorymanager's (where tvpowerd asks for it).
+	case $(echo "$ib" | tr -d ' ') in *'"errorCode":"ERROR_06"'*)
+		ib=$(in_webos "luna-send -n 1 luna://com.webos.service.config/getConfigs '{\"configNames\":[\"tv.model.instantBoot\"]}'")
+		ib=$(echo "$ib" | tr -d ' ' | sed 's/"tv.model.instantBoot"/"instantBooting"/') ;;
+	esac
 	case $(echo "$ib" | tr -d ' ') in
 	*'"instantBooting":"quickStartPlus"'*|*'"instantBooting":"true"'*) ;;
 	*) echo "STANDBY SKIP: the model has no Quick Start+ (instantBooting: $ib)"; return 0 ;;
@@ -317,46 +358,168 @@ standby_prep() {
 	r=$(in_webos "luna-send -n 1 luna://com.webos.settingsservice/setSystemSettings '{\"category\":\"option\",\"settings\":{\"quickStartMode\":\"on\"}}'")
 	echo "quickStartMode on: $r"
 	f=$(in_webos "luna-send -n 1 luna://com.webos.service.tv.systemproperty/getProperties '{\"keys\":[\"checkFactoryState\"]}'")
+	case $(echo "$f" | tr -d ' ') in *'"errorCode":"ERROR_06"'*)
+		f=$(in_webos "luna-send -n 1 luna://com.webos.service.factorymanager/getFactoryOpt '{\"keys\":[\"checkFactoryState\"]}'") ;;
+	esac
 	echo "checkFactoryState: $f"
 	echo "$r" | tr -d ' ' | grep -q '"returnValue":true' || { echo "STANDBY FAIL: quickStartMode not set"; return 1; }
 	echo "$f" | tr -d ' ' | grep -q '"checkFactoryState":"false"' || { echo "STANDBY FAIL: factory state"; return 1; }
 	echo "STANDBY READY $(release_pids) $(in_webos 'pidof tvpowerd')"
 }
-# tvpower's state until it is $1 with nothing processing (getPowerState: "state" and, while a
-# transition runs, "processing"), up to $2 s: the seconds it took, or nothing
-power_state_until() {
-	end=$(($(up | cut -d. -f1) + $2))
-	t0=$(up)
-	want=$(echo "$1" | tr -d ' ')  # compared with the reply's spaces taken out
-	while :; do
-		s=$(in_webos "luna-send -n 1 luna://com.webos.service.tvpower/power/getPowerState '{}'" | tr -d ' \n')
-		case $s in *"\"state\":\"$want\""*) case $s in *processing*) ;; *)
-			awk -v a="$(up)" -v b="$t0" 'BEGIN { printf "%.1f", a - b }'; return 0 ;; esac ;; esac
-		[ "$(up | cut -d. -f1)" -lt $end ] || { echo "$s" >&2; return 1; }
+# tvpower's power state as the changes come, not as a poll sees them: luna-watch.sh keeps a
+# subscription's replies, each with the guest's uptime, in PW (a Screen Saver that lasts a fraction
+# of a second is in it). power_watch SECS starts it and waits for the first reply, power_unwatch
+# ends it (and the saver_watch ones); power_states prints "UPTIME STATE idle|busy" for each reply
+# (spaces out of the state: ScreenSaver; busy while a transition is processing).
+PW=/tmp/power-watch
+BW=/tmp/broadcast-watch
+VW=/tmp/video-watch
+# luna_watch SECS FILE URI: tests/regress/luna-watch.sh, until its first reply
+luna_watch() {
+	in_webos "rm -f $2 $2.pid"
+	webos-enter sh -c "sh /mnt/host/tests/regress/luna-watch.sh $1 $2 $3 </dev/null >/dev/null 2>&1 &" </dev/null
+	n=0
+	while [ $n -lt $((10 * scale)) ]; do n=$((n + 1))
+		in_webos "test -s $2" && return 0
 		sleep 1
 	done
+	return 1
+}
+power_watch() { luna_watch "$1" $PW luna://com.webos.service.tvpower/power/getPowerState; }
+power_unwatch() { in_webos "for f in $PW $BW $VW; do kill \$(cat \$f.pid 2>/dev/null) 2>/dev/null; done; true" >/dev/null; }
+# What screenmanager decides on (W20O's: it ends a Screen Saver when a window is in both): the
+# window states utp.broadcast gives it, and the compositor's full-screen video windows.
+saver_watch() {
+	luna_watch "$1" $BW luna://com.webos.service.utp.broadcast/getScreenSaverStatus
+	luna_watch "$1" $VW luna://com.webos.surfacemanager/getForegroundVideoWindow
+}
+# the last reply in watch file $1 that came by uptime $2, on one line, spaces out (a reply may
+# span lines, the compositor's does: one starts with "{" in its first column)
+last_reply() {
+	in_webos "cat $1" | awk -v t="$2" '{
+		s = $0; sub(/^[0-9.]+ /, "", s)
+		if (s ~ /^\{/) { if (cur != "" && at + 0 <= t + 0) l = cur; cur = s; at = $1 } else cur = cur s
+	} END { if (cur != "" && at + 0 <= t + 0) l = cur; print l }' | tr -d ' \t'
+}
+# the window screenmanager sees playing at uptime $1: in utp.broadcast's last reply by then
+# "unblocked", and full screen in the compositor's; or nothing
+playing_at() {
+	vw=$(last_reply $VW "$1" | sed 's/"displayOutput":{[^}]*}//g' | tr '}' '\n' | grep '"fullScreen":true')
+	last_reply $BW "$1" | tr '}' '\n' | grep '"windowStatus":"unblocked"' |
+		sed -n 's/.*"windowId":"\([^"]*\)".*/\1/p' | while read -r w; do
+			echo "$vw" | grep -q "\"windowId\":\"$w\"" && { echo "$w"; break; }
+		done
+}
+power_states() {
+	in_webos "cat $PW" | tr -d ' ' | awk '{
+		i = index($0, "{")
+		if (i > 1 && match($0, /"state":"[^"]*"/))
+			print substr($0, 1, i - 1), substr($0, RSTART + 9, RLENGTH - 10), ($0 ~ /"processing"/ ? "busy" : "idle")
+	}'
+}
+# the uptime of the first reply with state $1 (spaces out) and nothing processing at or after $2
+# in the states on stdin, or nothing
+state_at() { awk -v w="$1" -v a="$2" '$2 == w && $3 == "idle" && $1 + 0 >= a + 0 { print $1; exit }'; }
+# the lines of /var/log/messages matching the regular expression $1 from guest uptime $2 on (the
+# PmLog line's first bracket), the last rotated file's too (PmLog rotates it, W20O: gzip)
+log_since() {
+	in_webos "{ zcat /var/log/messages.0.gz 2>/dev/null; cat /var/log/messages.0 /var/log/messages 2>/dev/null; } | grep -a -E '$1'" |
+		awk -v t="$2" '{ if (match($0, /\[ *[0-9.]+\]/) && substr($0, RSTART + 1, RLENGTH - 2) + 0 >= t + 0) print }'
 }
 # Two screen-saver rounds as a set idling at Home has them (the second request of webOS 12's
 # built-in saver once stayed in Screen Saver Ready, and tvpower then refused every power call as
-# busy); the standby that follows is the power-off after them.
+# busy); the standby that follows is the power-off after them. $2 is 1 where the firmware's input
+# app ends a saver of its own accord (tv-expect's screensaver gate): a client's NACK in tvpowerd's
+# log and no Screen Saver is then that firmware's own answer, SKIP; without the gate it fails.
+# A Screen Saver the firmware itself ends before the step does fails, with the seconds it lasted,
+# unless $3 is 1 (tv-expect's screensaver screenmanager: the firmware's screenmanager ends a saver
+# whenever a full-screen window plays) and that is what ended it: then SKIP, naming the window
+# utp.broadcast had unblocked and the compositor full screen by then (saver_watch; at Home over
+# Live TV the saver closes Home, Live TV comes back full screen and re-tunes, and its window is
+# unblocked, signal or not) and, where PmLog keeps it, tvpowerd's TURNON_SENDER.
 screensaver() {
 	limit=${1:-60}
-	i=0
-	while [ $i -lt 2 ]; do i=$((i + 1))
+	gate=${2:-0}
+	manager=${3:-0}
+	round=0
+	while [ $round -lt 2 ]; do round=$((round + 1))
+		power_watch $((2 * limit + 30)) || { echo "SCREENSAVER FAIL: no power state subscription"; return 1; }
+		[ "$manager" = 1 ] && saver_watch $((2 * limit + 30))
+		t0=$(up)
 		r=$(in_webos "luna-send -n 1 luna://com.webos.service.tvpower/power/turnOnScreenSaver '{}'" | tr -d ' \n')
 		case $r in
 		*'"returnValue":true'*) ;;
-		*'Unknown method'*|*'Service does not exist'*) echo "SCREENSAVER SKIP: $r"; return 0 ;;
-		*) echo "SCREENSAVER FAIL: request $i: $r"; return 1 ;;
+		*'Unknown method'*|*'Service does not exist'*) power_unwatch; echo "SCREENSAVER SKIP: $r"; return 0 ;;
+		*) power_unwatch; echo "SCREENSAVER FAIL: request $round: $r"; return 1 ;;
 		esac
-		on=$(power_state_until 'Screen Saver' "$limit" 2>&1) || {
-			echo "SCREENSAVER FAIL: request $i: no Screen Saver in $limit s: $on"; return 1; }
+		end=$(($(up | cut -d. -f1) + limit))
+		while :; do
+			saver=$(power_states | state_at ScreenSaver "$t0")
+			[ -z "$saver" ] || break
+			if [ "$gate" = 1 ]; then
+				nack=$(log_since 'CLIENT_RESPONSE.*clientName: [^,]*(livetv|acb)[^,]*, set NACK' "$t0" | tail -n 1)
+				if [ -n "$nack" ] && [ -z "$(log_since 'CurrentState: Screen Saver' "$t0")" ]; then
+					power_unwatch
+					echo "SCREENSAVER SKIP: the firmware's input app declines a screen saver of its own accord (DisplayVideoModel.qml closeScreenSaver), tvpowerd: $(echo "$nack" | sed 's/^.*CLIENT_RESPONSE {} //' | cut -c1-120)"
+					return 0
+				fi
+			fi
+			if [ "$(up | cut -d. -f1)" -ge $end ]; then
+				s=$(in_webos "luna-send -n 1 luna://com.webos.service.tvpower/power/getPowerState '{}'" | tr -d ' \n')
+				power_unwatch
+				echo "SCREENSAVER FAIL: request $round: no Screen Saver in $limit s: $s"; return 1
+			fi
+			sleep 1
+		done
+		on=$(awk -v a="$saver" -v b="$t0" 'BEGIN { printf "%.1f", a - b }')
+		gone=$(power_states | state_at Active "$saver")
+		if [ -n "$gone" ] && awk -v a="$gone" -v b="$saver" 'BEGIN { exit !(a + 0 > b + 0) }'; then
+			power_unwatch
+			lasted=$(awk -v a="$gone" -v b="$saver" 'BEGIN { printf "%.2f", a - b }')
+			# tvpowerd's TURNON_SENDER (webOS 5) names who ended it, where PmLog keeps it (a full log)
+			by=$(log_since 'tvpowerd TURNON_SENDER .*sender: ' "$t0" | head -n 1 | sed 's/^.*sender: *//' | tr -d ' \r')
+			if [ "$manager" = 1 ]; then
+				w=$(playing_at "$(awk -v g="$gone" 'BEGIN { print g + 1 }')")
+				if [ -n "$w" ] && { [ -z "$by" ] || [ "$by" = com.webos.service.screenmanager ]; }; then
+					echo "SCREENSAVER SKIP: the firmware's screenmanager ends a screen saver over a full-screen playing window (Live TV's, back once the saver closes Home): ended after $lasted s, $w unblocked (utp.broadcast) and full screen${by:+, tvpowerd TURNON_SENDER $by}"
+					return 0
+				fi
+				echo "broadcast windows: $(last_reply $BW "$gone" | cut -c1-300)"
+				echo "video windows: $(last_reply $VW "$gone" | cut -c1-300)"
+			fi
+			echo "SCREENSAVER FAIL: request $round: the Screen Saver (after $on s) was ended by the firmware $lasted s later${by:+ (by $by)}, not by the step"
+			return 1
+		fi
+		t1=$(up)
 		r=$(in_webos "luna-send -n 1 luna://com.webos.service.tvpower/power/turnOnScreen '{}'" | tr -d ' \n')
-		off=$(power_state_until Active "$limit" 2>&1) || {
-			echo "SCREENSAVER FAIL: round $i: not Active $limit s after turnOnScreen ($r): $off"; return 1; }
-		echo "SCREENSAVER $i $on $off"
+		end=$(($(up | cut -d. -f1) + limit))
+		while :; do
+			back=$(power_states | state_at Active "$t1")
+			[ -z "$back" ] || break
+			if [ "$(up | cut -d. -f1)" -ge $end ]; then
+				s=$(in_webos "luna-send -n 1 luna://com.webos.service.tvpower/power/getPowerState '{}'" | tr -d ' \n')
+				power_unwatch
+				echo "SCREENSAVER FAIL: round $round: not Active $limit s after turnOnScreen ($r): $s"; return 1
+			fi
+			sleep 1
+		done
+		power_unwatch
+		off=$(awk -v a="$back" -v b="$t1" 'BEGIN { printf "%.1f", a - b }')
+		echo "SCREENSAVER $round $on $off"
 	done
 	echo "SCREENSAVER PASS"
+}
+standby_watch() {
+	# audiod's PmLog lines reach /var/log/messages only with libPmLogLib's client whitelist off
+	# (pmlog-devmode, in every process at once) and its context at info (W20O's default shows the NL_*
+	# records only; PMLOG_DEBUG does both at boot)
+	in_webos "/usr/libexec/beanjar/pmlog-devmode; PmLogCtl def audiod info; PmLogCtl set audiod info" >/dev/null 2>&1
+	webos-enter sh -c "sh /mnt/host/tests/regress/standby-watch.sh $1 $(up | cut -d. -f1) /mnt/host/out/regress/standby-evidence.txt $2 </dev/null >/dev/null 2>&1 &" </dev/null
+	echo WATCHING
+}
+guest_reboot() {
+	webos-enter sh -c "(sync; sleep 1; reboot -f) </dev/null >/dev/null 2>&1 &" </dev/null
+	echo "REBOOT requested"
 }
 power_off() {
 	webos-enter sh -c "(sleep 1; luna-send -n 1 luna://com.webos.service.tvpower/power/powerOff '{\"reason\":\"remoteKey\"}') </dev/null >/dev/null 2>&1 &" </dev/null
@@ -438,7 +601,18 @@ checklist() {
 	done
 	dmesg | grep -E 'disagrees about version|Unknown symbol|version magic|i2c adapter has no name|i2c_adapters: cannot register|init: tvservice |init: mount-readwrite [a-z-]* *process .*(terminated|killed)|killed by (SEGV|ABRT|BUS|ILL|FPE|TRAP|SYS) signal' |
 		sed 's/^\[[^]]*\] *//; s/^/dmesg=/' | head -n 60
-	webos-enter env TIME_SCALE=$scale sh /mnt/host/tests/regress/guest.sh checklist-webos "${1:-0}" </dev/null 2>&1
+	# each stock media plugin file: ours where the file webOS sees is the soc layer's (the layers are
+	# overlayfs lower directories, the soc layer's image at /run/layers/soc), stock where it is
+	# another, absent where there is none
+	for p in $(echo "${2:--}" | tr , ' '); do
+		[ "$p" = - ] && continue
+		if [ ! -e "/webos/$p" ]; then st=absent
+		elif [ -f "/run/layers/soc/$p" ] &&
+			[ "$(sha256sum < "/webos/$p")" = "$(sha256sum < "/run/layers/soc/$p")" ]; then st=ours
+		else st=stock; fi
+		echo "media_file=$p $st"
+	done
+	webos-enter env TIME_SCALE=$scale sh /mnt/host/tests/regress/guest.sh checklist-webos "${1:-0}" "${3:--}" </dev/null 2>&1
 	echo "CHECKLIST FACTS END"
 }
 # The webOS half (the firmware's busybox, which has dd and od): what tvservice and the settings say
@@ -501,11 +675,26 @@ checklist_webos() {
 	echo "core_pattern=$(cat /proc/sys/kernel/core_pattern)"
 	# not webOS 5's initctl shim's event files (/tmp/<event>: /tmp/core-boot-done)
 	ls -1d /core* /tmp/core* /var/log/core* /home/root/core* 2>/dev/null | grep -v '^/tmp/core-boot-done$' | sed 's/^/core=/'
+	# the plugin file and rank each picked element ($2: KIND=ELEMENT, comma-joined) resolves to,
+	# by the firmware's gst-inspect-1.0 over a registry of its own (the media stack's untouched)
+	[ "${2:--}" = - ] && return 0
+	command -v gst-inspect-1.0 >/dev/null 2>&1 || { echo "media_inspect=none"; return 0; }
+	for kv in $(echo "$2" | tr , ' '); do
+		i=$(GST_REGISTRY=/tmp/regress-media-registry.bin $T $((60 * scale)) gst-inspect-1.0 "${kv#*=}" 2>/dev/null)
+		f=$(echo "$i" | sed -n 's/^[[:space:]]*Filename:*[[:space:]]*//p' | head -n 1)
+		r=$(echo "$i" | sed -n 's/^[[:space:]]*Rank:*[[:space:]]*//p' | head -n 1)
+		echo "media_pick=${kv%%=*} ${kv#*=} ${f:-none} ${r:-none}"
+	done
 }
 if [ "$step" = checklist-webos ]; then
-	checklist_webos "$2"
+	checklist_webos "$2" "$3"
 	exit 0
 fi
+# the step's stdin: none, but where the host settles the step on its output (REGRESS_STREAM's
+# app-install and app-remove: tv.sh's dev_call waits for the host's word on it)
+in=/dev/null
+case $REGRESS_STREAM:$step in 1:app-install|1:app-remove) in=/proc/self/fd/0 ;; esac
+run_step() {
 case $step in
 boot) boot "${2:-300}" ;;
 ready) ready "${2:-300}" ;;
@@ -513,18 +702,28 @@ tv-ready) tv_ready "${2:-60}" ;;
 tvservice) tvservice "$2" ;;
 home-idle) home_idle "${2:-60}" ;;
 standby-prep) standby_prep ;;
-screensaver) screensaver "$((${2:-60} * scale))" ;;
+screensaver) screensaver "$((${2:-60} * scale))" "${3:-0}" "${4:-0}" ;;
 power-off) power_off ;;
+standby-watch) standby_watch "$((${2:-150} * scale))" "$3" ;;
+reboot) guest_reboot ;;
 resumed) resumed "$2" "$3" "$4" ;;
-checklist) checklist "$2" ;;
+checklist) checklist "$2" "$3" "$4" ;;
 idle-cpu) idle_cpu "${2:-30}" "${3:-2}" ;;
 idle-threads) idle_threads "$2" "${3:-10}" ;;
 check-m1) webos-enter env TIME_SCALE=$scale sh /mnt/host/guest/scripts/check-m1.sh "${3:-10}" "$2" </dev/null ;;
 app-calls) webos-enter env TIME_SCALE=$scale sh /mnt/host/tests/regress/tvservice/app-calls.sh "$2" </dev/null ;;
 luna-info) webos-enter env TIME_SCALE=$scale sh /mnt/host/tests/regress/tv.sh luna-info </dev/null ;;
 network) webos-enter env TIME_SCALE=$scale sh /mnt/host/tests/regress/tv.sh network "$2" "$3" </dev/null ;;
-app-*) webos-enter env TIME_SCALE=$scale sh /mnt/host/tests/regress/tv.sh "$@" </dev/null ;;
-tee|histogram|gles|audio|decode-log|smp) webos-enter env TIME_SCALE=$scale sh /mnt/host/tests/regress/tv.sh "$@" </dev/null ;;
+app-*) webos-enter env TIME_SCALE=$scale ${REGRESS_STREAM:+REGRESS_STREAM=1} sh /mnt/host/tests/regress/tv.sh "$@" <$in ;;
+tee|histogram|capture-screen|capture-vt|gles|audio|unmute|web-log|smp|ndl) webos-enter env TIME_SCALE=$scale sh /mnt/host/tests/regress/tv.sh "$@" </dev/null ;;
 *) echo "unknown step $step"; false ;;
-esac > $out/$step.txt 2>&1
+esac
+}
+# REGRESS_STREAM=1 (a `beanjar shell` session, tests/regress/step.py): the output is the session's,
+# read by the host as it comes, and so is the exit status; else the files the host waits for
+if [ -n "$REGRESS_STREAM" ]; then
+	run_step "$@" 2>&1
+	exit $?
+fi
+run_step "$@" > $out/$step.txt 2>&1
 echo $? > $out/$step.rc.tmp && mv $out/$step.rc.tmp $out/$step.rc

@@ -58,9 +58,9 @@ host/web/bin/beanjar-web start     # from the checkout, with the checkout's mana
 ## Design
 
 ```
-browser ── HTTP + WebSocket ── beanjar-web ── stdio ── beanjar vnc pipe       ── run/rfb-local.sock ─── beanjar-vnc
-                                           ├─ stdio ── beanjar vnc audio-pipe ── run/audio-local.sock ─┤
-                                           ├─ stdio ── beanjar vnc video-pipe ── run/video-local.sock ─┤
+browser ── HTTP + WebSocket ── beanjar-web ── stdio ── beanjar vnc pipe       ── run/sockets/rfb-local.sock ─── beanjar-vnc
+                                           ├─ stdio ── beanjar vnc audio-pipe ── run/sockets/audio-local.sock ─┤
+                                           ├─ stdio ── beanjar vnc video-pipe ── run/sockets/video-local.sock ─┤
                                            ├─ stdio ── beanjar remote pipe     ── VM bus: org.beanjar.Display1.Ir ─┘
                                            │           (over ssh for HOST/NAME)
                                            └─ HTTP + WebSocket ── mitmweb, at the address `beanjar mitm connect` gives
@@ -72,13 +72,13 @@ browser ── HTTP + WebSocket ── beanjar-web ── stdio ── beanjar v
   where the traffic inspector is. It opens no VM socket and no
   tunnel of its own (the inspector's TCP connections go where `beanjar mitm connect` says, below); a VM on another host is reached the way every other command reaches it, the CLI
   running that host's beanjar over its shared ssh connection (`host/core/beanjar/access/remote.py`;
-  the pipes use `remote.attach`, the process's own stdio, unbuffered). The pages always say
+  the byte pipes are `ssh -W` to beanjar-vnc's sockets, `remote pipe` is `remote.attach`: ssh replaces the process, stdio unbuffered). The pages always say
   `HOST/NAME`, `local/NAME` for this machine, so a bare name never makes the manager ask every
   host.
 - **The picture: noVNC over the local RFB socket.** The managed VNC server always has a password,
   and noVNC cannot log in to it (no RSA-AES that neatvnc offers, and neatvnc has no RSA-AES over
   WebSocket: [vnc](vnc.md#authentication-and-the-lan)). So `beanjar vnc start` also opens
-  `run/rfb-local.sock`, RFB without authentication on an owner-only (0600) unix socket: the
+  `run/sockets/rfb-local.sock`, RFB without authentication on an owner-only (0600) unix socket: the
   file's permissions are the access control ([vnc](vnc.md#design)). `beanjar vnc pipe
   [HOST/]NAME` relays stdin and stdout to it; the web server relays a WebSocket's binary messages
   to that pipe and back. noVNC is Debian's `novnc` package, unpatched, used as a library: our own

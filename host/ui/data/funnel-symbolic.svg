@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors -->
+  <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+  <!-- The manager's filter button: a funnel, as a symbolic icon (the theme has none). -->
+  <path fill="#2e3436" d="M1.5 2.5h13a.5.5 0 0 1 .38.82L10 9v4.4a.5.5 0 0 1-.27.45l-2.5 1.25A.5.5 0 0 1 6.5 14.6V9L1.12 3.32A.5.5 0 0 1 1.5 2.5z"/>
+</svg>

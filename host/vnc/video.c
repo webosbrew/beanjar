@@ -4,6 +4,7 @@
 /* beanjar-vnc's video socket (video.h): the request on the main loop; the H.264 stream's
  * encoding and sending on a thread of its own, which owns the clients and never waits on one. */
 #include "video.h"
+#include "stream-proto.h"
 #include "h264v4l2.h"
 #include "yuv.h"
 #include <errno.h>
@@ -27,14 +28,9 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-#define HEADER          32
-#define UNIT_HEAD       16
-#define CODEC_H264      1
-#define FLAG_KEY        1
-#define BITRATE_DEFAULT 10000 /* kbit/s: 720p60, the most */
-#define QUALITY         23    /* NVENC's cq, x264's crf */
-#define BITRATE_MIN     100
-#define BITRATE_MAX     50000
+#define UNIT_HEAD       STREAM_VIDEO_UNIT
+#define BITRATE_DEFAULT STREAM_BITRATE_DEFAULT
+#define QUALITY         23 /* NVENC's cq, x264's crf */
 #define SNDBUF          (256 * 1024)
 #define SLOW_US         3000000 /* nothing taken for this long: disconnected */
 #define IDLE_US         1000000 /* a still picture: encoded again this often */
@@ -445,20 +441,11 @@ static void send_unit(struct client *c, const unsigned char *head, const unsigne
         pend_keep(c, data + (sent - UNIT_HEAD), UNIT_HEAD + n - sent, NULL, 0);
 }
 
-static void put_u32(unsigned char *p, uint32_t v)
-{
-    for (int i = 0; i < 4; i++)
-        p[i] = (unsigned char)(v >> (8 * i));
-}
-
 static void distribute(struct stream *s, const unsigned char *data, size_t n, int key, uint64_t ts,
                        gint64 now)
 {
-    unsigned char head[UNIT_HEAD] = {0};
-    put_u32(head, (uint32_t)n);
-    put_u32(head + 4, key ? FLAG_KEY : 0);
-    put_u32(head + 8, (uint32_t)ts);
-    put_u32(head + 12, (uint32_t)(ts >> 32));
+    unsigned char head[UNIT_HEAD];
+    stream_video_unit(head, (uint32_t)n, key, ts);
     s->frames++;
     s->keys += key;
     s->bytes += (unsigned long long)n;
@@ -598,22 +585,14 @@ static void encode(struct stream *s, gint64 now)
 /* The coded size (even) and the bitrate. */
 static int send_header(struct stream *s, struct client *c)
 {
-    unsigned char h[HEADER] = {'B', 'J', 'V', 'I'};
+    unsigned char h[STREAM_VIDEO_HEADER];
     int w = s->ctx ? s->ctx->width : s->s->width, ht = s->ctx ? s->ctx->height : s->s->height;
     if (s->v4l2) { /* the frame's own size: the encoder crops in its SPS */
         w = s->s->width;
         ht = s->s->height;
     }
-    put_u32(h + 4, HEADER);
-    h[8] = (unsigned char)w;
-    h[9] = (unsigned char)(w >> 8);
-    h[10] = (unsigned char)ht;
-    h[11] = (unsigned char)(ht >> 8);
-    h[12] = (unsigned char)s->s->fps;
-    h[13] = (unsigned char)(s->s->fps >> 8); /* a u16: a panel may be above 255 Hz */
-    h[14] = CODEC_H264;
-    put_u32(h + 16, (uint32_t)s->open);
-    strncpy((char *)h + 20, encoder_name(s), 11);
+    stream_video_header(h, (unsigned)w, (unsigned)ht, (unsigned)s->s->fps, (uint32_t)s->open,
+                        encoder_name(s));
     return send(c->fd, h, sizeof h, MSG_DONTWAIT | MSG_NOSIGNAL) == (ssize_t)sizeof h;
 }
 
@@ -803,22 +782,6 @@ static gboolean request_timeout(gpointer data)
     return G_SOURCE_REMOVE;
 }
 
-/* "h264", then words "bitrate=N": 0 with *bitrate, or -1. */
-static int parse_request(char *line, int *bitrate)
-{
-    char *save = NULL, *word = strtok_r(line, " \t", &save);
-    if (!word || strcmp(word, "h264"))
-        return -1;
-    *bitrate = BITRATE_DEFAULT;
-    while ((word = strtok_r(NULL, " \t", &save))) {
-        char tail;
-        if (sscanf(word, "bitrate=%d%c", bitrate, &tail) != 1 || *bitrate < BITRATE_MIN ||
-            *bitrate > BITRATE_MAX)
-            return -1;
-    }
-    return 0;
-}
-
 static gboolean request(gint fd, GIOCondition cond, gpointer data)
 {
     (void)cond;
@@ -840,7 +803,7 @@ static gboolean request(gint fd, GIOCondition cond, gpointer data)
     }
     *end = 0;
     g_strstrip(c->req);
-    if (parse_request(c->req, &c->param) < 0) {
+    if (stream_video_request(c->req, &c->param) < 0) {
         refuse(c, "not 'h264' with bitrate=N (kbit/s, 100 to 50000)");
         return G_SOURCE_REMOVE;
     }

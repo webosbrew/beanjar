@@ -342,12 +342,7 @@ def remote_show(host, uri, name):
     """`mitm show local/NAME --password --json` on host: one call over its shared connection."""
     from ..access import remote
 
-    data = remote.call_json(host, uri, ["mitm", "show", remote.own(name), "--password"])
-    if not isinstance(data, dict) or not all(
-        isinstance(data.get(k), t) for k, t in (("mode", str), ("status", str), ("ready", bool))
-    ):
-        raise remote.HostError(host, "its beanjar mitm show is not what this one reads: update it")
-    return data
+    return remote.call_json(host, uri, ["mitm", "show", remote.own(name), "--password"])
 
 
 def remote_target(host, data):

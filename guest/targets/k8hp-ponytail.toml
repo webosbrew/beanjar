@@ -1,3 +1,87 @@
 models = ["W22H"]
 bring_up = ["W22H"]
 v4l2_capture = true
+
+# Media APIs seen passing on W22H firmware, scripts/regress --tv --media, the current judges:
+# - audio, smp and ndl2 in run media-m1 on the Raspberry Pi (KVM) (smp and ndl re-judged offline from the run's evidence with the current judges).
+# - web: H.264 with <video> and Media Source in run media-m1 on the Raspberry Pi (KVM), judged before the loosening in df1acb87, 61b26fa6 and feba7d46.
+[capabilities]
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+# tuner.arib: map, scan, watch and the BML page pass on the Japanese firmware in run k8hp-tuner-3 on the ROCK Pi (KVM); tune and tracks are ATSC items
+tuner.arib = "works"
+media.ndl2 = "works"
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts-arib.pak, intmicom.pak, kernel.pak, license.pak, otncabi-arib.pak, otycabi-arib.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts-arib.pak, intmicom.pak, kernel.pak, license.pak, otncabi-arib.pak, otycabi-arib.pak, tzfw.pak" }
+soundbar.earc = "works"
+gles = { state = "works", version = "3.2" }
+capture.histogram = "works"
+
+# The tuner: W22H ponytail 33.31.61 has webos_tv.ko, atsc_dtv_soc.ko, si2178b.ko and libdil_tu_plugin
+# byte for byte as W23H ponytail's (K8HPP's tuner, soc/k8hpp.toml says what each value is). This
+# firmware is the Japanese line's (legacy-broadcast-arib): two ISDB-T frontends and the A-CAS chip,
+# the keys of O22's Japanese board (soc/o22.toml). A [soc] row's modules replace its base's, so the
+# chip's rtk row (soc/k8hp.toml) is restated.
+[soc]
+base = "k8hp"
+broadcast_params = { atsc = { webos_tv = ["frontends=1", "delsys=11+19+2"] }, arib = { webos_tv = ["frontends=2", "delsys=8,8", "acas=1"] } }
+
+[[soc.modules]]
+name = "rtk"
+params = [
+    "rbus_phys=0x18000000",
+    "rbus_size=0x80000",
+    "pli_base=0x20000000",
+    "pli_max=0x60000000",
+    "pli_step=0x8000000",
+    "pli_rbus=0x10000000",
+    "pli_window=0x8000000",
+    "pli_uncached=0x8000000",
+    "pli_pad=0x10000",
+    "dcu1_base=0x20000000",
+    "dcu1_size=0x20000000",
+    "dcu2_base=0x40000000",
+    "dcu2_size=0x20000000",
+    "clock90k=0xb801b6b8,0xb801b6bc",
+    """nodes=rtkaudio,audio_hw,rtkvdec,rtkdemux,rtkdemod,rtkademod,vscdev,vfedev,vbedev,vpqdev,\
+        vpqmemc,vpqleddev,vodev,vivtdev,sys-misc,sys-intmicom,se0,gdma_hal_gal0,hdcp2dev,otp,\
+        mcp/core,mcp/cipher,mcp/dgst,mcp_core,mcp_cipher,mcp_dgst,rcp_core,venus_gpio,pwm0,\
+        rtd-logger,cec0,dolbyvisionEDR0,rtk_spi,rtk_rng,rtkdelivery,irtx-0,video28,video30,video31""",
+    "ucom_node=sys-intmicom",
+    "waits=cec0:0xc0386106",
+    "v4l2_vsc=video30,video31",
+    "pwms=pwm-I-0,pwm-I-1,pwm-I-2,pwm-I-3,pwm-M-0,pwm-M-1,pwm-M-2,pwm-M-3",
+    "gpio_lines=460",
+    "vt=vivtdev:1920:1080:60",
+    "rpc_word=100:12070:2:0x11000",
+    "tee=1",
+    "fb=1:512x2160",
+    "vsc_screen=3840,2160",
+    "gpio_level=33:1,152:1,27:1",
+    "gpio_usb_vbus=36,151,37",
+]
+derived = "rpc-table"
+
+[[soc.modules]]
+name = "webos_tv"
+params = [
+    "platform=wfm",
+    "frontends=2",
+    "delsys=3+16+1+2+5+6+18,3+16+1+2+5+6+18",
+    "version=2.1.0",
+    "version_cmd=0x68",
+    "answers=0x80:6401",
+    "freq_cmd=0x5d",
+    "status_cmd=0x81",
+    "monitor_cmd=0x71",
+    "specstore_cmd=0x56",
+    "speccheck_cmd=0x55",
+    "strength_cmd=0x60",
+    "quality_cmd=0x61",
+    "atv=2",
+]
+
+[[soc.modules]]
+name = "dtv_soc"

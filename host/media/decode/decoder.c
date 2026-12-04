@@ -307,7 +307,8 @@ int decoder_tick(struct decoder *m, unsigned port)
         s->aqueued -= (int64_t)c->frames * 1000000000 / OUT_RATE;
         free(c);
     }
-    if (s->packets && now - s->last_report > REPORT_NS) {
+    /* a closed session's counters stay until the next OPEN; its last report was " (closed)" */
+    if (s->open && s->packets && now - s->last_report > REPORT_NS) {
         report(s, "");
         s->last_report = now;
     }

@@ -1,0 +1,11 @@
+# W16N 05.70.45.01: stock read-only and writable fstab entries.
+/dev/mmcblk0p14 /mnt/lg/ciplus/cert squashfs ro 0 0
+/dev/mmcblk0p28 /mnt/tvservice squashfs ro 0 0
+/dev/mmcblk0p30 /mnt/otncabi squashfs ro 0 0
+/dev/mmcblk0p31 /mnt/otycabi squashfs ro 0 0
+/dev/mmcblk0p32 /mnt/fonts squashfs ro 0 0
+/dev/mmcblk0p33 /mnt/smartkey squashfs ro 0 0
+/dev/mmcblk0p35 /mnt/license squashfs ro 0 0
+/dev/mmcblk0p50 /mnt/lg/db8 ext4 rw,relatime,data=ordered,nosuid 0 0
+/dev/mmcblk0p51 /mnt/lg/cmn_data ext4 rw,relatime,data=ordered,nosuid 0 0
+/dev/mmcblk0p52 /mnt/lg/appstore ext4 rw,relatime,data=ordered,nosuid 0 0

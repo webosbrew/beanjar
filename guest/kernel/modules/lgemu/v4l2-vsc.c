@@ -41,10 +41,14 @@
 #define ORBIT_MOVE     0x00982912
 #define PLANE_NUM      0x00982926
 #define BG_COLOR       0x00980923
+#define VDO_PORT       0x00988e01
 #define VDO_CONNECT    0x00988e02
 #define VDO_DISCONNECT 0x00988e03
 #define EV_MUTE_OFF    0x0098291e
 #define EV_APPLIED     0x00982922
+#define ADAPTIVE       0x00982908
+#define RGB444         0x00982909
+#define OCCUPY_SUB     0x00982910
 
 static unsigned int v4l2_vsc;
 module_param(v4l2_vsc, uint, 0444);
@@ -67,6 +71,7 @@ static struct {
     bool has_region, has_connect;
     bool vsc_connected, vdo_connected;
     u32 vdo_port;
+    u32 adaptive, rgb444, occupy_sub; /* kept as set; no image processing behind them */
 } state[WINDOWS];
 struct vsc_file {
     struct list_head link;
@@ -135,10 +140,40 @@ static void publish(unsigned int index, u32 reason)
     lgemu_video_window(index, w, reason);
 }
 
+/* The route as webOS 5's VAL (W20O jhericurl's V4l2vsc::setVdoConnect) sets it: a plain S_CTRL of
+ * VDO_PORT on the window's own VDO node, opened per call, its value the VDEC port, -1 to
+ * disconnect. The O22 generation's VAL uses the extended form below; the two do not collide. */
+static long vdo_ctrl(struct vsc_file *f, unsigned int cmd, void __user *arg)
+{
+    u32 values[2];
+    if (copy_from_user(values, arg, sizeof(values)))
+        return -EFAULT;
+    if (values[0] != VDO_PORT)
+        return -EOPNOTSUPP;
+    mutex_lock(&lock);
+    if (cmd == G_CTRL) {
+        values[1] = state[f->index].vdo_connected ? state[f->index].vdo_port : 0xffffffff;
+        mutex_unlock(&lock);
+        return copy_to_user(arg, values, sizeof(values)) ? -EFAULT : 0;
+    }
+    if ((s32)values[1] < -1 || (s32)values[1] > 255) {
+        mutex_unlock(&lock);
+        return -EINVAL; /* VSC's VDEC resource index is one byte. */
+    }
+    state[f->index].vdo_connected = values[1] != 0xffffffff;
+    if (state[f->index].vdo_connected)
+        state[f->index].vdo_port = values[1];
+    publish(f->index, state[f->index].vdo_connected ? WEBOS_VIDEO_CONNECT : WEBOS_VIDEO_DISCONNECT);
+    mutex_unlock(&lock);
+    return 0;
+}
+
 static long vdo_ioctl(struct vsc_file *f, unsigned int cmd, void __user *arg)
 {
     u32 group[6], control[5], data[2];
     void __user *ptr;
+    if (cmd == S_CTRL || cmd == G_CTRL)
+        return vdo_ctrl(f, cmd, arg);
     if (cmd != S_EXT && cmd != G_EXT)
         return -ENOTTY;
     if (copy_from_user(group, arg, sizeof(group)))
@@ -317,6 +352,20 @@ static long vsc_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
     case G_CTRL:
         if (copy_from_user(values, ptr, 8))
             return -EFAULT;
+        /* webOS 5's VAL (W20O) sets the window's adaptive-stream and RGB444 modes and asks whether
+         * the sub scaler is occupied; kept and reported back (none is occupied until set). */
+        if (values[0] == ADAPTIVE || values[0] == RGB444 || values[0] == OCCUPY_SUB) {
+            u32 *v = values[0] == ADAPTIVE ? &state[f->index].adaptive
+                     : values[0] == RGB444 ? &state[f->index].rgb444
+                                           : &state[f->index].occupy_sub;
+            mutex_lock(&lock);
+            if (cmd == S_CTRL)
+                *v = values[1];
+            else
+                values[1] = *v;
+            mutex_unlock(&lock);
+            return cmd == G_CTRL && copy_to_user(ptr, values, 8) ? -EFAULT : 0;
+        }
         if (values[0] != BG_COLOR)
             return -EOPNOTSUPP;
         mutex_lock(&lock);

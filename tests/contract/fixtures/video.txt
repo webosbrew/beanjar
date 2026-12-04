@@ -1,0 +1,18 @@
+# beanjar-vnc's --video-local socket (host/vnc/video.h; `beanjar vnc video-pipe`, `ssh -W`): the
+# request lines it takes ("request BITRATE LINE": the bitrate it reads) and refuses ("refuse LINE"),
+# a header ("header HEX WIDTH HEIGHT FPS BITRATE ENCODER") and a unit's head ("unit HEX LENGTH KEY
+# TIMESTAMP"), all little-endian. Written by host/vnc/stream-proto.c, read by
+# host/viewer/core/remote-proto.c and tests/lib/videostream.py; the request is written by
+# host/viewer/core/remote.c and beanjar-web.
+request 10000 h264
+request 100 h264 bitrate=100
+request 4000 h264 bitrate=4000
+request 50000 h264 bitrate=50000
+refuse h264 bitrate=99
+refuse h264 bitrate=50001
+refuse h264 rate=4000
+refuse vp9
+header 424a5649200000000005d0021e000100a00f0000783236340000000000000000 1280 720 30 4000 x264
+header 424a56492000000040003800f0000100102700006e76656e6300000000000000 64 56 240 10000 nvenc
+unit 1000000001000000efcdab8967452301 16 1 81985529216486895
+unit 00080000000000000100000000000000 2048 0 1

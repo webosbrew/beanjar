@@ -410,7 +410,11 @@ def read(vm, timeout=10.0):
     except Error as e:
         error = str(e)
     table_text, settings_text = split_output(text) if text is not None else (None, None)
-    out = report(table_text, settings_text, streams_text)
+    try:
+        out = report(table_text, settings_text, streams_text)
+    except ValueError as e:  # a table with a field that is no number
+        error = f"{SOUND_OUT} is malformed ({e})"
+        out = report(None, settings_text, streams_text)
     if error is None and table_text is not None and out["generation"] is None:
         error = f"{SOUND_OUT} is not there (no lgemu module)"
     out["error"] = error

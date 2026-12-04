@@ -291,13 +291,26 @@ class GateTest(unittest.TestCase):
         g.done("h", "a")
         t.join(5)
         self.assertEqual(started, [True])
-        # still grown with nothing running: the host is closed
+        # still grown with nothing running but the room free: cold pages, counted from here on
         g.done("h", "b")
         swap[0] = 3000
-        self.assertFalse(g.admit("h", "c", 1000))
+        self.assertTrue(g.admit("h", "c", 1000))
+        self.assertTrue(any("counting swap growth from 3000 MB" in s for s in said))
+        self.assertEqual(g.base["h"], 3000)
+        g.done("h", "c")
+
+    def test_swap_growth_and_short_memory_closes(self):
+        swap, avail = [2000], [9000]
+        g, said = self.gate(
+            lambda lanes: {"avail_mb": avail[0], "swap_mb": swap[0], "rss_mb": {}}, base=2000
+        )
+        self.assertTrue(g.admit("h", "a", 1000))
+        g.done("h", "a")
+        swap[0], avail[0] = 3000, 1500  # grown, and the lane's 1000 + 1024 headroom does not fit
+        self.assertFalse(g.admit("h", "b", 1000))
         self.assertIn("swap grew 1000 MB", g.closed["h"])
-        swap[0] = 2000
-        self.assertFalse(g.admit("h", "d", 1000))  # stays closed
+        swap[0], avail[0] = 2000, 9000
+        self.assertFalse(g.admit("h", "c", 1000))  # stays closed
         self.assertTrue(any("it takes no more lanes" in s for s in said))
 
 

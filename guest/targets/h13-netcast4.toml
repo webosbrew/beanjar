@@ -12,6 +12,10 @@ bring_up = ["NC4H"]
 # "[i2c]NVM:5:0xA0:1" and eAMPChipType's AMP_TAS5733 at "[i2c]TAS5733:1:0x54:1".
 # gop: the OSD's frame buffer node lx-gop (include/mstar-gop.h), which the netcast4 layer's libgal
 # draws into and init binds over /dev/fb0 (docs/dev/architecture/netcast4.md, "Graphics").
+[capabilities]
+capture.screen = { state = "unsupported", evidence = "no capture luna service or libvtcapture in the firmware" }
+capture.vt = { state = "unsupported", evidence = "no capture luna service or libvtcapture in the firmware" }
+
 [soc]
 board_cmdline = "/etc/emulator/board.cmdline"
 board_src = "guest/layers/netcast4/rootfs"

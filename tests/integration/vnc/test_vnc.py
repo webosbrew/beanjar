@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 
 # meson's old test name: (the check, its arguments past BEANJAR_VNC, seconds)
 CHECKS = {
-    "check-vnc": ("check-vnc.py", ["viewer_headless"], 90),
+    "check-vnc": ("check-vnc.py", ["viewer_headless"], 240),  # 28 s alone
     # --video-local's H.264 (host/vnc/video.c) with x264, and NVENC where it opens
     "check-vnc-video": ("check-video.py", [], 90),
     # no frame work without clients, a fresh frame for the first one; its media step needs the

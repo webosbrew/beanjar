@@ -1,0 +1,28 @@
+# C22H's board (HE_DTV_C22H_AFABATAA, 04.56.35, mullet-mirima 7.5.8, machineName k8hpwee: LG's "wee" product
+# profile of this chip's firmware tree). No retail model: the models DB has none for this OTA ID and
+# the firmware names none (libmodelOpt's default modelName WEBOS22, which it reports without a
+# modelName= word). So the board is the firmware's own, from host/tools/research/model-config.py
+# (MODEL "-") over C22H 04.56.35's tables and generators, nothing a retail model fixes:
+# - hwopt: the panel and memory of this firmware's U-Boot default line (its environment's hwopt
+#   202200001003002000, which hw-option-gen decodes to a VBYONE UD 60 Hz LCD panel, a 1920x1080
+#   graphic plane, DDR 1.5G and countryType EU, DVB), through its generators: digit 0 2 countryType
+#   EU (nyx-option-gen DVB), d2 2 panelInterface VBYONE, d3 2 panelResolution UD, d11 3 ddrSize
+#   1.5G, d14 2 graphicResolution 1920x1080; the rest 0.
+# - countryGrp 4: libdile_boardinfo's DVB group, configd's EU (GBR). tvregion DVB: the system.
+# - ToolOpt: LLS's default record of this firmware (libmodelOpt), as it is.
+# The global firmware boots this European board: its U-Boot's own default is a DVB set.
+# Not set: the wee board's own U-Boot words (mainboardMaker WEE in modelopt digit 3, extmod=WEE),
+# which switch its wee panel and localisation paths; the generic LG board line instead.
+# Identity placeholders are replaced per VM.
+ethaddr=02:00:00:12:34:56
+devtmpfs.mount=1
+countryGrp=4
+modelopt=000000000
+hwopt=202200000003002000
+ToolOpt=1048718:19:266314:65:48358963:825744137
+debugMode=3
+serialNum=000RAXX00001
+chip=K8HPA0
+tvregion=DVB
+emmc_size=0x1d2000000
+cmdEnd

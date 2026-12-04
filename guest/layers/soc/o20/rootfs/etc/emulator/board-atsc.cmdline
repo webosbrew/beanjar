@@ -1,0 +1,20 @@
+# OLED65CXPUA, the US 65-inch CX, on W20O's ATSC firmware (HE_DTV_W20O_AFABATAA).
+# hwopt from the firmware's own hw-option-gen (host/tools/research/model-config.py, VALIDATE "W20O"):
+# country digit 2 US/ATSC (O20N's generator has US at 5; W20O's knows 1 to 3 and crashes on the
+# rest), V-by-One UHD OLED at 120 Hz, DDR 3 GB, graphic plane 1920x1080.
+# ToolOpt: lowlevelstorage's default record of this firmware with the CX's tool type and 65".
+# countryGrp is configd's USA RMM group, 2. chip= as lxboot builds it ("O20" and a revision);
+# A0 is a virtual revision. Identity is synthetic.
+ethaddr=02:00:00:12:34:56
+devtmpfs.mount=1
+countryGrp=2
+modelopt=000000000
+hwopt=202210000106102000
+ToolOpt=2097233:19:67874:65:327653475:1616370441
+modelName=OLED65CXPUA
+debugMode=3
+serialNum=000RAXX00001
+chip=O20A0
+tvregion=ATSC
+emmc_size=0x1d2000000
+cmdEnd

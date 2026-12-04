@@ -151,6 +151,12 @@ class Core:
         r = self._call("wv_planes", int(hidden))
         return 0 if r is None else r
 
+    def tv_volume(self, mode=None):
+        """Whether this player applies the TV's volume level ("follow") or only its speaker mute
+        ("ignore"), set to mode at once unless it is None (wv_tv_volume); the mode in effect."""
+        r = self._call("wv_tv_volume", {"follow": 0, "ignore": 1}.get(mode, -1))
+        return "ignore" if r == 1 else "follow"
+
     def standby(self, standby):
         self._call("wv_standby", 1 if standby else 0)
 

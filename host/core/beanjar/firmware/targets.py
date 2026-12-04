@@ -23,9 +23,11 @@ release's base is the release before it in LG's order (WEBOS_ORDER), afro's none
 
 import hashlib
 import os
+import pickle
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from collections import namedtuple
 
@@ -102,11 +104,11 @@ DERIVED_PAKS = {"mstar-mboot": ("boot",)}
 # board_src: the source directory, in the checkout, of the layer that carries board_cmdline (None:
 # the chip's soc layer, guest/layers/soc/<chip>/rootfs); the launcher reads it there (board_cmdline_src).
 # pointer_wakeup: the builtin M-RCU requires lginput2's cursor-on event before motion.
-# mic: the board's model (the one modelName= of the row's board.cmdline, which every target of the
-# row boots) has LG's built-in far-field microphone, a fact of that model's hardware (its service
-# manual), never another model's: lgemu.ko's mic=1, its capture card and the micom's answers about
-# it. False where nothing shows the model has one; a
-# row for another model sets its own.
+# mic_wired: the chip's boards are wired for LG's built-in far-field microphone (lgemu.ko's mic=1,
+# its capture card and the micom's answers about it, and the launcher's webos.mic port): wiring
+# only. Whether a retail model has the microphone is that model's own hardware fact (model/,
+# MODEL_HARDWARE: hardware), and whether a VM is given it is the presentation rule's (the
+# target's capability state, docs/dev/architecture/firmware-targets.md).
 # broadcast_boards: ((broadcast, board_cmdline), ...), the board of another retail model for a
 # firmware of that broadcast standard (board_broadcast: its model_id.json region, or for a
 # global firmware the VM's vm.toml firmware.broadcast), in the same layer; the others boot
@@ -115,13 +117,20 @@ DERIVED_PAKS = {"mstar-mboot": ("boot",)}
 # standard is the chip's default (default_broadcast): a chip whose global firmware ships on US
 # retail models boots its US model by default (US_BOARD, its broadcast_boards with EU_BOARD).
 # model_boards: ((model, broadcast, board_cmdline), ...), the board of another retail model of the
-# chip that a VM chooses by name (vm.toml's firmware.model, board_model), in the same layer: a set
+# chip (its own: a chip with a base does not take its base's) that a VM chooses by name (vm.toml's firmware.model, board_model), in the same layer: a set
 # of the same firmware whose hardware differs from the default board's (W22O's OLED Flex,
 # 42LX3QPUA, with its tool type LX3Q). Its broadcast standard is the board's region; the VM's
 # board_broadcast is then that one. Its values come from the firmware's own tables, as the
-# broadcast boards' do.
+# broadcast boards' do. Each entry is a ModelBoard; its firmware, the model codes (probe.model_of:
+# C22L) of the firmware lines that boot it when the VM names no model (firmware_model): a line that
+# runs on another line's target with its own retail model and tool options (C22L on W22L's K8AP),
+# whose board is its own and never the chip's; () for a board only chosen by name. An entry may set
+# its model's own continent and inputs (as Soc's, for that board's NVM) and amp_i2c, the SlaveCfg of
+# its amplifier in the i2c= word of the chip's module (mstar-utopia's amp:, RELEASE.cfg's row of the
+# amplifier its ToolOpt3 selects), where they differ from the chip's; None keeps the chip's
+# (board_continent, board_inputs, board_module_params).
 # touch: the board's model has a touch screen (the StanbyME's USB HID panel), a fact of that
-# model's hardware like mic: the launcher attaches QEMU's virtio-multitouch-pci, which the
+# model's hardware: the launcher attaches QEMU's virtio-multitouch-pci, which the
 # initramfs's touch bridge gives webOS as LG's panel (guest/initramfs/src/README.md, "Touch screen").
 # portrait: the board's model turns to portrait (the StanbyME: its toolType ART10 makes configd's
 # com.webos.service.msc.supportPortrait true, and msc turns the UI by the set's accelerometer,
@@ -150,11 +159,20 @@ DERIVED_PAKS = {"mstar-mboot": ("boot",)}
 # firmware of that model code (probe.model_of: W21Z) only, where a chip runs firmware lines whose
 # boards differ: W21Z, the HU710P projector on W21P's K7LP, has a DLP controller on I2C (lgemu's
 # i2c_dev dlpc). prepare.py adds them to the VM's derived parameters (firmware_module_params).
+# gles: the OpenGL ES version of the chip's GPU (GLES_LEVELS), as its firmware's GL library prints
+# it: the gl layer's Mesa gives a context of at most it (guest/layers/gl/meson.build reads it with
+# vm-launcher config GLES), and every webOS target's version (gles(target)), which its gles
+# capability's works state must name; None for a chip with no GL of its own here.
+ModelBoard = namedtuple(
+    "ModelBoard",
+    "model broadcast board firmware continent inputs amp_i2c",
+    defaults=((), None, None, None),
+)
 Soc = namedtuple(
     "Soc",
-    "board_cmdline modules continent inputs lgemu board_src pointer_wakeup mic "
+    "board_cmdline modules continent inputs lgemu board_src pointer_wakeup mic_wired "
     "broadcast_boards touch portrait light_bus thermal tof_bus broadcast_params led_micom_bus "
-    "model_boards firmware_params",
+    "model_boards firmware_params gles",
     defaults=(
         None,
         None,
@@ -172,6 +190,7 @@ Soc = namedtuple(
         None,
         (),
         (),
+        None,
     ),
 )
 # Prefer the US model: a chip whose global firmware (model_id.json region GLOBAL) ships on US retail
@@ -286,11 +305,11 @@ TVSERVICE = ("tvservice-dvb", "/mnt/lg/tvservice/lgapp/tvservice")
 
 # A target's own facts besides its rows (its target file): models, the model codes whose firmware of
 # the release boots it (MODELS); bring_up, those of them still being brought up (BRING_UP: a model
-# is, or is not, in every target it has); lg_scaler, (w, h) of the panel whose pixels the regions of
-# LG's V4L2 scaler are in, for a target whose stock libval-starfish (W22O queue: its nyxVscaler
-# module) drives the scaler (/dev/video28..31) through lgemu.ko's model (v4l2_vsc): O22's UHD sets, and LM21's (UD LCD), whose MStar XC is not where their windows go; the
-# StanbyME (lm21u) has an FHD panel (panelResolution=FHD): its
-# videooutputd sets the regions in 1920x1080; None elsewhere. de_histogram: the stock
+# is, or is not, in every target it has); lg_scaler, true for a target whose stock libval-starfish
+# (W22O queue: its nyxVscaler module) drives LG's V4L2 scaler (/dev/video28..31) through lgemu.ko's
+# model (v4l2_vsc): O20N's, E60N's and O22's sets, and LM21's, whose MStar XC is not where their
+# windows go. Its regions are in the board's panel's pixels (vsc_panel: the model's hwopt panel
+# digit), UD on most, FHD on the StanbyME (lm21u), 8K on W21K's QNED99. de_histogram: the stock
 # libpqeca (kadpd's histogram thread) reads /proc/lg/de/v4l2_capture_read and crashes in fscanf
 # when it is missing: lg115x.ko's stopped-histogram entry (de_histogram_proc). v4l2_capture: the V4L2 capture
 # /dev/video60 (lgemu.ko's v4l2-capture.c, added by the chip's vendor module, CAPTURE_MODULES, with v4l2_capture=1),
@@ -304,18 +323,63 @@ TVSERVICE = ("tvservice-dvb", "/mnt/lg/tvservice/lgapp/tvservice")
 # of it does at its first setup (W24G spacebuns' google-home-controller switches sdx to its QA2 server
 # and eula-service reboots: docs/research/spacebuns-fresh-state-restarts.md); scripts/regress follows
 # that one restart and fails any other.
-Target = namedtuple(
-    "Target",
-    "models bring_up lg_scaler de_histogram v4l2_capture viewer_capture tested first_boot_restart",
-    defaults=(True, False),
-)
-
-INIT_SYSTEMS = ("upstart", "systemd", "sysvinit")
+# capabilities: the state of each capability on this target (CAPABILITY_KEYS), its file's
+# [capabilities]; nothing inherited from the SoC, the release or [lines.*] rows (the evidence is per
+# chip and release). Every key is filled: one the file does not write is "unknown".
+#   works          a regress run saw it work: its lane's failure is a regression
+#   unimplemented  the firmware has it, our stand-in for its hardware is missing (reason, one line;
+#                  its private issue link is kept outside the tree's targets, tests/unit/gaps)
+#   unsupported    no component of the firmware can do it (evidence, one line)
+#   unknown        nobody has looked yet (never written)
+# A VM presents a presentable capability (the tuner, a sound bar bus, the microphone) where its board
+# is wired for it, its retail model's hardware fact is not "no" (MODEL_HARDWARE) and the state is
+# works or unknown (docs/dev/architecture/firmware-targets.md, "Capabilities").
+STATES = ("works", "unimplemented", "unsupported", "unknown")
+# The words a person reads for each state (target list and show, regress's Gaps and reasons, the io
+# commands' errors, the viewer); files and --json keep STATES.
+STATE_TEXT = {
+    "works": "works",
+    "unimplemented": "not implemented in beanjar yet",
+    "unsupported": "not supported on this model",
+    "unknown": "not checked yet",
+}
 # The broadcast standards. A firmware is built for one, and its model_id.json says which
 # (firmware_broadcast; GLOBAL for a global build); its region paks, where it has them, are named for
 # it (tvservice-dvb.pak, otncabi-arib.pak, ...; a global build's otncabi-global.pak), but a
-# super.pak firmware's are not.
+# super.pak firmware's are not. arib is Japan's ISDB-T.
 BROADCASTS = ("dvb", "atsc", "arib")
+# the media APIs of scripts/regress --tv: audio (the audio step), web (<video> and Media Source, the
+# web step's H.264 cases), smp (StarfishMediaAPIs), and the direct APIs of the ndl step: NDL
+# DirectMedia v1 and v2, NDL Esplayer, LGNC
+MEDIA_APIS = ("audio", "web", "smp", "ndl1", "ndl2", "esplayer", "lgnc")
+CAPTURE_KINDS = ("screen", "vt", "histogram")
+GLES_LEVELS = ("2.0", "3.0", "3.1", "3.2")
+# tuner.<standard>: live TV through our tuner on a board of that standard; soundbar.<bus>: a sound
+# bar over CEC or eARC; mic: LG's far-field microphone; gles: the OpenGL ES version the TV's own apps
+# get (works carries it, version, which must be the chip's Soc.gles); capture.<kind>: screen, the
+# system screenshot API (captureservice's one-shot of the blended screen and of video only), vt,
+# libvtcapture's video frame capture that apps use, and histogram, libvtcapture's histogram calls;
+# media.<api>: a media API of MEDIA_APIS playing.
+CAPABILITY_KEYS = (
+    tuple(f"tuner.{b}" for b in BROADCASTS)
+    + ("soundbar.cec", "soundbar.earc", "mic", "gles")
+    + tuple(f"capture.{k}" for k in CAPTURE_KINDS)
+    + tuple(f"media.{api}" for api in MEDIA_APIS)
+)
+# the tables a key's dotted name makes in TOML ([capabilities] tuner.atsc = ... is tuner = {atsc = ...})
+_CAPABILITY_GROUPS = ("tuner", "soundbar", "capture", "media")
+CapState = namedtuple("CapState", "state reason evidence version", defaults=(None, None, None))
+UNKNOWN = CapState("unknown")
+# the longest reason or evidence: one line a person reads
+CAPABILITY_TEXT_MAX = 240
+Target = namedtuple(
+    "Target",
+    "models bring_up lg_scaler de_histogram v4l2_capture viewer_capture tested first_boot_restart "
+    "capabilities",
+    defaults=(True, False, None),
+)
+
+INIT_SYSTEMS = ("upstart", "systemd", "sysvinit")
 
 
 class Error(Exception):
@@ -372,6 +436,10 @@ def _list(where, v, item, n=None):
 
 def _strs(where, v):
     return _list(where, v, _str)
+
+
+def _list_of(item):
+    return lambda where, v: _list(where, v, item)
 
 
 def _ints(n=None):
@@ -484,10 +552,27 @@ def _model_boards(where, v):
         t = _table(
             f"{where}.{m}",
             b,
-            {"broadcast": _one_of(BROADCASTS), "board": _str},
+            {
+                "broadcast": _one_of(BROADCASTS),
+                "board": _str,
+                "firmware": _strs,
+                "continent": _ints(3),
+                "inputs": _bytes,
+                "amp_i2c": _int,
+            },
             ("broadcast", "board"),
         )
-        out.append((m, t["broadcast"], t["board"]))
+        out.append(
+            ModelBoard(
+                m,
+                t["broadcast"],
+                t["board"],
+                tuple(t.get("firmware", ())),
+                tuple(t["continent"]) if "continent" in t else None,
+                t.get("inputs"),
+                t.get("amp_i2c"),
+            )
+        )
     return tuple(out)
 
 
@@ -508,13 +593,14 @@ SOC_KEYS = {
     "tof_bus": _int,
     "led_micom_bus": _int,
     "thermal": _bool,
-    "mic": _bool,
+    "mic_wired": _bool,
     "touch": _bool,
     "portrait": _bool,
     "pointer_wakeup": _bool,
     "modules": lambda w, v: _list(w, v, _module),
     "broadcast_params": _broadcast_params,
     "firmware_params": _firmware_params,
+    "gles": _one_of(GLES_LEVELS),
 }
 SOC_REQUIRED = ("board_cmdline", "modules")
 
@@ -712,9 +798,10 @@ def _files(directory):
         return []
 
 
-def _resolve(kind, rows, name, make, seen=()):
+def _resolve(kind, rows, name, make, seen=(), own=None, done=None):
     """rows[name] (the checked keys of a row) as a row: base's with its keys replaced, or made
-    whole (make)."""
+    whole (make). own, {key: default}: the row's alone, a row that does not set one gets the
+    default, not its base's. done, {name: row}: bases already resolved, taken as they are."""
     where, t = rows[name]
     if name in seen:
         raise Error(f"{where}: base: a loop ({' -> '.join(seen + (name,))})")
@@ -722,8 +809,11 @@ def _resolve(kind, rows, name, make, seen=()):
         return make(where, t)
     if t["base"] not in rows:
         raise Error(f"{where}: base: no {kind} {t['base']!r}")
-    base = _resolve(kind, rows, t["base"], make, seen + (name,))
-    return base._replace(**{k: v for k, v in t.items() if k != "base"})
+    if done and t["base"] in done:
+        base = done[t["base"]]
+    else:
+        base = _resolve(kind, rows, t["base"], make, seen + (name,), own)
+    return base._replace(**{**(own or {}), **{k: v for k, v in t.items() if k != "base"}})
 
 
 def _make_soc(where, t):
@@ -740,10 +830,133 @@ def _make_release(where, t):
     return Release(**{**RELEASE_OPTIONAL, **t})
 
 
+def _one_line(where, v):
+    """A reason or evidence: one non-empty line of at most CAPABILITY_TEXT_MAX characters."""
+    if not isinstance(v, str) or not v.strip():
+        _fail(where, f"expected one line of text, not {v!r}")
+    if "\n" in v or len(v) > CAPABILITY_TEXT_MAX:
+        _fail(where, f"one line of at most {CAPABILITY_TEXT_MAX} characters")
+    return v
+
+
+# the keys each written state takes beside state
+_STATE_KEYS = {"works": (), "unimplemented": ("reason",), "unsupported": ("evidence",)}
+
+
+def _cap_state(where, key, v):
+    """A [capabilities] value: "works" or a table with state and its key (CapState)."""
+    if isinstance(v, str):
+        if v == "unknown":
+            _fail(where, '"unknown" is never written: leave the key out')
+        if v != "works":
+            _fail(where, f'expected "works" or a table with state, not {v!r}')
+        v = {"state": v}
+    if not isinstance(v, dict) or "state" not in v:
+        _fail(where, f'expected "works" or a table with state, not {v!r}')
+    state = v["state"]
+    if state == "unknown":
+        _fail(where, '"unknown" is never written: leave the key out')
+    if state not in _STATE_KEYS:
+        _fail(where, f"state: expected one of {', '.join(map(repr, _STATE_KEYS))}, not {state!r}")
+    wants = _STATE_KEYS[state] + (("version",) if key == "gles" and state == "works" else ())
+    for k in v:
+        if k == "issue":
+            _fail(where, "issue: an unimplemented state's issue link is kept outside the targets")
+        if k != "state" and k not in wants:
+            _fail(where, f"{k}: not a key of state {state!r}")
+    for k in wants:
+        if k not in v:
+            _fail(where, f"{state} needs {k}")
+    return CapState(
+        state,
+        _one_line(f"{where}.reason", v["reason"]) if "reason" in v else None,
+        _one_line(f"{where}.evidence", v["evidence"]) if "evidence" in v else None,
+        _one_of(GLES_LEVELS)(f"{where}.version", v["version"]) if "version" in v else None,
+    )
+
+
+def _capabilities(where, v):
+    """A target file's [capabilities]: {key: CapState} of the keys it writes (CAPABILITY_KEYS; the
+    dotted ones, tuner.atsc, are TOML tables of their group)."""
+    if not isinstance(v, dict):
+        _fail(where, f"expected a table, not {v!r}")
+    out = {}
+    for k, x in v.items():
+        at = f"{where}.{k}"
+        if k in _CAPABILITY_GROUPS:
+            mine = [c for c in CAPABILITY_KEYS if c.startswith(k + ".")]
+            names = ", ".join(mine[:-1]) + " or " + mine[-1]
+            if not isinstance(x, dict) or "state" in x:
+                _fail(at, f"name the {'standard' if k == 'tuner' else 'key'}: {names}")
+            for sub, y in x.items():
+                key = f"{k}.{sub}"
+                if key not in CAPABILITY_KEYS:
+                    _fail(f"{where}.{key}", f"unknown key: expected {names}")
+                out[key] = _cap_state(f"{where}.{key}", key, y)
+        elif k in CAPABILITY_KEYS:
+            out[k] = _cap_state(at, k, x)
+        else:
+            _fail(where, f"unknown key {k!r}")
+    return out
+
+
+def _check_capabilities(where, caps, s, tested):
+    """The load-time rules of a target's states that need its SoC row s (Soc) and tested: works is
+    refused on an untested target; gles's version is the chip's; works needs the wiring that makes
+    the capability possible (tuner.<s>: dtv_soc and a board of standard s; soundbar.cec: cec=1;
+    soundbar.earc: earc=1; mic: mic_wired)."""
+    for key, c in caps.items():
+        at = f"{where}: capabilities.{key}"
+        if c.state != "works":
+            continue
+        if not tested:
+            _fail(at, "works on a target that has never booted (tested = false)")
+        if key == "gles" and c.version != s.gles:
+            _fail(at, f"version {c.version} is not the chip's ({s.gles or 'none'}: its soc gles)")
+        if key.startswith("tuner."):
+            std = key.split(".", 1)[1]
+            if not any(m.name == "dtv_soc" for m in s.modules):
+                _fail(at, "works, but the chip has no tuner of ours (no dtv_soc module)")
+            # a chip with no broadcast_boards boots its one board for any standard (the firmware's)
+            standards = {b for b, _ in s.broadcast_boards} | {e.broadcast for e in s.model_boards}
+            if s.broadcast_boards and std not in standards:
+                _fail(
+                    at, f"works, but the chip has no {std} board ({', '.join(sorted(standards))})"
+                )
+        lgemu = tuple(s.lgemu or ())
+        if key == "soundbar.cec" and "cec=1" not in lgemu:
+            _fail(at, "works, but the chip has no CEC adapter of ours (lgemu cec=1)")
+        if key == "soundbar.earc" and "earc=1" not in lgemu:
+            _fail(at, "works, but the chip has no eARC transmitter of ours (lgemu earc=1)")
+        if key == "mic" and not s.mic_wired:
+            _fail(at, "works, but the chip is not wired for the microphone (its soc mic_wired)")
+
+
+# The model hardware table (model/<RETAIL MODEL>.toml, named by a board's modelName=): what a retail
+# model has, each fact {has = "yes" or "no", source = one line}; never "unknown" (leave the key out).
+# A missing file or key is unknown. base names another model whose facts it takes, its own keys
+# replacing them whole (the US and Japanese C2 are the global C2's hardware).
+MODEL_FACTS = ("mic", "tuner", "earc")
+ModelHardware = namedtuple("ModelHardware", MODEL_FACTS, defaults=(None,) * len(MODEL_FACTS))
+
+
+def _fact(where, v):
+    t = _table(where, v, {"has": _one_of(("yes", "no")), "source": _one_line}, ("has", "source"))
+    return t["has"], t["source"]
+
+
+MODEL_KEYS = {"base": _str, **{f: _fact for f in MODEL_FACTS}}
+
+
+def _make_model(where, t):
+    return ModelHardware(**t)
+
+
 TARGET_KEYS = {
+    "capabilities": _capabilities,
     "models": _strs,
     "bring_up": _strs,
-    "lg_scaler": _ints(2),
+    "lg_scaler": _bool,
     "de_histogram": _bool,
     "v4l2_capture": _bool,
     "viewer_capture": _bool,
@@ -751,13 +964,23 @@ TARGET_KEYS = {
     "first_boot_restart": _bool,
     "soc": lambda w, v: _table(w, v, SOC_KEYS),
     "release": lambda w, v: _table(w, v, RELEASE_KEYS),
+    "lines": lambda w, v: _lines(w, v),
 }
+
+
+def _lines(where, v):
+    """A target file's [lines.<model code>] tables: release keys a firmware line of the target
+    replaces in the target's release row (LINE_RELEASES)."""
+    if not isinstance(v, dict):
+        _fail(where, f"expected a table, not {v!r}")
+    return {code: _table(f"{where}.{code}", t, RELEASE_KEYS) for code, t in v.items()}
 
 
 def load(directory):
     """The table in directory (TARGETS_DIR's layout) as a dict: MODELS, BRING_UP, SOCS, RELEASES,
-    TARGET_SOCS, TARGET_RELEASES, TARGETS ({target: Target}) and WEBOS_ORDER. Error, naming the file and
-    the key, for anything the schema does not allow."""
+    TARGET_SOCS, TARGET_RELEASES, LINE_RELEASES, TARGETS ({target: Target}), WEBOS_ORDER and
+    MODEL_HARDWARE ({retail model: ModelHardware}). Error,
+    naming the file and the key, for anything the schema does not allow."""
 
     def rel(*p):
         return os.path.join(directory, *p)
@@ -783,6 +1006,14 @@ def load(directory):
         )
         for n in _files(rel("release"))
     }
+    models = {
+        n: (
+            rel("model", n + ".toml"),
+            _table(rel("model", n + ".toml"), _read(rel("model", n + ".toml")), MODEL_KEYS),
+        )
+        for n in _files(rel("model"))
+    }
+    MODEL_HARDWARE = {n: _resolve("model", models, n, _make_model) for n in models}
     used = set()
 
     def layout(where, r):
@@ -793,7 +1024,10 @@ def load(directory):
         used.add(r.partmap)
         return r._replace(partmap=layouts[r.partmap])
 
-    SOCS = {n: _resolve("soc", socs, n, _make_soc) for n in socs}
+    # another retail model's board is that chip's model, in its own layer: a chip built on another
+    # does not sell its base's models (M16PP's H18M is not an M16P3 set)
+    OWN_SOC = {"model_boards": ()}
+    SOCS = {n: _resolve("soc", socs, n, _make_soc, own=OWN_SOC) for n in socs}
     RELEASES = {
         n: layout(releases[n][0], _resolve("release", releases, n, _make_release)) for n in releases
     }
@@ -818,6 +1052,7 @@ def load(directory):
         raise Error(f"{rel('release')}: {rest}: not in LG's order (each base the release before)")
 
     MODELS, BRING_UP, TARGET_SOCS, TARGET_RELEASES, TARGETS = {}, set(), {}, {}, {}
+    LINE_RELEASES = {}
     status = {}  # model -> (bring up?, the file that says so)
     for n in _files(directory):
         where = rel(n + ".toml")
@@ -830,14 +1065,30 @@ def load(directory):
             raise Error(f"{where}: no {rel('release', target[1] + '.toml')}")
         if "soc" in t:
             TARGET_SOCS[target] = _resolve(
-                "soc", {**socs, n: (where + ": soc", t["soc"])}, n, _make_soc
+                "soc",
+                {**socs, n: (where + ": soc", t["soc"])},
+                n,
+                _make_soc,
+                done=SOCS,
             )
         elif target[0] not in SOCS:
             raise Error(f"{where}: no {rel('soc', target[0] + '.toml')} and no [soc]")
+        rows = dict(releases)
         if "release" in t:
-            rows = {**releases, n: (where + ": release", t["release"])}
+            rows[n] = (where + ": release", t["release"])
             TARGET_RELEASES[target] = layout(
                 where + ": release", _resolve("release", rows, n, _make_release)
+            )
+        for code, line in t.get("lines", {}).items():
+            at = f"{where}: lines.{code}"
+            if code not in t["models"]:
+                _fail(at, f"{code} is not one of its models")
+            if "base" in line:
+                _fail(at, "base: a line's row is always its target's release row")
+            row = f"{n}/{code}"
+            rows[row] = (at, {"base": n if "release" in t else target[1], **line})
+            LINE_RELEASES[(target, code)] = layout(
+                at, _resolve("release", rows, row, _make_release)
             )
         if not t["models"]:
             raise Error(f"{where}: models: none")
@@ -857,15 +1108,20 @@ def load(directory):
                 raise Error(f"{where}: {m} is {said} here, but not so in {status[m][1]}")
             if b:
                 BRING_UP.add(m)
+        caps = t.get("capabilities", {})
+        _check_capabilities(
+            where, caps, TARGET_SOCS.get(target) or SOCS[target[0]], t.get("tested", True)
+        )
         TARGETS[target] = Target(
             tuple(t["models"]),
             tuple(t.get("bring_up", ())),
-            t.get("lg_scaler"),
+            t.get("lg_scaler", False),
             t.get("de_histogram", False),
             t.get("v4l2_capture", False),
             t.get("viewer_capture", False),
             t.get("tested", True),
             t.get("first_boot_restart", False),
+            {k: caps.get(k, UNKNOWN) for k in CAPABILITY_KEYS},
         )
     for n in sorted(set(layouts) - used):
         raise Error(f"{rel('partmap', n + '.toml')}: no release names it")
@@ -881,8 +1137,10 @@ def load(directory):
         "RELEASES": RELEASES,
         "TARGET_SOCS": TARGET_SOCS,
         "TARGET_RELEASES": TARGET_RELEASES,
+        "LINE_RELEASES": LINE_RELEASES,
         "TARGETS": TARGETS,
         "WEBOS_ORDER": tuple(order),
+        "MODEL_HARDWARE": MODEL_HARDWARE,
     }
 
 
@@ -921,10 +1179,67 @@ class _Absent:
         self._raise()
 
 
-def _load_or_absent(directory, installed):
-    """load(directory), or, where it is not there or has no target files, an _Absent for every name."""
+TABLE_PARTS = (
+    "",
+    "partmap",
+    "soc",
+    "release",
+    "model",
+)  # load()'s directories, relative to its own
+
+
+def _table_key(directory):
+    """What load(directory) depends on: each of its files' name, size and mtime, and this module's
+    (its loader and schema)."""
+    h = hashlib.sha256()
+    for part in TABLE_PARTS:
+        d = os.path.join(directory, part)
+        for n in _files(d):
+            st = os.stat(os.path.join(d, n + ".toml"))
+            h.update(f"{part}/{n}\0{st.st_size}\0{st.st_mtime_ns}\n".encode())
+    st = os.stat(__file__)
+    h.update(f"{__file__}\0{st.st_size}\0{st.st_mtime_ns}".encode())
+    return h.hexdigest()
+
+
+def cached_load(directory, cache_dir):
+    """load(directory), kept in cache_dir (the tree's cache) until a file of the table or this
+    module changes: parsing the few hundred TOML files is most of a command's start on a slow VM
+    host (an RK3399's vm-launcher spent 0.6 to 0.9 s of its 1.5 s there). No cache where it cannot
+    be read or written: load() itself."""
+    key = _table_key(directory)
+    path = os.path.join(
+        cache_dir,
+        "targets-" + hashlib.sha256(os.path.realpath(directory).encode()).hexdigest()[:16],
+    )
+    try:
+        with open(path, "rb") as f:
+            kept, table = pickle.load(f)
+        if kept == key:
+            return table
+    except (OSError, EOFError, ValueError, TypeError, AttributeError, pickle.PickleError):
+        pass
+    table = load(directory)
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=cache_dir, prefix=".targets-")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                pickle.dump((key, table), f, protocol=pickle.HIGHEST_PROTOCOL)
+            os.replace(tmp, path)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+    except OSError:
+        pass
+    return table
+
+
+def _load_or_absent(directory, installed, cache_dir=None):
+    """load(directory) (cached_load where cache_dir is given), or, where it is not there or has no
+    target files, an _Absent for every name."""
     if _files(directory):
-        return load(directory)
+        return load(directory) if cache_dir is None else cached_load(directory, cache_dir)
     absent = _Absent(directory, installed)
     return dict.fromkeys(
         (
@@ -934,26 +1249,35 @@ def _load_or_absent(directory, installed):
             "RELEASES",
             "TARGET_SOCS",
             "TARGET_RELEASES",
+            "LINE_RELEASES",
             "TARGETS",
             "WEBOS_ORDER",
+            "MODEL_HARDWARE",
         ),
         absent,
     )
 
 
-_table_now = _load_or_absent(TARGETS_DIR, paths.TREE.installed)
+_table_now = _load_or_absent(TARGETS_DIR, paths.TREE.installed, paths.TREE.cache("targets"))
 MODELS = _table_now["MODELS"]
 BRING_UP = _table_now["BRING_UP"]
 SOCS = _table_now["SOCS"]
 RELEASES = _table_now["RELEASES"]
 TARGET_SOCS = _table_now["TARGET_SOCS"]
 TARGET_RELEASES = _table_now["TARGET_RELEASES"]
+# {(target, model code): Release}: the release row of a firmware line of the target whose firmware
+# differs from the target's own line in release keys (its target file's [lines.<code>]: C20L's
+# partition map on W20L's k6lp-jhericurl), the target's release row with those keys replaced;
+# release(target, fw) takes it for a firmware of that model code (firmware_code).
+LINE_RELEASES = _table_now["LINE_RELEASES"]
 TARGETS = _table_now["TARGETS"]
 # The webOS release families in LG's order (their starfish-release majors: number1 8, ombre 9,
 # ponytail 10, queue 11, spacebuns 12): each release file's base is the one before it. A guest
 # build rule that only a release can decide applies from a release on, so later ones inherit it
 # (`vm-launcher config RELEASES`; meson.build's webos_reached, docs/dev/architecture/build-and-boot.md).
 WEBOS_ORDER = _table_now["WEBOS_ORDER"]
+# {retail model: ModelHardware}: the model hardware table (model/), its bases resolved (hardware)
+MODEL_HARDWARE = _table_now["MODEL_HARDWARE"]
 del _table_now
 
 # The file of a rootfs that names its webOS release: "Rockhopper release 3.4.3-6213
@@ -982,6 +1306,15 @@ def in_bring_up(target):
     chip, rel = target
     models = [m for m, rs in MODELS.items() if rs.get(rel) == chip]
     return bool(models) and all(m in BRING_UP for m in models)
+
+
+def boot_state(target):
+    """(state, models): "never" (its file's tested = false), "bring-up" (any of its models is in
+    bring_up; models those of them) or "passes"; models is () unless bring-up."""
+    if not tested(target):
+        return "never", ()
+    models = tuple(m for m in TARGETS[tuple(target)].models if m in BRING_UP)
+    return ("bring-up", models) if models else ("passes", ())
 
 
 # What creating or starting a VM of an untested target says (untested_warning): a warning, never a refusal.
@@ -1027,6 +1360,72 @@ def v4l2_capture(target):
     """True for a target whose vendor module serves the V4L2 capture (its file's v4l2_capture):
     the module's video60 and the launcher's webos.capture port that feeds it."""
     return _target(target).v4l2_capture
+
+
+def capability(target, key):
+    """The target's state of capability key (CAPABILITY_KEYS): a CapState, "unknown" where its file
+    writes none."""
+    if key not in CAPABILITY_KEYS:
+        raise Error(f"no capability {key!r} (one of {', '.join(CAPABILITY_KEYS)})")
+    return _target(target).capabilities[key]
+
+
+def capability_states(target):
+    """{key: CapState} of every capability of the target, in CAPABILITY_KEYS' order."""
+    return dict(_target(target).capabilities)
+
+
+def state_text(c):
+    """A person's words for a CapState: the state's (STATE_TEXT), then its reason or evidence."""
+    more = c.reason or c.evidence
+    return STATE_TEXT[c.state] + (f": {more}" if more else "")
+
+
+def gles(target):
+    """The OpenGL ES version of the target's chip (Soc.gles) for a webOS target; None where it has
+    none (NetCast, SimpleSmart, the test guest, whose builds have no gl layer). Its gles capability
+    says whether a run has seen it (capability(target, "gles")), its works state naming it."""
+    if target[1] not in WEBOS_ORDER:
+        return None
+    return soc(target).gles
+
+
+def hardware(model, fact):
+    """(has, source) of a retail model's hardware fact (MODEL_FACTS): has "yes" or "no" with the
+    source that says so, or ("unknown", None) where the model table has no file or no key for it."""
+    if fact not in MODEL_FACTS:
+        raise Error(f"no model fact {fact!r} (one of {', '.join(MODEL_FACTS)})")
+    row = MODEL_HARDWARE.get(model) if model else None
+    found = getattr(row, fact) if row else None
+    return found or ("unknown", None)
+
+
+def board_cmdline_params(path):
+    """{name: value} of a board.cmdline file, as guest/initramfs/rootfs/init puts it on /proc/cmdline:
+    comment lines left out, the first NAME= of each."""
+    out = {}
+    with open(path) as f:
+        for text in f:
+            if text.startswith("#"):
+                continue
+            for word in text.split():
+                name, eq, value = word.partition("=")
+                if eq and name not in out:
+                    out[name] = value
+    return out
+
+
+def board_retail_model(tree, target, broadcast=None, model=None):
+    """The retail model whose hardware a VM of the target has (the model table's name): model, the
+    VM's choice (board_model), else the modelName= of the board it boots for broadcast
+    (board_cmdline_src, in tree); None where that cannot be read."""
+    if model:
+        return model
+    try:
+        path = tree.src(board_cmdline_src(target, broadcast))
+        return board_cmdline_params(path).get("modelName") or None
+    except OSError:
+        return None
 
 
 def first_boot_restart(target):
@@ -1132,15 +1531,15 @@ def default_broadcast(target):
 
 def models(target):
     """The retail models a VM of the target may choose (Soc.model_boards), in the table's order."""
-    return tuple(m for m, _, _ in soc(target).model_boards)
+    return tuple(e.model for e in soc(target).model_boards)
 
 
 def _model_board(target, model):
     """(broadcast, board_cmdline) of the retail model model's board (Soc.model_boards); an Error
     naming the chip's models for one it has no board of."""
-    for m, b, path in soc(target).model_boards:
-        if m == model:
-            return b, path
+    for e in soc(target).model_boards:
+        if e.model == model:
+            return e.broadcast, e.board
     have = models(target)
     raise Error(
         f"{name(target)} has no board for model {model!r}"
@@ -1148,14 +1547,78 @@ def _model_board(target, model):
     )
 
 
+def _model_entry(target, model):
+    """The Soc.model_boards entry of the retail model model (board_model's), None without one."""
+    if not model:
+        return None
+    _model_board(target, model)
+    return next(e for e in soc(target).model_boards if e.model == model)
+
+
+def board_continent(target, model=None):
+    """The NVM area (Soc.continent's form) of the board a VM of the target boots: the retail model
+    model's own (its Soc.model_boards entry's continent) where it sets one, else the chip's."""
+    e = _model_entry(target, model)
+    return e.continent if e and e.continent is not None else soc(target).continent
+
+
+def board_inputs(target, model=None):
+    """The input-port bytes (Soc.inputs' form) of the board a VM of the target boots: the retail
+    model model's own where its entry sets them, else the chip's."""
+    e = _model_entry(target, model)
+    return e.inputs if e and e.inputs is not None else soc(target).inputs
+
+
+def firmware_code(fw):
+    """The model code of the firmware directory fw (C22L) as probe.model_of reads it: of its
+    model_id.json's otaid where it has one, else of its directory's name (the collection's
+    <version>-<OTA id>); None without fw or a code."""
+    if not fw:
+        return None
+    identity = probe.model_id(fw) or {}
+    code = probe.model_of(f"_{identity['otaid']}_") if identity.get("otaid") else None
+    return code or probe.model_of(os.path.basename(str(fw).rstrip("/")))
+
+
+def firmware_model(target, fw, broadcast=None):
+    """The retail model whose board the firmware directory fw boots when the VM names none: the
+    Soc.model_boards entry whose firmware lists fw's model code (firmware_code), of the standard
+    broadcast (the VM's choice), else of the firmware's own (firmware_broadcast), else the first
+    listed; None where no entry lists the code. An Error where the line has boards but none of that
+    standard."""
+    lines = [e for e in soc(target).model_boards if e.firmware]
+    code = firmware_code(fw) if lines else None
+    mine = [e for e in lines if code and code in e.firmware]
+    if not mine:
+        return None
+    want = broadcast or firmware_broadcast(fw)
+    if not want:
+        return mine[0].model
+    for e in mine:
+        if e.broadcast == want:
+            return e.model
+    raise Error(
+        f"{code} firmware has no {want} board on {name(target)}"
+        f" (it has: {', '.join(e.broadcast for e in mine)})"
+    )
+
+
 def board_model(target, fw=None, broadcast=None, model=None):
     """The retail model whose board a VM of the target boots, or None for the board of its
     broadcast standard (board_broadcast): model, the VM's choice (vm.toml's firmware.model: W22O's
-    OLED Flex, "42LX3QPUA"), which must be one of the chip's Soc.model_boards and whose standard
-    must be the one the firmware directory fw and broadcast name, where they name one."""
+    OLED Flex, "42LX3QPUA"), else the board of fw's firmware line (firmware_model: C22L's own). It
+    must be one of the chip's Soc.model_boards, a firmware line's board only for that line's
+    firmware, and its standard the one the firmware directory fw and broadcast name, where they
+    name one."""
     if not model:
-        return None
+        model = firmware_model(target, fw, broadcast)
+        if not model:
+            return None
     b, _ = _model_board(target, model)
+    codes = next(e.firmware for e in soc(target).model_boards if e.model == model)
+    code = firmware_code(fw) if codes else None
+    if code and code not in codes:
+        raise Error(f"model {model!r} is the board of {', '.join(codes)} firmware, not {code}")
     own = firmware_broadcast(fw)
     if own and own != b:
         raise Error(
@@ -1174,8 +1637,8 @@ def board_broadcast(target, fw=None, broadcast=None, model=None):
     queue as the global C2, "dvb"), else the chip's default (default_broadcast: "atsc" for a chip
     that boots its US model). broadcast must be one the chip has a board of (Soc.broadcast_boards)
     and, where the firmware names one, that one."""
+    model = board_model(target, fw, broadcast, model)
     if model:
-        board_model(target, fw, broadcast, model)
         return _model_board(target, model)[0]
     own = firmware_broadcast(fw)
     if not broadcast:
@@ -1204,7 +1667,9 @@ def boots_default_board(target, fw):
     """Whether a VM of the target boots the chip's default board (Soc.board_cmdline) from the firmware
     directory fw (board_broadcast: by its model_id.json, a global firmware the default board's
     standard)."""
-    return board_cmdline(target, board_broadcast(target, fw)) == soc(target).board_cmdline
+    model = board_model(target, fw)
+    broadcast = board_broadcast(target, fw, model=model)
+    return board_cmdline(target, broadcast, model) == soc(target).board_cmdline
 
 
 def _pak_renamed(layout, renames):
@@ -1222,17 +1687,27 @@ def _pak_renamed(layout, renames):
 def _broadcast_release(r, fw):
     """r (a Release) for the firmware directory fw: each pak named for a region the firmware does not
     have (otncabi-global) is its sibling of the firmware's broadcast standard where the firmware has
-    that (otncabi-arib), in paks and in the partition map's sizes. r itself where the firmware names
-    none, or several, or has every pak as r names it."""
+    that (otncabi-arib), in paks and in the partition map's sizes. A global build names some paks
+    either way within one release: a -global pak the firmware ships plain is its plain one (C22L's
+    fonts.pak where W22L's mullet has fonts-global.pak), and a plain one it ships -global its
+    -global one (C23L's fonts-global.pak where W23L's number1 has fonts.pak). r itself where the
+    firmware has every pak as r names it, or no sibling of one it lacks."""
     present = firmware_paks(fw)
     broadcast = broadcast_of_paks(present)
-    if not broadcast:
-        return r
     renames = {}
     for p in r.paks:
+        if p.file + ".pak" in present:
+            continue
         m = _REGION_PAK.match(p.file)
-        if m and p.file + ".pak" not in present and f"{m.group(1)}-{broadcast}.pak" in present:
-            renames[p.file] = f"{m.group(1)}-{broadcast}"
+        if m:
+            siblings = ([f"{m.group(1)}-{broadcast}"] if broadcast else []) + (
+                [m.group(1)] if m.group(2) == "global" else []
+            )
+        else:
+            siblings = [f"{p.file}-global"]
+        found = next((s for s in siblings if s + ".pak" in present), None)
+        if found:
+            renames[p.file] = found
     if not renames:
         return r
     src = r.partmap
@@ -1258,11 +1733,15 @@ def root_pak(target):
 
 
 def release(target, fw=None):
-    """The target's Release; with fw, a firmware directory, its paks as that firmware names them
+    """The target's Release; with fw, a firmware directory, its firmware line's own row where it
+    has one (LINE_RELEASES, by firmware_code), with its paks as that firmware names them
     (_broadcast_release), without the optional ones it does not ship (Pak.optional)."""
-    r = TARGET_RELEASES.get(tuple(target)) or RELEASES[target[1]]
+    target = tuple(target)
+    r = TARGET_RELEASES.get(target) or RELEASES[target[1]]
     if not fw:
         return r
+    if any(t == target for t, _ in LINE_RELEASES):
+        r = LINE_RELEASES.get((target, firmware_code(fw)), r)
     r = _broadcast_release(r, fw)
     present = set(firmware_paks(fw))
     if any(p.optional and p.file + ".pak" not in present for p in r.paks):
@@ -1345,9 +1824,12 @@ def graphic_resolution(target, hwopt):
 
 
 HWOPT_PANEL_DIGIT = 3
-# SimpleSmart's libdile_boardinfo (DILE_BOARDINFO_GetDisplayResolution): hwopt digit 3, 0 a
-# 1366x768 panel, 1 a 1920x1080 one
-PANEL_RESOLUTIONS = {0: (1366, 768), 1: (1920, 1080)}
+# hwopt digit 3, the panel resolution: SimpleSmart's libdile_boardinfo
+# (DILE_BOARDINFO_GetDisplayResolution) 0 a 1366x768 panel, 1 a 1920x1080 one; webOS's tvservice
+# and tvconfig-gen (SystemHdrInit) 1 FHD, 2 UD, which libdile_boardinfo reads as 3840x2160 (the
+# boards' board.cmdline notes); W21K 03.70.25's hw-option-gen gives 0 HD, 1 FHD, 2 UD, 3 8K for the
+# digit (lls.tvconfig of W21K's board with each), and its eim reports max_resolution 8K for the 3
+PANEL_RESOLUTIONS = {0: (1366, 768), 1: (1920, 1080), 2: (3840, 2160), 3: (7680, 4320)}
 
 
 def panel_resolution(target, hwopt):
@@ -1358,6 +1840,17 @@ def panel_resolution(target, hwopt):
         raise Error(
             f"{name(target)}: hwopt={hwopt}: digit {HWOPT_PANEL_DIGIT} is no panel resolution"
         ) from None
+
+
+def xc_panel(target, hwopt):
+    """{module: (words...)}: mstar-utopia.ko's xc_panel=W,H, the board's panel (panel_resolution of
+    its hwopt=), in whose pixels the vendor HAL places XC's windows, where the chip's module models
+    them (its xc_window=); none elsewhere."""
+    for m in soc(target).modules:
+        if m.name == "mstar-utopia" and any(w.startswith("xc_window=") for w in m.params):
+            w, h = panel_resolution(target, hwopt)
+            return {m.name: (f"xc_panel={w},{h}",)}
+    return {}
 
 
 def screen_resolution(target, hwopt):
@@ -1576,6 +2069,19 @@ def tee_module(target):
     return next((m.name for m in soc(target).modules if "tee=1" in m.params), None)
 
 
+# The TAs a chip's module stands in for behind lgemu.ko's bare /dev/tee0 (tee_device), by the
+# module parameter that adds each: mstar-utopia.ko's svp_ta=1, MStar's secure video path TA, whose
+# mute and scaler flags W18A's board HAL sets at every video disconnect
+# (guest/kernel/modules/mstar-utopia/svp-ta.c). As the firmware names its file in /lib/optee_armtz.
+STANDIN_TAS = {"svp_ta=1": "c305a84a-b4a5-11e8-96f8529269fb1459"}
+
+
+def standin_tas(target):
+    """The UUIDs (as STANDIN_TAS writes them) of the TAs the chip's modules stand in for behind
+    lgemu.ko's bare /dev/tee0, which therefore open there."""
+    return sorted(STANDIN_TAS[w] for m in soc(target).modules for w in m.params if w in STANDIN_TAS)
+
+
 # OP-TEE's supplicant: in the rootfs of every firmware whose programs or libraries open /dev/tee%u
 # (a libteec, OP-TEE's client), and of no other (the firmware collection, 2026-11-25: every Realtek
 # k5lp..k25lp firmware, LM18A, LM21A, LM21AN, LM21ANN and LM21U; none of the M, O, H13, K2/K3
@@ -1651,7 +2157,9 @@ def validate_memory(target, derived=None, vm=None):
 
 def _target(target):
     """The target's Target (none of the flags for a target with no target file)."""
-    return TARGETS.get(tuple(target)) or Target((), (), None, False, False, False)
+    return TARGETS.get(tuple(target)) or Target(
+        (), (), None, False, False, False, capabilities=dict.fromkeys(CAPABILITY_KEYS, UNKNOWN)
+    )
 
 
 # LG's v4l2_vsc names its chip in QUERYCAP's driver by the chip revision's high byte (the O24
@@ -1673,18 +2181,39 @@ def _lg_chip_rev(target):
 
 
 def _lg_scaler(target):
-    """lgemu.ko's V4L2 scaler parameters for the target (Target.lg_scaler), else none."""
-    screen = _target(target).lg_scaler
-    if not screen:
+    """lgemu.ko's V4L2 scaler parameters for the target (Target.lg_scaler), else none; the panel
+    they are in is the board's (vsc_panel)."""
+    if not _target(target).lg_scaler:
         return ()
     rev = _lg_chip_rev(target)
     chip = rev >> 8 if rev is not None else None
     name = LG_VSC_SOC.get(chip)
     return (
         f"v4l2_vsc={LG_VSC_WINDOWS.get(chip, 2)}",
-        f"vsc_screen={screen[0]},{screen[1]}",
         *((f"vsc_soc={name}",) if name else ()),
     )
+
+
+def vsc_panel(target, hwopt):
+    """{module: (words...)}: vsc_screen=W,H, the panel (panel_resolution of the board's hwopt=) in
+    whose pixels the video stack places the scaler's regions: lgemu.ko's, where the target has the
+    scaler's model (Target.lg_scaler), and rtk.ko's, where the chip takes vsc=vscdev (tvservice's
+    KADP_VSC ioctls) or v4l2_vsc= (Realtek's V4L2 scalers) without a fixed vsc_screen=; none
+    elsewhere. The board's, not the target's: a VM's model (its model setting, or its firmware
+    line's board: K6LP's FHD W20L and UHD W20P) of the same chip may have another panel."""
+    out = {}
+    if _target(target).lg_scaler:
+        w, h = panel_resolution(target, hwopt)
+        out["lgemu"] = (f"vsc_screen={w},{h}",)
+    for m in soc(target).modules:
+        if (
+            m.name == "rtk"
+            and ("vsc=vscdev" in m.params or any(x.startswith("v4l2_vsc=") for x in m.params))
+            and not any(x.startswith("vsc_screen=") for x in m.params)
+        ):
+            w, h = panel_resolution(target, hwopt)
+            out[m.name] = (f"vsc_screen={w},{h}",)
+    return out
 
 
 # The light sensor's 7-bit address (libdile_i2c's 8-bit slave 0x20) and lgemu's device for each
@@ -1778,10 +2307,28 @@ def firmware_module_params(target, fw_name):
     return out
 
 
-def board_module_params(target, module, broadcast=None):
+def _amp_i2c(words, cfg):
+    """words with the amplifier's SlaveCfg in their i2c= word (amp:) cfg; an Error where none has
+    an amplifier."""
+    out, done = [], False
+    for w in words:
+        if w.startswith("i2c="):
+            devs = w[len("i2c=") :].split(",")
+            at = [i for i, d in enumerate(devs) if d.split(":", 1)[0] == "amp"]
+            if at:
+                devs[at[0]] = f"amp:0x{cfg:04x}"
+                w, done = "i2c=" + ",".join(devs), True
+        out.append(w)
+    if not done:
+        raise Error("amp_i2c: no i2c= word with an amp: device")
+    return out
+
+
+def board_module_params(target, module, broadcast=None, model=None):
     """The table's parameters of the chip's module on the board of broadcast (None: the chip's
     default): SocModule.params with Soc.broadcast_params' words for that board in place of their
-    namesakes."""
+    namesakes, and the retail model model's amplifier (its Soc.model_boards entry's amp_i2c) in the
+    module's i2c= word where it sets one."""
     s = soc(target)
     m = next(m for m in s.modules if m.name == module)
     board = broadcast or default_broadcast(target)
@@ -1796,20 +2343,35 @@ def board_module_params(target, module, broadcast=None):
                 words[at[0]] = w
             else:
                 words.append(w)
+    e = _model_entry(target, model)
+    if e and e.amp_i2c is not None and any(w.startswith("i2c=") for w in words):
+        words = _amp_i2c(words, e.amp_i2c)
     return tuple(words)
 
 
-def module_params(target, derived=None, vm=None, broadcast=None):
+def presented_of(target, broadcast=None, model=None, presented=None):
+    """presented, or where None what a VM of the target on the board of broadcast (or the retail
+    model model's) presents by the capability rule (capability.static_presented)."""
+    if presented is not None:
+        return presented
+    from . import capability
+
+    return capability.static_presented(target, broadcast, model)
+
+
+def module_params(target, derived=None, vm=None, broadcast=None, model=None, presented=None):
     """{module: (words...)}: the parameters boot.conf passes to each guest module (its
     MODULE_PARAMS_<module>), lgemu's included where it has some; derived and vm as boot_conf's
     (derived's lgemu: the board's own devices, such as its light sensor, light_dev), broadcast
-    the board's standard (board_module_params). Init adds lgemu's nvm_disk= and partinfo_disk= in
+    the board's standard and model the retail model's (board_module_params); presented, the
+    capabilities the VM presents (capability.presented; None: as the rule says of that board), of
+    which the microphone gives lgemu mic=1. Init adds lgemu's nvm_disk= and partinfo_disk= in
     the guest."""
     s = soc(target)
     derived = derived or {}
     vm = vm or {}
     out = {
-        m.name: board_module_params(target, m.name, broadcast)
+        m.name: board_module_params(target, m.name, broadcast, model)
         + (("de_histogram_proc=1",) if _target(target).de_histogram and m.name == "lg115x" else ())
         + (("v4l2_capture=1",) if v4l2_capture(target) and m.name in CAPTURE_MODULES else ())
         + tuple(derived.get(m.name, ()))
@@ -1819,7 +2381,7 @@ def module_params(target, derived=None, vm=None, broadcast=None):
     lgemu = _join_i2c_dev(
         tuple(s.lgemu or ())
         + tuple(_lg_scaler(target))
-        + (("mic=1",) if s.mic else ())
+        + (("mic=1",) if "mic" in presented_of(target, broadcast, model, presented) else ())
         + _thermal(target)
         + tuple(derived.get("lgemu", ()))
         + tuple(vm.get("lgemu", ()))
@@ -1841,6 +2403,7 @@ def boot_conf(
     aarch64=False,
     emmc=None,
     model=None,
+    presented=None,
 ):
     """The text of /host/boot.conf, which guest/initramfs/rootfs/init
     sources and carries out: NAME="value" lines, lists space-separated. layers: the layers the
@@ -1857,11 +2420,12 @@ def boot_conf(
     emmc (firmware.updatable on): (overlay serial, dm-linear table words of the whole-disk
     /dev/mmcblk0 partmap.emmc_table_words, per-partition overlay-node words partmap.emmc_part_words),
     which has init build the whole-disk /dev/mmcblk0 and the overlay-backed /dev/mmcblk0pN nodes the
-    updater's crc32info/inactive-bank access needs for the stock updater (bin/beanjar-emmc)."""
+    updater's crc32info/inactive-bank access needs for the stock updater (bin/beanjar-emmc).
+    presented: the capabilities the VM presents, module_params'."""
     s, r = soc(target), release(target)
     derived = derived or {}
     vm = vm or {}
-    params = module_params(target, derived, vm, broadcast)
+    params = module_params(target, derived, vm, broadcast, model, presented)
     missing = [m.name for m in s.modules if m.derived and m.name not in derived]
     if missing:
         raise Error(f"{name(target)}: no firmware parameters for {', '.join(missing)}")

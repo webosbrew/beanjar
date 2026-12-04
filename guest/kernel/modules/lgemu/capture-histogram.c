@@ -7,9 +7,13 @@
  * the set's 12-pixel grid, every 100 ms, and counts each block's points into 256 bins per
  * channel. Nothing runs while no one has started it. No front end, no data: a read waits for
  * the first update after START (at most HIST_FIRST) and without data gets -ENODATA; a failed
- * capture keeps the last data, as a read between two updates does on the set. */
+ * capture keeps the last data, as a read between two updates does on the set. rtk.ko's histogram
+ * TA (rtk/tee-ta.c), libvtcapture's path on Realtek's webOS 9 builds, reads the same blocks
+ * through lgemu-drv.h's calls: a user of its own, which never waits. */
 #define pr_fmt(fmt) "capture: " fmt
+#include <linux/build_bug.h>
 #include <linux/compat.h>
+#include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
@@ -22,92 +26,97 @@
 
 #define HIST_COLS   160
 #define HIST_ROWS   90
-#define HIST_BLOCKS 16
+#define HIST_BLOCKS LGEMU_HIST_BLOCKS
 #define HIST_BINS   (3 * 256)
-#define HIST_BLOCK  (4 + HIST_BINS * 2) /* u32 index, then R, G and B as LE u16 counts */
+#define HIST_BLOCK  LGEMU_HIST_BLOCK /* u32 index, then R, G and B as LE u16 counts */
+static_assert(HIST_BLOCK == 4 + HIST_BINS * 2);
 /* every 12 frames of the set's usual 120 Hz panel; 50 Hz content (100 Hz, 120 ms) not modelled */
-#define HIST_PERIOD msecs_to_jiffies(100)
+#define HIST_PERIOD msecs_to_jiffies(LGEMU_HIST_PERIOD_MS)
 #define HIST_SWITCH msecs_to_jiffies(200)  /* PRESET to the next update: the set's 232-246 ms */
 #define HIST_FIRST  msecs_to_jiffies(1000) /* how long a read waits for the first data */
 
-/* Each block's rectangle in grid cells (12 UI pixels each): x0, x1, y0, y1, end exclusive.
- * Generated from the doc's region table; every block's cell count is its measured total. */
-static const u8 regions[4][HIST_BLOCKS][4] = {
+/* Each block's rectangle in permille of the picture: x0, x1, y0, y1, end exclusive. The table of
+ * LG's picture analysis (docs/research/video/capture-histogram.md, "The LG algorithm"), 16 blocks
+ * per preset; preset 3 repeats block 13 for entries 14 and 15, which a reader does not use. */
+static const u16 regions[4][16][4] = {
     {
         /* preset 0 */
-        {39, 119, 0, 90},
-        {32, 128, 72, 90},
-        {48, 112, 27, 63},
-        {16, 64, 0, 18},
-        {0, 80, 0, 90},
-        {0, 46, 60, 90},
-        {0, 32, 21, 68},
-        {0, 48, 0, 33},
-        {80, 160, 0, 90},
-        {112, 160, 60, 90},
-        {128, 160, 21, 68},
-        {55, 103, 0, 18},
-        {96, 144, 0, 18},
-        {112, 160, 0, 33},
-        {48, 112, 0, 11},
-        {0, 20, 27, 63},
+        {250, 750, 0, 1000},
+        {200, 800, 800, 1000},
+        {300, 700, 300, 700},
+        {100, 400, 0, 200},
+        {0, 500, 0, 1000},
+        {0, 290, 670, 1000},
+        {0, 200, 240, 760},
+        {0, 300, 0, 375},
+        {500, 1000, 0, 1000},
+        {700, 1000, 670, 1000},
+        {800, 1000, 240, 760},
+        {350, 650, 0, 200},
+        {600, 900, 0, 200},
+        {700, 1000, 0, 375},
+        {300, 700, 0, 126},
+        {0, 130, 300, 700},
     },
     {
         /* preset 1 */
-        {39, 119, 11, 78},
-        {32, 128, 65, 78},
-        {48, 112, 31, 58},
-        {16, 64, 11, 24},
-        {0, 80, 11, 78},
-        {0, 46, 56, 78},
-        {0, 32, 27, 62},
-        {0, 48, 11, 36},
-        {80, 160, 11, 78},
-        {112, 160, 56, 78},
-        {128, 160, 27, 62},
-        {55, 103, 11, 24},
-        {96, 144, 11, 24},
-        {112, 160, 11, 36},
-        {48, 112, 0, 11},
-        {0, 20, 27, 63},
+        {250, 750, 127, 874},
+        {200, 800, 724, 874},
+        {300, 700, 351, 649},
+        {100, 400, 127, 276},
+        {0, 500, 127, 874},
+        {0, 290, 627, 874},
+        {0, 200, 306, 694},
+        {0, 300, 127, 407},
+        {500, 1000, 127, 874},
+        {700, 1000, 627, 874},
+        {800, 1000, 306, 694},
+        {350, 650, 127, 276},
+        {600, 900, 127, 276},
+        {700, 1000, 127, 407},
+        {300, 700, 0, 127},
+        {0, 130, 300, 700},
     },
     {
         /* preset 2 */
-        {49, 109, 0, 90},
-        {44, 115, 72, 90},
-        {56, 103, 27, 63},
-        {32, 67, 0, 18},
-        {20, 80, 0, 90},
-        {20, 55, 60, 90},
-        {20, 44, 21, 68},
-        {20, 56, 0, 33},
-        {80, 138, 0, 90},
-        {103, 138, 60, 90},
-        {115, 138, 21, 68},
-        {62, 97, 0, 18},
-        {91, 127, 0, 18},
-        {103, 138, 0, 33},
-        {48, 112, 0, 11},
-        {0, 20, 27, 63},
+        {315, 685, 0, 1000},
+        {278, 722, 800, 1000},
+        {352, 648, 300, 700},
+        {204, 426, 0, 200},
+        {130, 500, 0, 1000},
+        {130, 345, 670, 1000},
+        {130, 278, 240, 760},
+        {130, 352, 0, 375},
+        {500, 870, 0, 1000},
+        {648, 870, 670, 1000},
+        {722, 870, 240, 760},
+        {389, 611, 0, 200},
+        {574, 796, 0, 200},
+        {648, 870, 0, 375},
+        {300, 700, 0, 127},
+        {0, 130, 300, 700},
     },
     {
         /* preset 3 */
-        {80, 160, 9, 81},
-        {48, 112, 0, 90},
-        {0, 80, 9, 81},
-        {52, 106, 27, 60},
-        {36, 122, 66, 90},
-        {105, 160, 55, 90},
-        {118, 160, 24, 65},
-        {112, 160, 0, 33},
-        {96, 144, 0, 18},
-        {55, 103, 0, 18},
-        {16, 64, 0, 18},
-        {0, 48, 0, 33},
-        {0, 41, 24, 65},
-        {0, 54, 55, 90},
+        {500, 1000, 100, 900},
+        {300, 700, 0, 1000},
+        {0, 500, 100, 900},
+        {330, 670, 300, 670},
+        {230, 770, 740, 1000},
+        {660, 1000, 620, 1000},
+        {740, 1000, 270, 730},
+        {700, 1000, 0, 375},
+        {600, 900, 0, 200},
+        {350, 650, 0, 200},
+        {100, 400, 0, 200},
+        {0, 300, 0, 375},
+        {0, 260, 270, 730},
+        {0, 340, 620, 1000},
+        {0, 340, 620, 1000},
+        {0, 340, 620, 1000},
     },
 };
+
 static const u8 block_count[4] = {16, 16, 16, 14};
 
 static void update(struct work_struct *work);
@@ -129,15 +138,74 @@ static struct {
     .wait = __WAIT_QUEUE_HEAD_INITIALIZER(hist.wait),
 };
 
+/* A permille position on a grid of w points, as LG's analysis rounds it. */
+static unsigned int bound(unsigned int permille, unsigned int w)
+{
+    return (((permille >> 2) * w) & 0xffff) / 250;
+}
+
+/* floor(n / d) for d > 0, also below zero */
+static s32 floor_div(s32 n, s32 d)
+{
+    return n / d - (n % d < 0);
+}
+
+static u8 clamp8(s32 v)
+{
+    return v < 0 ? 0 : v > 255 ? 255 : v;
+}
+
+/* BT.709 limited range YCbCr of one RGBA sample, truncated to 8 bits: Y' = 0.2126 R + 0.7152 G +
+ * 0.0722 B, Y = 16 + 219 Y'/255, Cb = 128 + 224 (B - Y')/(1.8556 * 255), Cr = 128 + 224 (R - Y')/
+ * (1.5748 * 255); the weights in ten-thousandths, so each is one exact division and a floor */
+static void encode(const u8 *p, s32 *y, s32 *cb, s32 *cr)
+{
+    s32 r = p[0], g = p[1], b = p[2];
+    *y = 16 + (219 * (2126 * r + 7152 * g + 722 * b)) / (255 * 10000);
+    *cb = 128 + floor_div(224 * (9278 * b - 2126 * r - 7152 * g), 255 * 18556);
+    *cr = 128 + floor_div(224 * (7874 * r - 7152 * g - 722 * b), 255 * 15748);
+}
+
+/* LG's analysis does not see RGB: its TA reads an NV12 picture from the capture hardware, with the
+ * chroma of each 2 x 2 block repeated and not interpolated, and decodes it to RGB with BT.601
+ * limited range in integers before it counts (docs/research/video/capture-histogram.md, "The LG
+ * algorithm"). Both halves are reproduced here: each sample is encoded as above (the encode is a
+ * fit to measurements on a set, not something seen in the code), keeps its own Y, takes the CbCr
+ * of its block's top-left sample (the capture hardware is unknown; the simplest reading of
+ * "repeated"), and is decoded with the TA's exact formula: arithmetic shifts, clamped to 0..255,
+ * no dither. The result replaces rgba's R, G and B. */
+static void picture_to_rgb(u8 *rgba)
+{
+    unsigned int x, y, i, j;
+    for (y = 0; y < HIST_ROWS; y += 2)
+        for (x = 0; x < HIST_COLS; x += 2) {
+            s32 cb, cr, unused;
+            encode(rgba + (y * HIST_COLS + x) * 4, &unused, &cb, &cr);
+            for (j = y; j < y + 2; j++)
+                for (i = x; i < x + 2; i++) {
+                    u8 *p = rgba + (j * HIST_COLS + i) * 4;
+                    s32 yy, luma, u = cb - 128, v = cr - 128;
+                    encode(p, &yy, &unused, &unused);
+                    luma = 298 * (yy - 16);
+                    p[0] = clamp8((luma + 409 * v + 128) >> 8);
+                    p[1] = clamp8((luma - 100 * u - 208 * v + 128) >> 8);
+                    p[2] = clamp8((luma + 516 * u + 128) >> 8);
+                }
+        }
+}
+
 static void count(u32 layout)
 {
     unsigned int b, x, y;
     memset(hist.next, 0, sizeof(hist.next));
+    picture_to_rgb(hist.rgba);
     for (b = 0; b < block_count[layout]; b++) {
-        const u8 *r = regions[layout][b];
+        const u16 *r = regions[layout][b];
+        unsigned int x0 = bound(r[0], HIST_COLS), x1 = bound(r[1], HIST_COLS);
+        unsigned int y0 = bound(r[2], HIST_ROWS), y1 = bound(r[3], HIST_ROWS);
         u16 *bins = hist.next[b];
-        for (y = r[2]; y < r[3]; y++)
-            for (x = r[0]; x < r[1]; x++) {
+        for (y = y0; y < y1; y++)
+            for (x = x0; x < x1; x++) {
                 const u8 *p = hist.rgba + (y * HIST_COLS + x) * 4;
                 bins[p[0]]++;
                 bins[256 + p[1]]++;
@@ -173,7 +241,7 @@ static void update(struct work_struct *work)
     wake_up_all(&hist.wait);
 }
 
-static void start(bool *started)
+void lgemu_capture_histogram_start(bool *started)
 {
     if (*started)
         return;
@@ -185,6 +253,7 @@ static void start(bool *started)
     }
     mutex_unlock(&hist.lock);
 }
+EXPORT_SYMBOL_GPL(lgemu_capture_histogram_start);
 
 void lgemu_capture_histogram_stop(bool *started)
 {
@@ -196,10 +265,64 @@ void lgemu_capture_histogram_stop(bool *started)
         cancel_delayed_work(&hist.work); /* a running update sees no users and stops */
     mutex_unlock(&hist.lock);
 }
+EXPORT_SYMBOL_GPL(lgemu_capture_histogram_stop);
+
+unsigned int lgemu_capture_histogram_count(u32 preset)
+{
+    return preset < ARRAY_SIZE(block_count) ? block_count[preset] : 0;
+}
+EXPORT_SYMBOL_GPL(lgemu_capture_histogram_count);
+
+int lgemu_capture_histogram_preset(bool *started, u32 preset)
+{
+    if (!*started || preset >= ARRAY_SIZE(block_count))
+        return -EINVAL;
+    mutex_lock(&hist.lock);
+    hist.preset = preset;
+    /* reads keep the old layout until the update this schedules, as on the set */
+    mod_delayed_work(system_long_wq, &hist.work, HIST_SWITCH);
+    mutex_unlock(&hist.lock);
+    return 0;
+}
+EXPORT_SYMBOL_GPL(lgemu_capture_histogram_preset);
+
+/* n blocks of the latest update into buf: each block's index its first word, as the caller put it
+ * there (numbered) or as i; a block the layout does not have is zeros */
+static int put_blocks(u8 *buf, unsigned int n, bool numbered)
+{
+    unsigned int i, k;
+    int ret = 0;
+
+    mutex_lock(&hist.lock);
+    if (!hist.valid)
+        ret = -ENODATA;
+    for (i = 0; i < n && !ret; i++) {
+        u8 *block = buf + i * HIST_BLOCK;
+        u32 index = numbered ? get_unaligned_le32(block) : i;
+        if (index >= HIST_BLOCKS) {
+            ret = -EINVAL;
+            break;
+        }
+        put_unaligned_le32(index, block);
+        for (k = 0; k < HIST_BINS; k++)
+            put_unaligned_le16(index < block_count[hist.layout] ? hist.data[index][k] : 0,
+                               block + 4 + 2 * k);
+    }
+    mutex_unlock(&hist.lock);
+    return ret;
+}
+
+int lgemu_capture_histogram_blocks(bool *started, u8 *buf, unsigned int n)
+{
+    if (!*started || n > HIST_BLOCKS)
+        return -EINVAL;
+    return put_blocks(buf, n, false);
+}
+EXPORT_SYMBOL_GPL(lgemu_capture_histogram_blocks);
 
 static int read_blocks(void __user *ptr, u32 size)
 {
-    unsigned int n = size / HIST_BLOCK, i;
+    unsigned int n = size / HIST_BLOCK;
     long left;
     u8 *buf;
     int ret = 0;
@@ -216,22 +339,7 @@ static int read_blocks(void __user *ptr, u32 size)
         ret = -EFAULT;
         goto out;
     }
-    mutex_lock(&hist.lock);
-    if (!hist.valid)
-        ret = -ENODATA;
-    for (i = 0; i < n && !ret; i++) {
-        u8 *block = buf + i * HIST_BLOCK;
-        u32 index = get_unaligned_le32(block); /* the caller numbers the blocks */
-        unsigned int k;
-        if (index >= HIST_BLOCKS) {
-            ret = -EINVAL;
-            break;
-        }
-        for (k = 0; k < HIST_BINS; k++)
-            put_unaligned_le16(index < block_count[hist.layout] ? hist.data[index][k] : 0,
-                               block + 4 + 2 * k);
-    }
-    mutex_unlock(&hist.lock);
+    ret = put_blocks(buf, n, true); /* the caller numbers the blocks */
     if (!ret && copy_to_user(ptr, buf, size))
         ret = -EFAULT;
 out:
@@ -249,7 +357,7 @@ int lgemu_capture_histogram(bool *started, bool get, u32 id, u32 size, u32 value
         if (get)
             return -EOPNOTSUPP;
         if (id == LGEMU_HIST_START)
-            start(started);
+            lgemu_capture_histogram_start(started);
         else
             lgemu_capture_histogram_stop(started);
         return 0;
@@ -260,14 +368,7 @@ int lgemu_capture_histogram(bool *started, bool get, u32 id, u32 size, u32 value
             preset = value; /* a plain control: the value in place of the pointer */
         else if (size != 4 || get_user(preset, (u32 __user *)ptr))
             return size != 4 ? -EINVAL : -EFAULT;
-        if (!*started || preset >= ARRAY_SIZE(block_count))
-            return -EINVAL;
-        mutex_lock(&hist.lock);
-        hist.preset = preset;
-        /* reads keep the old layout until the update this schedules, as on the set */
-        mod_delayed_work(system_long_wq, &hist.work, HIST_SWITCH);
-        mutex_unlock(&hist.lock);
-        return 0;
+        return lgemu_capture_histogram_preset(started, preset);
     case LGEMU_HIST_DATA:
         if (!get)
             return -EOPNOTSUPP;

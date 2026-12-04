@@ -13,11 +13,10 @@ opens in the system browser. With link lan the URL is the LAN one, for other mac
 cannot reach its own macvlan children, so its browser opens the inspector at the VM's own address,
 shown as "On this host"."""
 
-import threading
 import time
 
 from beanjar import base
-from beanjar.network import inspector, mitmtool
+from beanjar.network import inspector
 from beanjar.vm import settings
 from gi.repository import Gio, GLib, Gtk, Pango
 
@@ -201,7 +200,8 @@ class Panel(Gtk.Box):
         self.lan_row.set_visible(lan)
         if lan:
             self.lan_address.set_text(vm.lan_address() or "Not running")
-        state = inspector.snapshot(vm)
+        backend = self.manager.backend
+        state = backend.inspector_snapshot(vm)
         key = (vm.name if vm else None, vm.pid() if vm else None, state)
         now = time.monotonic()
         if key != self.key:
@@ -214,7 +214,7 @@ class Panel(Gtk.Box):
             return
         self.next_check = now + 5
         self.check_tool()
-        text = inspector.log_tail(vm)
+        text = backend.inspector_log(vm)
         text = text or "No proxy diagnostics yet."
         buffer = self.log.get_buffer()
         if buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), False) != text:
@@ -224,23 +224,25 @@ class Panel(Gtk.Box):
             generation = self.generation
 
             def worker():
-                result = inspector.probe(state)
+                result = backend.inspector_probe(state)
                 GLib.idle_add(self.checked, generation, result)
 
-            threading.Thread(target=worker, daemon=True).start()
+            backend.thread("beanjar-gui-inspector", worker)
 
     def check_tool(self):
-        """mitmtool.check() off the main thread (a new mitmweb's version may need a `mitmweb
+        """mitmtool.check() (Backend.mitm_tool) off the main thread (a new mitmweb's version may need a `mitmweb
         --version`); tool_checked shows the answer."""
         if self.tool_pending:
             return
         self.tool_pending = True
 
+        backend = self.manager.backend
+
         def worker():
-            tool = mitmtool.check()
+            tool = backend.mitm_tool()
             GLib.idle_add(self.tool_checked, tool)
 
-        threading.Thread(target=worker, daemon=True).start()
+        backend.thread("beanjar-gui-mitmtool", worker)
 
     def tool_checked(self, tool):
         self.tool_pending = False

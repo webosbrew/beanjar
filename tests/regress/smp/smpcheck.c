@@ -13,6 +13,18 @@
  * advance, the first and last, and the other callbacks after the feeding stopped (the underrun's
  * report).
  *
+ * Two ABIs, chosen at run time by what libplayerAPIs exports: webOS 3+ (constructor with the name,
+ * Load with a user pointer: the path above) and webOS 1 and 2 (afro's constructor takes nothing,
+ * beehive's the name, Load has no user pointer, there is no FRAMEREADY event). The old path loads
+ * the same payload as WebKit does, takes LOADCOMPLETED as type 21 or 22, feeds the same clip and
+ * sums up the same line with abi=old, how many Feed replies were not Ok and whether it gave up on
+ * one; its type 0 is the playing position (currentTime). What puts the picture on the screen is
+ * what WebKit does: on beehive an ACB client as above; on afro, which has no ACB, the same
+ * luna calls WebKit makes itself (avblock mute, videosinkmanager connect of the media's context,
+ * tv.display setDisplayWindow, unmute at play; blank and disconnect before Unload), through the
+ * library's own luna client. The pipeline's playing event (type 25) waits for the connect. The
+ * judge (tvsuite.judge_smp) reads the callbacks.
+ *
  * Runs as a developer-mode native app (tests/regress/smp/pack.sh): the firmware gives it its app
  * role on the bus, which libplayerAPIs' resource manager client needs. Its directory holds
  * clip.h264 (Annex-B with access unit delimiters). The library is loaded at run time and called
@@ -31,8 +43,9 @@
 #include <syslog.h>
 #include <dlfcn.h>
 #include <pthread.h>
-#include <sys/mman.h>
 #include <wayland-client.h>
+
+#include "wlwindow.h"
 
 struct sstr {
     const char *p;
@@ -40,9 +53,14 @@ struct sstr {
 };
 typedef void (*cb_t)(int type, int64_t num, const char *str, void *data);
 
+typedef void (*ocb_t)(int type, long long num, const char *str);
 static void (*ctor)(void *, const char *);
 static struct sstr (*feed)(void *, const char *);
 static int (*load)(void *, const char *, cb_t, void *);
+/* webOS 1 and 2: the constructor (afro's takes no name; called with one anyway) and Load */
+static void (*ctor_old)(void *, const char *);
+static int (*load_old)(void *, const char *, ocb_t);
+static int old_abi;
 static int (*play)(void *);
 static int (*foreground)(void *);
 static int (*eos)(void *);
@@ -60,6 +78,15 @@ static int (*acb_video_data)(long, const char *, long *);
 static void (*acb_destroy)(long);
 static long acb;
 static void *api;
+/* webOS 1 (no libAcbAPI): WebKit calls the display services itself. libplayerAPIs' own luna client
+ * (smp::LunaServiceClient: its own handle on the bus the library reaches the video sink manager
+ * on) makes the same calls from the app. */
+static void (*luna_ctor)(void *);
+static int (*luna_sync)(void *, const char *, const char *, struct sstr *, int);
+static void *luna;
+static void (*string_ctor)(void *);
+static char luna_ctx[64];
+static void luna_call(const char *uri, const char *fmt, ...);
 #define ACB_MSE        10 /* PLAYER_TYPE_MSE, as ss4s */
 #define ACB_FOREGROUND 1
 #define ACB_UNLOADED   0
@@ -67,13 +94,14 @@ static void *api;
 #define ACB_PLAYING    2
 #define VIDEO_INFO     4 /* STARFISH_EVENT_STR_VIDEO_INFO: to ACB's setMediaVideoData */
 
-#define FPS           30
-#define FRAMEREADY    0
-#define LOADCOMPLETED 0x16
+#define FPS               30
+#define FRAMEREADY        0
+#define LOADCOMPLETED     0x16
+#define LOADCOMPLETED_OLD 21 /* the old library's jump table; its hook special-cases 22 */
 
 static int64_t t0;
 static volatile int loaded, feeding, ended;
-static int ready_fed, ready_back, after;
+static int ready_fed, ready_back, after, feed_bad, feed_gaveup;
 static int64_t ready_first = -1, ready_last = -1;
 
 /* PmLog (libPmLogLib, which libplayerAPIs brings): a plain syslog line from the app's jail does
@@ -110,14 +138,26 @@ static void callback(int type, int64_t num, const char *str, void *data)
         (long long)num, str ? str : "");
     if (type == VIDEO_INFO && acb && str)
         acb_video_data(acb, str, NULL);
-    if (type == LOADCOMPLETED && !loaded) {
+    if ((type == LOADCOMPLETED || (old_abi && type == LOADCOMPLETED_OLD)) && !loaded) {
         long task;
         loaded = 1;
         if (acb) {
             acb_sink_type(acb, 0 /* main */);
             acb_state(acb, ACB_FOREGROUND, ACB_LOADED, &task);
         }
+        if (luna) { /* WebKit's: connect the main sink, the window, then unmute with play */
+            luna_call("luna://com.webos.service.videosinkmanager/connect",
+                      "{\"context\":\"%s\",\"sinkType\":\"MAIN\"}", luna_ctx);
+            luna_call("luna://com.webos.service.tv.display/setDisplayWindow",
+                      "{\"context\":\"%s\",\"fullScreen\":true,\"displayOutput\":"
+                      "{\"positionX\":0,\"positionY\":0,\"width\":1920,\"height\":1080}}",
+                      luna_ctx);
+        }
         say("SMPCHECK play %d", play(api));
+        if (luna)
+            luna_call("luna://com.webos.service.tv.avblock/stopAvMute",
+                      "{\"context\":\"%s\",\"muteOwner\":\"%s\"}", luna_ctx,
+                      getenv("APPID") ? getenv("APPID") : "com.example.smpcheck");
         if (acb)
             acb_state(acb, ACB_FOREGROUND, ACB_PLAYING, &task);
     }
@@ -133,174 +173,9 @@ static void callback(int type, int64_t num, const char *str, void *data)
     }
 }
 
-/* The app's window: transparent, the screen's size. The webOS shell's interfaces are the
- * firmware's own (libwayland-webos-client), whose get_shell_surface request moved (webOS 3: after
- * get_system_pip; 4: first), so its opcode is looked up by name. */
-static struct wl_display *disp;
-static struct wl_compositor *compositor;
-static struct wl_shell *shell;
-static struct wl_shm *shm;
-static struct wl_proxy *webos_shell;
-static const struct wl_interface *webos_shell_if, *webos_surface_if;
-/* webOS 5+ (jhericurl, kisscurl): no ACB; the video plane is an exported window of the app's
- * surface (wl_webos_foreign/wl_webos_exported) and Load is told its id as option.windowId. */
-static struct wl_proxy *webos_foreign, *exported;
-static const struct wl_interface *webos_foreign_if, *webos_exported_if;
-static char window_id[64];
-
-static void global(void *data, struct wl_registry *reg, uint32_t name, const char *iface,
-                   uint32_t ver)
+static void callback_old(int type, long long num, const char *str)
 {
-    (void)data;
-    (void)ver;
-    if (!strcmp(iface, "wl_compositor"))
-        compositor = wl_registry_bind(reg, name, &wl_compositor_interface, 1);
-    else if (!strcmp(iface, "wl_shell"))
-        shell = wl_registry_bind(reg, name, &wl_shell_interface, 1);
-    else if (!strcmp(iface, "wl_shm"))
-        shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
-    else if (webos_shell_if && !strcmp(iface, "wl_webos_shell"))
-        webos_shell = wl_registry_bind(reg, name, webos_shell_if, 1);
-    else if (webos_foreign_if && !strcmp(iface, "wl_webos_foreign"))
-        webos_foreign = wl_registry_bind(reg, name, webos_foreign_if, 1);
-}
-
-static void global_remove(void *data, struct wl_registry *reg, uint32_t name)
-{
-    (void)data;
-    (void)reg;
-    (void)name;
-}
-
-static const struct wl_registry_listener registry_listener = {global, global_remove};
-
-static void ping(void *data, struct wl_shell_surface *ss, uint32_t serial)
-{
-    (void)data;
-    wl_shell_surface_pong(ss, serial);
-}
-
-static void configure(void *data, struct wl_shell_surface *ss, uint32_t edges, int32_t w, int32_t h)
-{
-    (void)data;
-    (void)ss;
-    (void)edges;
-    (void)w;
-    (void)h;
-}
-
-static void popup_done(void *data, struct wl_shell_surface *ss)
-{
-    (void)data;
-    (void)ss;
-}
-
-static const struct wl_shell_surface_listener shell_surface_listener = {ping, configure,
-                                                                        popup_done};
-
-/* wl_webos_exported.window_id_assigned: the compositor names the exported region (version 1,
- * protocol webos-foreign.xml; the listener struct is its single event). */
-static void window_id_assigned(void *data, struct wl_proxy *exp, const char *id, uint32_t type)
-{
-    (void)data;
-    (void)exp;
-    (void)type;
-    snprintf(window_id, sizeof(window_id), "%s", id ? id : "");
-}
-
-static const struct {
-    void (*window_id_assigned)(void *, struct wl_proxy *, const char *, uint32_t);
-} exported_listener = {window_id_assigned};
-
-static void *dispatch(void *display)
-{
-    while (wl_display_dispatch(display) >= 0)
-        ;
-    return NULL;
-}
-
-static int request(const struct wl_interface *iface, const char *name)
-{
-    for (int i = 0; i < iface->method_count; i++)
-        if (!strcmp(iface->methods[i].name, name))
-            return i;
-    return -1;
-}
-
-static int window(const char *appid, int w, int h)
-{
-    void *lib = dlopen("libwayland-webos-client.so.1", RTLD_NOW);
-    if (lib) {
-        webos_shell_if = dlsym(lib, "wl_webos_shell_interface");
-        webos_surface_if = dlsym(lib, "wl_webos_shell_surface_interface");
-        webos_foreign_if = dlsym(lib, "wl_webos_foreign_interface");
-        webos_exported_if = dlsym(lib, "wl_webos_exported_interface");
-    }
-    struct wl_display *display = wl_display_connect(NULL);
-    if (!display) {
-        say("SMPCHECK window: no Wayland display");
-        return -1;
-    }
-    struct wl_registry *reg = wl_display_get_registry(display);
-    wl_registry_add_listener(reg, &registry_listener, NULL);
-    wl_display_roundtrip(display);
-    if (!compositor || !shell || !shm) {
-        say("SMPCHECK window: compositor %p shell %p shm %p", (void *)compositor, (void *)shell,
-            (void *)shm);
-        return -1;
-    }
-    struct wl_surface *surface = wl_compositor_create_surface(compositor);
-    struct wl_shell_surface *ss = wl_shell_get_shell_surface(shell, surface);
-    wl_shell_surface_add_listener(ss, &shell_surface_listener, NULL);
-    wl_shell_surface_set_class(ss, appid);
-    wl_shell_surface_set_toplevel(ss);
-    int get = webos_shell ? request(webos_shell_if, "get_shell_surface") : -1;
-    int prop = webos_surface_if ? request(webos_surface_if, "set_property") : -1;
-    if (get >= 0 && prop >= 0) {
-        struct wl_proxy *ws =
-            wl_proxy_marshal_constructor(webos_shell, get, webos_surface_if, NULL, surface);
-        wl_proxy_marshal(ws, prop, "appId", appid);
-        wl_proxy_marshal(ws, prop, "title", "SMP Check");
-    }
-    /* a transparent ARGB buffer: the video plane below shows through */
-    int stride = w * 4, size = stride * h;
-    char path[] = "/tmp/smpcheck-XXXXXX";
-    int fd = mkstemp(path);
-    if (fd < 0 || ftruncate(fd, size)) {
-        say("SMPCHECK window: no buffer file");
-        return -1;
-    }
-    unlink(path);
-    void *pixels = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (pixels != MAP_FAILED)
-        memset(pixels, 0, size);
-    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
-    struct wl_buffer *buf =
-        wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_ARGB8888);
-    wl_surface_attach(surface, buf, 0, 0);
-    wl_surface_damage(surface, 0, 0, w, h);
-    wl_surface_commit(surface);
-    wl_display_roundtrip(display);
-    disp = display;
-    /* webOS 5+: export a video region of this surface and take the compositor's id for it.
-     * wl_webos_foreign.export_element(wl_webos_exported, wl_surface, type=0 video_object), then
-     * wait for its window_id_assigned event (protocol webos-foreign.xml, both version 1). The
-     * id goes into Load's option.windowId. webOS 3/4 announce no wl_webos_foreign and keep ACB. */
-    if (webos_foreign && webos_exported_if) {
-        int ex = request(webos_foreign_if, "export_element");
-        if (ex >= 0) {
-            exported = wl_proxy_marshal_constructor(webos_foreign, ex, webos_exported_if, NULL,
-                                                    surface, 0u);
-            wl_proxy_add_listener(exported, (void (**)(void))&exported_listener, NULL);
-            for (int i = 0; i < 200 && !window_id[0]; i++)
-                wl_display_roundtrip(display);
-        }
-    }
-    pthread_t t;
-    pthread_create(&t, NULL, dispatch, display);
-    say("SMPCHECK window %dx%d (webOS shell surface %s, exported %s)", w, h,
-        get >= 0 && prop >= 0 ? "yes" : "no", window_id[0] ? window_id : "no");
-    return 0;
+    callback(type, num, str, NULL);
 }
 
 static void acb_callback(long id, long task, long event, long app, long play_state,
@@ -310,12 +185,37 @@ static void acb_callback(long id, long task, long event, long app, long play_sta
         reply ? reply : "");
 }
 
-#define SYM(v, ...)                                                                                \
+static void luna_call(const char *uri, const char *fmt, ...)
+{
+    char body[512];
+    struct sstr reply;
+    va_list ap;
+    if (!luna)
+        return;
+    va_start(ap, fmt);
+    vsnprintf(body, sizeof(body), fmt, ap);
+    va_end(ap);
+    memset(&reply, 0, sizeof(reply));
+    string_ctor(&reply); /* a real (empty) COW std::string: the library assigns the reply to it */
+    int ok = luna_sync(luna, uri, body, &reply, 5);
+    say("SMPCHECK luna %s %d %.200s", uri + 7, ok, reply.p ? reply.p : "");
+}
+
+/* The lookups: SYM both ABIs need (tvsuite.smp_needs reads these lines), NSYM the webOS 3+ ones
+ * and OSYM the webOS 1 and 2 ones (not fatal here: main picks the ABI by which are all there) */
+#define LOOKUP(v, ...)                                                                             \
     do {                                                                                           \
         const char *n_[] = {__VA_ARGS__, NULL};                                                    \
         for (int i_ = 0; n_[i_] && !v; i_++)                                                       \
             *(void **)&v = dlsym(h, n_[i_]);                                                       \
+    } while (0)
+#define NSYM(v, ...) LOOKUP(v, __VA_ARGS__)
+#define OSYM(v, ...) LOOKUP(v, __VA_ARGS__)
+#define SYM(v, ...)                                                                                \
+    do {                                                                                           \
+        LOOKUP(v, __VA_ARGS__);                                                                    \
         if (!v) {                                                                                  \
+            const char *n_[] = {__VA_ARGS__, NULL};                                                \
             say("SMPCHECK no symbol %s", n_[0]);                                                   \
             return 1;                                                                              \
         }                                                                                          \
@@ -355,16 +255,24 @@ int main(int argc, char **argv)
     *(void **)&pmlog = dlsym(RTLD_DEFAULT, "PmLogString_");
     if (!getctx || getctx("smpcheck", &pmctx))
         pmlog = NULL;
-    SYM(ctor, "_ZN17StarfishMediaAPIsC1EPKc");
+    NSYM(ctor, "_ZN17StarfishMediaAPIsC1EPKc");
     SYM(feed, "_ZN17StarfishMediaAPIs4FeedEPKc", "_ZN17StarfishMediaAPIs4FeedB5cxx11EPKc");
-    SYM(load, "_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_");
+    NSYM(load, "_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_PvES2_");
+    OSYM(ctor_old, "_ZN17StarfishMediaAPIsC1EPKc", "_ZN17StarfishMediaAPIsC1Ev");
+    OSYM(load_old, "_ZN17StarfishMediaAPIs4LoadEPKcPFvixS1_E");
+    old_abi = !(ctor && load);
+    if (old_abi && !(ctor_old && load_old)) {
+        say("SMPCHECK no symbol %s", ctor ? "Load" : "StarfishMediaAPIs constructor or Load");
+        return 1;
+    }
+    say("SMPCHECK abi %s", old_abi ? "old" : "new");
     SYM(play, "_ZN17StarfishMediaAPIs4PlayEv");
     SYM(eos, "_ZN17StarfishMediaAPIs7pushEOSEv");
     SYM(foreground, "_ZN17StarfishMediaAPIs16notifyForegroundEv");
     SYM(unload, "_ZN17StarfishMediaAPIs6UnloadEv");
     SYM(media_id, "_ZN17StarfishMediaAPIs10getMediaIDEv");
     const char *appid = getenv("APPID") ? getenv("APPID") : "com.example.smpcheck";
-    window(appid, 1920, 1080);
+    wlw_open(appid, "SMP Check", 1920, 1080, 1, say);
     sleep(1); /* sam and ACB learn the app is in front */
     void *a = dlopen("libAcbAPI.so.1", RTLD_NOW | RTLD_GLOBAL);
     if (a) {
@@ -388,42 +296,59 @@ int main(int argc, char **argv)
     say("SMPCHECK acb %ld (%s)", acb, a ? "libAcbAPI" : "no libAcbAPI.so.1");
 
     api = calloc(1, 8192); /* ss4s's header: 76 + a pointer + 4 KiB of room */
-    ctor(api, NULL);
+    (old_abi ? ctor_old : ctor)(api, NULL);
     /* as ss4s does before Load: uMediaServer's resource manager serves foreground pipelines */
     say("SMPCHECK foreground %d", foreground(api));
     if (acb)
         acb_media_id(acb, media_id(api));
     char payload[2048], wopt[96] = "";
-    if (window_id[0])
-        snprintf(wopt, sizeof(wopt), "\"windowId\":\"%s\",", window_id);
-    snprintf(payload, sizeof(payload),
-             "{\"args\":[{\"mediaTransportType\":\"BUFFERSTREAM\",\"option\":{\"appId\":\"%s\",%s"
-             "\"externalStreamingInfo\":{\"contents\":{\"codec\":{\"video\":\"H264\"},"
-             "\"esInfo\":{\"pauseAtDecodeTime\":true,\"ptsToDecode\":0,\"seperatedPTS\":true},"
-             "\"format\":\"RAW\",\"provider\":\"Chrome\"},\"streamQualityInfo\":true,"
-             "\"audioSync\":true,\"restartStreaming\":false},"
-             "\"transmission\":{\"contentsType\":\"WEBRTC\"},\"needAudio\":false,"
-             "\"queryPosition\":false,\"lowDelayMode\":true,"
-             "\"adaptiveStreaming\":{\"audioOnly\":false,\"maxWidth\":1280,\"maxHeight\":720,"
-             "\"maxFrameRate\":%d}}}]}",
-             appid, wopt, FPS);
-    say("SMPCHECK load %d", load(api, payload, callback, NULL));
+    if (wlw_window_id[0])
+        snprintf(wopt, sizeof(wopt), "\"windowId\":\"%s\",", wlw_window_id);
+    if (old_abi) {
+        /* WebKit's: no audio, the coded size and rate besides */
+        snprintf(payload, sizeof(payload),
+                 "{\"args\":[{\"mediaTransportType\":\"BUFFERSTREAM\",\"option\":{"
+                 "\"appId\":\"%s\",\"adaptiveStreaming\":{},\"externalStreamingInfo\":{"
+                 "\"contents\":{\"codec\":{\"video\":\"H264\"},\"esInfo\":{\"ptsToDecode\":0,"
+                 "\"seperatedPTS\":true,\"videoWidth\":1280,\"videoHeight\":720,"
+                 "\"videoFpsValue\":%d,\"videoFpsScale\":1},\"format\":\"RAW\"}}}}]}",
+                 appid, FPS);
+    } else
+        snprintf(
+            payload, sizeof(payload),
+            "{\"args\":[{\"mediaTransportType\":\"BUFFERSTREAM\",\"option\":{\"appId\":\"%s\",%s"
+            "\"externalStreamingInfo\":{\"contents\":{\"codec\":{\"video\":\"H264\"},"
+            "\"esInfo\":{\"pauseAtDecodeTime\":true,\"ptsToDecode\":0,\"seperatedPTS\":true},"
+            "\"format\":\"RAW\",\"provider\":\"Chrome\"},\"streamQualityInfo\":true,"
+            "\"audioSync\":true,\"restartStreaming\":false},"
+            "\"transmission\":{\"contentsType\":\"WEBRTC\"},\"needAudio\":false,"
+            "\"queryPosition\":false,\"lowDelayMode\":true,"
+            "\"adaptiveStreaming\":{\"audioOnly\":false,\"maxWidth\":1280,\"maxHeight\":720,"
+            "\"maxFrameRate\":%d}}}]}",
+            appid, wopt, FPS);
+    say("SMPCHECK load %d",
+        old_abi ? load_old(api, payload, callback_old) : load(api, payload, callback, NULL));
+    if (old_abi && !acb) {
+        *(void **)&luna_ctor = dlsym(h, "_ZN3smp17LunaServiceClientC1Ev");
+        *(void **)&string_ctor = dlsym(h, "_ZNSsC1Ev");
+        *(void **)&luna_sync = dlsym(h, "_ZN3smp17LunaServiceClient8callSyncEPKcS2_PSsi");
+        const char *id = media_id(api);
+        if (luna_ctor && luna_sync && string_ctor && id) {
+            luna = calloc(1, 256);
+            luna_ctor(luna);
+            say("SMPCHECK luna handle %p", ((void **)luna)[3]);
+            if (!((void **)luna)[3])
+                luna = NULL;
+            snprintf(luna_ctx, sizeof(luna_ctx), "%s", id);
+            luna_call("luna://com.webos.service.tv.avblock/startAvMute",
+                      "{\"context\":\"%s\",\"muteOwner\":\"%s\"}", luna_ctx, appid);
+        }
+        say("SMPCHECK luna client %s (media id %s)", luna ? "started" : "missing", id ? id : "?");
+    }
     /* webOS 5+: place the exported region: source the coded size, destination the whole screen
      * (as ss4s's StarfishResourcePostLoad: SDL_webOSSetExportedWindow; wl_webos_exported.
      * set_exported_window takes a wl_region pair). */
-    if (exported) {
-        struct wl_region *src = wl_compositor_create_region(compositor);
-        struct wl_region *dst = wl_compositor_create_region(compositor);
-        int se = request(webos_exported_if, "set_exported_window");
-        wl_region_add(src, 0, 0, 1280, 720);
-        wl_region_add(dst, 0, 0, 1920, 1080);
-        if (se >= 0)
-            wl_proxy_marshal(exported, se, src, dst);
-        wl_region_destroy(src);
-        wl_region_destroy(dst);
-        if (disp)
-            wl_display_flush(disp);
-    }
+    wlw_place(1280, 720, 1920, 1080);
     long task;
     if (acb)
         acb_window(acb, 0, 0, 1280, 720, 1 /* full screen */, &task);
@@ -449,9 +374,18 @@ int main(int argc, char **argv)
             struct sstr r = feed(api, payload);
             if (r.p && strstr(r.p, "Ok"))
                 break;
+            feed_bad++;
+            if (old_abi && tries >= 300) { /* 3 s of BufferFull or error: the pipeline is stuck */
+                feed_gaveup = 1;
+                break;
+            }
             if (tries % 50 == 0)
                 say("%lld feed %d: %s", (long long)(now_ms() - t0), i, r.p ? r.p : "?");
             usleep(10000);
+        }
+        if (feed_gaveup) {
+            say("SMPCHECK gave up feeding at %d", i);
+            break;
         }
         if (i % FPS == 0)
             say("%lld fed %d pts %llu ms", (long long)(now_ms() - t0), i, pts / 1000000);
@@ -463,23 +397,34 @@ int main(int argc, char **argv)
     ended = 1;
     say("%lld eos %d", (long long)(now_ms() - t0), eos(api));
     sleep(2);
+    if (luna) { /* WebKit's end of a media: blank, disconnect the sink, then unload */
+        luna_call("luna://com.webos.service.tv.avblock/startAvMute",
+                  "{\"context\":\"%s\",\"muteOwner\":\"%s\"}", luna_ctx, appid);
+        luna_call("luna://com.webos.service.videosinkmanager/disconnect", "{\"context\":\"%s\"}",
+                  luna_ctx);
+    }
+    if (acb && old_abi) { /* WebKit's order on webOS 2: the unloaded state, then Unload */
+        acb_state(acb, ACB_FOREGROUND, ACB_UNLOADED, &task);
+        sleep(1); /* ACB's disconnect and mute calls finish first */
+    }
     say("%lld unload %d", (long long)(now_ms() - t0), unload(api));
     if (acb) {
-        acb_state(acb, ACB_FOREGROUND, ACB_UNLOADED, &task);
+        if (!old_abi)
+            acb_state(acb, ACB_FOREGROUND, ACB_UNLOADED, &task);
         acb_destroy(acb);
     }
-    /* webOS 5+: destroy the exported region  */
-    if (exported) {
-        int de = request(webos_exported_if, "destroy");
+    /* webOS 5+: destroy the exported region */
+    if (wlw_exported) {
+        int de = wlw_request(wlw_exported_if, "destroy");
         if (de >= 0)
-            wl_proxy_marshal(exported, de);
-        wl_proxy_destroy(exported);
-        exported = NULL;
+            wl_proxy_marshal(wlw_exported, de);
+        wl_proxy_destroy(wlw_exported);
+        wlw_exported = NULL;
     }
     sleep(1);
     say("SMPCHECK frames=%d fed_ms=%lld frameready=%d first=%lld last=%lld backwards=%d "
-        "after_feed=%d",
+        "after_feed=%d abi=%s feed_bad=%d gaveup=%d",
         count, (long long)fed_ms, ready_fed, (long long)ready_first, (long long)ready_last,
-        ready_back, after);
+        ready_back, after, old_abi ? "old" : "new", feed_bad, feed_gaveup);
     return 0;
 }

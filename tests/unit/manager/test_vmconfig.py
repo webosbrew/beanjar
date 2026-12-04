@@ -223,6 +223,46 @@ def test_configure_hwdec(broken_vm):
     assert "hwdec" not in lib.vm("tv").config
 
 
+def test_tv_volume(path):
+    """audio.tv_volume: follow (the default, not a launcher variable) or ignore."""
+    base_doc = {"firmware": {"directory": "firmware"}}
+    assert "tv_volume" not in config.decode(base_doc)
+    cfg = config.decode(dict(base_doc, audio={"tv_volume": "ignore"}))
+    assert cfg["tv_volume"] == "ignore"
+    assert "tv_volume" not in settings.SETTINGS
+    assert not any("ignore" == v for v in settings.launcher_env(cfg).values())
+    with pytest.raises(base.Error, match="tv_volume=loud: one of follow, ignore"):
+        config.decode(dict(base_doc, audio={"tv_volume": "loud"}))
+    with pytest.raises(base.Error, match="audio.tv_volume must be a string"):
+        config.decode(dict(base_doc, audio={"tv_volume": 1}))
+    path.write_text('[firmware]\ndirectory = "firmware"\n\n[audio]\ntv_volume = "ignore"\n')
+    assert config.peek(path, ["tv_volume"]) == {"tv_volume": "ignore"}
+
+
+def test_set_tv_volume(broken_vm, tmp_path):
+    """set_tv_volume writes audio.tv_volume whether the VM runs or not (follow, the default, is
+    not written out); a running VM's players get it in run/tv-volume at once; a bad value is
+    refused and nothing is written."""
+    lib, toml = broken_vm
+    assert lib.set_tv_volume("tv", "ignore") == "ignore"
+    assert 'tv_volume = "ignore"' in toml.read_text()
+    assert lib.vm("tv").config["tv_volume"] == "ignore"
+    run = tmp_path / "lib" / "vms" / "tv" / "run"
+    assert not (run / "tv-volume").exists()  # not running: the next start writes it
+    before = toml.read_text()
+    with pytest.raises(base.Error, match="tv_volume=loud") as e:
+        lib.set_tv_volume("tv", "loud")
+    assert e.value.key == "tv_volume"
+    assert toml.read_text() == before
+    run.mkdir()
+    with mock.patch.object(library.VM, "alive", return_value=True):
+        assert lib.set_tv_volume("tv", "") == "follow"  # unset: the default
+    assert "tv_volume =" not in toml.read_text()
+    assert (run / "tv-volume").read_text() == "follow\n"
+    settings.write_tv_volume(str(run), "ignore")
+    assert (run / "tv-volume").read_text() == "ignore\n"
+
+
 @pytest.mark.parametrize(
     "guest_kernel, accel, aarch32, userland, why",
     [
@@ -456,6 +496,28 @@ def test_configure_model(broken_vm):
     assert lib.vm("tv").config["model"] == "42LX3QPUA"
     lib.configure("tv", prepare=False, model="")
     assert "model" not in lib.vm("tv").config
+
+
+def test_configure_try_capabilities(broken_vm):
+    """try_capabilities: refused for a capability the board is not wired for, or not one to
+    present; accepted (as an array under hardware) where it may be tried, even one the VM presents
+    anyway; empty unsets it; the launcher gets TRY_CAPABILITIES."""
+    lib, toml = broken_vm
+    before = toml.read_text()
+    with pytest.raises(base.Error, match="try_capabilities mic: .* not wired") as e:
+        lib.configure("tv", prepare=False, try_capabilities="mic")
+    assert e.value.key == "try_capabilities"
+    assert toml.read_text() == before
+    with pytest.raises(base.Error, match="no capability 'camera' to present") as e:
+        lib.configure("tv", prepare=False, try_capabilities="camera")
+    assert e.value.key == "try_capabilities"
+    other = str(toml.parent.parent.parent.parent / "fw2")
+    lib.configure("tv", prepare=False, fw=other, try_capabilities="mic,tuner,mic")
+    assert lib.vm("tv").config["try_capabilities"] == ["mic", "tuner"]
+    assert "[hardware]" in toml.read_text() and "try_capabilities" in toml.read_text()
+    assert settings.launcher_env(lib.vm("tv").config)["TRY_CAPABILITIES"] == "mic,tuner"
+    lib.configure("tv", prepare=False, try_capabilities="")
+    assert "try_capabilities" not in lib.vm("tv").config
 
 
 def test_configure_fixes_saved_bad_broadcast(broken_vm):

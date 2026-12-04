@@ -22,6 +22,5 @@ hal_stock += {
 # libwayland-egl.so.0.1 and libUMP.so.0.1 are wrappers NEEDing libmali.so.0, and nothing NEEDs
 # libUMP. The gl layer's libmali stands in under that SONAME, as on LM21A.
 gl_vendor_gl_soname = 'libmali.so.0'
-gl_es_version = '3.2'
 
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']

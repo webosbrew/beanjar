@@ -41,7 +41,7 @@ else
 	console() { "$TOP/host/scripts/vm-launcher" console "$@"; }
 	get_out() { RUN_DIR=$RUN "$TOP/host/scripts/vm-launcher" get-out "$@"; }
 fi
-KEY=$IDENT/devmode_rsa SOCK=$RUN/console.sock
+KEY=$IDENT/devmode_rsa SOCK=$(readlink -f $RUN/sockets)/console.sock
 if [ -z "${HOST:-}" ]; then
 	HOST=$("$TOP/host/scripts/vm-launcher" config ADDRESS ${VM_DIR:+--dir "$VM_DIR"}) || exit 1
 fi
@@ -167,7 +167,7 @@ if [ -n "$NATIVE_BINARY" ]; then
         pass "native executable ran as prisoner: $r" || fail "native executable: $r"
 fi
 if [ -n "${GRAB:-}" ]; then
-	python3 "$TOP/tests/regress/virgl/dbus-grab.py" --bus "unix:path=$RUN/dbus.sock" "$GRAB" 3 >/dev/null 2>&1 &&
+	python3 "$TOP/tests/regress/virgl/dbus-grab.py" --bus "unix:path=$(readlink -f $RUN/sockets)/dbus.sock" "$GRAB" 3 >/dev/null 2>&1 &&
 		pass "screenshot: $GRAB" || fail "screenshot failed"
 fi
 r=$(dm "luna-send-pub -n 1 luna://com.webos.applicationManager/dev/closeByAppId '{\"id\":\"$APP_ID\"}' </dev/null")

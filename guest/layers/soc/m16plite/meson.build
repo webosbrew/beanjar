@@ -8,7 +8,3 @@
 # hold. rootfs/ holds only the board (etc/emulator/board.cmdline).
 
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
-# The OpenGL ES version of the chip's GPU (gl_es_version), at most which the gl layer's Mesa
-# gives a context: W17M 06.10.55's libmali.so.0.1 is W17H's file (the same md5) and prints "OpenGL
-# ES 3.2 v1.r12p0-04rel0"
-gl_es_version = '3.2'

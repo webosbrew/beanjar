@@ -16,7 +16,7 @@ beanjar.runtime.launch with host/core on PYTHONPATH).
                                    what then
   host/scripts/vm-launcher start|stop|status --dir VM-DIR [words...]    one VM of the manager's layout (below)
   host/scripts/vm-launcher console 'command' [WAIT]   type a line on the serial console, print its output (up to WAIT s)
-  host/scripts/vm-launcher qmp [--dir VM-DIR] 'JSON'   send one QMP command to RUN_DIR/qmp.sock (QMP_SOCK), print
+  host/scripts/vm-launcher qmp [--dir VM-DIR] 'JSON'   send one QMP command to RUN_DIR/sockets/qmp.sock (QMP_SOCK), print
                                    the reply (exit 1 on an error reply), e.g. '{"execute":"query-status"}';
                                    a screendump's filename is written by QEMU, on the VM's host
   host/scripts/vm-launcher put [--dir VM-DIR] PATH...  give a running VM files of the checkout (share.PUT_ALLOWED:
@@ -87,14 +87,16 @@ Env: SAVE_LOGS  0 to skip saving the logs on stop; LOG_TAG names them (default "
             Unset (or "default") selects the default development VM. Each has a slot of its
             own (vm.toml's network.slot), so its ports are on its own address, 127.0.1.<slot>
             (`config ADDRESS`), and instances run side by side.
-     RUN_DIR  where the VM's runtime files go (default: its managed run directory): qemu.pid, console.sock, qmp.sock,
-            viewer-qmp.sock, dbus.sock, dbus-daemon.pid, cursor.sock, video.sock, ir.sock,
-            media-<n>.sock, unit (the unit's name) or launcher.pid (the fallback's session), and
-            share/ (the guest's shares: share.py)
+     RUN_DIR  where the VM's runtime files go (default: its managed run directory): qemu.pid,
+            dbus-daemon.pid, unit (the unit's name) or launcher.pid (the fallback's session), and
+            share/ (the guest's shares: share.py). Its Unix sockets (console.sock, qmp.sock,
+            viewer-qmp.sock, dbus.sock, cursor.sock, video.sock, ir.sock, media-<n>.sock, ...) are
+            in a short directory of their own, which RUN_DIR/sockets links (base.sock_dir): a
+            socket's path may not be longer than 107 bytes, a checkout's or library's may
      LOG_DIR  where the host-side logs go (default: the managed VM logs directory): console.log, webos.log, qemu.out,
             netstub.log and the mode=mitm helpers' logs
      SAVED_LOG_DIR  where logs saved at stop end up (default: the managed VM logs/saved directory)
-Serial console: RUN_DIR/console.sock (`console`; SOCK/LOG for another RUN_DIR, or --dir), log
+Serial console: RUN_DIR/sockets/console.sock (`console`; SOCK/LOG for another RUN_DIR, or --dir), log
 LOG_DIR/console.log. webOS console (hvc0): LOG_DIR/webos.log.
 
 --dir VM-DIR: a VM kept in a directory of its own (the VM manager's layout, host/core/README.md).
@@ -137,12 +139,13 @@ from .. import base, paths
 from ..access import console
 from ..board import nvm, prepare
 from ..devices import rotation
-from ..firmware import cache, facts, probe, targets
+from ..firmware import cache, capability, facts, probe, targets
 from ..guestside import compat, share
 from ..network import netns
 from ..tuner import antenna
+from ..vm import config as vm_config
 from ..vm import identity, keys, library, settings
-from . import hostswap, mediasandbox, poweroff, qemu, runner, unit, vmunits
+from . import hostswap, mediasandbox, poweroff, qemu, runner, sharecmd, unit, vmunits
 
 TREE = paths.TREE
 # Every runtime path of a --dir VM follows its directory, whatever the caller's environment; the
@@ -442,7 +445,9 @@ def run(words, env=None):
     # every parameter boot.conf passes is one the guest's module declares (compat.py), before boot
     try:
         compat.module_params(
-            p.tree, targets.module_params(p.target, derived, vm, p.broadcast), vm_name(p.run_dir)
+            p.tree,
+            targets.module_params(p.target, derived, vm, p.broadcast, p.model, p.presented),
+            vm_name(p.run_dir),
         )
     except compat.Error as e:
         raise Error(str(e)) from None
@@ -462,7 +467,10 @@ def run(words, env=None):
         p.qemu_aarch64 if p.userland == "qemu-user" else None,
         (p.emmc_overlay, p.emmc_table, p.emmc_part_nodes) if p.updatable else None,
         p.model,
+        p.presented,
     )
+    # what the VM presents, for the io commands and the viewer while it runs (capability.vm_presents)
+    capability.write(p.run_dir, p.presented, p.retail_model, p.broadcast)
     info = probe.vm_info(p.target, p.fw, p.fw_name)  # the viewer's window title
     info["layers"] = list(p.layers)  # the viewer's GPU meter: the gl layer is the guest on host GL
     if p.broadcast:
@@ -482,6 +490,10 @@ def run(words, env=None):
         info["media"] = "off"  # no helper decodes: the viewer cores run as with --no-media
     info["beanjar"] = compat.run_info(p.tree)  # the versions, for logs and messages only
     probe.write_vm_info(p.run_dir, info)
+    # whether the players apply the TV's volume level (vm.toml's audio.tv_volume; the checkout's VM,
+    # without one, follows), which they follow in run/tv-volume while it runs (Library.set_tv_volume)
+    tv = vm_config.peek(os.path.join(os.path.dirname(p.run_dir), base.CONFIG), ["tv_volume"])
+    settings.write_tv_volume(p.run_dir, (tv or {}).get("tv_volume") or settings.DEFAULT_TV_VOLUME)
     if p.gpu_backend_argv:
         # the GPU process (beanjar.display.gpu_backend): the vhost-user socket listens before QEMU starts;
         # the child takes QEMU's connection and becomes the backend, which ends with it
@@ -554,8 +566,8 @@ def run(words, env=None):
         # child, which outlives the exec below and ends with this pid, serves it on QEMU's
         # webos.shell port
         start_shell_relay(p)
-    if antenna.has_tuner(p.target):
-        # the antenna (antenna.py), a child that outlives the exec below and ends with this pid
+    if "tuner" in p.presented:
+        # the antenna (antenna.py) of a VM that presents the tuner (capability.py), a child that outlives the exec below and ends with this pid
         helper_env = helper_environment(p.env)
         with open(os.path.join(p.run_dir, "tuner.log"), "ab") as out:
             subprocess.Popen(
@@ -692,7 +704,7 @@ class Bg:
         self.run_dir, self.log_dir = os.path.abspath(run_dir), os.path.abspath(log_dir)
         self.saved = env.get("SAVED_LOG_DIR") or TREE.build("logs")
         self.pidfile = os.path.join(self.run_dir, "qemu.pid")
-        self.sock = os.path.join(self.run_dir, "console.sock")
+        self.sock = base.sock_path(self.run_dir, "console.sock")
         self.log = os.path.join(self.log_dir, "console.log")
         env.update(SOCK=self.sock, LOG=self.log, RUN_DIR=self.run_dir, LOG_DIR=self.log_dir)
         self.unit = env.get("UNIT") or vmunits.vm_unit_name(os.path.dirname(self.run_dir))
@@ -847,9 +859,12 @@ class Bg:
                     os.kill(bus, 15)
                 except OSError:
                     pass
-            for n in ("dbus-daemon.pid", "dbus.sock"):
+            for f in (
+                os.path.join(self.run_dir, "dbus-daemon.pid"),
+                base.sock_path(self.run_dir, "dbus.sock"),
+            ):
                 try:
-                    os.unlink(os.path.join(self.run_dir, n))
+                    os.unlink(f)
                 except FileNotFoundError:
                     pass
 
@@ -872,7 +887,7 @@ class Bg:
             raise Error(f"{self.unit}.service runs another VM ({desc}); stop it first")
         for f in (
             self.sock,
-            os.path.join(self.run_dir, "qmp.sock"),
+            base.sock_path(self.run_dir, "qmp.sock"),
             self.pidfile,
             self.log,
             os.path.join(self.log_dir, "webos.log"),
@@ -896,7 +911,9 @@ class Bg:
                 != 0
             ):
                 raise Error("scripts/build.sh guest failed")
-        # The launcher's paths (qemu.py); the build/ defaults are the same files.
+        # The launcher's paths (qemu.py); the build/ defaults are the same files. The sockets are in
+        # a short directory of their own, linked from RUN_DIR (base.sock_dir).
+        socks = base.make_sock_dir(self.run_dir)
         for k, v in (
             ("CURSOR_SOCK", "cursor.sock"),
             ("VIDEO_SOCK", "video.sock"),
@@ -906,10 +923,8 @@ class Bg:
             ("VIEWER_QMP_SOCK", "viewer-qmp.sock"),
             ("QMP_SOCK", "qmp.sock"),
         ):
-            env[k] = env.get(k) or os.path.join(self.run_dir, v)
-        env["DBUS_ADDR"] = (
-            env.get("DBUS_ADDR") or f"unix:path={os.path.join(self.run_dir, 'dbus.sock')}"
-        )
+            env[k] = env.get(k) or os.path.join(socks, v)
+        env["DBUS_ADDR"] = env.get("DBUS_ADDR") or f"unix:path={os.path.join(socks, 'dbus.sock')}"
         env["NETSTUB_LOG"] = env.get("NETSTUB_LOG") or os.path.join(self.log_dir, "netstub.log")
         env["NETNS_LOG_DIR"] = env.get("NETNS_LOG_DIR") or self.log_dir
         # The inspector's password is not one the unit's environment takes (unit.env_for; systemd-run
@@ -1203,31 +1218,13 @@ def parser():
                 help="after the logs, webOS's own power-off instead of the sync and SIGTERM; exit "
                 "status 4 if QEMU still runs SECONDS after the call",
             )
-    s = sub.add_parser("console", help="type a line on the serial console")
-    s.add_argument("--dir", help="a VM directory: its run/console.sock and logs/console.log")
-    s.add_argument("line")
-    s.add_argument("wait", nargs="?", type=float, default=3.0)
+    sharecmd.add_parsers(sub)  # console, put-out, get-out, rm-out
     s = sub.add_parser("qmp", help="send one QMP command, print the reply")
-    s.add_argument("--dir", help="a VM directory: its run/qmp.sock")
+    s.add_argument("--dir", help="a VM directory: its run/sockets/qmp.sock")
     s.add_argument("command", help='a QMP command, e.g. \'{"execute":"query-status"}\'')
     s = sub.add_parser("put", help="give a running VM files of the checkout (at /host/PATH)")
     s.add_argument("--dir", help="a VM directory: its run/share")
     s.add_argument("paths", nargs="+")
-    s = sub.add_parser(
-        "put-out", help="copy a host file into the VM's out share (at /host/out/DEST)"
-    )
-    s.add_argument("--dir", help="a VM directory: its run/share")
-    s.add_argument("src")
-    s.add_argument("dest", help="the path in the out share")
-    s = sub.add_parser(
-        "get-out", help="copy a regular file of the VM's out share (/host/out/SRC) to DEST"
-    )
-    s.add_argument("--dir", help="a VM directory: its run/share")
-    s.add_argument("src", help="the path in the out share")
-    s.add_argument("dest", nargs="?", default="-", help="a file or directory; - (default): stdout")
-    s = sub.add_parser("rm-out", help="remove files of the VM's out share (/host/out/PATH)")
-    s.add_argument("--dir", help="a VM directory: its run/share")
-    s.add_argument("paths", nargs="+", help="paths in the out share")
     s = sub.add_parser(
         "netns-exec", help="run a command in the running VM's network namespace (link nat)"
     )
@@ -1253,7 +1250,7 @@ def parser():
     facts.add_arguments(s)
     s = sub.add_parser(
         "config",
-        help="print FW, FW_NAME, TARGET, PAKS, TARGETS, RELEASES, FIRMWARE_DIRS, RENDERNODE, IDENTITY or ADDRESS",
+        help="print FW, FW_NAME, TARGET, PAKS, TARGETS, RELEASES, GLES, FIRMWARE_DIRS, RENDERNODE, IDENTITY or ADDRESS",
     )
     s.add_argument(
         "var",
@@ -1264,6 +1261,7 @@ def parser():
             "PAKS",
             "TARGETS",
             "RELEASES",
+            "GLES",
             "FIRMWARE_DIRS",
             "RENDERNODE",
             "IDENTITY",
@@ -1273,7 +1271,8 @@ def parser():
         ),
     )
     s.add_argument(
-        "--target", help="FW, FW_NAME: the firmware of this target (<chip>-<release>), not FW's"
+        "--target",
+        help="FW, FW_NAME: the firmware of this target (<chip>-<release>), not FW's; GLES: of this target",
     )
     s.add_argument(
         "--dir", help="IDENTITY, ADDRESS: of this VM directory, not the development VM's"
@@ -1324,35 +1323,21 @@ def main(argv_=None):
             if lane is not None and Bg(dict(lane)).running():
                 return bg_stop(lane, power_off)  # the INSTANCE's regress lane runs, not its dev VM
             return bg_stop(power_off=power_off)
-        if a.cmd == "console":
-            sock = log = None
-            if a.dir:
-                sock, log = (
-                    os.path.join(a.dir, "run", "console.sock"),
-                    os.path.join(a.dir, "logs", "console.log"),
-                )
-            else:
-                sock = os.environ.get("SOCK") or os.path.join(
-                    TREE.top, os.environ.get("RUN_DIR") or "build", "console.sock"
-                )
-                log = os.environ.get("LOG") or os.path.join(
-                    TREE.top, os.environ.get("LOG_DIR") or "build", "console.log"
-                )
-            sys.stdout.write(console.send(a.line, a.wait, sock, log))
-            return 0
+        if a.cmd in sharecmd.COMMANDS:
+            return sharecmd.run(a, TREE)
         if a.cmd == "qmp":
             if a.dir:
-                sock = os.path.join(os.path.abspath(a.dir), "run", "qmp.sock")
+                sock = base.sock_path(os.path.join(os.path.abspath(a.dir), "run"), "qmp.sock")
             else:
-                sock = os.environ.get("QMP_SOCK") or os.path.join(
-                    TREE.top, os.environ.get("RUN_DIR") or "build", "qmp.sock"
+                sock = os.environ.get("QMP_SOCK") or base.sock_path(
+                    os.path.join(TREE.top, os.environ.get("RUN_DIR") or "build"), "qmp.sock"
                 )
             r = qmp(sock, a.command)
             print(json.dumps(r))
             return 1 if "error" in r else 0
         if a.cmd == "netns-exec":
             return netns_exec(a.dir, a.command)
-        if a.cmd in ("put", "put-out", "get-out", "rm-out", "logs"):
+        if a.cmd in ("put", "logs"):
             if a.dir:
                 vm_dir = os.path.abspath(a.dir)
                 run_dir, saved = os.path.join(vm_dir, "run"), os.path.join(vm_dir, "logs", "saved")
@@ -1363,14 +1348,6 @@ def main(argv_=None):
                 host = share.dirs(run_dir)[2]
                 for rel in share.put(TREE, host, [os.path.abspath(p) for p in a.paths]):
                     print(f"/host/{rel}")
-            elif a.cmd == "put-out":
-                share.place(share.dirs(run_dir)[3], a.dest, a.src)
-                print(f"/host/out/{a.dest}")
-            elif a.cmd == "get-out":
-                share.take(share.dirs(run_dir)[3], a.src, a.dest)
-            elif a.cmd == "rm-out":
-                for rel in a.paths:
-                    share.remove(share.dirs(run_dir)[3], rel)
             else:
                 for d in share.harvest(run_dir, saved, say):
                     print(f"logs saved: {d}")
@@ -1390,12 +1367,19 @@ def main(argv_=None):
                 return facts.run(a)
             except facts.Error as e:
                 raise Error(str(e)) from None
+        if a.cmd == "config" and a.var == "GLES" and not a.target:
+            raise Error("config GLES: needs --target <chip>-<release>")
         if a.cmd == "config" and a.target:
             target = targets.by_name(a.target)
-            if a.var not in ("FW", "FW_NAME") or target is None:
+            if a.var not in ("FW", "FW_NAME", "GLES") or target is None:
                 raise Error(
-                    f"--target {a.target}: only for FW or FW_NAME, of a target this tree boots (config TARGETS)"
+                    f"--target {a.target}: only for FW, FW_NAME or GLES, of a target this tree boots (config TARGETS)"
                 )
+            if a.var == "GLES":
+                # the OpenGL ES version of the target's chip (Soc.gles), which the gl layer's build
+                # caps Mesa at; an empty line for a chip with none
+                print(targets.soc(target).gles or "")
+                return 0
             try:
                 fw, name = TREE.target_firmware(target)
             except ValueError as e:

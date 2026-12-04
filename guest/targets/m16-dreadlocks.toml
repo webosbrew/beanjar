@@ -1,0 +1,57 @@
+models = ["W16M"]
+# tv.capture's video frames: lg115x.ko's de0 fills the frozen VT frame from the viewer, as on M16P
+viewer_capture = true
+
+# W16M dreadlocks (05.70.45, "dreadlocks-digya" 3.4.3, HE_DTV_W16M_AFADATAA, the ATSC build):
+# dreadlocks' paks (named -atsc, which the release's -dvb names resolve to), fstab pins (p28
+# tvservice, p30 otncabi, p31 otycabi, p32 fonts, p33 smartkey, p35 license, p50-p52 the state
+# partitions) and partition names (lginit_app2's partinfo, 52 partitions), and its EEPROM layout:
+# tvservice-atsc's gModelInfoDB, gToolOptionDB, gContinentOptDB and gLastInputInfoDB at W16R's
+# offsets with W16R's marks; its TOOL_OPTION_DB_T carries the input ports after the area options
+# (stExtVideoInputADJ at +48, 15 bytes, stExtAudioInputADJ 11), which a factory programs.
+[release]
+base = "dreadlocks"
+# M16's 3.16.7 kernel (modules.builtin): dreadlocks' list less joydev, nls_iso8859-1, nls_cp949 and
+# ipw, which it does not have, and with the HID drivers ACRUX and Prodikeys/PantherLord (hid-axff,
+# hid-pl) and ftdi_sio, which it has
+peripherals = [
+    "sit",
+    "usbhid", "uhid", "hid-axff", "hid-dr", "hid-logitech", "hid-pl", "hid-sony", "hid-zpff", "xpad",
+    "uvcvideo", "usb-storage", "sd_mod", "vfat", "ntfs3", "fuse", "nls_cp437", "nls_ascii",
+    "nls_utf8", "snd-usb-audio", "cdc-acm", "ftdi_sio", "pl2303", "option", "sierra", "lgfs",
+]
+
+# dreadlocks' records, read from the ATSC build's tvservice
+[release.nvm]
+eeprom = "eeprom"
+records = { pak = "tvservice-atsc", path = "/mnt/lg/tvservice/lgapp/tvservice" }
+modelinfo_offset = 0x924
+modelinfo_mark = 0x20130002
+model_field = [4, 13]
+serial_field = [17, 17]
+tooloption_offset = 0x4E4
+tool_option_words = 9
+tool_option_word_bytes = 4
+tool_option_first = 8
+tool_option_mark = 0x20150625
+continent_offset = 0x1BD4
+continent_table = { symbol = "_aDefineContinent", size = 36 }
+lastinput_offset = 0x1B48
+inputs_field = [48, 26]
+factory_offset = 0x294
+local_key = { word = 3, offset = 18, width = 1, names = ["joystick", "onekey"] }
+debug_status_offset = 0x1A1
+
+# Media APIs seen passing on W16M firmware, scripts/regress --tv --media, the current judges:
+# - audio, web, smp and lgnc in run w1-esplayer-20261203; the NDL ES player in run
+#   w2b-m16-esplayer-20261203, through our stand-in for LG's OpenMAX IL core (OMX.lgesic).
+[capabilities]
+media.audio = "works"
+capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture.so.1 in rootfs.pak, bsppart.pak, fonts.pak, license.pak, otncabi-atsc.pak, otycabi-atsc.pak, smartkey.pak, tvservice-atsc.pak" }
+capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }
+media.ndl1 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, bsppart.pak, fonts.pak, license.pak, otncabi-atsc.pak, otycabi-atsc.pak, smartkey.pak, tvservice-atsc.pak" }
+media.ndl2 = { state = "unsupported", evidence = "no usr/lib/libNDL_directmedia.so.1 or lib/libNDL_directmedia.so.1 in rootfs.pak, bsppart.pak, fonts.pak, license.pak, otncabi-atsc.pak, otycabi-atsc.pak, smartkey.pak, tvservice-atsc.pak" }
+media.web = "works"
+media.smp = "works"
+media.lgnc = "works"
+media.esplayer = "works"

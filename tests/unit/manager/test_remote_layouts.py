@@ -116,3 +116,23 @@ def test_remote_code_takes_names_and_extended_codes():
     for bad in ("0x100", "0xdc00", "LIST"):
         with pytest.raises(base.Error):
             r.code(bad)
+
+
+def test_an_unsent_key_is_an_error_of_that_edge_only():
+    """A front end that could not send an edge (no connection to ir.sock) answers Error.NotSent:
+    beanjar remote press fails with its message, which remote pipe says and goes on after (it does
+    not start with "the display's front end", which ends the pipe)."""
+    from beanjar.display import dbus
+
+    r = pipe.Remote.__new__(pipe.Remote)
+    r.vm, r.ms, r.held = mock.Mock(), 5000, None
+    r.vm.name = "tv"
+    r.conn = mock.Mock()
+    r.conn.call.side_effect = dbus.CallError(
+        "the key was not sent: this front end has no connection to the VM's ir.sock",
+        pipe.SCREENSHOT_NAME + ".Error.NotSent",
+    )
+    with pytest.raises(base.Error) as e:
+        r.edge(0x9F, True)
+    assert str(e.value).startswith("tv: the key was not sent")
+    assert r.held is None

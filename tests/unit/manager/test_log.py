@@ -17,6 +17,8 @@ from unittest import mock
 
 TOP = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(TOP / "host/core"))
+sys.path.insert(0, str(TOP / "tests/lib"))
+import hostfake
 from beanjar.access import remote
 from beanjar.cli import dispatch, forward, main
 
@@ -172,7 +174,11 @@ class LogShowRemote(unittest.TestCase):
             mock.patch.object(remote, "locate", return_value=("pi", "tv")),
             mock.patch.object(remote, "hosts", return_value={"pi": "ssh://pi"}),
             mock.patch.object(
-                remote, "transport", return_value=(0, json.dumps(data).encode(), "")
+                remote,
+                "transport",
+                side_effect=lambda argv, *a, **k: (
+                    hostfake.version_reply(argv) or (0, json.dumps(data).encode(), "")
+                ),
             ) as transport,
         ):
             out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")

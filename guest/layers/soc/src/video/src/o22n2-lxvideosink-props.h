@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* Actual O22N2 33.20.23 gst-inspect contract; inherited GstBaseSink properties omitted. W22O
+/* Actual O22N2 33.20.23 gst-inspect contract; inherited GstBaseSink properties omitted. W21K
+ * kisscurl (LX_REL 21, E60N's) has an unsigned low-delay and low-latency-temp besides. W22O
  * ponytail (LX_REL 25) drops interleaving-type and the thumbnail pair and adds
  * variable-speed-playback; queue (26) adds transfer-until-pts and video-sink-offset. */
 enum {
@@ -21,6 +22,9 @@ enum {
     P_IS_SVP,
     P_LIPSYNC_OFFSET,
     P_LOW_DELAY,
+#if LX_REL == 21
+    P_LOW_LATENCY_TEMP,
+#endif
     P_NON_FLUSHABLE_DISPLAYED_FRAMES,
     P_NON_FLUSHABLE_DROPPED_FRAMES,
     P_PREROLL_PTS,
@@ -71,7 +75,13 @@ static const struct prop_def props[N_PROPS] = {
     {"is-svp", "is-svp", G_TYPE_UINT, 0, NULL, G_PARAM_READWRITE, NULL, 0, 4294967295, TRUE},
     {"lipsync-offset", "lipsync-offset", G_TYPE_UINT, 400, NULL, G_PARAM_READWRITE, NULL, 0,
      4294967295, TRUE},
+#if LX_REL == 21
+    {"low-delay", "low-delay", G_TYPE_UINT, 0, NULL, G_PARAM_READWRITE, NULL, 0, 4294967295, TRUE},
+    {"low-latency-temp", "low-latency-temp", G_TYPE_INT, 0, NULL, G_PARAM_READWRITE, NULL, 0,
+     2147483647, TRUE},
+#else
     {"low-delay", "low-delay", G_TYPE_BOOLEAN, 0, NULL, G_PARAM_READWRITE, NULL, 0, 0, FALSE},
+#endif
     {"non-flushable-displayed-frames", "non-flushable-displayed-frames", G_TYPE_UINT, 0, NULL,
      G_PARAM_READABLE, NULL, 0, 4294967295, TRUE},
     {"non-flushable-dropped-frames", "non-flushable-dropped-frames", G_TYPE_UINT, 0, NULL,

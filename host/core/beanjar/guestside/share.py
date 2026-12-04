@@ -343,6 +343,7 @@ def assemble(
     qemu_aarch64=None,
     emmc=None,
     model=None,
+    presented=None,
 ):
     """Make RUN_DIR/share/host afresh and RUN_DIR/share/out if it is missing (the module's doc), with
     the boot.conf of the firmware target (chip, release) and its layers (resolve_layers' Layers,
@@ -354,7 +355,8 @@ def assemble(
     it chose one; qemu_arm: the interpreter of a USERLAND=qemu-user guest, paths.Tree.qemu_arm, put as /host/qemu-arm and named in boot.conf's USERLAND;
     qemu_aarch64: its 64-bit ARM one on the x86-64 guest kernel, paths.Tree.qemu_aarch64, put as
     /host/qemu-aarch64 and named in USERLAND_AARCH64; emmc: firmware.updatable's whole-disk
-    /dev/mmcblk0 plan, targets.boot_conf's)."""
+    /dev/mmcblk0 plan, targets.boot_conf's; presented: the capabilities the VM presents,
+    targets.boot_conf's)."""
     _share, _vm, host, out = dirs(run_dir)
     _remove(host)
     _mkdirs(os.path.join(host, "out"))
@@ -382,6 +384,7 @@ def assemble(
                 bool(qemu_arm and qemu_aarch64),
                 emmc,
                 model,
+                presented,
             )
         )
     binds = []

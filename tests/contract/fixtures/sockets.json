@@ -1,0 +1,12 @@
+{
+  "note": "the sockets in a VM's socket directory (show --json's socket_dir, base.sock_dir) that another machine opens with ssh -W or ssh -L: beanjar-vnc's four, the guest shell's, the tuner's feed",
+  "sample": {
+    "rfb": "rfb-local.sock",
+    "audio": "audio-local.sock",
+    "video": "video-local.sock",
+    "remote": "remote-local.sock",
+    "shell": "shell.sock",
+    "tuner": "tuner-feed.sock",
+    "run_dir": "run"
+  }
+}

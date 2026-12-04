@@ -16,7 +16,8 @@ HERE = Path(__file__).resolve().parent
 
 @pytest.mark.parametrize("name", ["check-web", "check-viewer"])
 def test_web(name, artefact, run_check):
-    run_check([sys.executable, HERE / f"{name}.py", artefact("vnc")], 90)
+    # check-web runs about 80 s alone, longer in a parallel coverage run
+    run_check([sys.executable, HERE / f"{name}.py", artefact("vnc")], 240)
 
 
 def test_mitm(run_check):

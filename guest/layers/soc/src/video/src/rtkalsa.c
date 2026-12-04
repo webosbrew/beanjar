@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* "rtkalsasink": Realtek's GstRtkAlsaSink (libgstrtkalsa.so, W19P, W20L, W21P) for the emulator.
+/* "rtkalsasink": Realtek's GstRtkAlsaSink (libgstrtkalsa.so, W16P to W21P) for the emulator.
  *
  * The stock sink, a GstRtkAudioBaseSink, plays the OMX audio decoders' PCM (or framed AC-3, E-AC-3,
  * DTS, MPEG-1 passthrough) on ALSA's hw:0,4 and the audio DSP (/dev/rtkaudio), and provides the
@@ -10,7 +10,7 @@
  * (essink.c), as it does PCM and passthrough streams that come straight from a demuxer; it
  * provides a monotonic system clock as the pipeline clock, which the host follows. No ALSA, DSP,
  * reference clock or audio-info context: both ends of the link are ours, and nothing in the
- * replaced graph asks for the context. RTK_REL is the release: 19, 20 or 21. */
+ * replaced graph asks for the context. RTK_REL is the release: 16, 17, 19, 20 or 21. */
 #include <gst/gst.h>
 #include <string.h>
 #include <syslog.h>
@@ -21,7 +21,7 @@ GST_DEBUG_CATEGORY_STATIC(rtkalsa_debug);
 #define GST_CAT_DEFAULT rtkalsa_debug
 
 #ifndef RTK_REL
-#error "RTK_REL: 19, 20 or 21"
+#error "RTK_REL: 16, 17, 19, 20 or 21"
 #endif
 
 #if RTK_REL >= 20
@@ -29,13 +29,24 @@ GST_DEBUG_CATEGORY_STATIC(rtkalsa_debug);
 #else
 #define CHANNELS "2"
 #endif
-/* The stock template (gst-inspect-1.0 of the stock libgstrtkalsa.so) */
-#define RTKALSA_SINK_CAPS                                                                          \
+/* The stock template (gst-inspect-1.0 of the stock libgstrtkalsa.so): W16P's and W17P's take any
+ * PCM, W19P's and later S16LE at 48 kHz */
+#if RTK_REL <= 17
+#define RTKALSA_PCM_CAPS                                                                           \
+    "audio/x-raw, format=(string){ S8, U8, S16LE, S16BE, U16LE, U16BE, S24_32LE, S24_32BE, "       \
+    "U24_32LE, U24_32BE, S32LE, S32BE, U32LE, U32BE, S24LE, S24BE, U24LE, U24BE, S20LE, S20BE, "   \
+    "U20LE, U20BE, S18LE, S18BE, U18LE, U18BE, F32LE, F32BE, F64LE, F64BE }, "                     \
+    "layout=(string)interleaved, rate=(int)[ 1, 2147483647 ], channels=(int)[ 1, 2147483647 ]"
+#else
+#define RTKALSA_PCM_CAPS                                                                           \
     "audio/x-raw, format=(string)S16LE, layout=(string)interleaved, "                              \
-    "rate=(int)48000, channels=(int)" CHANNELS "; audio/x-ac3, framed=(boolean)true; "             \
-    "audio/x-eac3, framed=(boolean)true; audio/x-dts, framed=(boolean)true, "                      \
-    "block-size=(int){ 512, 1024, 2048 }; audio/mpeg, mpegversion=(int)1, "                        \
-    "mpegaudioversion=(int)[ 1, 2 ], parsed=(boolean)true"
+    "rate=(int)48000, channels=(int)" CHANNELS
+#endif
+#define RTKALSA_SINK_CAPS                                                                          \
+    RTKALSA_PCM_CAPS "; audio/x-ac3, framed=(boolean)true; "                                       \
+                     "audio/x-eac3, framed=(boolean)true; audio/x-dts, framed=(boolean)true, "     \
+                     "block-size=(int){ 512, 1024, 2048 }; audio/mpeg, mpegversion=(int)1, "       \
+                     "mpegaudioversion=(int)[ 1, 2 ], parsed=(boolean)true"
 
 /* GstRtkAudioBaseSink's slave-method enum (libgstrtkaudio's, if it is loaded already) */
 static GType slave_method_get_type(void)
@@ -85,6 +96,9 @@ static void gst_rtk_alsa_sink_set_property(GObject *obj, guint id, const GValue 
     GST_OBJECT_UNLOCK(self);
     if (!strcmp(spec->name, "resource-info"))
         es_sink_resource_info(ES_SINK(self), value, "audio-port");
+    else if (!strcmp(spec->name, "buffer-time") || !strcmp(spec->name, "latency-time"))
+        syslog(LOG_INFO, "%s: %s %" G_GINT64_FORMAT " us", GST_OBJECT_NAME(self), spec->name,
+               (gint64)value->data[0].v_int64); /* as g_value_get_int64 reads it (mediaport.c) */
 }
 
 static void gst_rtk_alsa_sink_get_property(GObject *obj, guint id, GValue *value, GParamSpec *spec)

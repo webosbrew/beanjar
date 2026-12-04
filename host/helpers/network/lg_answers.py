@@ -12,13 +12,17 @@ expression searched in the request's path, query left out) match is the answer:
   body     a JSON value, sent compact; or
   text     a string body, with "type" its Content-Type
   type     the Content-Type (application/json;charset=UTF-8 unless given)
+  echo     true: the body is the request itself as text ("Mocked result", the request line as
+           received, every request header in received order, a final newline; never the request
+           body), "type" its Content-Type (text/plain;charset=UTF-8 unless given)
   headers  extra (name, value) pairs
 In strings of body, text and headers: ${now_ms} and ${now_s} are the host's clock (Unix ms and s),
 ${country}, ${country3} and ${ric} the requesting TV's country (alpha-2, alpha-3) and LG's region
 code for it (COUNTRIES, from the request's X-Device-Country, else the SDP host's prefix). A 2xx
 answer also carries X-Server-Time (Unix ms), the TV's clock source "sdp".
 
-No match is DEFAULT, logged as "unknown" in netns-lgmock.log so the path can be added here.
+No match is DEFAULT: a 404 that echoes the request, so whoever sees the response knows it was
+mocked and what was asked, logged as "unknown" in netns-lgmock.log so the path can be added here.
 Shapes are the firmware clients' (docs/dev/architecture/network.md, "LG services").
 
 Python 3 stdlib only, no imports.
@@ -46,9 +50,9 @@ DEFAULT_COUNTRY = "US"
 # country, lg_mock.py --country): the Americas' groups AIC, Europe's and CIS's EIC, the rest KIC
 RIC_BY_GROUP = {"US": "AIC", "BR": "AIC", "EU": "EIC", "CS": "EIC"}
 
-# A path the table does not know: what LG's server answers to an unknown resource, without the
-# server time (LG sends X-Server-Time on success only).
-DEFAULT = {"name": "unknown", "status": 404, "body": {}}
+# A path the table does not know: LG's 404 for an unknown resource, without the server time (LG
+# sends X-Server-Time on success only), with the request echoed as text.
+DEFAULT = {"name": "unknown", "status": 404, "echo": True, "type": "text/plain;charset=UTF-8"}
 
 # Upload policy with every unit off: uploadd (WT1H to queue) schedules a unit only when its "switch"
 # is "on" ("There is no server-side consent for uploading log files." otherwise) and tells rdxd

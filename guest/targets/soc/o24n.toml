@@ -8,3 +8,11 @@ base = "o24"
 # Its only queue firmware is the Japanese ARIB build (W25O 44.00.67), whose model_id.json says
 # ARIB: it boots the Japanese OLED55G5PJB (board-arib.cmdline), from that firmware's own generators.
 broadcast_boards = { atsc = "/etc/emulator/board-atsc.cmdline", dvb = "/etc/emulator/board-dvb.cmdline", arib = "/etc/emulator/board-arib.cmdline" }
+
+# The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
+# gives a context: W25O 33.31.68 and 44.00.67: libmali.so.0.46.0 prints "OpenGL ES 3.2"# The tuners are O24's (soc/o24.toml); its queue firmware is the Japanese ARIB build, whose tuner
+# stack (webos_tv, isdb_dtv_soc, libdil_tu_plugin) is O22's ARIB (soc/o22.toml): two ISDB-T
+# frontends and the A-CAS chip.
+broadcast_params = { atsc = { webos_tv = ["frontends=1", "delsys=11+19+2"] }, arib = { webos_tv = ["frontends=2", "delsys=8,8", "acas=1"] } }
+
+gles = "3.2"

@@ -18,7 +18,7 @@ python3 tests/regress/audio/check-audio.py --make-tone build/check-volume-tone.w
 host/scripts/vm-launcher put-out build/check-volume-tone.wav tone-1k-3s.wav >/dev/null
 host/scripts/vm-launcher put tests/regress/audio/guest-volume.sh >/dev/null
 rm -f build/check-volume.wav
-build/viewer/beanjar-viewer "unix:path=$PWD/build/dbus.sock" --headless --seconds 42 \
+build/viewer/beanjar-viewer "unix:path=$(readlink -f $PWD/build/sockets)/dbus.sock" --headless --seconds 42 --tv-volume follow \
 	--audio-wav build/check-volume.wav > build/check-volume-viewer.log 2>&1 &
 viewer=$!
 sleep 2

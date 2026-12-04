@@ -1,55 +1,31 @@
 models = ["W22O"]
-bring_up = ["W22O"]
-lg_scaler = [3840, 2160]
+lg_scaler = true
 v4l2_capture = true
 de_histogram = true
+
+# What scripts/regress --tv has seen this target do on the Raspberry Pi (KVM, 43.21.89 W22O US):
+# a sound bar over CEC (ARC) and over eARC, the wake word, ES 3.0 on the Pi's V3D under the TV's 3.2,
+# and the tuner: channels tuned by launching Live TV with them, stored, watched, with their tracks.
+[capabilities]
+tuner.atsc = "works"
+tuner.dvb = "works"
+soundbar.cec = "works"
+soundbar.earc = "works"
+mic = "works"
+gles = { state = "works", version = "3.2" }
+media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
+media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, appackage.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, lxboot.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, appackage.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, lxboot.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
+media.audio = "works"
+media.web = "works"
+media.smp = "works"
+media.ndl2 = "works"
+capture.histogram = "works"
 
 [release]
 base = "queue"
 nvm_disks = { nvram = "8M", eeprom = "32K" }
 partmap = "o22-ponytail"
 
-# The tuners, as on ponytail (o22-ponytail.toml; queue 43.21.89 checked live): W22O's global firmware boots the US C2 (soc/o22.toml), whose broadcast stack is
-# W21P's: LG's wfm webos_tv (the stock firmware loads it, webos-tv.service) with the ATSC DTV SoC
-# demodulator under legacy-broadcast-atsc, which reaches the tuner through libdil_tu_plugin
-# (dil_config.json); its compare_dvbfrontend_version wants 2.1, its US board has one frontend
-# (tv.hw: no supportDualTuner nor supportTripleTuner) with atsc_dtv_soc.ko's systems (0b 13 02)
-# and the analog tuner's /dev/video2, and it names the lock's properties as K8LPN's plugin does
-# (soc/k8lpn.toml). dtv_soc brings the signal, the demuxes and the video decoder (/dev/video20).
-[soc]
-base = "o22"
-
-[[soc.modules]]
-name = "lg115x"
-params = [
-    "chip_rev=0x26a0",
-    "ace_rev=0x26a0",
-    "platform=0x2000",
-    "graphic_res=0x07800438",
-    "board_opt=0x02904044",
-    "ucom=1",
-    "gpio_lines=144",
-    "gpio_level=16:1,98:1,21:1,43:1",
-]
-
-[[soc.modules]]
-name = "webos_tv"
-params = [
-    "platform=wfm",
-    "frontends=1",
-    "delsys=11+19+2",
-    "version=2.1.0",
-    "version_cmd=0x68",
-    "answers=0x80:6401",
-    "freq_cmd=0x5d",
-    "status_cmd=0x81",
-    "monitor_cmd=0x71",
-    "specstore_cmd=0x56",
-    "speccheck_cmd=0x55",
-    "strength_cmd=0x60",
-    "quality_cmd=0x61",
-    "atv=2",
-]
-
-[[soc.modules]]
-name = "dtv_soc"
+# The tuners are soc/o22.toml's, per board (the US C2's one ATSC frontend, the global C2's two DVB
+# frontends, the Japanese C2's two ISDB-T); the target needs no words of its own.

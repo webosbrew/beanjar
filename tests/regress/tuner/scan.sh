@@ -72,8 +72,19 @@ source_type() {
 # (W22O queue's ARIB board, a set that already had a channel), as if the stock channel settings app,
 # which takes the front, had not. Closed before each start: the boot launches it while the service
 # is still coming up, after a close made at the beginning. It is launched again for the watch below.
+# The close answers before Live TV's broadcast is released: on W20H a start made at once was
+# stopped by that release a few milliseconds later ("State is changed during next scan", then
+# startAutoScan's "interface call error"), and the pass ended with no tune. So the start waits until
+# Live TV has gone, and a little more for its release.
 close_livetv() {
 	$L luna://com.webos.service.applicationmanager/closeByAppId '{"id":"com.webos.app.livetv"}' </dev/null >/dev/null 2>&1
+	n=0
+	while [ $n -lt 15 ] && $L luna://com.webos.service.applicationmanager/running '{}' </dev/null 2>/dev/null |
+		grep -q '"com.webos.app.livetv"'; do
+		sleep 1
+		n=$((n + 1))
+	done
+	sleep 3
 }
 # a DVB set scans the media its scan channel type names (terrestrial by default, as the first-use
 # wizard leaves it): cable too when the cable pass is kept. legacy-broadcast-atsc answers and keeps

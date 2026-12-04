@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* libgstomx.so: Realtek's gst-omx plugin (W19P, W20L, W21P) for the emulator.
+/* libgstomx.so: Realtek's gst-omx plugin (W16P, W17P, W19P, W20L, W21P) for the emulator.
  *
  * The stock plugin wraps the OpenMAX components omx_vdec and omx_adec (libomx_core.so over
  * Realtek's video and audio CPUs through librpccore): one factory per section of
@@ -16,8 +16,10 @@
  * video/x-raw(memory:dvo) NV12 of the stream's size for video, S16LE 48 kHz stereo for audio. The
  * buffers are the stream's, in ordinary memory, without a DVO meta: only our dvovideosink and
  * rtkalsasink (dvosink.c, rtkalsa.c) take them, and send them to the host. RTK_REL is the release:
- * 19, 20 or 21. The later releases (number1 and on, built as 21) add decoder factories under their
- * earlier names (dec_bin_register). */
+ * 16, 17, 19, 20 or 21. The later releases (number1 and on, built as 21) add decoder factories
+ * under their earlier names (dec_bin_register). W16P's and W17P's gst-omx 1.2.0 names the DVO
+ * memory "memory:directvo", and its GstOMXVideoDec has a signal, "svp-handle" (a gulong), which
+ * libpf connects to; there is no secure video path here, so it is never emitted. */
 #include <gst/gst.h>
 #include <string.h>
 #include <syslog.h>
@@ -30,7 +32,13 @@ GST_DEBUG_CATEGORY_STATIC(omx_debug);
 #define GST_CAT_DEFAULT omx_debug
 
 #ifndef RTK_REL
-#error "RTK_REL: 19, 20 or 21"
+#error "RTK_REL: 16, 17, 19, 20 or 21"
+#endif
+
+#if RTK_REL <= 17
+#define DVO_MEMORY "memory:directvo"
+#else
+#define DVO_MEMORY "memory:dvo"
 #endif
 
 enum omx_kind { OMX_VIDEO_DEC, OMX_AUDIO_DEC };
@@ -90,7 +98,7 @@ static GstCaps *video_raw_caps(GstElement *element, GstCaps *es)
         GST_TYPE_FRACTION, (gint)(info.par_n ? info.par_n : 1), (gint)(info.par_d ? info.par_d : 1),
         "interlace-mode", G_TYPE_STRING,
         info.scan_type == SCAN_INTERLACED ? "interleaved" : "progressive", NULL);
-    gst_caps_set_features(caps, 0, gst_caps_features_new("memory:dvo", NULL));
+    gst_caps_set_features(caps, 0, gst_caps_features_new(DVO_MEMORY, NULL));
     return caps;
 }
 
@@ -157,6 +165,10 @@ static void omx_dec_base_class_init(gpointer g_class, gpointer data)
     if (GPOINTER_TO_INT(data) == OMX_VIDEO_DEC) {
         klass->props = vprops;
         klass->n_props = N_VPROPS;
+#if RTK_REL <= 17
+        g_signal_new("svp-handle", G_TYPE_FROM_CLASS(g_class), G_SIGNAL_RUN_LAST, 0, NULL, NULL,
+                     g_cclosure_marshal_VOID__ULONG, G_TYPE_NONE, 1, G_TYPE_ULONG);
+#endif
     } else {
         klass->props = aprops;
         klass->n_props = N_APROPS;

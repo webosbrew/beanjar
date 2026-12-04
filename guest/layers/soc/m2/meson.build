@@ -34,11 +34,22 @@
 # kernel-mode one too, for mstar-utopia.ko's window decoder (src/libkadaptor/kadaptor-xc.c), answers
 # tv.capture's questions to that user-mode XC and its DIP (kadaptor-capture.c), and
 # answers the DVR key that MStar's TEE would decrypt from the VM's store (kadaptor-pvrkey.c).
+# libhal_vdec_direct, libhal_audio_direct: bsppart's direct decoder and audio output (SONAMEs
+# libhal_vdec_direct.so and libhal_audio_direct.so, files .so.0.1.0 with .so.0 links, NEEDing
+# libkadaptor.so), under the rootfs's stock libdile_vdec_direct.so.1 and libdile_audio_direct.so.1,
+# which libcgl (LGNC's DIRECTVIDEO and DIRECTAUDIO) calls; stock they drive KADP's VDEC and PCM
+# mixers, which the emulator does not have, so LGNC's first video unit was refused: the shims send
+# both streams to the host (src/libhal_direct). The audio HAL numbers ADEC0, ADEC1 and MIXER0 to
+# MIXER7 as 0 to 9 (MAdp_AUDIO_PcmMixer_Open of the index less 2), and libdile_audio_direct refuses
+# an index above 9; W17R's HAL (M2R, which reads this file first) numbers them the same way.
+hal_audio_direct_mixer0 = 2
 hal_stock = {
   'libdile_gal': ['libdile_gal.so.1', 'libdile_gal.so.1.0.2', []],
   'libhal_avd': ['libhal_msd93f2g.so', 'libhal_msd93f2g.so.0.1.0', ['libhal_msd93f2g.so.0', 'libhal_m2.so', 'libhal_m2.so.0'], 'bsppart'],
   'libkadaptor': ['libkadaptor.so', 'libkadaptor.so.0.1.0', [], 'bsppart'],
   'libhal_crypto': ['libhal_crypto.so', 'libhal_crypto.so.0.1.0', ['libhal_crypto.so.0'], 'bsppart'],
+  'libhal_vdec_direct': ['libhal_vdec_direct.so', 'libhal_vdec_direct.so.0.1.0', ['libhal_vdec_direct.so.0'], 'bsppart'],
+  'libhal_audio_direct': ['libhal_audio_direct.so', 'libhal_audio_direct.so.0.1.0', ['libhal_audio_direct.so.0'], 'bsppart'],
 }
 kadaptor_source = ['kadaptor-xc.c', 'kadaptor-capture.c', 'kadaptor-pvrkey.c']
 # Where the media elements (guest/layers/soc/src/video) go: the stock plugins' directory, and which:
@@ -67,7 +78,3 @@ gl_vendor_gl_needs = ['EGL', 'GLESv2', 'GLESv1_CM']
 
 # this chip's part of the soc layer, after its base's (guest/layers/soc/meson.build)
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
-# The OpenGL ES version of the chip's GPU (gl_es_version), at most which the gl layer's Mesa
-# gives a context: W16R 05.70.50: bsppart's libmali.so.0.1 prints "OpenGL ES 2.0", "OpenGL ES GLSL ES 1.00"
-# (Mali Utgard)
-gl_es_version = '2.0'

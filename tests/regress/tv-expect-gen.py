@@ -5,16 +5,20 @@
 from each supported target's firmware (as scripts/regress picks it: the host's firmware collections, firmware_dirs,
 the default firmware first), read with unsquashfs from its paks:
 
-  tests/regress/tv-expect-gen.py [--target TARGET]... [--fw NAME]... [--table decode]... [-o DIR]
+  tests/regress/tv-expect-gen.py [--target TARGET]... [--fw NAME]... [--table web|ndl|smp|...]... [-o DIR]
 
 For each target: the release (etc/starfish-release), the broadcast standard of its paks, connman's online
 check (etc/connman/main.conf), for every check of luna-info whether the firmware has it, with
-the evidence, the stock app of each of the apps step's roles (apps_of), and for the decode step
+the evidence, the stock app of each of the apps step's roles (apps_of), and for the web step
 each case's codecs as the stock decoder elements, umediaserver's capability table and (MSE) the
-web engine claim them (decode_of; and whether the engine ends an MSE stream without audio at all,
+web engine claim them (web_of; and whether the engine ends an MSE stream without audio at all,
 mse_audio_eos_of), and for the smp step whether the StarfishMediaAPIs library exports what
-tests/regress/smp/smpcheck.c looks up (smp_of), and for the histogram step whether libvtcapture has
-working histogram calls and the vtCaptureTestSuite to run them in (histogram_of). A check is
+tests/regress/smp/smpcheck.c looks up (smp_of), for the ndl step which of the direct media APIs'
+libraries export what tests/regress/ndl looks up and the firmware ships the libraries LGNC's
+loads by name (ndl_of, missing_loads), and for the histogram step whether libvtcapture has
+working histogram calls and the vtCaptureTestSuite to run them in (histogram_of), and the stock
+media plugin files with what gstcool.conf picks of them (media_files_of: the soc layer's stand-ins
+are checked against them by tests/unit/regress/test_media_files.py and the checklist). A check is
 expected (present) unless the firmware shows it absent:
   service  no role (usr/share/ls2/roles, luna-service2/roles.d: allowedNames) or services.d file
            (Name=) provides the name; the tv.* services are tvservice's (targets.TVSERVICE's pak) where
@@ -832,9 +836,13 @@ def tee_of(fw, pak_order, target):
         node = "no module of the chip's guest/targets/soc row has tee=1, so the VM has no /dev/tee0"
     if init:
         node += f"; the firmware's own {', '.join(init)} opens /dev/tee0"
+    # the TAs a chip module stands in for behind the bare device open there: not judged as absent
+    standin = targets.standin_tas(targets.by_name(target)) if bare else []
+    if standin:
+        node += f"; the chip's module stands in for {', '.join(standin)}"
     row = dict(
         clients=clients,
-        tas=sorted(set(tas)),
+        tas=sorted(set(tas) - set(standin)),
         source=src,
         node=bool(module or bare),
         node_source=node,
@@ -905,14 +913,12 @@ def audio_of(fw, provs, tvpak):
             else f"no master/getVolume in {'rootfs.pak:/' + perms if loc else 'the firmware (no ' + perms + ')'}"
         ),
     )
-    aplay, alsa_hw = alsa_of(fw)
     return dict(
         service=tvsuite.AUDIO_SERVICE,
         api=api,
         webaudio=web,
         readback=readback,
-        aplay=aplay,
-        alsa_hw=alsa_hw,
+        alsa_hw=alsa_of(fw),
     )
 
 
@@ -993,33 +999,12 @@ SYSTEM_PA = "etc/pulse/system.pa"
 
 
 def alsa_of(fw):
-    """The audio step's ALSA rows: aplay (alsa-utils') to ALSA's default where the firmware's
-    asound.conf makes pcm.!default the pulse plugin, and aplay to the PCM of PulseAudio's
-    pcm_output (system.pa's module-alsa-sink device=hw:C,D), absent ones cited."""
+    """The audio step's ALSA row: aplay (alsa-utils') to the PCM of PulseAudio's pcm_output
+    (system.pa's module-alsa-sink device=hw:C,D), an absent one cited."""
     player = fw.find("usr/bin/aplay")
     if not player:
-        why = "no usr/bin/aplay (alsa-utils' player) in the firmware"
-        return dict(present=False, source=why), dict(present=False, source=why)
+        return dict(present=False, source="no usr/bin/aplay (alsa-utils' player) in the firmware")
     who = f"player {player[0]}:/{player[1]}"
-    loc = fw.find(ASOUND_CONF)
-    text = fw.read(*loc).decode("latin-1") if loc else ""
-    m = re.search(r"^\s*pcm\.!default\s*\{([^}]*)\}", text, re.M)
-    if not loc:
-        aplay = dict(
-            present=False, source=f"no {ASOUND_CONF}: ALSA's default is not the pulse plugin"
-        )
-    elif not m or not re.search(r"^\s*type\s+pulse\b", m.group(1), re.M):
-        aplay = dict(
-            present=False, source=f"{loc[0]}:/{ASOUND_CONF}: pcm.!default is not of type pulse"
-        )
-    else:
-        dev = re.search(r"^\s*device\s+(\S+)", m.group(1), re.M)
-        aplay = dict(
-            present=True,
-            source=f"{loc[0]}:/{ASOUND_CONF}: pcm.!default type pulse"
-            + (f", device {dev.group(1)}" if dev else "")
-            + f"; {who}",
-        )
     loc = fw.find(SYSTEM_PA)
     text = fw.read(*loc).decode("latin-1") if loc else ""
     hw = None
@@ -1045,15 +1030,16 @@ def alsa_of(fw):
             device=hw,
             source=f"{loc[0]}:/{SYSTEM_PA}: pcm_output is module-alsa-sink device={hw}; {who}",
         )
-    return aplay, alsa_hw
+    return alsa_hw
 
 
-# The decode step (tvsuite.DECODE_CASES): what the firmware's media stack claims for each codec,
+# The web step (tvsuite.WEB_CASES): what the firmware's media stack claims for each codec,
 # from the elements the stock pipeline builds: gst-omx's codec sections in /etc/xdg/gstomx.conf (MStar, Realtek), else LG's decoder
 # bin's sink pad caps (vdecsink on h13/m14, omx_lxvideodec on m16p, lxvideodec on o22) and its
-# audio decoder's (adecsink, audio_dec, lgaudiodec on o22); where umediaserver has a codec
+# audio decoder's (adecsink, audio_dec, lgaudiodec on o22, lxaudiodec on o20n and e60n); where umediaserver has a codec
 # capability table, it must list the codec too. From webOS 8 on, Realtek's sections carry the
-# decoder instance (omxh264dec1). AV1 is keyed by the host's decoder for it, libdav1d.
+# decoder instance (omxh264dec1); MediaTek's (W15L) carry the vendor after "omx" (omxmtkh264dec,
+# omxmtkaacdec: VENDOR_SECTION). AV1 is keyed by the host's decoder for it, libdav1d.
 GSTOMX_CONF = "etc/xdg/gstomx.conf"
 CODEC_JSON = "etc/umediaserver/device_codec_capability_config.json"
 LG_VIDEO_DEC = (
@@ -1061,15 +1047,34 @@ LG_VIDEO_DEC = (
     "usr/lib/gstreamer-1.0/libgstlxvdecbin-1.0.so",
     "usr/lib/gstreamer-1.0/libgstlxvideodec-1.0.so",
     "usr/lib/gstreamer-1.0/libgstlxvideodec.so",
+    # W15H: omx_lxvideodec in LG's gst-omx plugin, beside omx_lxvideosink (no gstomx.conf)
+    "usr/lib/gstreamer-1.0/libgstomx-1.0.so",
 )
 LG_AUDIO_DEC = (
     "mnt/lg/res/lglib/gstreamer-1.0/libgstadecsink-1.0.so",
     "usr/lib/gstreamer-1.0/libgstadecsink-1.0.so",
     "usr/lib/gstreamer-1.0/libgstaudiodec-1.0.so",
     "usr/lib/gstreamer-1.0/libgstlgaudiodec.so",
+    "usr/lib/gstreamer-1.0/libgstlxaudiodec.so",
 )
+# The stock media plugin files ([media_files], media_files_of): the vendor's hardware decoders and
+# sinks in the GStreamer plugin directories of the rootfs (LG_VIDEO_DEC's and LG_AUDIO_DEC's
+# directories), by name: LG's LX elements under each generation's names (W18H's _new audio plugins
+# too), the vendors' gst-omx (LG's on H15, MStar's, Realtek's, MediaTek's), MStar's and Realtek's
+# sinks, Realtek's scaler, MediaTek's audio decoder bin. LG's other hardware plugins (MJPEG
+# decoder, encoder, tiled2linear, Realtek's rvdec and rvsink) are not here: gstcool.conf neither
+# ranks them nor makes them a default sink.
+GST_PLUGIN_DIRS = ("usr/lib/gstreamer-1.0", "mnt/lg/res/lglib/gstreamer-1.0")
+MEDIA_PLUGIN = re.compile(
+    r"libgst(lxvdecbin|adecsink|lxvideodec|lxvideosink|audiodec|audiosink|lgaudiodec|lgaudiosink"
+    r"|lxaudiodec|lxaudiosink|omx|mvsink|masink|dvo|directvo|rtkalsa|rvscale|mtkaudiodecodebin)"
+    r"(_new)?(-1\.0)?\.so"
+)
+# LG's GStreamer reads etc/gst/gstcool.conf: [rank] overrides element ranks, [default_sink] names
+# the video and audio sinks its players build
+GSTCOOL_CONF = "etc/gst/gstcool.conf"
 # codec: (gst-omx sections, the caps media type in LG's pad template, umediaserver's names)
-DECODE_CODECS = {
+WEB_CODECS = {
     "h264": (("omxh264dec",), b"video/x-h264", ("H.264",)),
     "hevc": (("omxhevcdec", "omxh265dec"), b"video/x-h265", ("HEVC", "H.265")),
     "vp9": (("omxvp9dec",), b"video/x-vp9", ("VP9",)),
@@ -1079,6 +1084,16 @@ DECODE_CODECS = {
     "opus": (("omxopusdec",), b"audio/x-opus", ("OPUS", "Opus")),
 }
 AUDIO_CODECS = {"aac", "opus"}
+# a gst-omx section of WEB_CODECS's name n: "omx", MediaTek's "mtk" or nothing, the rest of n, an
+# instance number or nothing
+VENDOR_SECTION = r"omx(?:mtk)?{}\d*"
+
+
+def omx_section(name):
+    """The pattern of gstomx.conf sections for the gst-omx factory name ("omxh264dec")."""
+    return VENDOR_SECTION.format(re.escape(name[3:]))
+
+
 DEMUX = {
     "file.h264": "libgstisomp4.so",
     "file.hevc": "libgstisomp4.so",
@@ -1090,7 +1105,7 @@ DEMUX = {
 
 
 def codec_claims(fw):
-    """{codec: (claimed, source)} of DECODE_CODECS from the firmware's decoder elements and
+    """{codec: (claimed, source)} of WEB_CODECS from the firmware's decoder elements and
     umediaserver's capability table."""
     out = {}
     conf = fw.find(GSTOMX_CONF)
@@ -1105,12 +1120,10 @@ def codec_claims(fw):
             names = {c.get("name") for k in ("videoCodecs", "audioCodecs") for c in d.get(k) or []}
         except ValueError:
             names = None
-    for codec, (secs, caps, json_names) in DECODE_CODECS.items():
+    for codec, (secs, caps, json_names) in WEB_CODECS.items():
         audio = codec in AUDIO_CODECS
         if conf:
-            hit = sorted(
-                x for x in sections if any(re.fullmatch(re.escape(n) + r"\d*", x) for n in secs)
-            )
+            hit = sorted(x for x in sections if any(re.fullmatch(omx_section(n), x) for n in secs))
             ok, src = (
                 bool(hit),
                 (
@@ -1153,9 +1166,104 @@ def codec_claims(fw):
     return out
 
 
+def gstcool_of(text):
+    """({element: rank} of [rank], {kind: element} of [default_sink]) of a gstcool.conf's text."""
+    import configparser
+
+    cp = configparser.ConfigParser(strict=False, interpolation=None)
+    cp.optionxform = str
+    cp.read_string(text)
+    ranks = {}
+    for k, v in cp.items("rank") if cp.has_section("rank") else ():
+        try:
+            ranks[k] = int(v)
+        except ValueError:
+            pass
+    sinks = dict(cp.items("default_sink")) if cp.has_section("default_sink") else {}
+    return ranks, sinks
+
+
+def media_files_of(fw):
+    """The [media_files] table: the stock media plugin files (MEDIA_PLUGIN) of the rootfs's plugin
+    directories (stock: each with the decoders and sinks gstcool.conf ranks (ranks, as it ranks
+    them) and the default sinks (sinks) whose names are strings of the file), gstcool.conf's default
+    sinks, a default sink no stock media file names (unplaced), and the elements the players pick
+    (picks): the default sinks, the video and audio decoder gstomx.conf has for H.264 and AAC where
+    there is one (in the stock gst-omx file), else the decoder gstcool.conf ranks highest that a
+    stock file names (an AAC one before a generic one). tests/unit/regress/test_media_files.py
+    compares the stock files with the soc layer's (tests/regress/lib/mediafiles.py); the checklist's
+    media item looks at them in the guest."""
+    files = fw.files("rootfs.pak")
+    stock = sorted(
+        p
+        for p in files
+        if os.path.dirname(p) in GST_PLUGIN_DIRS and MEDIA_PLUGIN.fullmatch(os.path.basename(p))
+    )
+    # WT1H's, WT1M's and W15M's libgstomx-1.0.so holds the OMX elements libgstlxvdecbin-1.0.so's bin
+    # builds inside it (omx_lxvideodec, omx_lxvideosink: the bin's strings); the vdecsink stand-in
+    # replaces the bin, and their audio, LGNC and HTML media pass with the gst-omx file stock
+    stock = [
+        p
+        for p in stock
+        if not (
+            os.path.basename(p) == "libgstomx-1.0.so"
+            and os.path.join(os.path.dirname(p), "libgstlxvdecbin-1.0.so") in files
+        )
+    ]
+    out = {"stock": []}
+    conf = fw.find(GSTCOOL_CONF, ["rootfs.pak"])
+    ranks, sinks = gstcool_of(fw.read(*conf).decode("latin-1")) if conf else ({}, {})
+    ranks = {k: v for k, v in ranks.items() if re.search(r"(dec|sink)$", k)}
+    if conf:
+        out["gstcool"] = f"{conf[0]}:/{GSTCOOL_CONF}"
+        out["default_sink"] = sinks or None
+    held = {}
+    # gst-omx registers a factory per gstomx.conf section: those it names whether or not the plugin
+    # has the name as a string (W15L's omxmtkaudiosink is not one)
+    omx = fw.find(GSTOMX_CONF, ["rootfs.pak"])
+    sections = re.findall(r"^\[(\S+)\]", fw.read(*omx).decode("latin-1"), re.M) if omx else []
+    for p in stock:
+        loc = fw.find(p, ["rootfs.pak"])
+        data = fw.read(*loc) if loc else b""
+        gstomx = re.fullmatch(r"libgstomx(-1\.0)?\.so", os.path.basename(p))
+        names = [
+            e
+            for e in sorted(set(ranks) | set(sinks.values()))
+            if b"\0" + e.encode() + b"\0" in data or (gstomx and e in sections)
+        ]
+        for e in names:
+            held.setdefault(e, []).append(p)
+        out["stock"].append(
+            dict(
+                path=p,
+                ranks={e: ranks[e] for e in names if e in ranks} or None,
+                sinks=[e for e in names if e in sinks.values()] or None,
+            )
+        )
+    out["unplaced"] = sorted(set(sinks.values()) - set(held)) or None
+    picks = {f"{k}_sink": v for k, v in sinks.items() if k in ("video", "audio")}
+    omx_file = next(
+        (p for p in stock if re.fullmatch(r"libgstomx(-1\.0)?\.so", os.path.basename(p))), None
+    )
+    for kind, pattern, generic in (
+        ("video_dec", omx_section("omxh264dec"), r"\w*videodec"),
+        ("audio_dec", omx_section("omxaacdec"), r"aac_audiodec|audio_?dec"),
+    ):
+        hit = next((s for s in sections if re.fullmatch(pattern, s)), None) if omx_file else None
+        if hit is None:
+            ranked = [e for e in held if e in ranks and ranks[e] > 0 and re.fullmatch(generic, e)]
+            # the highest rank; at a tie the codec's own decoder (aac_audiodec) before audio_dec
+            ranked.sort(key=lambda e: (-ranks[e], not e.startswith("aac"), e))
+            hit = ranked[0] if ranked else None
+        if hit:
+            picks[kind] = hit
+    out["picks"] = picks or None
+    return out
+
+
 # MSE in the web engine (WEB_ENGINES): its JavaScript API (Chromium's and W15M's MediaSource,
 # WT1H's prefixed WebKitMediaSource; addSourceBuffer either way), and for each source buffer
-# (MSE_BUFFERS: the MIME type and codec string tests/regress/video/make-clips.sh --decode gives the
+# (MSE_BUFFERS: the MIME type and codec string tests/regress/video/make-clips.sh --web gives the
 # page) whether the engine takes it. Chromium (CBE) decides that in media::StreamParserFactory: its
 # table of SupportedTypeInfo {type, parser factory, CodecInfo list}, each CodecInfo's first member
 # the codec pattern base::MatchPattern compares the codec string with; a type it does not list
@@ -1363,14 +1471,14 @@ def mse_audio_eos_of(fw):
     return None
 
 
-def decode_of(fw, mse):
-    """The decode step's row: {case: {present, source}} per tvsuite.DECODE_CASES, absent where the
+def web_of(fw, mse):
+    """The web step's row: {case: {present, source}} per tvsuite.WEB_CASES, absent where the
     container's demuxer, the video or audio decoder's claim, or (MSE) the engine's is missing; mse is
     mse_of's claims."""
     claims = codec_claims(fw)
     audio_eos = mse_audio_eos_of(fw)
     row = {}
-    for case, path, vc, ac in tvsuite.DECODE_CASES:
+    for case, path, vc, ac in tvsuite.WEB_CASES:
         why, src = [], []
         if path == "file":
             demux = fw.find("usr/lib/gstreamer-1.0/" + DEMUX[case])
@@ -1418,6 +1526,24 @@ def smp_of(fw):
     if defined is None:
         return dict(present=True, source=f"{label}: its dynamic symbols could not be read")
     missing = tvsuite.smp_missing(defined, needs)
+    if missing and any(s.startswith("_ZN17StarfishMediaAPIs") for s in defined):
+        # the class with another ABI (webOS 1 and 2): the app drives it when it has that ABI's names
+        _, old_needs = tvsuite.smp_needs(abi="old")
+        old_missing = tvsuite.smp_missing(defined, old_needs)
+        if not old_missing:
+            return dict(
+                present=True,
+                abi="old",
+                driven=True,
+                source=f"{label} exports no {', '.join(missing)}, but all {len(old_needs)} "
+                "StarfishMediaAPIs symbols of the webOS 1 and 2 ABI the app looks up",
+            )
+        return dict(
+            present=True,
+            driven=False,
+            missing=old_missing,
+            source=f"{label} exports no {', '.join(old_missing)}: {tvsuite.SMP_OLD_ABI}",
+        )
     if missing:
         return dict(
             present=False, missing=missing, source=f"{label} exports no {', '.join(missing)}"
@@ -1426,6 +1552,97 @@ def smp_of(fw):
         present=True,
         source=f"{label} exports all {len(needs)} StarfishMediaAPIs symbols the app looks up",
     )
+
+
+def ndl_of(fw):
+    """The ndl step's row: for each direct media API of tests/regress/ndl (tvsuite.NDL_APIS), whether the
+    firmware's library of it (the one the API's file of ndlcheck dlopens) exports a name of each of
+    that file's SYM() lookups."""
+    row = {}
+    for api, _src in tvsuite.NDL_APIS:
+        lib, needs = tvsuite.ndl_needs(api)
+        loc = fw.find(f"usr/lib/{lib}") or fw.find(f"lib/{lib}")
+        if not loc:
+            row[api] = dict(
+                present=False, source=f"no usr/lib/{lib} or lib/{lib} in {', '.join(fw.paks)}"
+            )
+            continue
+        label = f"{loc[0]}:/{loc[1]}"
+        defined = exports(fw.read(*loc))
+        if defined is None:
+            row[api] = dict(present=True, source=f"{label}: its dynamic symbols could not be read")
+            continue
+        missing = tvsuite.smp_missing(defined, needs)
+        absent = missing_loads(fw, fw.read(*loc)) if not missing and api in NDL_LOADS else []
+        row[api] = (
+            dict(present=False, missing=missing, source=f"{label} exports no {', '.join(missing)}")
+            if missing
+            else dict(
+                present=False,
+                source=f"{label} loads {', '.join(absent)}, which the firmware does not ship",
+            )
+            if absent
+            else dict(
+                present=True,
+                source=f"{label} exports all {len(needs)} {tvsuite.NDL_TITLES[api]} symbols the app looks up",
+            )
+        )
+    return row
+
+
+# The direct media APIs whose library loads its own dependencies by name when it starts: LGNC's
+# LGNC_PLUGIN_Initialize dlopens each library of a table (LGNC_DL_Initialize, RTLD_NOW, each with
+# the symbols it looks up there) and fails on any one missing, as on webOS 5, whose
+# liblgncopenapi.so.2.4.0 still loads libjson-c.so.2 where the firmware has json-c 4 only. Its
+# other table (libraries preloaded RTLD_LAZY, a plain list of names) may miss some: it goes on.
+NDL_LOADS = ("lgnc",)
+SONAME = re.compile(rb"lib[\w+-]+(?:\.[\w+-]+)*?\.so\.\d+(?:\.\d+)*")
+
+
+def required_loads(data):
+    """The versioned library names (lib*.so.N) a library dlopens with a table of the symbols it
+    looks up there: a data word with the name's address followed by one with a table of string
+    addresses, not by another library name (a plain list of names) nor 0."""
+    try:
+        from elftools.elf.elffile import ELFFile
+
+        segs = [
+            (g["p_vaddr"], g["p_offset"], g["p_filesz"])
+            for g in ELFFile(io.BytesIO(data)).iter_segments()
+            if g["p_type"] == "PT_LOAD"
+        ]
+    except Exception:
+        return []
+    code = Code(data)
+    out = []
+    for m in re.finditer(rb"(?<=\0)lib[\w+.-]+\.so\.\d+(?:\.\d+)*(?=\0)", data):
+        if not SONAME.fullmatch(m.group()):
+            continue
+        va = next((v + m.start() - o for v, o, size in segs if o <= m.start() < o + size), None)
+        if va is None:
+            continue
+        for ref in re.finditer(re.escape(va.to_bytes(4, "little")), data):
+            if ref.start() % 4:
+                continue
+            nxt = int.from_bytes(data[ref.start() + 4 : ref.start() + 8], "little")
+            count = int.from_bytes(data[ref.start() + 8 : ref.start() + 12], "little")
+            if not 0 < count < 1024:  # {name, symbols, their count, handle}
+                continue
+            # the table's first entry: {the slot dlsym fills, the symbol's name} (LGNC's), or the
+            # name first
+            words = [code.word(nxt), code.word(nxt + 4)] if nxt else []
+            names = [code.cstr(w) for w in words if w]
+            if any(n and re.fullmatch(r"[A-Za-z_]\w*", n) for n in names):
+                out.append(m.group().decode())
+                break
+    return out
+
+
+def missing_loads(fw, data):
+    """The shared objects a library loads that are in none of the firmware's paks (usr/lib, lib):
+    its DT_NEEDED entries and the libraries it dlopens with a table of symbols (required_loads)."""
+    names = set(needed(data)) | set(required_loads(data))
+    return sorted(n for n in names if not (fw.find(f"usr/lib/{n}") or fw.find(f"lib/{n}")))
 
 
 VTCAPTURE = "usr/lib/libvtcapture.so.1"
@@ -1604,6 +1821,155 @@ def no_signal_blank(fw, pak_order):
     )
 
 
+# Live TV's (and the input apps') own answer to a screensaver nobody asked it for: inputcommon's
+# DisplayVideoModel.qml watches tvpower's state, and closeScreenSaver() ends a saver with turnOnScreen
+# unless isScreenSaverRequested() (its own DVR, live-zoom or hybrid/DMOST/IBB savers). A plain
+# turnOnScreenSaver at Home is therefore declined (a client's NACK) or ended again at once.
+SAVER_MODEL = "usr/palm/applications/com.webos.app.inputcommon/qml/Model/DisplayVideoModel.qml"
+# The OLED screen saver manager (webOS 5): whenever the state is Screen Saver and a window the
+# compositor reports full screen is playing (com.webos.media's playState "playing", or
+# utp.broadcast's getScreenSaverStatus windowStatus "unblocked", whatever the signal), it logs
+# "full screen playing : <window>" and calls tvpower's turnOnScreen (release "Screen Saver"); it does
+# not ask who started the saver. The saver closes Home (the compositor's userActivityExpired), Live
+# TV under it comes back full screen and re-tunes, and its window is unblocked again.
+SAVER_MANAGER = "usr/sbin/screenmanager"
+
+
+def screensaver_of(fw, pak_order=None):
+    """The screensaver step's row: gate true where the input apps' model ends a saver that is not
+    its own (closeScreenSaver calls turnOnScreen unless isScreenSaverRequested; the cases that
+    function accepts are in the evidence), else false with the reason; screenmanager true where
+    the OLED screen saver manager ends any saver over a full-screen playing window
+    (screenmanager_ends)."""
+    row = saver_gate(fw, pak_order)
+    sm = screenmanager_ends(fw, pak_order)
+    row["screenmanager"] = bool(sm)
+    if sm:
+        row["source"] += f"; {sm}"
+    return row
+
+
+def screenmanager_ends(fw, pak_order=None):
+    """The evidence that the firmware's screenmanager ends a Screen Saver over a full-screen playing
+    window (its "full screen playing" log and its turnOnScreen call), or None."""
+    loc = fw.find(SAVER_MANAGER, pak_order)
+    if not loc:
+        return None
+    data = fw.read(*loc)
+    if b"full screen playing" not in data or b"/power/turnOnScreen" not in data:
+        return None
+    return (
+        f"{loc[0]}:/{loc[1]} ends a Screen Saver with tvpower's turnOnScreen when a full-screen "
+        'window plays ("full screen playing")'
+    )
+
+
+def saver_gate(fw, pak_order=None):
+    """gate and source of the screensaver row (screensaver_of)."""
+    loc = fw.find(SAVER_MODEL, pak_order)
+    if not loc:
+        return dict(gate=False, source=f"no {SAVER_MODEL} in {', '.join(fw.paks)}")
+    label = f"{loc[0]}:/{loc[1]}"
+    text = fw.read(*loc).decode(errors="replace")
+    close = re.search(r"function closeScreenSaver\(\)\s*\{(.*?)\n\s*\}", text, re.S)
+    req = re.search(r"function isScreenSaverRequested\(\)\s*\{(.*?)\n    \}", text, re.S)
+    if not close or not req:
+        return dict(
+            gate=False, source=f"{label} has no closeScreenSaver and isScreenSaverRequested"
+        )
+    if "isScreenSaverRequested() === true) return" not in close.group(1) or (
+        "turnOnScreen()" not in close.group(1)
+    ):
+        return dict(gate=False, source=f"{label}: closeScreenSaver does not end a saver by itself")
+    cases = re.findall(r"\.(\w*[sS]creenSaver\w*)\)", req.group(1))
+    return dict(
+        gate=True,
+        source=f"{label}: closeScreenSaver ends a saver with turnOnScreen unless "
+        f"isScreenSaverRequested() ({', '.join(dict.fromkeys(cases)) or 'no case'})",
+    )
+
+
+# lginput2's answer to btmngr's Prepare Suspend (W21O 03.70.05 lost it): lginput2 registers with
+# btmngr's Bluetooth service list, and btmngr acks tvpowerd's Prepare Suspend only after every
+# registered service answered. lginput2 answers with xpa_wbs_gap_responseBtPrepareSuspendDone, which
+# older builds call from the callback that xpa_power_registerPrepareSuspendSubscribe registers (and
+# the disconnect-check thread that callback starts), and newer ones (W22H) from the power state
+# callback's own suspend code. A build where the subscribe function is never called and nothing else
+# calls the answer cannot answer.
+INPUT_DAEMON = "usr/sbin/lginput2"
+PREPARE_SUBSCRIBE = "xpa_power_registerPrepareSuspendSubscribe"
+PREPARE_ANSWER = "xpa_wbs_gap_responseBtPrepareSuspendDone"
+PREPARE_CALLBACK_FUNCS = (
+    "xpa_power_registerPrepareSuspendCallback",
+    "_xpa_power_checkDisconnectThread",
+)
+_BRANCH = r"\b(?:bl|blx|b|bl\.w|blx\.w|b\.w)\s+{:x}\b"
+
+
+def _function_ranges(data):
+    """[(address, size, name)] of the ELF's functions (.dynsym and .symtab), thumb bit cleared."""
+    from elftools.elf.elffile import ELFFile
+
+    elf = ELFFile(io.BytesIO(data))
+    out = set()
+    for name in (".dynsym", ".symtab"):
+        sec = elf.get_section_by_name(name)
+        for sym in sec.iter_symbols() if sec else ():
+            if sym["st_info"]["type"] == "STT_FUNC" and sym["st_value"]:
+                out.add((sym["st_value"] & ~1, sym["st_size"], sym.name))
+    return sorted(out)
+
+
+def standby_of(fw, pak_order=None):
+    """The standby step's row: lginput2_prepare_suspend false where this lginput2 has the
+    Prepare Suspend subscribe function and nothing calls it, and the only callers of its answer to
+    btmngr are that callback's own (PREPARE_CALLBACK_FUNCS), so it never answers btmngr's wait; else
+    true. source is the evidence."""
+    loc = fw.find(INPUT_DAEMON, pak_order)
+    if not loc:
+        return dict(
+            lginput2_prepare_suspend=True, source=f"no {INPUT_DAEMON} in {', '.join(fw.paks)}"
+        )
+    label = f"{loc[0]}:/{loc[1]}"
+    data = fw.read(*loc)
+    try:
+        code = Code(data)
+        subscribe, answer = code.symbol(PREPARE_SUBSCRIBE), code.symbol(PREPARE_ANSWER)
+        funcs = _function_ranges(data)
+    except Exception:  # not a 32-bit ARM ELF with symbols
+        subscribe = answer = None
+    if not subscribe or not answer:
+        return dict(
+            lginput2_prepare_suspend=True,
+            source=f"{label} has no {PREPARE_SUBSCRIBE} and {PREPARE_ANSWER}",
+        )
+    dis = code.disassemble().splitlines()
+
+    def callers(target):
+        pat = re.compile(_BRANCH.format(target[0]))
+        return [int(line.split(":")[0], 16) for line in dis if pat.search(line)]
+
+    def owner(addr):
+        return next((n for v, size, n in funcs if v <= addr < v + max(size, 1)), None)
+
+    subscribed = callers(subscribe)
+    others = [a for a in callers(answer) if owner(a) not in PREPARE_CALLBACK_FUNCS]
+    if subscribed or others:
+        return dict(
+            lginput2_prepare_suspend=True,
+            source=f"{label}: {PREPARE_SUBSCRIBE} is called from "
+            f"{', '.join(f'{a:#x}' for a in subscribed) or 'nowhere'}, {PREPARE_ANSWER} is called from "
+            f"{', '.join(f'{a:#x}' for a in others) or 'nowhere outside the callback'}",
+        )
+    return dict(
+        lginput2_prepare_suspend=False,
+        source=f"{label}: {PREPARE_SUBSCRIBE} ({subscribe[0]:#x}) exists and nothing calls it, and "
+        f"{PREPARE_ANSWER} is called only from {' and '.join(PREPARE_CALLBACK_FUNCS)}, so lginput2 "
+        "never answers tvpower's Prepare Suspend, yet registers with btmngr's Bluetooth service "
+        "list: btmngr waits for it while Bluetooth is powered",
+    )
+
+
 def apps_of(fw, pak_order):
     """{role: row} of the apps step (tvsuite.APP_ROLES): the first of the role's app ids with a
     usr/palm/applications/<id>/appinfo.json in the target's paks (its title, type and main), webOS 1
@@ -1703,11 +2069,12 @@ def uhd_of(target, fw_dir, bins):
     from beanjar.board import lls
 
     p = targets.by_name(target)
-    line = targets.board_broadcast(p, fw_dir)
-    board = f"the {line} board" if line else "the board"
+    model = targets.board_model(p, fw_dir)
+    line = targets.board_broadcast(p, fw_dir, model=model)
+    board = f"the {model} board" if model else f"the {line} board" if line else "the board"
     reads = f"{where} answers UHD from {UHD_CONFIG} (requestUHD; UD: true)"
     try:
-        hw, _, _ = lls.tvconfig(fw_dir, p, [lls.board_cmdline(p, broadcast=line)])[0]
+        hw, _, _ = lls.tvconfig(fw_dir, p, [lls.board_cmdline(p, broadcast=line, model=model)])[0]
     except lls.Error as e:
         return dict(
             value=None, value_source=f"{reads}; the firmware's hw-option-gen did not run: {e}"
@@ -1841,9 +2208,13 @@ def target_row(target, fw_name, fw_dir):
         apps=apps_of(fw, pak_order),
         tee=tee_of(fw, pak_order, target),
         audio=audio_of(fw, provs, tvpak),
-        decode=decode_of(fw, mse_of(fw)),
+        web=web_of(fw, mse_of(fw)),
         smp=smp_of(fw),
+        ndl=ndl_of(fw),
         histogram=histogram_of(fw),
+        screensaver=screensaver_of(fw, pak_order),
+        standby=standby_of(fw, pak_order),
+        media_files=media_files_of(fw),
     )
 
 
@@ -1857,7 +2228,21 @@ Hand edits are fine for fixes across many targets (sed, scripts), but the genera
 of truth: make the same change there, or regenerate the file."""
 
 # the tables in this order, the rest by name after them; [sources] last
-TABLES = ("release", "online", "checks", "apps", "tee", "audio", "decode", "smp", "histogram")
+TABLES = (
+    "release",
+    "online",
+    "checks",
+    "apps",
+    "tee",
+    "audio",
+    "web",
+    "smp",
+    "ndl",
+    "histogram",
+    "screensaver",
+    "standby",
+    "media_files",
+)
 LINE = 100  # a longer list has one item a line
 
 
@@ -1901,7 +2286,7 @@ def toml_table(name, table):
 
 def expect_text(target, row):
     """A target's row of the expected table as its TOML file: the facts, a table for each part
-    of it (one line a check, decode case or app part), and the checks' evidence in [sources]."""
+    of it (one line a check, web case or app part), and the checks' evidence in [sources]."""
     row = dict(row)
     checks, sources = {}, {}
     for cid, spec in (row.get("checks") or {}).items():
@@ -1950,7 +2335,15 @@ def write_expect(directory, target, row):
 
 
 # --table: the tables that can be made on their own (their checks cite no [sources] entry)
-TABLE_ROWS = {"decode": lambda fw: decode_of(fw, mse_of(fw)), "histogram": histogram_of}
+TABLE_ROWS = {
+    "web": lambda fw: web_of(fw, mse_of(fw)),
+    "histogram": histogram_of,
+    "screensaver": screensaver_of,
+    "standby": standby_of,
+    "ndl": ndl_of,
+    "smp": smp_of,
+    "media_files": media_files_of,
+}
 
 
 def replace_tables(directory, target, fw_name, fw, names):

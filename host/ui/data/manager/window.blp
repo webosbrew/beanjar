@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The VM manager's window (beanjar_ui/manager/gui.py): a header bar with the actions, the VM list in a
-// sidebar, the VMs running elsewhere below it, read-only (or, with neither, a status page),
+// sidebar (under its search bar, filtered by the funnel button's menu), the VMs running elsewhere below it, read-only (or, with neither, a status page),
 // beside the selected VM's details (Summary, Console, Output), and toasts for the results. The actions are the window's (win.start, ...; gui.Manager
 // adds them and sets their sensitivity); the header's buttons, its menus and the list's context
 // menu (vm_context_menu) name them. The header has New VM (+), the title (the library's path in its
@@ -55,6 +55,13 @@ template $ManagerWindow: Adw.ApplicationWindow {
           icon-name: "list-add-symbolic";
           tooltip-text: "New VM";
           action-name: "win.new";
+        }
+
+        [start]
+        Gtk.MenuButton filter_button {
+          icon-name: "funnel-symbolic";
+          tooltip-text: "Filter VMs";
+          // its menu (Machine, State) is built in Python (gui.Manager.update_filter_menu)
         }
 
         [start]
@@ -129,11 +136,48 @@ template $ManagerWindow: Adw.ApplicationWindow {
             max-sidebar-width: 360;
             sidebar-width-fraction: 0.3;
 
-            sidebar: Gtk.ScrolledWindow {
-              hscrollbar-policy: never;
+            sidebar: Gtk.Box {
+              orientation: vertical;
 
-              Gtk.Box {
-                orientation: vertical;
+              // Ctrl+F, or typing into the list (gui.Manager sets the window as its key capture
+              // widget): matches a VM's name, firmware and platform; Escape closes and clears it
+              Gtk.SearchBar search_bar {
+                child: Gtk.SearchEntry search_entry {
+                  hexpand: true;
+                  placeholder-text: "Search VMs";
+
+                  accessibility {
+                    label: "Search VMs";
+                  }
+                };
+              }
+
+              // "N of M VMs" while the list is filtered (gui.Manager.update_filter_state)
+              Gtk.Label filter_summary {
+                visible: false;
+                xalign: 0;
+                margin-top: 6;
+                margin-bottom: 2;
+                margin-start: 18;
+                margin-end: 12;
+
+                styles [
+                  "caption",
+                  "dimmed",
+                ]
+              }
+
+              Gtk.Stack list_stack {
+                vexpand: true;
+
+                Gtk.StackPage {
+                  name: "list";
+
+                  child: Gtk.ScrolledWindow {
+                    hscrollbar-policy: never;
+
+                    Gtk.Box {
+                      orientation: vertical;
 
                 Gtk.ListBox vm_list {
                   activate-on-single-click: false;
@@ -176,6 +220,32 @@ template $ManagerWindow: Adw.ApplicationWindow {
                       "navigation-sidebar",
                     ]
                   }
+                }
+                    }
+                  };
+                }
+
+                Gtk.StackPage {
+                  name: "nomatch";
+
+                  child: Adw.StatusPage nomatch {
+                    icon-name: "funnel-symbolic";
+                    title: "No VMs Match";
+                    description: "Nothing fits the search and filters.";
+
+                    child: Gtk.Button clear_filters {
+                      label: "Clear Filters";
+                      halign: center;
+
+                      styles [
+                        "pill",
+                      ]
+                    };
+
+                    styles [
+                      "compact",
+                    ]
+                  };
                 }
               }
             };
@@ -302,6 +372,7 @@ menu main_menu {
 menu vm_menu {
   section {
     item ("_Settings…", "win.settings")
+    item ("Take Screens_hot", "win.screenshot")
   }
 
   section {
@@ -339,6 +410,7 @@ menu vm_context_menu {
 
   section {
     item ("Se_ttings…", "win.settings")
+    item ("Take Screens_hot", "win.screenshot")
   }
 
   section {

@@ -18,11 +18,16 @@ indent-style = "space"
 # tree's imports have always sorted them with the third-party ones.
 select = ["I", "F401"]
 
+[tool.ruff.lint.isort]
+# tests/lib/scratch.py, imported by name: without this a checkout's ignored scratch/ directory makes
+# it first-party there and third-party in a clean clone, and the two sort it differently
+known-third-party = ["scratch"]
+
 [tool.pytest.ini_options]
-# The test tiers (docs/dev/guides/testing.md): tests/unit needs no build and no firmware,
-# tests/integration the host build's outputs. tests/regress is the VM boot suite
+# The test tiers (docs/dev/guides/testing.md): tests/unit and tests/contract need no build and
+# no firmware, tests/integration the host build's outputs. tests/regress is the VM boot suite
 # (scripts/regress), not collected here.
-testpaths = ["tests/unit", "tests/integration"]
+testpaths = ["tests/unit", "tests/contract", "tests/integration"]
 # importlib: test modules of the same name in different areas, and no rootdir on sys.path
 # (tests/conftest.py puts host/core and tests/lib there); no .pytest_cache in the tree.
 addopts = "--import-mode=importlib -p no:cacheprovider -ra"

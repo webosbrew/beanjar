@@ -15,8 +15,9 @@
  * webos.media.<WEBOS_MEDIA_PORTS-1> for as long as it runs (READY->PAUSED to PAUSED->READY), the
  * first one that is free (a port is open in one guest process at a time), opened as
  * /dev/lg/webos.media.<n> (the initramfs's nodes, which a native app's jail has too). On the host
- * each port is a QEMU chardev socket, build/media-<n>.sock, read by the viewer, which decodes with
- * libavcodec and shows the video under the OSD at the scaler window of include/webos-video.h.
+ * each port is a QEMU chardev socket, build/sockets/media-<n>.sock, read by the viewer, which
+ * decodes with libavcodec and shows the video under the OSD at the scaler window of
+ * include/webos-video.h.
  *
  * The port is a byte stream of messages, little-endian: a header, then `size` payload bytes. A
  * session starts with OPEN; CAPS, BUFFER, STATE, FLUSH and EOS follow in stream order; CLOSE ends

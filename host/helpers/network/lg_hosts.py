@@ -118,7 +118,7 @@ CLASSES = (
     # Endpoint table rows for Home content (cdpsvc, nudge, homeprv, ... on lgtvcommon.com, the
     # ngfts static files on lge.com), store and LG Account (lgappstv.com, lgwebostv.com),
     # IBIS (ibs.*) and the rest of LG's own domains: answered by lg_sdp.py too, with no content
-    # (the answer lg_answers.py has for the path, else 404 with an empty JSON object).
+    # (the answer lg_answers.py has for the path, else a 404 that echoes the request).
     {
         "class": "lg",
         "mock": "answer",
