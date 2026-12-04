@@ -285,7 +285,7 @@ def placeholders(s, top, fw, state):
     """s with the fake tree's paths as placeholders (the VM's socket directory, which a hash of its
     run directory names, as @SOCKS@), and each layer image's key (layerimage.key: of the tree's
     modes, which the umask decides) as @KEY@."""
-    s = re.sub(re.escape(base._sock_parent()) + "/[0-9a-f]{10}", "@SOCKS@", s)
+    s = re.sub(re.escape(base.sock_parent()) + "/[0-9a-f]{10}", "@SOCKS@", s)
     s = s.replace(top, "@TOP@").replace(fw, "@FW@").replace(state, "@STATE@")
     return re.sub(r"layer-images/[0-9a-f]{64}\.sqfs", "layer-images/@KEY@.sqfs", s)
 

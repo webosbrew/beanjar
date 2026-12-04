@@ -16,7 +16,11 @@ refuses another."""
 import json
 import os
 import re
+import secrets
 import shlex
+import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -282,6 +286,171 @@ def ensure_master(name, uri):
     which leaves it for PERSIST seconds)."""
     if control(uri, "check")[0] != 0:
         shell(name, uri, "true", timeout=LIST_TIMEOUT)
+
+
+def write_private(path, data):
+    """data in path, owner-only, replaced whole (a concurrent run never reads half a file)."""
+    part = f"{path}.{os.getpid()}"
+    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        os.fchmod(f.fileno(), 0o600)
+        f.write(data)
+    os.replace(part, path)
+
+
+FORWARD_HOST = "127.0.0.1"  # where a TCP forward listens here
+FORWARD_TRIES = 3  # ports tried (a free port may be taken before ssh binds it)
+FORWARD_RECORD = ".forward"  # in a run's record directory: what to cancel should beanjar die
+CLEANUP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+SOCKET_PREFIX = "fwd-"  # a Unix-socket forward's local socket: fwd-PID-RANDOM.sock
+
+
+def free_port():
+    """A port of FORWARD_HOST that nothing listens on now."""
+    with socket.socket() as s:
+        s.bind((FORWARD_HOST, 0))
+        return s.getsockname()[1]
+
+
+def cancel(uri, spec):
+    """Cancels the forward spec of the shared connection to the host of uri, the signals that end
+    a run held off meanwhile (a second Ctrl-C does not leave it half done). A connection that is
+    gone has no forward left to cancel: failures are not reported."""
+    held = signal.pthread_sigmask(signal.SIG_BLOCK, CLEANUP_SIGNALS)
+    try:
+        control(uri, "cancel", "-L", spec)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, held)
+
+
+def unlink(path):
+    """The file at path removed, if there is one (a forward's local socket: ssh leaves it behind
+    when the forward is cancelled or its connection ends, and a stale one makes the next forward
+    to that path fail)."""
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def socket_path():
+    """A fresh path for a Unix-socket forward's local end: in the user's short socket directory
+    (a socket path may not be longer than 107 bytes)."""
+    return os.path.join(
+        base.sock_parent(make=True), f"{SOCKET_PREFIX}{os.getpid()}-{secrets.token_hex(3)}.sock"
+    )
+
+
+class Forward:
+    """`with Forward(host, uri, address, to_port, record) as port`: FORWARD_HOST:port here reaches
+    address:to_port on host until the block ends (with to_port None, address is a Unix socket
+    there). With unix=True, `as path` is a Unix socket here, a fresh one in the user's socket
+    directory (mode 0600), that reaches the Unix socket address there: no TCP port at all. The
+    forward is added to the host's shared connection (started first if it is not running: ssh -O
+    forward) and cancelled at the end (ssh -O cancel); a Unix socket's local file is removed before
+    the forward is made and after it is cancelled. record, a file, names it first, for sweep_homes
+    to cancel it (and remove the socket) should beanjar be killed outright."""
+
+    def __init__(self, host, uri, address, to_port, record=None, unix=False):
+        if unix and to_port is not None:
+            raise ValueError("a Unix-socket forward has no port")
+        self.host, self.uri, self.address, self.to_port = host, uri, address, to_port
+        self.record, self.unix = record, unix
+        self.spec = self.local = None
+
+    def __enter__(self):
+        reason = None
+        for _ in range(1 if self.unix else FORWARD_TRIES):  # a TCP port may be taken meanwhile
+            if self.unix:
+                local = socket_path()
+                unlink(local)
+                spec, port = f"{local}:{self.address}", local
+            else:
+                local, port = None, free_port()
+                spec = f"{FORWARD_HOST}:{port}:{self.target()}"
+            if self.record:
+                note = {"uri": self.uri, "spec": spec, "socket": local}
+                write_private(self.record, json.dumps(note).encode())
+            ensure_master(self.host, self.uri)
+            self.spec, self.local = spec, local  # cancelled even if the request is cut short
+            try:
+                rc, err = control(self.uri, "forward", "-L", spec)
+            except BaseException:
+                self.__exit__()
+                raise
+            if rc == 0:
+                return port
+            if local:
+                unlink(local)
+            self.spec = self.local = None
+            reason = "; ".join(line.strip() for line in err.splitlines() if line.strip())
+        raise HostError(
+            self.host,
+            f"forward to {self.target()}: {reason or 'ssh -O forward failed'}",
+        )
+
+    def target(self):
+        return self.address if self.to_port is None else f"{self.address}:{self.to_port}"
+
+    def restore(self):
+        """The same forward again, after the shared connection that had it ended (the master
+        started again first): whether it is back (False: its port is taken here now)."""
+        if self.spec is None:
+            return False
+        if self.local:
+            unlink(self.local)
+        ensure_master(self.host, self.uri)
+        return control(self.uri, "forward", "-L", self.spec)[0] == 0
+
+    def __exit__(self, *_exc):
+        spec, local, self.spec, self.local = self.spec, self.local, None, None
+        if spec:
+            cancel(self.uri, spec)
+        if local:
+            unlink(local)
+
+
+def home_parent():
+    """Where a run's temporary HOME or record directory goes: $XDG_RUNTIME_DIR if there is one
+    (this user's alone), else the temporary directory."""
+    run = os.environ.get("XDG_RUNTIME_DIR")
+    return run if run and os.path.isdir(run) else None
+
+
+ARES_HOME_PREFIX = "beanjar-ares-"  # a remote VM's temporary HOME: beanjar-ares-PID-RANDOM
+# the directories that record a forward: these HOMEs, `mitm connect`'s (inspector.py), `usb
+# plug`'s (usb.py), a remote VM's tuner feed's (antenna.py) and `shell`'s (guestshell.py)
+RECORD_PREFIXES = (
+    ARES_HOME_PREFIX, "beanjar-mitm-", "beanjar-usb-", "beanjar-tuner-", "beanjar-shell-",
+)  # fmt: skip
+
+
+def sweep_homes(parent):
+    """Removes the temporary HOMEs of runs that died without cleaning up (SIGKILL), and the record
+    directories of `mitm connect`s that did: those whose PID is gone. A HOME holds a developer key,
+    and the forward either left in the shared connection is cancelled, with the local socket of a
+    Unix-socket forward it left."""
+    parent = parent or tempfile.gettempdir()
+    for entry in os.listdir(parent):
+        prefix = next((p for p in RECORD_PREFIXES if entry.startswith(p)), None)
+        pid = entry.removeprefix(prefix or "").split("-")[0]
+        if not prefix or not pid.isdigit():
+            continue
+        try:
+            os.kill(int(pid), 0)
+        except ProcessLookupError:
+            home = os.path.join(parent, entry)
+            try:
+                with open(os.path.join(home, FORWARD_RECORD)) as f:
+                    left = json.load(f)
+                cancel(left["uri"], left["spec"])
+                if left.get("socket"):
+                    unlink(left["socket"])
+            except (OSError, ValueError, KeyError, TypeError):
+                pass  # none recorded, or not readable: nothing to cancel
+            shutil.rmtree(home, ignore_errors=True)
+        except OSError:
+            pass  # someone else's process: alive
 
 
 def transport(argv, stdin=None, on_stderr=None, timeout=None):

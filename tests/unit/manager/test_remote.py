@@ -1397,7 +1397,7 @@ class AresRemoteTest(Base):
             rc, _out, err = self.beanjar("ares-fake", "-d", "pi/tv")
         self.assertEqual(rc, 1)
         self.assertIn("host pi: forward to 127.0.1.5:9922: muxclient: master forward failed", err)
-        self.assertEqual(len(self.requests()), ares.FORWARD_TRIES)
+        self.assertEqual(len(self.requests()), remote.FORWARD_TRIES)
         self.assertFalse(os.path.exists(os.path.join(self.dir, "tool.json")))
         self.assert_clean()
 
@@ -1445,10 +1445,10 @@ class AresRemoteTest(Base):
         next remote run cancels it, from the record in the HOME it removes."""
         code = (
             "import os, signal, sys, tempfile; sys.path.insert(0, sys.argv[1])\n"
-            "from beanjar.access import ares\n"
+            "from beanjar.access import remote\n"
             "home = tempfile.mkdtemp(prefix=f'beanjar-ares-{os.getpid()}-', dir=sys.argv[2])\n"
-            "with ares.Forward('pi', sys.argv[3], '127.0.1.5', 9922,\n"
-            "                  os.path.join(home, ares.FORWARD_RECORD)):\n"
+            "with remote.Forward('pi', sys.argv[3], '127.0.1.5', 9922,\n"
+            "                  os.path.join(home, remote.FORWARD_RECORD)):\n"
             "    os.kill(os.getpid(), signal.SIGKILL)\n"
         )
         manager = os.path.join(TOP, "host", "core")
@@ -1640,11 +1640,11 @@ class MitmConnectTest(AresRemoteTest):
         """A mitm connect killed outright leaves its forward; the next remote run cancels it."""
         code = (
             "import os, signal, sys, tempfile; sys.path.insert(0, sys.argv[1])\n"
-            "from beanjar.access import ares; from beanjar.network import inspector\n"
+            "from beanjar.access import remote; from beanjar.network import inspector\n"
             "home = tempfile.mkdtemp(prefix=f'{inspector.MITM_PREFIX}{os.getpid()}-',\n"
             "                        dir=sys.argv[2])\n"
-            "with ares.Forward('pi', sys.argv[3], '127.0.1.5', 18083,\n"
-            "                  os.path.join(home, ares.FORWARD_RECORD)):\n"
+            "with remote.Forward('pi', sys.argv[3], '127.0.1.5', 18083,\n"
+            "                  os.path.join(home, remote.FORWARD_RECORD)):\n"
             "    os.kill(os.getpid(), signal.SIGKILL)\n"
         )
         manager = os.path.join(TOP, "host", "core")
@@ -1655,7 +1655,7 @@ class MitmConnectTest(AresRemoteTest):
         self.assertEqual(self.connect("pi/tv")[0], 0)
         self.assertIn(left, [a[a.index("-L") + 1] for a in self.requests("cancel")])
         self.assert_clean()
-        self.assertIn(inspector.MITM_PREFIX, ares.RECORD_PREFIXES)
+        self.assertIn(inspector.MITM_PREFIX, remote.RECORD_PREFIXES)
 
     # the ares tests this class inherits do not apply
     test_run = test_master_started = test_host_errors = test_root = test_root_refused = None
@@ -1943,3 +1943,80 @@ class SilentFirmwareTest(unittest.TestCase):
         self.assertEqual(second, dict(expect, firmware="b"))
         self.assertEqual(asked, ["a"], "the collection is not asked again")
         self.assertEqual(err.getvalue().count("did not answer within 0.2 s"), 1)
+
+
+class UnixForwardTest(unittest.TestCase):
+    """remote.Forward(..., unix=True): a Unix socket here through the shared connection."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        patch = mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": self.tmp})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.calls = []
+        for name, new in (("control", self.control), ("ensure_master", lambda *a: None)):
+            p = mock.patch.object(remote, name, new)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def control(self, uri, op, *args):
+        """The master: a forward makes the local socket file, which a cancel leaves behind."""
+        self.calls.append((op, *args))
+        if op == "forward":
+            local = args[1].split(":")[0]
+            if os.path.exists(local):
+                return 255, "muxclient: master forward request failed"
+            open(local, "w").close()
+        return 0, ""
+
+    def test_socket_is_fresh_short_and_removed(self):
+        with remote.Forward("pi", "ssh://pi", "/s/tv/shell.sock", None, unix=True) as local:
+            self.assertTrue(local.startswith(os.path.join(self.tmp, "beanjar", "")))
+            self.assertLess(len(local), 100)
+            self.assertEqual(self.calls, [("forward", "-L", f"{local}:/s/tv/shell.sock")])
+            self.assertTrue(os.path.exists(local))
+        self.assertEqual(self.calls[-1], ("cancel", "-L", f"{local}:/s/tv/shell.sock"))
+        self.assertFalse(os.path.exists(local), "removed after the cancel, which leaves it")
+        with remote.Forward("pi", "ssh://pi", "/s/tv/shell.sock", None, unix=True) as again:
+            self.assertNotEqual(again, local)
+
+    def test_a_stale_file_does_not_stop_the_forward(self):
+        """The path is unlinked before the forward is made."""
+        stale = os.path.join(self.tmp, "beanjar", "stale.sock")
+        os.makedirs(os.path.dirname(stale), exist_ok=True)
+        open(stale, "w").close()
+        with (
+            mock.patch.object(remote, "socket_path", return_value=stale),
+            remote.Forward("pi", "ssh://pi", "/s/tv/shell.sock", None, unix=True) as local,
+        ):
+            self.assertEqual(local, stale)
+        self.assertEqual([c[0] for c in self.calls], ["forward", "cancel"])
+
+    def test_a_failed_forward_leaves_no_socket(self):
+        def refuse(uri, op, *args):
+            return 255, "denied"
+
+        with mock.patch.object(remote, "control", refuse):
+            with self.assertRaisesRegex(remote.HostError, "denied"):
+                remote.Forward("pi", "ssh://pi", "/s/x.sock", None, unix=True).__enter__()
+        self.assertEqual(os.listdir(os.path.join(self.tmp, "beanjar")), [])
+
+    def test_unix_forward_has_no_port(self):
+        with self.assertRaises(ValueError):
+            remote.Forward("pi", "ssh://pi", "/s/x.sock", 22, unix=True)
+
+    def test_sweep_removes_a_dead_runs_socket(self):
+        p = subprocess.Popen(["true"])
+        p.wait()
+        home = os.path.join(self.tmp, f"beanjar-shell-{p.pid}-x")
+        os.makedirs(home)
+        local = os.path.join(self.tmp, "left.sock")
+        open(local, "w").close()
+        record = {"uri": "ssh://pi", "spec": f"{local}:/s/x.sock", "socket": local}
+        remote.write_private(os.path.join(home, remote.FORWARD_RECORD), json.dumps(record).encode())
+        remote.sweep_homes(self.tmp)
+        self.assertEqual(self.calls, [("cancel", "-L", record["spec"])])
+        self.assertFalse(os.path.exists(local))
+        self.assertFalse(os.path.exists(home))

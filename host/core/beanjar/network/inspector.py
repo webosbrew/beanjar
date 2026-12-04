@@ -156,7 +156,7 @@ def log_tail(vm, limit=24 * 1024):
 
 # -- beanjar mitm show and connect --
 
-MITM_PREFIX = "beanjar-mitm-"  # a remote connect's record directory (ares.sweep_homes sweeps it)
+MITM_PREFIX = "beanjar-mitm-"  # a remote connect's record directory (remote.sweep_homes sweeps it)
 
 
 def show(vm, password=False):
@@ -361,7 +361,7 @@ def remote_target(host, data):
 
 class Remote:
     """A VM of host: its inspector through a forward from 127.0.0.1:PORT here on the host's shared
-    connection (ares.Forward), recorded in home for ares.sweep_homes; a new forward when the
+    connection (remote.Forward), recorded in home for remote.sweep_homes; a new forward when the
     inspector's address there changes, the same one again when the connection ended."""
 
     def __init__(self, host, uri, home):
@@ -369,18 +369,18 @@ class Remote:
         self.forward = self.port = None
 
     def __call__(self, data):
-        from ..access import ares
+        from ..access import remote
 
         address, port = remote_target(self.host, data)
         if self.forward and (self.forward.address, self.forward.to_port) != (address, port):
             self.close()
         if self.forward is None:
-            forward = ares.Forward(
-                self.host, self.uri, address, port, os.path.join(self.home, ares.FORWARD_RECORD)
+            forward = remote.Forward(
+                self.host, self.uri, address, port, os.path.join(self.home, remote.FORWARD_RECORD)
             )
             self.port = forward.__enter__()
             self.forward = forward
-        return f"http://{ares.FORWARD_HOST}:{self.port}/"
+        return f"http://{remote.FORWARD_HOST}:{self.port}/"
 
     def restore(self):
         """The forward again on a new shared connection: whether it is back. If not (its port is
@@ -406,7 +406,7 @@ class Remote:
 def remote_session(host, name, use):
     """use(data, link, fetch) for VM name on host (link a Remote, fetch its mitm show), refused (check_ready) if its inspector cannot be
     reached; the forward cancelled at the end, also on SIGTERM, SIGHUP or Ctrl-C, and recorded
-    for ares.sweep_homes should this process be killed outright: use's status."""
+    for remote.sweep_homes should this process be killed outright: use's status."""
     import shutil
     import signal
     import tempfile
@@ -420,8 +420,8 @@ def remote_session(host, name, use):
     old = {s: signal.signal(s, ares.raise_terminated) for s in (signal.SIGTERM, signal.SIGHUP)}
     home = link = None
     try:
-        ares.sweep_homes(ares.home_parent())
-        home = tempfile.mkdtemp(prefix=f"{MITM_PREFIX}{os.getpid()}-", dir=ares.home_parent())
+        remote.sweep_homes(remote.home_parent())
+        home = tempfile.mkdtemp(prefix=f"{MITM_PREFIX}{os.getpid()}-", dir=remote.home_parent())
         link = Remote(host, uri, home)
         return use(data, link, lambda: remote_show(host, uri, name))
     except ares.Terminated as e:

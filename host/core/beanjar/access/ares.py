@@ -34,7 +34,7 @@ running); the device list names 127.0.0.1:PORT, and the tool runs here as a chil
 are this machine's paths as they are. The forward is cancelled (ssh -O cancel) and the temporary
 HOME removed when the command ends, on every exit path (an error, Ctrl-C, SIGTERM or SIGHUP). When
 beanjar is killed outright (SIGKILL) both are left: the forward stays in the master, listening
-here, until the next remote run cancels it (sweep_homes, from the record in the HOME it removes)
+here, until the next remote run cancels it (remote.sweep_homes, from the record in the HOME it removes)
 or the master exits, PERSIST seconds after its last use, which any other call to the host
 postpones."""
 
@@ -45,7 +45,6 @@ import re
 import select
 import shutil
 import signal
-import socket
 import stat
 import struct
 import subprocess
@@ -67,9 +66,6 @@ ROOT_KEY_NAME = keys.CLIENT  # the same for --root
 ROOT_OPTION = base.ROOT_OPTION
 PROFILES = ("ose", "tv")  # the Rust tools' list, the official tools' (their config.json profile)
 DEVICE_OPTIONS = ("-d", "--device")
-FORWARD_HOST = "127.0.0.1"  # where a remote VM's forward listens here
-FORWARD_TIMEOUT = 30  # seconds the forward may take to be up
-FORWARD_TRIES = 3  # ports tried (a free port may be taken before ssh binds it)
 
 
 def device_entry(name, host, port, profile, root=False):
@@ -91,16 +87,6 @@ def device_entry(name, host, port, profile, root=False):
     }
 
 
-def write_private(path, data):
-    """data in path, owner-only, replaced whole (a concurrent run never reads half a file)."""
-    part = f"{path}.{os.getpid()}"
-    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        os.fchmod(f.fileno(), 0o600)
-        f.write(data)
-    os.replace(part, path)
-
-
 def private_dir(path):
     os.makedirs(path, mode=0o700, exist_ok=True)
     os.chmod(path, 0o700)
@@ -116,8 +102,8 @@ def write_home(home, name, host, port, key, root=False):
         d = os.path.join(home, ".webos", profile)
         private_dir(d)
         data = json.dumps([device_entry(name, host, port, profile, root)], indent=4) + "\n"
-        write_private(os.path.join(d, "novacom-devices.json"), data.encode())
-    write_private(os.path.join(home, ".ssh", ROOT_KEY_NAME if root else KEY_NAME), key)
+        remote.write_private(os.path.join(d, "novacom-devices.json"), data.encode())
+    remote.write_private(os.path.join(home, ".ssh", ROOT_KEY_NAME if root else KEY_NAME), key)
     return home
 
 
@@ -365,80 +351,6 @@ def remote_vm(host, uri, name, root=False):
     )
 
 
-def free_port():
-    """A port of FORWARD_HOST that nothing listens on now."""
-    with socket.socket() as s:
-        s.bind((FORWARD_HOST, 0))
-        return s.getsockname()[1]
-
-
-FORWARD_RECORD = ".forward"  # in a remote run's HOME: what to cancel should beanjar die (SIGKILL)
-CLEANUP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-
-
-def cancel(uri, spec):
-    """Cancels the forward spec of the shared connection to the host of uri, the signals that end
-    a run held off meanwhile (a second Ctrl-C does not leave it half done). A connection that is
-    gone has no forward left to cancel: failures are not reported."""
-    held = signal.pthread_sigmask(signal.SIG_BLOCK, CLEANUP_SIGNALS)
-    try:
-        remote.control(uri, "cancel", "-L", spec)
-    finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, held)
-
-
-class Forward:
-    """`with Forward(host, uri, address, to_port, record) as port`: FORWARD_HOST:port here reaches
-    address:to_port on host until the block ends (with to_port None, the unix socket address). The forward is added to the host's shared
-    connection (remote.py; started first if it is not running: ssh -O forward) and cancelled at
-    the end (ssh -O cancel). record, a file, names it first, for sweep_homes to cancel it should
-    beanjar be killed outright."""
-
-    def __init__(self, host, uri, address, to_port, record=None):
-        self.host, self.uri, self.address, self.to_port = host, uri, address, to_port
-        self.record = record
-        self.spec = None
-
-    def __enter__(self):
-        reason = None
-        for _ in range(FORWARD_TRIES):  # a free port may be taken before the master binds it
-            port = free_port()
-            spec = f"{FORWARD_HOST}:{port}:{self.target()}"
-            if self.record:
-                write_private(self.record, json.dumps({"uri": self.uri, "spec": spec}).encode())
-            remote.ensure_master(self.host, self.uri)
-            self.spec = spec  # cancelled even if the request is cut short
-            try:
-                rc, err = remote.control(self.uri, "forward", "-L", spec)
-            except BaseException:
-                self.__exit__()
-                raise
-            if rc == 0:
-                return port
-            self.spec = None
-            reason = "; ".join(line.strip() for line in err.splitlines() if line.strip())
-        raise remote.HostError(
-            self.host,
-            f"forward to {self.target()}: {reason or 'ssh -O forward failed'}",
-        )
-
-    def target(self):
-        return self.address if self.to_port is None else f"{self.address}:{self.to_port}"
-
-    def restore(self):
-        """The same forward again, after the shared connection that had it ended (the master
-        started again first): whether it is back (False: its port is taken here now)."""
-        if self.spec is None:
-            return False
-        remote.ensure_master(self.host, self.uri)
-        return remote.control(self.uri, "forward", "-L", self.spec)[0] == 0
-
-    def __exit__(self, *_exc):
-        spec, self.spec = self.spec, None
-        if spec:
-            cancel(self.uri, spec)
-
-
 def stop(proc):
     if proc.poll() is None:
         proc.terminate()
@@ -481,44 +393,6 @@ def run_child(path, tool, args, env):
     return 128 - rc if rc < 0 else rc
 
 
-def home_parent():
-    """Where a remote VM's temporary HOME goes: $XDG_RUNTIME_DIR if there is one (this user's
-    alone), else the temporary directory."""
-    run = os.environ.get("XDG_RUNTIME_DIR")
-    return run if run and os.path.isdir(run) else None
-
-
-HOME_PREFIX = "beanjar-ares-"  # a remote VM's temporary HOME: beanjar-ares-PID-RANDOM
-# the directories that record a forward: these HOMEs, `mitm connect`'s (inspector.py), `usb
-# plug`'s (usb.py), a remote VM's tuner feed's (antenna.py) and `shell`'s (guestshell.py)
-RECORD_PREFIXES = (HOME_PREFIX, "beanjar-mitm-", "beanjar-usb-", "beanjar-tuner-", "beanjar-shell-")
-
-
-def sweep_homes(parent):
-    """Removes the temporary HOMEs of runs that died without cleaning up (SIGKILL), and the record
-    directories of `mitm connect`s that did: those whose PID is gone. A HOME holds a developer key,
-    and the forward either left in the shared connection is cancelled."""
-    parent = parent or tempfile.gettempdir()
-    for entry in os.listdir(parent):
-        prefix = next((p for p in RECORD_PREFIXES if entry.startswith(p)), None)
-        pid = entry.removeprefix(prefix or "").split("-")[0]
-        if not prefix or not pid.isdigit():
-            continue
-        try:
-            os.kill(int(pid), 0)
-        except ProcessLookupError:
-            home = os.path.join(parent, entry)
-            try:
-                with open(os.path.join(home, FORWARD_RECORD)) as f:
-                    left = json.load(f)
-                cancel(left["uri"], left["spec"])
-            except (OSError, ValueError, KeyError, TypeError):
-                pass  # none recorded, or not readable: nothing to cancel
-            shutil.rmtree(home, ignore_errors=True)
-        except OSError:
-            pass  # someone else's process: alive
-
-
 def run_remote(host, name, tool, args, root=False):
     """Runs tool here against VM name on host, through a forward of its developer-mode port (with
     root, of its root SSH port): the tool's exit status."""
@@ -535,14 +409,18 @@ def run_remote(host, name, tool, args, root=False):
     old = {s: signal.signal(s, raise_terminated) for s in (signal.SIGTERM, signal.SIGHUP)}
     home = None
     try:
-        sweep_homes(home_parent())
-        home = tempfile.mkdtemp(prefix=f"{HOME_PREFIX}{os.getpid()}-", dir=home_parent())
+        remote.sweep_homes(remote.home_parent())
+        home = tempfile.mkdtemp(
+            prefix=f"{remote.ARES_HOME_PREFIX}{os.getpid()}-", dir=remote.home_parent()
+        )
         if lan:
             # link=lan with mode=direct: the guest itself, at its LAN address, without a forward
             write_home(home, name, lan, port, key, root)
             return run_child(path, tool, args, child_env(home))
-        with Forward(host, uri, address, port, os.path.join(home, FORWARD_RECORD)) as here:
-            write_home(home, name, FORWARD_HOST, here, key, root)
+        with remote.Forward(
+            host, uri, address, port, os.path.join(home, remote.FORWARD_RECORD)
+        ) as here:
+            write_home(home, name, remote.FORWARD_HOST, here, key, root)
             return run_child(path, tool, args, child_env(home))
     except Terminated as e:
         return e.status

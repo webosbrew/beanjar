@@ -61,7 +61,7 @@ def sock_path(run_dir, name):
     return os.path.join(sock_dir(run_dir), name)
 
 
-def _sock_parent(make=False):
+def sock_parent(make=False):
     """The user's directory for sockets: beanjar/ under XDG_RUNTIME_DIR, else a per-user directory
     in /tmp (macOS has no XDG_RUNTIME_DIR), owner only (made and checked with make)."""
     runtime = os.environ.get("XDG_RUNTIME_DIR")
@@ -83,14 +83,14 @@ def _sock_target(run_dir):
     import hashlib
 
     digest = hashlib.sha256(os.path.abspath(run_dir).encode()).hexdigest()[:10]
-    return os.path.join(_sock_parent(), digest)
+    return os.path.join(sock_parent(), digest)
 
 
 def make_sock_dir(run_dir):
     """Make the VM's socket directory (<the user's socket directory>/<a hash of the run directory>,
     owner only), link it as run_dir's SOCK_LINK and run_dir back from it as RUN_LINK (replacing old
     links), and return it."""
-    _sock_parent(make=True)
+    sock_parent(make=True)
     target = _sock_target(run_dir)
     os.makedirs(target, mode=0o700, exist_ok=True)
     run_dir = os.path.abspath(run_dir)
@@ -108,7 +108,7 @@ def remove_sock_dir(run_dir):
         target = os.readlink(os.path.join(run_dir, SOCK_LINK))
     except OSError:
         return
-    if os.path.dirname(target) == _sock_parent():
+    if os.path.dirname(target) == sock_parent():
         shutil.rmtree(target, ignore_errors=True)
 
 

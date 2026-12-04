@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "tests", "lib"))
 
 import hostfake
 from beanjar import base
-from beanjar.access import ares, remote
+from beanjar.access import remote
 from beanjar.cli import main
 from beanjar.tuner import antenna, atsc, band, lineup, mux
 from beanjar.tuner import arib as arib
@@ -402,13 +402,13 @@ class FeedProcessTest(unittest.TestCase):
         forwards = []
 
         class Forward:
-            def __init__(self, host, uri, address, to_port, record):
-                forwards.append((host, uri, address, to_port, os.path.basename(record)))
+            def __init__(self, host, uri, address, to_port, record, unix=False):
+                forwards.append((host, uri, address, to_port, os.path.basename(record), unix))
                 self.record = record
 
             def __enter__(self):
-                ares.write_private(self.record, b"{}")
-                return 4242
+                remote.write_private(self.record, b"{}")
+                return "/run/beanjar/fwd-1.sock"
 
             def __exit__(self, *exc):
                 forwards.append("cancelled")
@@ -423,14 +423,15 @@ class FeedProcessTest(unittest.TestCase):
             threading.Timer(0.3, b.close).start()
             return a
 
-        with mock.patch.object(ares, "Forward", Forward), \
+        with mock.patch.object(remote, "Forward", Forward), \
              contextlib.redirect_stdout(io.StringIO()):  # fmt: skip
             rc = antenna.feed_main(["pi", "ssh://pi", "tv", "/l/tv/run/tuner-feed.sock", self.tmp],
                                  connect=connect)  # fmt: skip
         self.assertEqual(rc, 0)
-        self.assertEqual(seen["addr"], ("127.0.0.1", 4242))
+        self.assertEqual(seen["addr"], "/run/beanjar/fwd-1.sock")  # a Unix socket, no TCP
         self.assertEqual(
-            forwards[0], ("pi", "ssh://pi", "/l/tv/run/tuner-feed.sock", None, ares.FORWARD_RECORD)
+            forwards[0],
+            ("pi", "ssh://pi", "/l/tv/run/tuner-feed.sock", None, remote.FORWARD_RECORD, True),
         )
         self.assertEqual(forwards[-1], "cancelled")
         self.assertEqual(len(seen["dirs"]), 1)

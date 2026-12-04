@@ -9,13 +9,16 @@ to the socket and has sent its handshake. A unix socket because QEMU may run in 
 namespace (mode = "mitm"), where a TCP chardev would not be reachable from the host; the run
 directory is on the shared filesystem.
 
-On the machine with the device, `io usb attach --device` does the lot: attach, a way from 127.0.0.1:PORT to the
-socket (a relay in this process for a local VM, a forward of the host's shared ssh connection to
-the socket for a remote one: ares.Forward), `usbredirect --device BUS-DEV --to 127.0.0.1:PORT`,
-and at the end (Ctrl-C, SIGTERM, SIGHUP, the device unplugged, usbredirect gone) the detach.
+On the machine with the device, `io usb attach --device` does the lot: attach, a way to the socket
+(the socket itself for a local VM, a Unix-socket forward of the host's shared ssh connection to it
+for a remote one: remote.Forward), `usbredirect --device BUS-DEV --to 127.0.0.1:PORT`, and at the
+end (Ctrl-C, SIGTERM, SIGHUP, the device unplugged, usbredirect gone) the detach. usbredirect takes
+a TCP address alone, so its one hop is a relay (Relay) from a loopback port to the way, which takes
+one connection and closes the port; a client that ends with the old QEMU is started again with a
+relay of its own.
 `io usb attach --camera` runs the virtual camera (host/helpers/virtcam, beanjar-virtcam: a Logitech
-C920 showing GStreamer's test pattern) in usbredirect's place, here, where GStreamer is: a remote
-VM's host needs nothing of it.
+C920 showing GStreamer's test pattern) in usbredirect's place, here, where GStreamer is, straight
+on the way (`--unix`): a remote VM's host needs nothing of it, and no TCP port is opened.
 
 `io usb gamepad attach` is a virtual Xbox 360 pad served from the VM's host (gamepad.py,
 host/helpers/virtpad), which stays after the command; `io usb list` shows its device as kind
@@ -32,6 +35,7 @@ QEMU and the unit starts it again: lifecycle.py), as a stick stays in a TV's por
 `io usb attach --device` starts its client again for the new QEMU. A new start of the VM has none.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -60,7 +64,7 @@ RESTART_WAIT = 180.0  # seconds plug waits for a restarting VM's new QEMU
 SYSFS = "/sys/bus/usb/devices"
 DEVFS = "/dev/bus/usb"
 TOOL = "usbredirect"
-RECORD_PREFIX = "beanjar-usb-"  # plug's record directory of a remote forward (ares.sweep_homes)
+RECORD_PREFIX = "beanjar-usb-"  # plug's record directory of a remote forward (remote.sweep_homes)
 
 
 # ------------------------------------------------------------------ names
@@ -556,6 +560,8 @@ class Usbredirect:
     """plug's client for a USB device of this machine (find_device's): usbredirect, through sudo
     with sudo."""
 
+    tcp = True  # takes a loopback port (argv's address), not a socket path
+
     def __init__(self, device, sudo=False):
         self.device, self.sudo = device, sudo
         self.tool = TOOL
@@ -570,7 +576,7 @@ class Usbredirect:
             )
 
     def argv(self, port):
-        return tool_argv(self.device, port, self.sudo)
+        return tool_argv(self.device, port, self.sudo)  # port: the relay's
 
     def present(self):
         return present(self.device)
@@ -606,6 +612,7 @@ class Camera:
 
     tool = CAMERA
     sudo = False
+    tcp = False  # takes the socket path (argv's address)
 
     def __init__(self, pattern="smpte", program=None):
         if pattern not in PATTERNS:
@@ -629,9 +636,9 @@ class Camera:
                 "gstreamer1.0-plugins-base, gstreamer1.0-plugins-good)"
             )
 
-    def argv(self, port):
+    def argv(self, path):
         return [
-            self.program, "--to", f"127.0.0.1:{port}", "--pattern", self.pattern,
+            self.program, "--unix", path, "--pattern", self.pattern,
             "--stats", str(CAMERA_STATS),
         ]  # fmt: skip
 
@@ -647,9 +654,10 @@ class Camera:
 
 
 class Relay:
-    """`with Relay(path) as port`: 127.0.0.1:port here reaches the unix socket path, one
-    connection to it per connection here, until the block ends (a local VM's plug: usbredirect
-    takes host:port alone)."""
+    """`with Relay(path) as port`: 127.0.0.1:port here reaches the unix socket path through the
+    first connection to it, and only that one: the listener is closed once it has accepted, so no
+    other local user can reach the VM's USB socket through the port (usbredirect takes host:port
+    alone). The connection ends with the block."""
 
     def __init__(self, path):
         self.path = path
@@ -675,26 +683,26 @@ class Relay:
             s.close()
 
     def _accept(self):
-        while True:
-            try:
-                conn, _ = self.listener.accept()
-            except OSError:
-                return
-            out = socket.socket(socket.AF_UNIX)
-            try:
-                out.connect(self.path)
-            except OSError:
+        try:
+            conn, _ = self.listener.accept()
+        except OSError:
+            return
+        self.listener.close()  # one connection only
+        out = socket.socket(socket.AF_UNIX)
+        try:
+            out.connect(self.path)
+        except OSError:
+            conn.close()
+            out.close()
+            return
+        with self.lock:
+            if self.socks is None:
                 conn.close()
                 out.close()
-                continue
-            with self.lock:
-                if self.socks is None:
-                    conn.close()
-                    out.close()
-                    return
-                self.socks += [conn, out]
-            for a, b in ((conn, out), (out, conn)):
-                threading.Thread(target=self._pump, args=(a, b), daemon=True).start()
+                return
+            self.socks += [conn, out]
+        for a, b in ((conn, out), (out, conn)):
+            threading.Thread(target=self._pump, args=(a, b), daemon=True).start()
 
     @staticmethod
     def _pump(a, b):
@@ -728,7 +736,7 @@ class Local:
         return state(self.vm)
 
     def way(self, path):
-        return Relay(path)
+        return contextlib.nullcontext(path)
 
 
 class Remote:
@@ -765,9 +773,9 @@ class Remote:
         }
 
     def way(self, path):
-        from ..access import ares
+        from ..access import remote
 
-        return ares.Forward(self.host, self.uri, path, None, self.record)
+        return remote.Forward(self.host, self.uri, path, None, self.record, unix=True)
 
 
 def _held():
@@ -817,15 +825,18 @@ def plug(target, name, client, id_=None, ready=None, out=None, spawn=subprocess.
     client.check()
     data = target.attach(id_)
     id_ = data["id"]
-    proc = None
+    proc = relay = None
     status = 0
     try:
         seen = target.state()["restarts"]
-        with target.way(data["socket"]) as port:
+        with target.way(data["socket"]) as way:
             while True:
+                # a relay of its own for each start: it takes one connection only
+                relay = Relay(way) if client.tcp else None
+                address = relay.__enter__() if relay else way
                 # without sudo in a session of its own: Ctrl-C is this process's, which stops it
                 proc = spawn(
-                    client.argv(port),
+                    client.argv(address),
                     stdin=None if client.sudo else subprocess.DEVNULL,
                     start_new_session=not client.sudo,
                 )
@@ -861,12 +872,16 @@ def plug(target, name, client, id_=None, ready=None, out=None, spawn=subprocess.
                     status = 1
                     break
                 seen = n
+                if relay:
+                    relay.__exit__()
                 say(f"{name} restarted: {client.tool} again for its new QEMU")
     finally:
         held = _held()
         try:
             if proc:
                 stop_tool(proc)
+            if relay:
+                relay.__exit__()
             try:
                 target.detach(id_)
                 say(f"{name}: USB device {id_} detached")
@@ -878,7 +893,7 @@ def plug(target, name, client, id_=None, ready=None, out=None, spawn=subprocess.
 
 
 def plug_remote(host, name, client, id_=None, ready=None, out=None):
-    """plug for VM name on host, its forward recorded for ares.sweep_homes should this process be
+    """plug for VM name on host, its forward recorded for remote.sweep_homes should this process be
     killed outright."""
     from ..access import ares, remote
 
@@ -886,9 +901,9 @@ def plug_remote(host, name, client, id_=None, ready=None, out=None):
     old = {s: signal.signal(s, ares.raise_terminated) for s in (signal.SIGTERM, signal.SIGHUP)}
     home = None
     try:
-        ares.sweep_homes(ares.home_parent())
-        home = tempfile.mkdtemp(prefix=f"{RECORD_PREFIX}{os.getpid()}-", dir=ares.home_parent())
-        target = Remote(host, uri, name, os.path.join(home, ares.FORWARD_RECORD))
+        remote.sweep_homes(remote.home_parent())
+        home = tempfile.mkdtemp(prefix=f"{RECORD_PREFIX}{os.getpid()}-", dir=remote.home_parent())
+        target = Remote(host, uri, name, os.path.join(home, remote.FORWARD_RECORD))
         return plug(target, f"{host}/{name}", client, id_, ready, out)
     except ares.Terminated as e:
         return e.status

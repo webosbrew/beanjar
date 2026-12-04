@@ -261,19 +261,20 @@ def test_remote_path():
 def test_run_remote_forwards_to_the_hosts_relay(monkeypatch, tmp_path):
     """HOST/NAME: the VM's run directory from the host's `info`, a forward of the shared ssh
     connection to its shell.sock, the session on the forward's port, the forward ended after."""
-    from beanjar.access import ares, remote
+    from beanjar.access import remote
 
-    server = socket.socket()
-    server.bind(("127.0.0.1", 0))
+    path = str(tmp_path / "fwd.sock")  # a Unix socket: shell opens no TCP port
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(path)
     server.listen(1)
     calls = []
 
     class Forward:
-        def __init__(self, host, uri, address, to_port, record):
-            calls.append(("forward", host, uri, address, to_port))
+        def __init__(self, host, uri, address, to_port, record, unix=False):
+            calls.append(("forward", host, uri, address, to_port, unix))
 
         def __enter__(self):
-            return server.getsockname()[1]
+            return path
 
         def __exit__(self, *_):
             calls.append(("cancel",))
@@ -281,7 +282,9 @@ def test_run_remote_forwards_to_the_hosts_relay(monkeypatch, tmp_path):
     def fake_run(sock, argv, tty):
         peer, _ = server.accept()
         with peer:
-            calls.append(("run", argv, tty, sock.getpeername() == peer.getsockname()))
+            calls.append(
+                ("run", argv, tty, sock.family == socket.AF_UNIX and sock.getpeername() == path)
+            )
         return 4
 
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
@@ -291,11 +294,11 @@ def test_run_remote_forwards_to_the_hosts_relay(monkeypatch, tmp_path):
         "call_json",
         lambda h, u, argv: {"pid": 9, "dir": "/srv/vms/tv", "socket_dir": "/s/tv"},
     )
-    monkeypatch.setattr(ares, "Forward", Forward)
+    monkeypatch.setattr(remote, "Forward", Forward)
     monkeypatch.setattr(gs, "run", fake_run)
     assert gs.run_remote("pi", "tv", ["id"], False) == 4
     assert calls == [
-        ("forward", "pi", "ssh://pi", "/s/tv/shell.sock", None),
+        ("forward", "pi", "ssh://pi", "/s/tv/shell.sock", None, True),
         ("run", ["id"], False, True),
         ("cancel",),
     ]

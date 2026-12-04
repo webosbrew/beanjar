@@ -356,7 +356,7 @@ the VM, so the server logs in to mitmweb for them: the browser never sees the in
   forward`, as `ares-TOOL`'s), cancelled when it ends. One runs per VM while the route is in use:
   the first request starts it, the others share it, and it ends (its stdin closed) 60 s after the
   last request or WebSocket finished, and at shutdown. A run killed outright leaves a record that
-  the next remote run on that machine cancels (`ares.sweep_homes`). The manager refuses a VM
+  the next remote run on that machine cancels (`remote.sweep_homes`). The manager refuses a VM
   without mitm, not running, or whose inspector is not ready (`inspector.probe`): 409 with its
   message; no answer within 90 s is 502.
 - **Under a prefix as it is.** mitmweb (the user's own, 12.0.1 or newer, `mitmtool.py`; read in

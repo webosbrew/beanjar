@@ -179,6 +179,18 @@ with the newest guest of its contract). What actually breaks stays checked by co
 module parameter refusal says when skew explains it. `beanjar host show NAME` shows the comparison
 on demand.
 
+### How our own programs connect
+
+Connections between Beanjar's own programs use Unix sockets or ssh stdio pipes, not TCP on
+loopback: a VM's sockets live in a short directory under the runtime directory, and a program
+of another host is reached through a Unix-socket forward of the host's shared ssh connection
+(`remote.Forward` with `unix=True`: `ssh -O forward -L LOCAL.sock:REMOTE.sock`, a fresh local path
+per forward, unlinked before the forward is made and after it is cancelled, and by the sweep of a
+run that was killed). `beanjar shell HOST/NAME`, the tuner feed and the virtual camera work this
+way. TCP is only for a third-party client that needs an address and port (the ares tools, browsers
+for beanjar-web, TCP VNC clients, `usbredirect`, which takes `host:port` alone), and then on
+loopback only; the `usbredirect` hop is a relay that accepts one connection and closes its port.
+
 ### The protocol between hosts
 
 Everything that crosses between two machines' beanjars is one protocol with one number,

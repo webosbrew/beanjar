@@ -39,11 +39,11 @@ beanjar keeps the map without making streams (--fed; of an own lineup only the f
 stream only its name), this machine keeps the VM's own lineup and streams with their files
 (remote_dir), and a feed process here (`python -m beanjar.tuner.antenna feed HOST URI NAME SOCKET CACHE
 DIR`, started detached by start_feed) reaches its
-tuner-feed.sock through a forward of the host's shared ssh connection (ares.Forward), so only the
+tuner-feed.sock through a forward of the host's shared ssh connection (remote.Forward, Unix socket), so only the
 tuned channel crosses the network, encrypted, over the connection beanjar already has. The feed
 lives as long as that connection to the feeder: it ends when the VM stops (the feeder ends with
 QEMU), when unmap leaves nothing mapped (stop_feed), or on SIGTERM; a VM started again is fed again
-by the next map. Its record directory (FEED_PREFIX, ares.sweep_homes) names it for the next map,
+by the next map. Its record directory (FEED_PREFIX, remote.sweep_homes) names it for the next map,
 unmap and the sweep that cancels the forward of one killed outright."""
 
 import json
@@ -1220,9 +1220,9 @@ def feed_session(sock, player, log, on_status=None, wait=FEED_WAIT, content=None
 
 
 def feeds_parent():
-    from ..access import ares
+    from ..access import remote
 
-    return ares.home_parent() or tempfile.gettempdir()
+    return remote.home_parent() or tempfile.gettempdir()
 
 
 def feeds(parent=None):
@@ -1268,12 +1268,12 @@ def start_feed(host, uri, name, address, cache, spawn=subprocess.Popen, parent=N
     """A feed of VM name on host from this machine, started if none runs: its feed.json once it
     is connected. Error if it ends first or does not connect within wait seconds (its log's last
     lines)."""
-    from ..access import ares
+    from ..access import remote
 
     running = find_feed(host, name, parent)
     if running:
         return running
-    ares.sweep_homes(parent or ares.home_parent())
+    remote.sweep_homes(parent or remote.home_parent())
     log_path = os.path.join(cache, "feeds", f"{host}-{name}.log")
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
     env = dict(os.environ)
@@ -1324,14 +1324,25 @@ def stop_feed(host, name, parent=None, wait=5.0):
     return True
 
 
-def feed_main(argv, connect=socket.create_connection):
+def connect_unix(path):
+    """A connected Unix stream socket to path."""
+    sock = socket.socket(socket.AF_UNIX)
+    try:
+        sock.connect(path)
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+def feed_main(argv, connect=connect_unix):
     """python -m beanjar.tuner.antenna feed HOST URI NAME SOCKET CACHE [DIR]: feeds VM name on host through
     a forward of the shared ssh connection to SOCKET there (its tuner-feed.sock), with the streams
     made into CACHE here (of the VM's own lineup and the user's streams in DIR, remote_dir), until the feeder ends the connection or SIGTERM or SIGHUP; status 0 when
     the connection ended, 1 when it could not be made."""
     import shutil
 
-    from ..access import ares
+    from ..access import ares, remote
 
     host, uri, name, address, cache = argv[:5]
     content = argv[5] if len(argv) > 5 else None
@@ -1344,17 +1355,16 @@ def feed_main(argv, connect=socket.create_connection):
 
     def put(st):
         info.update(st)
-        ares.write_private(os.path.join(home, FEED_INFO), json.dumps(info).encode())
+        remote.write_private(os.path.join(home, FEED_INFO), json.dumps(info).encode())
 
     old = {s: signal.signal(s, ares.raise_terminated) for s in (signal.SIGTERM, signal.SIGHUP)}
     status = 0
     try:
         put({})
-        with ares.Forward(
-            host, uri, address, None, os.path.join(home, ares.FORWARD_RECORD)
-        ) as port:
-            log(f"forward 127.0.0.1:{port} to {address}")
-            sock = connect((ares.FORWARD_HOST, port))
+        record = os.path.join(home, remote.FORWARD_RECORD)
+        with remote.Forward(host, uri, address, None, record, unix=True) as local:
+            log(f"forward {local} to {address}")
+            sock = connect(local)
             sock.settimeout(None)
             try:
                 player = Player(cache, log, streams=lambda: streams(content) if content else {})

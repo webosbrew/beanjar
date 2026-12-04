@@ -856,7 +856,7 @@ on a host without the tools (the Pi, the ROCK Pi boards): it makes the streams h
 on the host (no streams made there; of an own lineup the host keeps only the file, of a stream
 only its name, and this machine the files, in the library's `remote/HOST/NAME/`) and, while the VM runs, starts a detached feed here (`python
 -m beanjar.tuner.antenna feed`, its log in the cache's `tuner/feeds/`) that reaches the socket through a
-forward of the host's shared ssh connection (`ares.Forward`). Only the tuned channel crosses the
+Unix-socket forward of the host's shared ssh connection (`remote.Forward`), a socket here, not a TCP port. Only the tuned channel crosses the
 network, under 5 Mbit/s. The feed ends when the VM stops (the helper ends with QEMU and closes the
 connection) and when `unmap` leaves nothing mapped; a VM started again is fed again by the next
 `map` from here. `beanjar io tuner list HOST/NAME` shows whether a feed of this machine runs.
@@ -900,12 +900,13 @@ The steps, each also a command of its own:
   (`usb-bus.0`), QEMU device id `usb-ID`; prints the socket. ID is 1 to 16 letters, digits, `_` or
   `-`, by default the lowest free number. The guest sees nothing until a usbredir client connects
   to the socket and sends its handshake; it sees the device unplugged when the client goes.
-- **The way to the socket**, on the machine with the device: `usbredirect --to` takes only
-  `host:port`, so `attach --device` gives it `127.0.0.1:PORT`: for a local VM a relay in its process
-  to the socket; for `HOST/NAME` a forward of the host's shared ssh connection to the socket there
-  (`ssh -O forward -L 127.0.0.1:PORT:SOCKET`, as `ares-TOOL`'s forwards; usbredir's plain TCP is
-  carried inside ssh), cancelled at the end, or by the next remote run should `attach` be killed
-  outright. No socat.
+- **The way to the socket**, on the machine with the device: for a local VM the socket itself; for
+  `HOST/NAME` a Unix-socket forward of the host's shared ssh connection to the socket there
+  (`ssh -O forward -L LOCAL.sock:SOCKET`, a fresh `LOCAL.sock` in the user's socket directory),
+  cancelled and removed at the end, or by the next remote run should `attach` be killed outright.
+  `usbredirect --to` (0.15.0) takes only `host:port`, so `attach --device` puts a relay in its
+  process between a loopback port and the way: it takes the first connection and closes the port,
+  and a `usbredirect` started again after a guest restart gets a relay of its own. No socat.
 - **`usbredirect --device BUS-DEVICE --to 127.0.0.1:PORT -k`**. `attach` watches the device's sysfs
   entry, as `usbredirect` does not end when the device is unplugged.
 - **`io usb detach NAME ID`**: `device_del`; QEMU destroys the chardev with the device, and its
@@ -926,7 +927,7 @@ A virtual webcam takes the device's place with `--camera`: `beanjar-virtcam`
 (`host/helpers/virtcam`, installed in `/usr/lib/beanjar/virtcam`), a Logitech C920 (046d:082d) as
 LG's camera service accepts it, showing GStreamer's test pattern (`--pattern`, a `videotestsrc`
 pattern; default `smpte`) with the running time. It runs here, where `gst-launch-1.0` is, also for
-`HOST/NAME`, in `usbredirect`'s place and through the same way to the socket, and prints its
+`HOST/NAME`, in `usbredirect`'s place, straight on the way to the socket (`--unix`, no TCP port), and prints its
 stream counters (frames, packets, late wake-ups, skipped and dropped packets) to stderr every 10 s.
 `tests/regress/virtcam/run-camera.py NAME` checks it end to end in the guest.
 
@@ -1252,8 +1253,8 @@ so a slow reader holds up only its own session. The agent starts before webOS an
 the VM stops; when webOS restarts, its sessions end with the status their commands got.
 
 Access: whoever can open `run/sockets/shell.sock` (mode 0600, the VM's owner) is root in the VM, the same
-trust as the serial console's `console.sock`. A remote session's forward listens on
-`127.0.0.1:PORT` of this machine while it runs, as `ares-TOOL`'s forwards do.
+trust as the serial console's `console.sock`. A remote session's forward is a Unix socket of this
+machine (mode 0600, in its socket directory) while it runs: no TCP port is opened.
 
 `beanjar ares-shell` is unchanged: the developer-mode user over SSH (with `--root`, root over the
 VM's root SSH), with the `devmode` layer.
@@ -1599,8 +1600,8 @@ and the same options (without
   HOST/NAME` and the VM's address in `show`.
 - `ares-TOOL -d HOST/NAME` runs the tool on this machine, through an ssh port forward to the
   VM's developer-mode port on the host (with `--root` its root SSH port; see ares tools).
-- `shell HOST/NAME` runs here, through an ssh port forward to the VM's `shell.sock` on the host
-  (see Shell).
+- `shell HOST/NAME` runs here, through a Unix-socket forward of the host's shared ssh connection to
+  the VM's `shell.sock` there (see Shell).
 - `io usb attach HOST/NAME --device|--camera` runs here, where the device is, asking the host's
   `io usb attach`, `list` and `detach` and forwarding to the socket there (see USB devices).
   `--image FILE` copies FILE to the VM's run directory on the host over ssh and attaches the copy;

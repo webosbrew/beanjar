@@ -665,12 +665,18 @@ def run_remote(host, name, argv, tty):
     old = {s: signal.signal(s, ares.raise_terminated) for s in (signal.SIGTERM, signal.SIGHUP)}
     home = None
     try:
-        ares.sweep_homes(ares.home_parent())
-        home = tempfile.mkdtemp(prefix=f"{RECORD_PREFIX}{os.getpid()}-", dir=ares.home_parent())
-        with ares.Forward(host, uri, path, None, os.path.join(home, ares.FORWARD_RECORD)) as port:
+        remote.sweep_homes(remote.home_parent())
+        home = tempfile.mkdtemp(prefix=f"{RECORD_PREFIX}{os.getpid()}-", dir=remote.home_parent())
+        record = os.path.join(home, remote.FORWARD_RECORD)
+        with remote.Forward(host, uri, path, None, record, unix=True) as local:
             for s, handler in old.items():
                 signal.signal(s, handler)  # the session's own, from here
-            sock = socket.create_connection((ares.FORWARD_HOST, port))
+            sock = socket.socket(socket.AF_UNIX)
+            try:
+                sock.connect(local)
+            except OSError:
+                sock.close()
+                raise
             with sock:
                 return run(sock, argv, tty)
     except ares.Terminated as e:

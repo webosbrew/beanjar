@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import typing
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "host/core"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests/lib"))
 import hostfake
 from beanjar import base
-from beanjar.access import ares, remote
+from beanjar.access import remote
 from beanjar.cli import main
 from beanjar.devices import usb
 from beanjar.runtime import lifecycle
@@ -344,6 +345,39 @@ class RelayTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 socket.create_connection(("127.0.0.1", port), timeout=1)
 
+    def test_one_connection_only(self):
+        """Once the first connection is accepted the port is closed: no other connection, from
+        anyone, reaches the VM's socket through it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "s.sock")
+            server = socket.socket(socket.AF_UNIX)
+            server.bind(path)
+            server.listen(5)
+            self.addCleanup(server.close)
+
+            def echo():
+                while True:
+                    try:
+                        conn, _ = server.accept()
+                    except OSError:
+                        return
+                    threading.Thread(target=self._echo, args=(conn,), daemon=True).start()
+
+            threading.Thread(target=echo, daemon=True).start()
+            with usb.Relay(path) as port:
+                first = socket.create_connection(("127.0.0.1", port), timeout=5)
+                self.addCleanup(first.close)
+                first.sendall(b"a")
+                self.assertEqual(first.recv(10), b"A")
+                with self.assertRaises(OSError):
+                    socket.create_connection(("127.0.0.1", port), timeout=1)
+
+    @staticmethod
+    def _echo(conn):
+        with conn:
+            while data := conn.recv(100):
+                conn.sendall(data.upper())
+
 
 class FakeProc:
     def __init__(self, exits_after=None):
@@ -394,11 +428,32 @@ class FakeTarget:
     @contextlib.contextmanager
     def way(self, path):
         self.log.append(("way", path))
-        yield 4321
+        yield path
         self.log.append(("way closed", path))
 
 
+class FakeRelay:
+    made: typing.ClassVar = []  # the relays plug made: [path, open]
+
+    def __init__(self, path):
+        self.entry = [path, False]
+        FakeRelay.made.append(self.entry)
+
+    def __enter__(self):
+        self.entry[1] = True
+        return 4321
+
+    def __exit__(self, *_):
+        self.entry[1] = False
+
+
 class PlugTest(unittest.TestCase):
+    def setUp(self):
+        FakeRelay.made = []
+        patch = mock.patch.object(usb, "Relay", FakeRelay)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     DEVICE = {  # noqa: RUF012 (read only)
         "sysfs": "/x",
         "bus": 3,
@@ -448,6 +503,7 @@ class PlugTest(unittest.TestCase):
             rc = usb.plug(target, "tv", usb.Usbredirect(self.DEVICE), ready=got.append, spawn=spawn)
         self.assertEqual(rc, 0)
         self.assertEqual(len(spawned), 2)
+        self.assertEqual(FakeRelay.made, [["/run/usb-1.sock", False]] * 2, "a relay per start")
         self.assertEqual(len(got), 1)
         self.assertEqual(target.log[-2:], [("way closed", "/run/usb-1.sock"), ("detach", "1")])
 
@@ -527,8 +583,9 @@ class PlugTest(unittest.TestCase):
         self.assertEqual(rc, 1)  # the camera ended on its own (the VM's socket went)
         argv, kw = spawned[0]
         self.assertEqual(
-            argv, [program, "--to", "127.0.0.1:4321", "--pattern", "ball", "--stats", "10"]
+            argv, [program, "--unix", "/run/usb-1.sock", "--pattern", "ball", "--stats", "10"]
         )
+        self.assertEqual(FakeRelay.made, [], "no relay and no TCP port")
         self.assertTrue(kw["start_new_session"])
         self.assertEqual(
             got,
@@ -547,7 +604,12 @@ class PlugTest(unittest.TestCase):
 
 
 class ForwardTest(unittest.TestCase):
-    def test_unix_socket_forward(self):
+    def test_camera_argv_is_unix(self):
+        argv = usb.Camera("smpte", "/bin/true").argv("/run/x/fwd.sock")
+        self.assertEqual(argv[1:3], ["--unix", "/run/x/fwd.sock"])
+        self.assertNotIn("--to", argv)
+
+    def test_unix_forward_of_a_remote_target(self):
         calls = []
 
         def control(uri, op, *args):
@@ -557,11 +619,14 @@ class ForwardTest(unittest.TestCase):
         with (
             mock.patch.object(remote, "control", control),
             mock.patch.object(remote, "ensure_master"),
-            ares.Forward("pi", "ssh://pi", "/lib/vms/tv/run/usb-1.sock", None) as port,
+            usb.Remote("pi", "ssh://pi", "tv").way("/lib/vms/tv/run/usb-1.sock") as local,
         ):
-            spec = f"127.0.0.1:{port}:/lib/vms/tv/run/usb-1.sock"
-            self.assertEqual(calls, [("forward", "-L", spec)])
-        self.assertEqual(calls[-1], ("cancel", "-L", spec))
+            self.assertEqual(calls, [("forward", "-L", f"{local}:/lib/vms/tv/run/usb-1.sock")])
+        self.assertEqual(calls[-1][:2], ("cancel", "-L"))
+
+    def test_local_target_way_is_the_socket(self):
+        with usb.Local(None).way("/run/x/usb-1.sock") as way:
+            self.assertEqual(way, "/run/x/usb-1.sock")
 
 
 class MkimageTest(unittest.TestCase):
