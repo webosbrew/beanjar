@@ -111,7 +111,8 @@ class FailingBeanjar(unittest.TestCase):
             with mock.patch.object(scan.time, "sleep") as sleep:
                 with self.assertRaises(hostshell.HostCommandError):
                     scan.steady("vm", "legacy-broadcast-atsc")
-        sleep.assert_not_called()
+        # steady's own pause between probes; subprocess's wait for the fake also sleeps (a ms or so)
+        self.assertNotIn(mock.call(5), sleep.call_args_list)
 
     def test_guarded_prints_fail_and_exits_1(self):
         def main():
