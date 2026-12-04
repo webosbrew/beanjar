@@ -105,11 +105,16 @@ guest() {
 	targets=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1])
 from beanjar.firmware.install import targets
 print(*(targets.name(t) for t in targets.all_targets()))' "$TOP/host/core")
+	# Each target is its own Meson build, so Ninja's [n/m] counts only that target's steps: the
+	# headline carries the target's place in the whole loop.
+	targets=$(printf '%s\n' $targets | grep -vx virt-testguest)
+	total=$(printf '%s\n' $targets | wc -l)
+	i=0
 	for target in $targets; do
 		# the test guest is not packaged: its userland is beanjar-vendor's and its build CI's
-		# (scripts/testguest-ci.sh)
-		[ "$target" != virt-testguest ] || continue
-		step "guest $target"
+		# (scripts/testguest-ci.sh); left out above
+		i=$((i + 1))
+		step "guest $target ($i/$total)"
 		case $target in *-netcast45) cross=lgtv-sdk.ini ;; *) cross=webos-sdk.ini ;; esac
 		dir=$OUT/guest-$target
 		[ -f "$dir/build.ninja" ] || meson setup --cross-file "$TOP/meson/cross/$cross" "$dir" "$TOP" \
