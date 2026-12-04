@@ -24,10 +24,6 @@ export DEBIAN_FRONTEND=noninteractive
 
 [ "$(id -u)" = 0 ] || { echo "tests-ci.sh: run as root in a throwaway Debian 13 container" >&2; exit 1; }
 grep -q '^VERSION_ID="13"' /etc/os-release || { echo "tests-ci.sh: Debian 13 required" >&2; exit 1; }
-# GitHub's checkout belongs to the runner's user, not this container's root, and git refuses a
-# repository of another owner ("dubious ownership"): every test that lists tracked files, and
-# scripts/regress's source commit, would fail. The container is throwaway, so trust it here.
-git config --global --add safe.directory "$TOP"
 
 step() { echo "== $* ($(date -u +%T))"; }
 t0=$(date +%s)
@@ -35,8 +31,11 @@ t0=$(date +%s)
 step "base tools"
 apt-get update
 apt-get install -y --no-install-recommends git ca-certificates python3
-# The checkout belongs to another user (the runner's, or the caller's): git refuses it otherwise
-git config --global --get-all safe.directory | grep -qxF "$TOP" || git config --global --add safe.directory "$TOP"
+# The checkout belongs to another user (the runner's, or the caller's), and git refuses a repository
+# of another owner ("dubious ownership"): every test that lists tracked files, and scripts/regress's
+# source commit, would fail. In the system's config, as the unit tests run with a HOME of their own
+# (tests/unit/conftest.py); the container is throwaway.
+git config --system --get-all safe.directory | grep -qxF "$TOP" || git config --system --add safe.directory "$TOP"
 
 lint() {
 	apt-get install -y --no-install-recommends clang-format reuse pipx python3-pytest
