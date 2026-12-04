@@ -24,6 +24,10 @@ export DEBIAN_FRONTEND=noninteractive
 
 [ "$(id -u)" = 0 ] || { echo "tests-ci.sh: run as root in a throwaway Debian 13 container" >&2; exit 1; }
 grep -q '^VERSION_ID="13"' /etc/os-release || { echo "tests-ci.sh: Debian 13 required" >&2; exit 1; }
+# GitHub's checkout belongs to the runner's user, not this container's root, and git refuses a
+# repository of another owner ("dubious ownership"): every test that lists tracked files, and
+# scripts/regress's source commit, would fail. The container is throwaway, so trust it here.
+git config --global --add safe.directory "$TOP"
 
 step() { echo "== $* ($(date -u +%T))"; }
 t0=$(date +%s)
