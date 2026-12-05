@@ -82,8 +82,10 @@ if gst_video_dep.found()
      video_src / 'mediaport.c'],
     dependencies: [gst_video_dep, dependency('gstreamer-base-1.0')],
     override_options: ['c_std=gnu11', 'warning_level=2', 'werror=true'],
+    include_directories: include_directories('../../guest/layers/soc/src/video/stock'),
     c_args: ['-Wno-unused-parameter', '-Wno-unused-function', '-Wno-deprecated-declarations',
-             '-Wno-missing-field-initializers', '-fsanitize=address'],
+             '-Wno-missing-field-initializers', '-fsanitize=address',
+             '-DSTOCK_TABLE="h13-afro/gstlxvdecbin-1.0.h"'],
     link_args: ['-fsanitize=address'])
   test('check-vdecsink-release', check_vdecsink_release, suite: ['unit', 'media'], timeout: 10,
     protocol: 'tap')
