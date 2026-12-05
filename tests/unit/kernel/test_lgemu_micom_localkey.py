@@ -46,7 +46,7 @@ static void poll_is(u8 event, u8 code)
     u8 buf[5];
     memset(buf, 0xa5, sizeof(buf));
     ir_poll(buf, sizeof(buf));
-    if (!event) { assert(!buf[0] && !buf[1] && !buf[2] && !buf[3] && !buf[4]); return; }
+    if (!event) { for (unsigned int i = 0; i < sizeof(buf); i++) assert(buf[i] == 0xff); return; }
     assert(buf[0] == event && buf[1] == code && buf[2] == (u8)~code && !buf[3] && !buf[4]);
 }
 static void at(u64 ms) { clock_ns = ms * NSEC_PER_MSEC; }
@@ -148,16 +148,16 @@ static void at(u64 ms) { clock_ns = ms * NSEC_PER_MSEC; }
 int main(void)
 {
     /* terrestrial (DB 30): down, a repeat while held, up */
-    at(1000); ir_edge(true, WEBOS_IR_EXT(0x30)); poll_is(0x02, 0xdb, 0x30); poll_is(0, 0, 0);
+    at(1000); ir_edge(true, WEBOS_IR_EXT(0x30)); poll_is(0x02, 0xdb, 0x30); poll_is(0xff, 0xff, 0xff);
     at(1000 + IR_FIRST_REPEAT_MS); poll_is(0x03, 0xdb, 0x30);
-    ir_edge(false, WEBOS_IR_EXT(0x30)); poll_is(0x0a, 0xdb, 0x30); poll_is(0, 0, 0);
+    ir_edge(false, WEBOS_IR_EXT(0x30)); poll_is(0x0a, 0xdb, 0x30); poll_is(0xff, 0xff, 0xff);
     /* a plain code pressed over an extended one releases it; d (0x9F) keeps its check byte */
     at(5000); ir_edge(true, WEBOS_IR_EXT(0x3b)); ir_edge(true, 0x9f);
     poll_is(0x02, 0xdb, 0x3b); poll_is(0x0a, 0xdb, 0x3b); poll_is(0x02, 0x9f, 0x60);
     ir_edge(false, 0x9f); poll_is(0x0a, 0x9f, 0x60);
     /* the sender gone with an extended key down: released */
     ir_edge(true, WEBOS_IR_EXT(0x40)); poll_is(0x02, 0xdb, 0x40);
-    ir_lost(); poll_is(0x0a, 0xdb, 0x40); poll_is(0, 0, 0);
+    ir_lost(); poll_is(0x0a, 0xdb, 0x40); poll_is(0xff, 0xff, 0xff);
     puts("extended codes passed");
     return 0;
 }
@@ -213,7 +213,7 @@ static void poll_is(u8 event, u8 code)
 {
     u8 buf[5];
     ir_poll(buf, sizeof(buf));
-    if (!event) { assert(!buf[0]); return; }
+    if (!event) { assert(buf[0] == 0xff); return; }
     assert(buf[0] == event && buf[1] == code);
 }
 int main(void)

@@ -16,7 +16,12 @@
  *                                microphone (mic.c): pin 6, its switch, 1 (on), the others 0.
  *     read 0x9A (power-on mode)  0x20 remoteKey. Never 0x28-0x2A: API_DDM_POWER_Init_PowerOnMode
  *                                shuts the set down on "last cold/cool/warm".
- *     read 0xC0 (MICOM_Task's 40 ms poll)  the micom's event queue, 3 bytes, 00 00 00 when empty.
+ *     read 0xC0 (MICOM_Task's 40 ms poll)  the micom's event queue, 3 bytes, FF FF FF when empty:
+ *                                micomservice's MicomHandler (webOS 5 and later: W20H, W21A,
+ *                                W22O) has a quiet case for event 0xFF and logs any other unknown
+ *                                one, 00 included, as "periodic_data:default" at info level, 25
+ *                                lines a second; tvservice's MICOM_Task (W16R, W19P) dispatches
+ *                                neither, its jump tables start at 0x02.
  *                                The remote's keys arrive here, as on the set: the IR receiver
  *                                (below) queues 02 <code> <~code> for a button going down,
  *                                0A <code> <~code> for it coming up, and while it is held
@@ -846,7 +851,7 @@ static void ir_poll(u8 *buf, unsigned int len)
         pr_info_ratelimited("micom: local key event %02x %02x\n", event, bytes[0]);
     else if (event && bytes[0] == WEBOS_IR_EXT_PREFIX && event != EV_REMOTE_REPEAT)
         pr_info("micom: extended key event %02x %02x %02x\n", event, bytes[0], bytes[1]);
-    memset(buf, 0, len);
+    memset(buf, event ? 0 : 0xFF, len); /* FF: no event */
     if (event && len >= 3) {
         buf[0] = event;
         buf[1] = bytes[0]; /* the code and its check byte (code + ~code == 0xFF), or 0xDB N */
@@ -1273,7 +1278,7 @@ static int micom_answer(const u8 *sub, unsigned int subsize, u8 *buf, unsigned i
             status_changed();
         }
         return 0;
-    case 0xC0: /* MICOM_Task's poll: byte 0 is the event, 0 = none */
+    case 0xC0: /* MICOM_Task's poll: byte 0 is the event, 0xFF = none */
         ir_poll(buf, len);
         return 0;
     case 0x09:
