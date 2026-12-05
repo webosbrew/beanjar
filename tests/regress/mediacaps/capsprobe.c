@@ -11,6 +11,7 @@
  *
  *   P  plugin name  file
  *   F  factory  rank  long-name  klass
+ *   G  factory  GType name  description  author
  *   T  factory  src|sink  always|sometimes|request  name template  caps (gst_caps_to_string)
  *   E  the load error
  *
@@ -86,6 +87,8 @@ int main(int argc, char **argv)
     const List *(*templates)(void *) = sym(gst, "gst_element_factory_get_static_pad_templates");
     void *(*static_caps_get)(StaticCaps *) = sym(gst, "gst_static_caps_get");
     char *(*caps_to_string)(void *) = sym(gst, "gst_caps_to_string");
+    unsigned long (*element_type)(void *) = sym(gst, "gst_element_factory_get_element_type");
+    const char *(*type_name)(unsigned long) = sym(gobject, "g_type_name");
 
     init(NULL, NULL);
     Error *error = NULL;
@@ -103,6 +106,8 @@ int main(int argc, char **argv)
         char *fname = object_name(l->data);
         printf("F\t%s\t%u\t%s\t%s\n", fname, rank(l->data), clean(metadata(l->data, "long-name")),
                clean(metadata(l->data, "klass")));
+        printf("G\t%s\t%s\t%s\t%s\n", fname, clean(type_name(element_type(l->data))),
+               clean(metadata(l->data, "description")), clean(metadata(l->data, "author")));
         for (const List *t = templates(l->data); t; t = t->next) {
             StaticPadTemplate *tmpl = t->data;
             static const char *const dirs[] = {"unknown", "src", "sink"};

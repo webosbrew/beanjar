@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Writes the stock tables of the media stand-ins from the firmware's own plugin files.
+
+    scripts/media-stock-tables [--list] [VARIANT...]
+
+A chip's gst_stock (guest/layers/soc/<chip>/meson.build) names the firmware whose stock elements
+its stand-ins declare: a target of tests/regress/tv-expect, whose firmware is read. For each plugin
+of its element set's "stock" list (guest/layers/soc/src/video/meson.build) this reads the stock
+file with the firmware's own GStreamer under qemu-arm, as the media caps check does
+(tests/regress/lib/mediacaps.py, capsprobe), and writes every factory it registers, with its
+GType's name, rank, metadata and pad templates, to
+guest/layers/soc/src/video/stock/<gst_stock>/<plugin>.h, which src/stock.h includes.
+
+With no VARIANT it writes every gst_stock some target names, and removes the tables no target
+names any more. --list prints each gst_stock with the targets that use it, and writes nothing.
+The firmware must be in the host's firmware collections; the tools are the check's (qemu-arm,
+squashfuse, the webOS SDK for capsprobe).
+"""
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+
+TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(TOP, "tests", "regress", "lib"))
+import mediacaps  # noqa: E402
+import mediafiles  # noqa: E402
+import tvsuite  # noqa: E402
+
+STOCK_DIR = os.path.join(TOP, "guest", "layers", "soc", "src", "video", "stock")
+DIRECTIONS = {"src": "GST_PAD_SRC", "sink": "GST_PAD_SINK"}
+PRESENCES = {
+    "always": "GST_PAD_ALWAYS",
+    "sometimes": "GST_PAD_SOMETIMES",
+    "request": "GST_PAD_REQUEST",
+}
+
+
+def c_string(s):
+    out = []
+    for ch in s:
+        if ch in '\\"':
+            out.append("\\" + ch)
+        elif ch == "\n":
+            out.append("\\n")
+        elif ord(ch) < 0x20:
+            out.append(f"\\{ord(ch):03o}")
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
+def header(firmware, stock_path, probe):
+    """The C text of one plugin file's table (src/stock.h's structures)."""
+    lines = [
+        "// SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors",
+        "// SPDX-License-Identifier: GPL-2.0-or-later",
+        f"/* Written by scripts/media-stock-tables from {firmware}'s /{stock_path} (plugin "
+        f"{probe.plugin}), read by its own GStreamer: do not edit. */",
+    ]
+    # each distinct list of templates once (gst-omx's factories of one class share theirs), and
+    # each caps string that more than one list has
+    lists = {}
+    for f in probe.factories.values():
+        key = tuple((d, n, p, c) for (d, n), (p, c) in f.templates.items())
+        lists.setdefault(key, f"stock_templates_{len(lists)}")
+    uses = {}
+    for key in lists:
+        for _, _, _, c in key:
+            uses[c] = uses.get(c, 0) + 1
+    shared = {}
+    for c, n in uses.items():
+        if n > 1:
+            shared[c] = f"stock_caps_{len(shared)}"
+            lines.append(f"static const char {shared[c]}[] = {c_string(c)};")
+    for key, name in lists.items():
+        lines.append(f"static const struct stock_template {name}[] = {{")
+        for d, n, p, c in key:
+            caps = shared.get(c) or c_string(c)
+            lines.append(f"    {{{c_string(n)}, {DIRECTIONS[d]}, {PRESENCES[p]}, {caps}}},")
+        lines.append("};")
+    lines.append("static const struct stock_factory stock_factories[] = {")
+    for f in probe.factories.values():
+        key = tuple((d, n, p, c) for (d, n), (p, c) in f.templates.items())
+        fields = [
+            c_string(f.name),
+            c_string(f.gtype),
+            str(f.rank),
+            c_string(f.long_name),
+            c_string(f.klass),
+            c_string(f.description),
+            c_string(f.author),
+            lists[key],
+            f"G_N_ELEMENTS({lists[key]})",
+        ]
+        lines.append("    {" + ", ".join(fields) + "},")
+    lines.append("};")
+    return "\n".join(lines) + "\n"
+
+
+def variants():
+    """{gst_stock: [target]} of every target of tests/regress/tv-expect."""
+    out = {}
+    for t in tvsuite.expect_targets():
+        v, _ = mediafiles.stock_tables(t)
+        if v:
+            out.setdefault(v, []).append(t)
+    return out
+
+
+def write(variant, probe_bin):
+    if variant not in tvsuite.expect_targets():
+        raise SystemExit(f"gst_stock {variant!r} names no target of tests/regress/tv-expect")
+    v, plugins = mediafiles.stock_tables(variant)
+    if v != variant:
+        raise SystemExit(
+            f"{variant}: its own gst_stock is {v!r}: the tables are written from the target they name"
+        )
+    name = tvsuite.load_expect(variant).get("firmware")
+    fw = mediacaps.firmware_dir(name) if name else None
+    if not fw:
+        raise SystemExit(f"{variant}: firmware {name} not in the host's firmware collections")
+    out_dir = os.path.join(STOCK_DIR, variant)
+    texts = {}
+    with mediacaps.mounted(fw) as (root, images):
+        libs = mediacaps.library_path(root, images)
+        for plugin, path in plugins:
+            p = mediacaps.run_probe(probe_bin, root, libs, os.path.join(root, path))
+            if p.error:
+                raise SystemExit(f"{variant}: stock /{path} not read: {p.error}")
+            missing = [f.name for f in p.factories.values() if not f.gtype]
+            if missing:
+                raise SystemExit(
+                    f"{variant}: no GType read for {', '.join(missing)} (capsprobe's G lines)"
+                )
+            texts[f"{plugin}.h"] = header(name, path, p)
+    if os.path.isdir(out_dir):
+        shutil.rmtree(out_dir)
+    os.makedirs(out_dir)
+    for f, text in texts.items():
+        with open(os.path.join(out_dir, f), "w") as fh:
+            fh.write(text)
+    if shutil.which("clang-format"):
+        subprocess.run(
+            ["clang-format", "-i"] + [os.path.join(out_dir, f) for f in texts], cwd=TOP, check=True
+        )
+    print(f"{variant}: {', '.join(sorted(texts))}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("variant", nargs="*")
+    ap.add_argument("--list", action="store_true")
+    a = ap.parse_args()
+    known = variants()
+    if a.list:
+        for v, ts in sorted(known.items()):
+            print(f"{v}: {' '.join(ts)}")
+        return 0
+    why = mediacaps.tools_missing()
+    if why:
+        print(f"cannot read the firmware here: {why}", file=sys.stderr)
+        return 2
+    probe_bin = mediacaps.build_probe(os.path.join(TOP, "build", "media-caps"))
+    for v in a.variant or sorted(known):
+        write(v, probe_bin)
+    if not a.variant and os.path.isdir(STOCK_DIR):
+        for d in sorted(os.listdir(STOCK_DIR)):
+            if d not in known:
+                shutil.rmtree(os.path.join(STOCK_DIR, d))
+                print(f"{d}: removed, no target names it")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

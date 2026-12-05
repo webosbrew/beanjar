@@ -120,6 +120,14 @@ templates, without making an element. The two are compared factory by factory, t
 GStreamer's `Gst.Caps.is_equal` (`tests/regress/lib/mediacaps.py`). The expected formats are never
 written down: they are what the stock file registers in that firmware.
 
+The stand-ins take what they declare from the same source: each chip's `gst_stock` (beside its
+`gst_elements` in `guest/layers/soc/<chip>/meson.build`) names a target whose firmware's stock
+elements it stands in for, and `scripts/media-stock-tables` writes what that firmware's stock plugin
+files register, read the same way, to `guest/layers/soc/src/video/stock/<gst_stock>/`, which
+`src/stock.h` gives the stand-ins (`--list` shows which targets take each). Rerun it after a change
+of `gst_stock` or of capsprobe; a target whose stock elements differ from its `gst_stock`'s fails
+this check, and gets a `gst_stock` of its own.
+
 A difference fails unless `tests/regress/media-caps.toml` records it, as intended (with the reason)
 or as known drift (with the reason and the issue that removes it); an entry that no longer matches a
 checked target fails too, so the file is cut down with each fix. A target whose firmware is not in

@@ -53,8 +53,13 @@ class Factory:
     rank: int
     long_name: str
     klass: str
-    # {(direction, name template): (presence, caps string)}
+    # {(direction, name template): (presence, caps string)}, in the stock order
     templates: dict = dataclasses.field(default_factory=dict)
+    # its GType's name, description and author (not compared: for the stock tables of
+    # scripts/media-stock-tables)
+    gtype: str = ""
+    description: str = ""
+    author: str = ""
 
 
 @dataclasses.dataclass
@@ -78,8 +83,8 @@ class Difference:
 
 
 def parse_probe(text):
-    """The Probe of capsprobe's output: its P, F, T and E lines; other lines (what the firmware's
-    libraries print as they load) are left out."""
+    """The Probe of capsprobe's output: its P, F, G, T and E lines; other lines (what the
+    firmware's libraries print as they load) are left out."""
     p = Probe()
     for line in text.splitlines():
         w = line.split("\t")
@@ -87,6 +92,9 @@ def parse_probe(text):
             p.plugin = w[1]
         elif w[0] == "F" and len(w) == 5:
             p.factories[w[1]] = Factory(w[1], int(w[2]), w[3], w[4])
+        elif w[0] == "G" and len(w) == 5 and w[1] in p.factories:
+            f = p.factories[w[1]]
+            f.gtype, f.description, f.author = w[2], w[3], w[4]
         elif w[0] == "T" and len(w) == 6 and w[1] in p.factories:
             p.factories[w[1]].templates[(w[2], w[4])] = (w[3], w[5])
         elif w[0] == "E" and len(w) >= 2:

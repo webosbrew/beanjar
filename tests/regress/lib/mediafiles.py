@@ -31,7 +31,7 @@ from beanjar.firmware import targets  # noqa: E402
 
 SOC_DIR = os.path.join(TOP, "guest", "layers", "soc")
 VIDEO_MESON = os.path.join(SOC_DIR, "src", "video", "meson.build")
-WATCHED = ("gst_plugin_dir", "gst_elements")
+WATCHED = ("gst_plugin_dir", "gst_elements", "gst_stock")
 # Stock media plugin files an element set leaves in place on purpose, and why GStreamer cannot pick
 # them (guest/layers/soc/src/video/meson.build says the same at the set): {set: {file name: why}}
 KEPT_STOCK = {
@@ -285,13 +285,13 @@ def element_sets():
     return env
 
 
-def layer_plugins(target):
-    """(gst_plugin_dir, [plugin file path], gst_elements) the target's soc layer installs: '' and
-    [] for a chip with no media elements (or no soc layer)."""
+def _chip_env(target):
+    """(the env of the target's chip meson files as read here, the firmware's answers); None for a
+    target with no soc layer."""
     chip, release = targets.by_name(target)[:2]
     chain = chip_chain(chip)
     if not chain:
-        return "", [], None
+        return None
     path = fwfacts.facts_path(TOP, target)
     answers = Answers()
     if os.path.isfile(path):
@@ -304,6 +304,18 @@ def layer_plugins(target):
         where = os.path.join("guest", "layers", "soc", c, "meson.build")
         with open(os.path.join(TOP, where)) as f:
             Reader(env, where).run(meson_to_python(f.read()))
+    return env, answers
+
+
+def layer_plugins(target):
+    """(gst_plugin_dir, [plugin file path], gst_elements) the target's soc layer installs: '' and
+    [] for a chip with no media elements (or no soc layer)."""
+    chip = targets.by_name(target)[0]
+    got = _chip_env(target)
+    if not got:
+        return "", [], None
+    env, answers = got
+    chain = chip_chain(chip)
     pdir = env.get("gst_plugin_dir", UNKNOWN)
     if pdir is UNKNOWN:
         raise MesonError(f"{target}: no gst_plugin_dir in guest/layers/soc/{'|'.join(chain)}")
@@ -320,6 +332,22 @@ def layer_plugins(target):
     if gst_set["plugins"] == sets.get("rtk_plugins") and answers.get(rv, False):
         files.append(rv)
     return pdir, sorted(files), name
+
+
+def stock_tables(target):
+    """(gst_stock, [(plugin name, stock plugin file path)]) of the target: the stock tables its
+    media stand-ins are built from (guest/layers/soc/src/video/stock/<gst_stock>/<plugin>.h, the
+    set's "stock" plugins); ('', []) where its set takes none."""
+    pdir, _, name = layer_plugins(target)
+    if not pdir:
+        return "", []
+    plugins = element_sets()["gst_set"][name].get("stock", [])
+    if not plugins:
+        return "", []
+    variant = _chip_env(target)[0].get("gst_stock", UNKNOWN)
+    if not isinstance(variant, str) or not variant:
+        raise MesonError(f"{target}: element set {name} takes stock tables but no gst_stock is set")
+    return variant, [(p, f"{pdir}/lib{p}.so") for p in plugins]
 
 
 # --- the comparison ---
