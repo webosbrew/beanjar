@@ -38,3 +38,4 @@ capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture
 capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }
 media.ndl2 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectMediaLoad, NDL_DirectMediaUnload" }
 media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, bsppart-atsc.pak, fonts.pak, license.pak, otncabi-atsc.pak, otycabi-atsc.pak, tvservice-atsc.pak" }
+format.private2-lpcm = { state = "unsupported", evidence = "omxlpcmdec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }

@@ -23,6 +23,9 @@ tuner.arib = "works"
 # tuner.dvb: map, scan and watch pass on C20P's European board (04.60.95, country DEU) on the
 # Raspberry Pi (KVM) in run k6-c20p-1 (2026-12-03); tracks and bml are ATSC and ARIB items.
 tuner.dvb = "works"
+format.ac4 = { state = "unsupported", evidence = "omxac4dec declares audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
+format.mpegh = { state = "unsupported", evidence = "omxmpeghdec declares audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
+format.private2-lpcm = { state = "unsupported", evidence = "omxlpcmdec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }
 
 # W20L ignores builtin M-RCU motion until the native cursor-on event.
 [release]

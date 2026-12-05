@@ -107,6 +107,7 @@ A target file's `[capabilities]` gives the state of each capability on that targ
 | `capture.vt` | libvtcapture's video frame capture, which apps use |
 | `capture.histogram` | libvtcapture's histogram calls |
 | `media.audio`, `media.web`, `media.smp`, `media.ndl1`, `media.ndl2`, `media.esplayer`, `media.lgnc` | a media API playing: the audio step, `<video>` and Media Source with H.264, StarfishMediaAPIs, and the direct APIs of the ndl step |
+| `format.ac4`, `format.mpegh`, `format.iamf`, `format.avs2`, `format.private2-lpcm` | a media format the stock elements declare and the host cannot decode (`targets.MEDIA_FORMATS`): our stand-ins declare it as the stock ones do, so its stream reaches the host and stays silent or dark there. `unsupported` on each target whose stock elements declare it, naming them as the evidence |
 
 Each is in one of four states (`targets.STATES`; people read them as `targets.STATE_TEXT` says):
 

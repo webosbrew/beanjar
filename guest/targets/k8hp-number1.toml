@@ -18,6 +18,10 @@ soundbar.earc = "works"
 media.smp = "works"
 # tuner.arib: map, scan, watch and the BML page pass on the Japanese firmware in run k8hp-tuner-4 on the Raspberry Pi (KVM); tune and tracks are ATSC items
 tuner.arib = "works"
+format.ac4 = { state = "unsupported", evidence = "omxac4dec, omxac4dec1, omxautoaudiodec and 1 more declare audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
+format.mpegh = { state = "unsupported", evidence = "omxmpeghdec, omxmpeghdec1 declare audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
+format.avs2 = { state = "unsupported", evidence = "omxavs2dec, omxavs2dec1 declare video/x-avs2 as stock does; the host's FFmpeg has no AVS2 decoder" }
+format.private2-lpcm = { state = "unsupported", evidence = "omxlpcmdec, omxlpcmdec1 declare audio/x-private2-lpcm as stock does; the host does not read its layout" }
 
 # The tuner: W22H number1 13.30.61 is the Japanese line's (legacy-broadcast-arib). Its webos_tv.ko,
 # atsc_dtv_soc.ko, si2178b.ko, isdb_dtv_soc.ko and their chip modules are W23H number1's

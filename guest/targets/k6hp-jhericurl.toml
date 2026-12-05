@@ -18,6 +18,9 @@ capture.histogram = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/lib
 media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
 media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bspfw.pak, bsppart-dvb.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-dvb.pak, otycabi-dvb.pak, tzfw.pak" }
 media.lgnc = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/liblgncopenapi.so.2.4.0 loads libjson-c.so.2, which the firmware does not ship" }
+format.ac4 = { state = "unsupported", evidence = "omxac4dec declares audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
+format.mpegh = { state = "unsupported", evidence = "omxmpeghdec declares audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
+format.private2-lpcm = { state = "unsupported", evidence = "omxlpcmdec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }
 
 # W20H: LG's cursor needs the native cursor-on event before motion, as W20L.
 [release]

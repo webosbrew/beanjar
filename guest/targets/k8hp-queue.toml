@@ -19,6 +19,11 @@ media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_dir
 media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, appackage.pak, boot.pak, bspfw.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
 media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, appackage.pak, boot.pak, bspfw.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
 capture.histogram = "works"
+format.ac4 = { state = "unsupported", evidence = "omxac4dec, omxac4dec1, omxautoaudiodec and 1 more declare audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
+format.mpegh = { state = "unsupported", evidence = "omxmpeghdec, omxmpeghdec1 declare audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
+format.iamf = { state = "unsupported", evidence = "omxiamfdec, omxiamfdec1 declare audio/x-iamf as stock does; the host's FFmpeg has no IAMF decoder" }
+format.avs2 = { state = "unsupported", evidence = "omxavs2dec, omxavs2dec1 declare video/x-avs2 as stock does; the host's FFmpeg has no AVS2 decoder" }
+format.private2-lpcm = { state = "unsupported", evidence = "omxlpcmdec, omxlpcmdec1 declare audio/x-private2-lpcm as stock does; the host does not read its layout" }
 
 # The tuner: W22H queue 43.22.73 has webos_tv.ko, atsc_dtv_soc.ko, si2178b.ko, libdil_tu_plugin and
 # legacy-broadcast-atsc byte for byte as W23H queue's, whose tuner is K8HPP's (soc/k8hpp.toml says

@@ -17,6 +17,11 @@ media.web = "works"
 media.smp = "works"
 media.ndl2 = "works"
 capture.histogram = "works"
+format.ac4 = { state = "unsupported", evidence = "ac4_audiodec declares audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
+format.mpegh = { state = "unsupported", evidence = "mpegh_audiodec declares audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
+format.iamf = { state = "unsupported", evidence = "iamf_audiodec declares audio/x-iamf as stock does; the host's FFmpeg has no IAMF decoder" }
+format.avs2 = { state = "unsupported", evidence = "lxvideodec, omx_lxvideodec declare video/x-avs2 as stock does; the host's FFmpeg has no AVS2 decoder" }
+format.private2-lpcm = { state = "unsupported", evidence = "pcm_audiodec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }
 
 # W24G ponytail-papikonda (33.31.68) keeps ombre's super.pak images (no region suffixes) and
 # every fstab and jail pin: ombre's rows. Its libpqeca (bsppart) reads the DE histogram proc and no

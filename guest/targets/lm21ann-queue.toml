@@ -13,6 +13,9 @@ media.web = "works"
 media.smp = "works"
 media.ndl2 = "works"
 capture.histogram = "works"
+format.ac4 = { state = "unsupported", evidence = "omxac4dec declares audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
+format.mpegh = { state = "unsupported", evidence = "omxmpeghdec declares audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
+format.private2-lpcm = { state = "unsupported", evidence = "omxlpcmdec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }
 
 # W23A queue-qilian (43.22.80) keeps ponytail's paks and fstab pins; its jails' secure-store pins
 # move down by two (p17, p18, p21, p24), as the other queue firmwares' do. Its kernel stays 5.4

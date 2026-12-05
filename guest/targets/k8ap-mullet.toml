@@ -16,6 +16,10 @@ media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directme
 media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
 soundbar.earc = "works"
 media.smp = "works"
+format.ac4 = { state = "unsupported", evidence = "omxac4dec, omxautoaudiodec declare audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
+format.mpegh = { state = "unsupported", evidence = "omxmpeghdec declares audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
+format.avs2 = { state = "unsupported", evidence = "omxavs2dec declares video/x-avs2 as stock does; the host's FFmpeg has no AVS2 decoder" }
+format.private2-lpcm = { state = "unsupported", evidence = "omxlpcmdec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }
 
 # C22L, the "wee" line: its own partition pins (partmap/c22-mullet.toml says how)
 [lines.C22L]

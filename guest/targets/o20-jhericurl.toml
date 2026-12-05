@@ -16,6 +16,9 @@ media.audio = "works"
 media.web = "works"
 media.smp = "works"
 media.ndl2 = "works"
+format.ac4 = { state = "unsupported", evidence = "ac4_audiodec declares audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
+format.mpegh = { state = "unsupported", evidence = "mpegh_audiodec declares audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
+format.private2-lpcm = { state = "unsupported", evidence = "pcm_audiodec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }
 
 # W20O jhericurl (04.74.00, "jhericurl-jimna" 5.6.2, HE_DTV_W20O_AFABATAA, the ATSC build): the
 # release's paks and services on LG's O20. Its paks are -atsc (bsppart-atsc, otncabi-atsc,

@@ -15,6 +15,11 @@ media.web = "works"
 media.smp = "works"
 media.ndl2 = "works"
 capture.histogram = "works"
+format.ac4 = { state = "unsupported", evidence = "omxac4dec, omxac4dec1, omxautoaudiodec and 1 more declare audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
+format.mpegh = { state = "unsupported", evidence = "omxmpeghdec, omxmpeghdec1 declare audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
+format.iamf = { state = "unsupported", evidence = "omxiamfdec, omxiamfdec1 declare audio/x-iamf as stock does; the host's FFmpeg has no IAMF decoder" }
+format.avs2 = { state = "unsupported", evidence = "omxavs2dec, omxavs2dec1 declare video/x-avs2 as stock does; the host's FFmpeg has no AVS2 decoder" }
+format.private2-lpcm = { state = "unsupported", evidence = "omxlpcmdec, omxlpcmdec1 declare audio/x-private2-lpcm as stock does; the host does not read its layout" }
 
 # W24P queue-qilian (43.22.76) keeps ombre's super.pak images and fstab pins: ombre's paks and
 # partition map. Its jails' secure-store pins move down by two (p17, p18, p21, p24), as the other

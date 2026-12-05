@@ -12,3 +12,4 @@ capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the fi
 media.ndl2 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectMediaLoad, NDL_DirectMediaUnload" }
 media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, bsppart-dvb.pak, fonts.pak, license.pak, otncabi-dvb.pak, otycabi-dvb.pak, tvservice-dvb.pak" }
 media.web = "works"
+format.private2-lpcm = { state = "unsupported", evidence = "omxlpcmdec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }

@@ -369,6 +369,10 @@ BROADCASTS = ("dvb", "atsc", "arib")
 # web step's H.264 cases), smp (StarfishMediaAPIs), and the direct APIs of the ndl step: NDL
 # DirectMedia v1 and v2, NDL Esplayer, LGNC
 MEDIA_APIS = ("audio", "web", "smp", "ndl1", "ndl2", "esplayer", "lgnc")
+# the media formats the stock elements declare that the host cannot decode (its FFmpeg has no
+# decoder, or the caps name no layout it reads): our stand-ins declare them as the stock ones do, so
+# a stream of one reaches the host and stays silent or dark there (docs/research/media-caps.md)
+MEDIA_FORMATS = ("ac4", "mpegh", "iamf", "avs2", "private2-lpcm")
 CAPTURE_KINDS = ("screen", "vt", "histogram")
 GLES_LEVELS = ("2.0", "3.0", "3.1", "3.2")
 # tuner.<standard>: live TV through our tuner on a board of that standard; soundbar.<bus>: a sound
@@ -376,15 +380,17 @@ GLES_LEVELS = ("2.0", "3.0", "3.1", "3.2")
 # get (works carries it, version, which must be the chip's Soc.gles); capture.<kind>: screen, the
 # system screenshot API (captureservice's one-shot of the blended screen and of video only), vt,
 # libvtcapture's video frame capture that apps use, and histogram, libvtcapture's histogram calls;
-# media.<api>: a media API of MEDIA_APIS playing.
+# media.<api>: a media API of MEDIA_APIS playing; format.<name>: a format of MEDIA_FORMATS decoded
+# (unsupported where the stock elements declare it, with the elements as evidence).
 CAPABILITY_KEYS = (
     tuple(f"tuner.{b}" for b in BROADCASTS)
     + ("soundbar.cec", "soundbar.earc", "mic", "gles")
     + tuple(f"capture.{k}" for k in CAPTURE_KINDS)
     + tuple(f"media.{api}" for api in MEDIA_APIS)
+    + tuple(f"format.{f}" for f in MEDIA_FORMATS)
 )
 # the tables a key's dotted name makes in TOML ([capabilities] tuner.atsc = ... is tuner = {atsc = ...})
-_CAPABILITY_GROUPS = ("tuner", "soundbar", "capture", "media")
+_CAPABILITY_GROUPS = ("tuner", "soundbar", "capture", "media", "format")
 CapState = namedtuple("CapState", "state reason evidence version", defaults=(None, None, None))
 UNKNOWN = CapState("unknown")
 # the longest reason or evidence: one line a person reads
