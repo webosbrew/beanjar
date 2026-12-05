@@ -179,6 +179,7 @@ webaudio = { level_db = 0.0, level_source = "rootfs.pak:/usr/lib/libQt5WebKit.so
 "file.av1" = { present = false, source = "no [omxav1dec] in rootfs.pak:/etc/xdg/gstomx.conf; no [omxopusdec] in rootfs.pak:/etc/xdg/gstomx.conf" }
 "file.h264" = { present = true, source = "rootfs.pak:/usr/lib/gstreamer-1.0/libgstisomp4.so; rootfs.pak:/etc/xdg/gstomx.conf [omxmtkh264dec]; rootfs.pak:/etc/xdg/gstomx.conf [omxmtkaacdec]" }
 "file.hevc" = { present = true, source = "rootfs.pak:/usr/lib/gstreamer-1.0/libgstisomp4.so; rootfs.pak:/etc/xdg/gstomx.conf [omxmtkh265dec]; rootfs.pak:/etc/xdg/gstomx.conf [omxmtkaacdec]" }
+"file.mp3" = { present = true, source = "rootfs.pak:/usr/lib/gstreamer-1.0/libgstaudioparsers.so; rootfs.pak:/etc/xdg/gstomx.conf [omxmtkmp3dec]" }
 "file.mpeg2" = { present = true, source = "rootfs.pak:/usr/lib/gstreamer-1.0/libgstmpegtsdemux.so; rootfs.pak:/etc/xdg/gstomx.conf [omxmtkmpeg2videodec]; rootfs.pak:/etc/xdg/gstomx.conf [omxmtkaacdec]" }
 "file.vp9" = { present = false, source = "no [omxvp9dec] in rootfs.pak:/etc/xdg/gstomx.conf" }
 "file.vp9-opus" = { present = false, source = "no [omxvp9dec] in rootfs.pak:/etc/xdg/gstomx.conf; no [omxopusdec] in rootfs.pak:/etc/xdg/gstomx.conf" }

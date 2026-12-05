@@ -74,7 +74,9 @@ static const struct adec_factory {
 };
 #elif defined(O22N2_MEDIA)
 /* The stock factories: name, GType name (which gives the element's default name), long-name
- * and sink template */
+ * and sink template. aac_audiodec's is all of audio/mpeg, MP3 included (gst-inspect of W22O
+ * 04.40, 13.30, 33.31 and 43.21): LG's decproxy finds no decoder for an MP3 stream otherwise and
+ * puts in its fakeadec, so a web page's <audio> MP3 never reached the host. */
 #if LX_REL == 21
 #define ADEC_TYPE(lg, lx) lx
 #define ADEC_KLASS        "Codec/Decoder/Audio/Hardware"
@@ -86,7 +88,7 @@ static const struct adec_factory {
     const char *factory, *type, *longname, *description, *caps;
 } factories[] = {
     {"aac_audiodec", ADEC_TYPE("GstLgAudioDecAac", "GstLxAudioDecAac"), "AAC audio decoder",
-     "LG's AAC audio decoder element", "audio/mpeg, mpegversion = (int) { 2, 4 }"},
+     "LG's AAC audio decoder element", "audio/mpeg"},
     {"ac3_audiodec", ADEC_TYPE("GstLgAudioDecAc3", "GstLxAudioDecAc3"), "AC3 audio decoder",
      "LG's AC3 audio decoder element", "audio/x-ac3; audio/x-eac3; audio/x-private1-ac3"},
     {"vorbis_audiodec", ADEC_TYPE("GstLgAudioDecVorbis", "GstLxAudioDecVorbis"),

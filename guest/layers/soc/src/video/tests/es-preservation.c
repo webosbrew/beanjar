@@ -75,5 +75,8 @@ int main(int argc, char **argv)
           "video/x-h264,stream-format=byte-stream,alignment=au,width=640,height=360");
     check("aac_audiodec", "audiosink",
           "audio/mpeg,mpegversion=4,stream-format=adts,rate=48000,channels=2");
+    /* MP3 goes to aac_audiodec as on the set (its template is all of audio/mpeg) */
+    check("aac_audiodec", "audiosink",
+          "audio/mpeg,mpegversion=1,layer=3,rate=44100,channels=2,parsed=true");
     return 0;
 }

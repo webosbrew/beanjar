@@ -254,8 +254,8 @@ boot checks, in either mode, with NET_LINK=nat NET_MODE=direct (another network 
              each tone at the gain lgemu.ko reports while it plays, tvsuite.player_tones)
   web        graphics: the test app (its copy in the run directory, with the clips
              tests/regress/video/make-clips.sh --web makes here), launched once, plays one after another each case of
-             tvsuite.WEB_CASES of the --codecs (default H.264 only: H.264+AAC with <video> and with
-             its Media Source player; all: also HEVC+AAC, VP9, MPEG-2+AAC in TS, VP9+Opus and AV1+Opus
+             tvsuite.WEB_CASES of the --codecs (default H.264 and MP3: H.264+AAC with <video> and with
+             its Media Source player, and MP3 alone with <audio>; all: also HEVC+AAC, VP9, MPEG-2+AAC in TS, VP9+Opus and AV1+Opus
              in WebM with <video>, and HEVC+AAC, VP9, VP9+Opus and AV1+Opus with Media Source) that the expected table's web row expects (else SKIP, citing it),
              while a viewer of the case's own decodes what the guest's sinks send (headless, or the
              --viewer window: the one judged), recording its log, a capture a second and the media

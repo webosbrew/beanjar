@@ -31,12 +31,14 @@ def parse(*argv):
 
 
 class CodecsOptionTest(unittest.TestCase):
-    def test_default_is_h264_only(self):
-        self.assertEqual(parse().codecs, ["h264"])
+    def test_default_is_h264_and_mp3(self):
+        self.assertEqual(parse().codecs, ["h264", "mp3"])
 
     def test_all_is_every_codec(self):
         self.assertEqual(parse("--codecs", "all").codecs, list(tvsuite.WEB_CODECS))
-        self.assertEqual(tvsuite.WEB_CODECS, ("h264", "hevc", "vp9", "mpeg2", "vp9-opus", "av1"))
+        self.assertEqual(
+            tvsuite.WEB_CODECS, ("h264", "hevc", "vp9", "mpeg2", "vp9-opus", "av1", "mp3")
+        )
 
     def test_a_list_keeps_the_tables_order_once(self):
         self.assertEqual(parse("--codecs", "av1,h264,av1").codecs, ["h264", "av1"])
@@ -48,7 +50,7 @@ class CodecsOptionTest(unittest.TestCase):
                 with self.assertRaises(regress.Usage) as e:
                     parse("--codecs", bad)
                 self.assertIn("--codecs", str(e.exception))
-                self.assertIn("h264, hevc, vp9, mpeg2, vp9-opus, av1", str(e.exception))
+                self.assertIn("h264, hevc, vp9, mpeg2, vp9-opus, av1, mp3", str(e.exception))
 
     def test_the_old_option_is_gone(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
@@ -60,7 +62,7 @@ class CodecsOptionTest(unittest.TestCase):
             regress.parse([NO_HOST, "--help"], found=FOUND, env={})
         text = re.sub(r"\s+", " ", out.getvalue())
         self.assertIn("--codecs LIST", text)
-        self.assertIn("or all (default: h264)", text)
+        self.assertIn("or all (default: h264, mp3)", text)
 
 
 class SelectionTest(unittest.TestCase):
@@ -74,7 +76,10 @@ class SelectionTest(unittest.TestCase):
 
     def test_all_is_the_current_set(self):
         self.assertEqual(self.selected(list(tvsuite.WEB_CODECS))[0], ALL)
-        self.assertEqual(len(ALL), 11)
+        self.assertEqual(len(ALL), 12)
+
+    def test_mp3_is_the_audio_element_case(self):
+        self.assertEqual(self.selected(["mp3"])[0], ["file.mp3"])
 
     def test_a_codec_the_firmware_does_not_list_stays_skipped(self):
         row = {
@@ -176,19 +181,22 @@ class SessionTest(unittest.TestCase):
             if m
         ]
 
-    def test_default_run_is_one_launch_of_the_two_h264_cases(self):
+    def test_default_run_is_one_launch_of_the_h264_and_mp3_cases(self):
         r, h, steps, judged = self.play()
         names = [s for s, _ in steps]
         self.assertEqual(names.count("app-launch"), 1)
         self.assertEqual(names.count("app-close"), 1)
-        self.assertEqual(names, ["unmute", "app-launch", "web-log", "web-log", "app-close"])
-        self.assertEqual([s[1] for s in steps if s[0] == "web-log"], ["file.h264", "mse.h264"])
+        self.assertEqual(
+            names, ["unmute", "app-launch", "web-log", "web-log", "web-log", "app-close"]
+        )
+        cases = ["file.h264", "mse.h264", "file.mp3"]
+        self.assertEqual([s[1] for s in steps if s[0] == "web-log"], cases)
         params = json.loads(shlex.split(steps[1][1])[1])
         self.assertEqual(params["mode"], "web")
-        self.assertEqual(params["cases"], "file.h264,mse.h264")
+        self.assertEqual(params["cases"], ",".join(cases))
         self.assertNotIn("case", params)
-        self.assertEqual([c for c, _, _ in judged], ["file.h264", "mse.h264"])
-        self.assertEqual([i[0] for i in r.items["web"]], ["web.file.h264", "web.mse.h264"])
+        self.assertEqual([c for c, _, _ in judged], cases)
+        self.assertEqual([i[0] for i in r.items["web"]], ["web." + c for c in cases])
         self.assertEqual(r.steps["web"], "PASS")
 
     def test_each_case_gets_its_go_in_order_and_its_own_cut(self):
@@ -214,7 +222,7 @@ class SessionTest(unittest.TestCase):
     def test_a_cases_audio_is_cut_from_the_time_of_its_capture_switch(self):
         # the first case's WAV is made by the viewer after the mark: its cut needs the mark's time
         # to be padded with the silence before it (k2lp's file case read the sound 1.4 to 2.3 s early)
-        _, h, _, _ = self.play()
+        _, h, _, _ = self.play(["--codecs", "h264"])
         cuts = [c for c in h.cmds if "tvsuite.py slice" in c and "media.wav" in c]
         self.assertEqual(len(cuts), 2)
         for c in cuts:
@@ -306,7 +314,7 @@ class SessionTest(unittest.TestCase):
         )
 
     def test_a_dead_page_fails_the_rest_without_waiting_for_each(self):
-        r, h, steps, judged = self.play(stuck=["file.h264", "mse.h264"])
+        r, h, steps, judged = self.play(["--codecs", "h264"], stuck=["file.h264", "mse.h264"])
         self.assertEqual([c for c, _, _ in judged], ["file.h264"])
         fails = [i for i in r.items["web"] if i[1] == "FAIL"]
         self.assertEqual([i[0] for i in fails], ["web.mse.h264"])
@@ -328,7 +336,7 @@ class SessionTest(unittest.TestCase):
         self.assertEqual({i[1] for i in r.items["web"]}, {"FAIL"})
 
     def test_crash_reports_are_judged_against_the_case_before(self):
-        _, _, _, judged = self.play()
+        _, _, _, judged = self.play(["--codecs", "h264"])
         self.assertEqual([b for _, _, b in judged], [[], []])
 
 

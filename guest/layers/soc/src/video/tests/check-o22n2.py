@@ -146,6 +146,8 @@ for rel, dts in (
         drc = subprocess.check_output(["gst-inspect-1.0", "aac_audiodec"], env=env, text=True)
         default = re.search(r"drc-mode\s*:.*?Default: (\d+)", drc, re.S).group(1)
         assert default == ("0" if rel == 22 else "2147483647"), (rel, default)
+        # its sink template is all of audio/mpeg, MP3 included, as the stock one's
+        assert "mpegversion" not in drc, (rel, "aac_audiodec's sink caps narrowed")
         app_flags = subprocess.check_output(
             ["pkg-config", "--cflags", "--libs", "gstreamer-app-1.0"], text=True
         ).split()

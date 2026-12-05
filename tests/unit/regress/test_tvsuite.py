@@ -2072,6 +2072,38 @@ class DecodeTest(unittest.TestCase):
         )
         self.assertEqual(item[1], "FAIL")
 
+    def test_audio_alone_is_judged_by_its_sound(self):
+        """file.mp3 (<audio>): no picture to judge; its sound at the host, its end of stream and
+        its DTMF decide. W22O queue's page said playing with currentTime at 0 and nothing reached
+        the host."""
+        n = tvsuite.WEB_NUMBER["file.mp3"]
+        page = tvsuite.page_facts(PAGE)
+        heard = dict(
+            video=[],
+            audio=[
+                dict(codec="mp3float", mode="sw", packets=385, decoded=385, errors=0, frames=480000)
+            ],
+            eos=["audio"],
+            marks=[(s + 0.01, n, s) for s in range(10)],
+            wav_db=-20.0,
+        )
+        item = tvsuite.judge_web("file.mp3", "file", None, "mp3float", {}, page, heard)
+        self.assertEqual(item[1], "PASS", item)
+        self.assertIn(f"track {n} heard, 10 of 10 seconds", item[2])
+        stuck = tvsuite.page_facts(
+            "page=event playing t=0.000\npage=end timeout top=0.000 t=0.000\nTV FACTS END\n"
+        )
+        item = tvsuite.judge_web(
+            "file.mp3", "file", None, "mp3float", {}, stuck, dict(video=[], audio=[], eos=[])
+        )
+        self.assertEqual(item[1], "FAIL", item)
+        for why in (
+            "currentTime reached 0.0 s",
+            "no audio reached the host",
+            "no audio end of stream",
+        ):
+            self.assertIn(why, item[2])
+
     @unittest.skipUnless(shutil.which("ffmpeg"), "no ffmpeg")
     def test_audio_played_by_any_session(self):
         """The clip's sound counts however it was played: passed through as AAC, or decoded on the
@@ -2213,9 +2245,11 @@ class DecodeTest(unittest.TestCase):
                 aac=True,
                 libdav1d=False,
                 opus=False,
+                mp3float=True,  # adecsink's audio/mpeg
             ),
         )
         row = gen.web_of(lg, {"mse.h264": (True, "engine")})
+        self.assertFalse(row["file.mp3"]["present"])  # no audioparsers (mpegaudioparse)
         self.assertTrue(row["file.h264"]["present"])
         self.assertFalse(row["file.vp9"]["present"])
         self.assertFalse(row["file.mpeg2"]["present"])  # no tsdemux

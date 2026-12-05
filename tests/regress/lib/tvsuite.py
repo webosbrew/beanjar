@@ -60,9 +60,9 @@ which never fails the run (verdict: FAIL, then GAP, then PASS), or for a present
              unimplemented run as a gap
   audio      tones through the firmware's sound path, recorded by QEMU (judge_audio)
   web        graphics: the test app plays, in one launch, each of WEB_CASES of the run's
-             codecs (WEB_DEFAULT: H.264; --codecs; clips made at test time,
+             codecs (WEB_DEFAULT: H.264 and MP3; --codecs; clips made at test time,
              tests/regress/video/make-clips.sh --web, a QR code in every picture and DTMF in the
-             sound) with <video> and with its Media Source player, while a viewer on the VM host
+             sound) with <video> and with its Media Source player, MP3 with <audio>, while a viewer on the VM host
              decodes what the guest's sinks send (media_facts there, judge_web here): the clip's
              codes on screen in the captures, advancing to its end, its track heard every second; SKIP where the expected table's web row has no evidence that the
              firmware's stack takes the codec on that path; headless SKIP (no web engine)
@@ -2990,9 +2990,12 @@ def judge_tee_no_node(f, text, tee):
 
 # --- web ---
 
-# (case, path, the viewer's libavcodec decoder for its video, for its audio or None); the files and
-# MIME types are tests/regress/video/make-clips.sh --web's (media/cases.js). VP9 and AV1 with Opus in
-# WebM are what YouTube's video on demand sends; libavcodec decodes AV1 with libdav1d.
+# (case, path, the viewer's libavcodec decoder for its video or None, for its audio or None); the
+# files and MIME types are tests/regress/video/make-clips.sh --web's (media/cases.js). VP9 and AV1
+# with Opus in WebM are what YouTube's video on demand sends; libavcodec decodes AV1 with libdav1d.
+# file.mp3 is sound alone, played by an <audio> element, as a music app streams it: no video case
+# carries MP3 (on W22O queue an MP3 found no decoder among the emulator's elements, and <audio>
+# said playing while nothing reached the host).
 WEB_CASES = (
     ("file.h264", "file", "h264", "aac"),
     ("file.hevc", "file", "hevc", "aac"),
@@ -3005,11 +3008,12 @@ WEB_CASES = (
     ("mse.vp9", "mse", "vp9", None),
     ("mse.vp9-opus", "mse", "vp9", "opus"),
     ("mse.av1", "mse", "libdav1d", "opus"),
+    ("file.mp3", "file", None, "mp3float"),
 )
 # The codecs a run may ask for (--codecs): each is its clip as a file and through MSE, where the
-# table has both. The default run plays H.264 only; "all" is every one of them.
-WEB_CODECS = ("h264", "hevc", "vp9", "mpeg2", "vp9-opus", "av1")
-WEB_DEFAULT = ("h264",)
+# table has both. The default run plays H.264 and MP3; "all" is every one of them.
+WEB_CODECS = ("h264", "hevc", "vp9", "mpeg2", "vp9-opus", "av1", "mp3")
+WEB_DEFAULT = ("h264", "mp3")
 
 
 def web_codecs(text):
@@ -3745,7 +3749,8 @@ def judge_web(case, path, vcodec, acodec, exp, page, media, crashes_before=None)
     the clip's end, ended unless the case's row says the firmware never ends it, no error), the viewer (the decoder of the case's codec, DECODE_SHOWN of
     the clip's pictures shown with their pts reaching its end, the video's end of stream, the audio
     decoded and recorded above DECODE_AUDIO_DB) and its captures (decoded pictures at the window,
-    changing)."""
+    changing). A case of sound alone (no vcodec: <audio>) has no picture to judge: its audio's end
+    of stream at the host instead, and its DTMF heard."""
     check = f"web.{case}"
     if not media or "error" in media:
         return check, "FAIL", f"no viewer facts ({(media or {}).get('error', 'none')})"
@@ -3771,7 +3776,10 @@ def judge_web(case, path, vcodec, acodec, exp, page, media, crashes_before=None)
         bad.append("no ended event")
     vids = [v for v in media.get("video", []) if v["codec"] == vcodec]
     v = max(vids, key=lambda x: x["shown"]) if vids else None
-    if not v:
+    if not vcodec:
+        if "audio" not in media.get("eos", []) and not no_end:
+            bad.append("no audio end of stream at the host")
+    elif not v:
         got = ", ".join(f"{x['codec']}" for x in media.get("video", [])) or "none"
         caps = "; ".join(c[:80] for c in media.get("caps", [])) or "no stream reached the host"
         bad.append(f"no {vcodec} video decoded on the host (video streams: {got}; caps: {caps})")
@@ -3789,22 +3797,23 @@ def judge_web(case, path, vcodec, acodec, exp, page, media, crashes_before=None)
         if "video" not in media.get("eos", []) and not no_end:
             bad.append("no video end of stream at the host")
     win = media.get("window")
-    if win is not None and (not win["packets"] or not win["pictures"]):
+    if vcodec and win is not None and (not win["packets"] or not win["pictures"]):
         bad.append(
             f"the viewer got {win['packets']} video window message(s) and drew {win['pictures']} picture(s) "
             f"(video.sock: another client?)"
         )
-    b, g = judge_screen(media, case, DECODE_FPS, frames, v["shown"] if v else 0, DECODE_WINDOW)
-    bad += b
-    good += g
+    if vcodec:
+        b, g = judge_screen(media, case, DECODE_FPS, frames, v["shown"] if v else 0, DECODE_WINDOW)
+        bad += b
+        good += g
     # where the picture sits and that it fills the page's video rect: the code in its corner
     # cannot tell that, so the bars still do
-    if media.get("whole", 0) < 3:
+    if vcodec and media.get("whole", 0) < 3:
         bad.append(
             f"captures: {media.get('whole', 0)} with the whole picture filling the video rect "
             f"({media.get('whole_why') or 'no picture'})"
         )
-    else:
+    elif vcodec:
         good.append(f"{media['whole']} whole")
     if acodec:
         # whether the clip's sound was played, not through which session: the stream's codec

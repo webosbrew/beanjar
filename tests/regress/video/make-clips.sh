@@ -12,7 +12,8 @@
 # 10 s at 960x540 25 fps, each with its case's name and the media time burned in over testsrc2, a QR
 # code in every picture and a 1 kHz tone with DTMF marks (host/core/beanjar/mediacode.py; qrencode),
 # into OUT/media/: for <video> one file per case, for MSE (tvapp's player) an
-# init segment and 2 s media segments per track (ffmpeg's dash muxer), video and audio apart; and
+# init segment and 2 s media segments per track (ffmpeg's dash muxer), video and audio apart; for
+# <audio> (mp3) the clip's sound alone; and
 # OUT/media/cases.js, the page's table of them (WEB_CASES: files, MIME types, codec strings). CODEC...:
 # only these codecs' clips and entries (tvsuite.WEB_CODECS, file and MSE of each); none: all.
 set -eu
@@ -77,6 +78,9 @@ if [ "${1:-}" = --web ]; then
 		raw mse.av1 11 'MSE AV1+Opus' && f -i raw.mkv $AV1 $OPUS mse-av1.webm
 		seg mse-av1.webm 0:v mse-av1-v webm; seg mse-av1.webm 0:a mse-av1-a webm
 	fi
+	if want mp3; then
+		raw file.mp3 12 'file MP3' && f -i raw.mkv -vn -c:a libmp3lame -b:a 128k file-mp3.mp3
+	fi
 	rm -f mse-h264.mp4 mse-hevc.mp4 mse-vp9.webm mse-vp9opus.webm mse-av1.webm raw.mkv
 	# segs NAME: the page's list of NAME's files, init first
 	segs() {
@@ -117,6 +121,9 @@ if [ "${1:-}" = --web ]; then
 			ent " \"file.vp9-opus\": {\"src\": \"media/file-vp9-opus.webm\", \"mime\": \"video/webm; codecs=\\\"vp9, opus\\\"\"}"
 			ent " \"mse.vp9-opus\": {\"mse\": [{\"mime\": \"video/webm; codecs=\\\"vp9\\\"\", \"segs\": $(segs mse-vp9opus-v)},
    {\"mime\": \"audio/webm; codecs=\\\"opus\\\"\", \"segs\": $(segs mse-vp9opus-a)}]}"
+		fi
+		if want mp3; then
+			ent " \"file.mp3\": {\"src\": \"media/file-mp3.mp3\", \"mime\": \"audio/mpeg\", \"audio\": true}"
 		fi
 		if want av1; then
 			ent " \"file.av1\": {\"src\": \"media/file-av1.webm\", \"mime\": \"video/webm; codecs=\\\"$AV01, opus\\\"\"}"

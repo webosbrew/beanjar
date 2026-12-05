@@ -1082,8 +1082,9 @@ WEB_CODECS = {
     "aac": (("omxaacdec",), b"audio/mpeg", ("AAC",)),
     "libdav1d": (("omxav1dec",), b"video/x-av1", ("AV1",)),
     "opus": (("omxopusdec",), b"audio/x-opus", ("OPUS", "Opus")),
+    "mp3float": (("omxmp3dec",), b"audio/mpeg", ("MPEG", "MP3")),
 }
-AUDIO_CODECS = {"aac", "opus"}
+AUDIO_CODECS = {"aac", "opus", "mp3float"}
 # a gst-omx section of WEB_CODECS's name n: "omx", MediaTek's "mtk" or nothing, the rest of n, an
 # instance number or nothing
 VENDOR_SECTION = r"omx(?:mtk)?{}\d*"
@@ -1101,6 +1102,7 @@ DEMUX = {
     "file.mpeg2": "libgstmpegtsdemux.so",
     "file.vp9-opus": "libgstmatroska.so",
     "file.av1": "libgstmatroska.so",
+    "file.mp3": "libgstaudioparsers.so",  # mpegaudioparse
 }
 
 
