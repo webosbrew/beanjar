@@ -123,10 +123,12 @@ def test_unknown_path_is_404_echo_and_logged(https):
         https, "us.lgtvsdp.com", "POST", "/rest/sdp/v99.9/nothing?id=SECRET", body=b"a=1"
     )
     assert status == lg_answers.DEFAULT["status"] == 404
-    assert headers["content-type"] == "text/plain;charset=UTF-8"
+    assert headers["content-type"] == "application/json;charset=UTF-8"
     text = body.decode()
-    assert text.startswith("Mocked result\nPOST /rest/sdp/v99.9/nothing?id=SECRET\n")
-    assert text.endswith("\n") and "a=1" not in text  # no request body
+    echoed = json.loads(text)  # parseable, and ends in "}" for parsers that trim to it
+    assert echoed["result"] == "Mocked result"
+    assert echoed["request"] == "POST /rest/sdp/v99.9/nothing?id=SECRET"
+    assert text.endswith("}") and "a=1" not in text  # no request body
     assert "x-server-time" not in headers  # LG's server sends it on success only
     assert any(
         line == "unknown POST https://us.lgtvsdp.com/rest/sdp/v99.9/nothing?id 404"
@@ -169,9 +171,11 @@ def test_plain_http_online_check_and_answered_hosts():
         conn.request("GET", "/img/a.png", headers={"Host": "aic-ngfts.lge.com"})
         r = conn.getresponse()
         assert r.status == 404
-        assert r.read() == (
-            b"Mocked result\nGET /img/a.png\nAccept-Encoding: identity\nHost: aic-ngfts.lge.com\n"
-        )
+        assert json.loads(r.read()) == {
+            "result": "Mocked result",
+            "request": "GET /img/a.png",
+            "headers": ["Accept-Encoding: identity", "Host: aic-ngfts.lge.com"],
+        }
         conn.close()
         assert "unknown GET http://aic-ngfts.lge.com/img/a.png 404" in lines
     finally:
@@ -307,6 +311,13 @@ def test_routes_table_shape():
         ("GET", "US.lgtvsdp.com", "/rest/sdp/v14.0/eula?voice=Y", "eula"),
         ("POST", "US.lgtvsdp.com", "/rest/sdp/v14.0/eula", "eula agreement"),
         ("GET", "US.lgtvsdp.com", "/rest/sdp/v14.0/acrconfig", "acrconfig refused"),
+        ("POST", "US.lgtvsdp.com", "/rest/apps/webos7.0/app/appResource", "app resource"),
+        (
+            "GET",
+            "US.lgtvsdp.com",
+            "/rest/apps/webos7.0/app/resources/packagelist?app_id=a",
+            "package list",
+        ),
         # W21A 6.5.0, W24P 9.0.0 (nextlgsdp.com), queue 11.0.0 (wiselg)
         ("POST", "US.nextlgsdp.com", "/auth/6.5.0/authentication", "authentication"),
         (
@@ -411,8 +422,18 @@ def test_unknown_answer_echoes_request_line_and_headers_in_order():
         answer, headers, "US.lgtvsdp.com", method="GET", path="/nothing//here?b=2&a=1"
     )
     assert not known and status == 404
-    assert ("Content-Type", "text/plain;charset=UTF-8") in out
-    assert body.decode() == (
-        "Mocked result\nGET /nothing//here?b=2&a=1\n"
-        "Host: us.lgtvsdp.com\nX-Zeta: 1\nAccept: */*\nX-Alpha: 2\n"
-    )
+    assert ("Content-Type", "application/json;charset=UTF-8") in out
+    assert json.loads(body) == {
+        "result": "Mocked result",
+        "request": "GET /nothing//here?b=2&a=1",
+        "headers": ["Host: us.lgtvsdp.com", "X-Zeta: 1", "Accept: */*", "X-Alpha: 2"],
+    }
+
+
+def test_app_resource_and_package_list_answer_empty_json():
+    a, _ = lg_sdp.lookup("POST", "US.lgtvsdp.com", "/rest/apps/webos7.0/app/appResource")
+    status, _out, body = lg_sdp.render(a, {}, "US.lgtvsdp.com")
+    assert status == 200 and body.endswith(b"}")
+    assert json.loads(body) == {"appUpdateList": {"appCount": 0, "appUpdateCheck": []}}
+    a, _ = lg_sdp.lookup("GET", "US.lgtvsdp.com", "/rest/apps/webos7.0/app/resources/packagelist")
+    assert json.loads(lg_sdp.render(a, {}, "US.lgtvsdp.com")[2]) == {"packageList": []}

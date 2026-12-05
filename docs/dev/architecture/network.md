@@ -231,9 +231,11 @@ Enforcement is below mitmweb, in the inner namespace, beside the loopback and LA
   | `services`, `loggingstatus` | `services` (below), `loggingStatus` |
   | `notice`, `eula` (GET), `eulamapping` | empty `noticeList`, `eulaList` (no `eulas`), `eulaMappingList` |
   | `eula` (POST), `deviceinfo` (terms withdrawal), `serverstatus/status` | 200 `{}` (the last for its `X-Server-Time`) |
+  | `app/appResource` (POST) | `appUpdateList` with `appCount` 0 and an empty `appUpdateCheck` (iconnectivity's key list, screenmanager's option file, broadcast-conf-downloader: each stops at no count) |
+  | `app/resources/packagelist` (GET) | `packageList` empty (aiservice's `checkUpdate`) |
   | `acrconfig` | 404: no ACR configuration, so no ACR |
   | `getConfig` on LG's other hosts (smartConfig) | sdx's own default, `smartConfigVer` 0.0, no items |
-  | anything else | 404 `text/plain` that echoes the request (`Mocked result`, the request line, every request header; no body), logged as `unknown` |
+  | anything else | 404 JSON that echoes the request (`result` `Mocked result`, `request` the request line, `headers` every request header; no body), logged as `unknown`. JSON because firmware parsers expect it: iconnectivity trims a reply back to its last `}` and spins on one without |
 
   `services` has `loggingStatus` with `normal_log`, `crash_log` and `crash_log_nosyslog` all
   `switch` `off` and the whitelist not updated (`updateYn` `N`), so uploadd schedules no upload
@@ -276,7 +278,7 @@ the 404. The inspector had no flow at all: every name WT1H looks up is LG's. W22
 a real model key (`1D492999_a` of a W22O export) in `mitm` sent `initservices` (answered, twice:
 before and after the country was known), `loggingstatus`, `serverstatus/status`, `app/update` and
 `acrconfig` (404); `app/appResource`, `app/resources/packagelist`, `device/udid` and nudge's
-`reset_log` fell to the 404. sdx was authenticated with the clock from `sdp`, Home launched, and
+`reset_log` fell to the 404 (the first two have routes since). sdx was authenticated with the clock from `sdp`, Home launched, and
 the names it went on to look up for ThinQ, push, QuickSet, ads and `rdl` were refused. With
 `generalTermsAllowed` then set to true through the settings service, as the terms screen does,
 rdxd and uploadd went on making analytics tarballs (four in nine minutes, kept in

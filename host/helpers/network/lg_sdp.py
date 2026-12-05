@@ -7,7 +7,7 @@ lg_mock.py resolves every name of an "answer" class of lg_hosts.py (SDP, and LG'
 and account hosts) to its own address; the guest's connections to it on port 443 and 80 land here,
 in every network mode and whether mitmweb runs or not. Nothing is forwarded: each request gets the
 first answer of lg_answers.py (data only) whose host class, method and path match, else
-lg_answers.DEFAULT (404, the request echoed as text), and is logged so the paths a firmware asks for can be
+lg_answers.DEFAULT (404, the request echoed in JSON), and is logged so the paths a firmware asks for can be
 added.
 
 TLS: a certificate for the name the client asks for (SNI), issued by the library's interception CA
@@ -236,10 +236,13 @@ def lookup(method, host, path):
 
 
 def echo(method, path, headers):
-    """The text of an "echo" answer: what the request was, its headers in received order."""
-    lines = ["Mocked result", f"{method} {path}"]
-    lines += [f"{k}: {v}" for k, v in headers.items()]
-    return "\n".join(lines) + "\n"
+    """The JSON of an "echo" answer: what the request was, its headers in received order. JSON
+    because firmware parsers (iconnectivity trims a reply back to its last "}") expect it."""
+    return {
+        "result": "Mocked result",
+        "request": f"{method} {path}",
+        "headers": [f"{k}: {v}" for k, v in headers.items()],
+    }
 
 
 def render(answer, headers, host, now=None, method="GET", path="/"):
@@ -257,8 +260,8 @@ def render(answer, headers, host, now=None, method="GET", path="/"):
     }
     status = answer.get("status", 200)
     if answer.get("echo"):
-        body = echo(method, path, headers).encode()
-        ctype = answer.get("type", "text/plain;charset=UTF-8")
+        body = json.dumps(echo(method, path, headers), separators=(",", ":")).encode()
+        ctype = answer.get("type", "application/json;charset=UTF-8")
     elif "text" in answer:
         body = _substitute(answer["text"], env).encode()
         ctype = answer.get("type", "text/html;charset=UTF-8")

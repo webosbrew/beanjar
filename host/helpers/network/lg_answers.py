@@ -12,16 +12,16 @@ expression searched in the request's path, query left out) match is the answer:
   body     a JSON value, sent compact; or
   text     a string body, with "type" its Content-Type
   type     the Content-Type (application/json;charset=UTF-8 unless given)
-  echo     true: the body is the request itself as text ("Mocked result", the request line as
-           received, every request header in received order, a final newline; never the request
-           body), "type" its Content-Type (text/plain;charset=UTF-8 unless given)
+  echo     true: the body is the request itself as JSON, {"result": "Mocked result", "request": the
+           request line as received, "headers": every request header as "Name: value" in received
+           order}; never the request body. "type" is its Content-Type (JSON unless given)
   headers  extra (name, value) pairs
 In strings of body, text and headers: ${now_ms} and ${now_s} are the host's clock (Unix ms and s),
 ${country}, ${country3} and ${ric} the requesting TV's country (alpha-2, alpha-3) and LG's region
 code for it (COUNTRIES, from the request's X-Device-Country, else the SDP host's prefix). A 2xx
 answer also carries X-Server-Time (Unix ms), the TV's clock source "sdp".
 
-No match is DEFAULT: a 404 that echoes the request, so whoever sees the response knows it was
+No match is DEFAULT: a 404 whose JSON body echoes the request, so whoever sees the response knows it was
 mocked and what was asked, logged as "unknown" in netns-lgmock.log so the path can be added here.
 Shapes are the firmware clients' (docs/dev/architecture/network.md, "LG services").
 
@@ -51,8 +51,9 @@ DEFAULT_COUNTRY = "US"
 RIC_BY_GROUP = {"US": "AIC", "BR": "AIC", "EU": "EIC", "CS": "EIC"}
 
 # A path the table does not know: LG's 404 for an unknown resource, without the server time (LG
-# sends X-Server-Time on success only), with the request echoed as text.
-DEFAULT = {"name": "unknown", "status": 404, "echo": True, "type": "text/plain;charset=UTF-8"}
+# sends X-Server-Time on success only), with the request echoed in a JSON object: firmware parsers
+# take a reply as JSON (iconnectivity trims it back to its last "}" and spins on one without).
+DEFAULT = {"name": "unknown", "status": 404, "echo": True}
 
 # Upload policy with every unit off: uploadd (WT1H to queue) schedules a unit only when its "switch"
 # is "on" ("There is no server-side consent for uploading log files." otherwise) and tells rdxd
@@ -264,6 +265,23 @@ ROUTES = (
         "name": "app update",
         "path": SDP + r"app/update$",
         "body": {"appUpdateList": {"appUpdateCheck": []}},
+    },
+    # app/appResource (POST, app_info=<service id>): iconnectivity (xpa_sdx_getSdpFileInfo, the
+    # keyList file), screenmanager (its option file) and broadcast-conf-downloader parse
+    # appUpdateList.appCount and its appUpdateCheck array (version, fileURL each); none offered is
+    # an appCount of 0, each client stops there. The reply must be JSON ending in "}":
+    # iconnectivity trims it back to its last "}" and writes before its buffer without one.
+    {
+        "name": "app resource",
+        "path": SDP + r"app/appResource$",
+        "body": {"appUpdateList": {"appCount": 0, "appUpdateCheck": []}},
+    },
+    # app/resources/packagelist?app_id=aiservice (GET): AIService::checkUpdate needs packageList
+    # (name, version, id per entry) and reads listId when present; no packages
+    {
+        "name": "package list",
+        "path": SDP + r"app/resources/packagelist$",
+        "body": {"packageList": []},
     },
     # ACR's configuration refused: no ACR or overlay ads start (ReqACRHandler: "Invalid server
     # response")
