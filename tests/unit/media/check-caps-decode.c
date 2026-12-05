@@ -1,0 +1,553 @@
+// SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+/* The media helper's routing of caps to FFmpeg decoders (host/media/decode/caps.c), one check per
+ * format: a short real sample, made by the ffmpeg command (FFMPEG, default "ffmpeg") or here for
+ * raw PCM, goes through the helper's own path (caps_codec, open_codec, caps_prepare,
+ * decode_packet) and must decode without an error, to the amplitude it was made with. A format
+ * this machine cannot make a sample of (no encoder or muxer for it: CAVS, AVS, VVC, VP6, Cook,
+ * WMA Lossless, VC-1) is checked for its mapping and for a decoder of that id in the FFmpeg
+ * build. Formats FFmpeg has no decoder for (AC-4, MPEG-H, IAMF, AVS2) must be refused cleanly.
+ * Links the full FFmpeg build, as the pinned helper build holds only the decoders it was made
+ * with. Prints TAP; exit status 0 only if every check passed. */
+#include "../../../host/media/decode/decode-priv.h"
+
+#include <libavformat/avformat.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int n, failed;
+static void ok(int cond, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    printf("%s %d - ", cond ? "ok" : "not ok", ++n);
+    vprintf(fmt, ap);
+    printf("\n");
+    va_end(ap);
+    failed += !cond;
+}
+
+static struct stream *S;
+static const char *dir;
+
+static int id_of(const char *caps)
+{
+    struct codec_params p;
+    caps_codec(caps, &p);
+    av_free(p.extradata);
+    return p.id;
+}
+
+/* ---- the packets of a sample ---- */
+
+struct sample {
+    AVPacket *pk[256];
+    int n, rate, channels, width, height, block_align;
+    char hex[512]; /* the demuxer's codec data */
+    int extra;     /* its size */
+};
+
+static void sample_free(struct sample *m)
+{
+    for (int i = 0; i < m->n; i++)
+        av_packet_free(&m->pk[i]);
+    m->n = 0;
+}
+
+/* The first audio or video stream of a file, its packets in nanoseconds. */
+static int sample_load(struct sample *m, const char *path)
+{
+    memset(m, 0, sizeof *m);
+    AVFormatContext *fc = NULL;
+    if (avformat_open_input(&fc, path, NULL, NULL) < 0)
+        return -1;
+    if (avformat_find_stream_info(fc, NULL) < 0 || !fc->nb_streams) {
+        avformat_close_input(&fc);
+        return -1;
+    }
+    AVStream *st = fc->streams[0];
+    AVCodecParameters *cp = st->codecpar;
+    m->rate = cp->sample_rate;
+    m->channels = cp->ch_layout.nb_channels;
+    m->width = cp->width;
+    m->height = cp->height;
+    m->block_align = cp->block_align;
+    m->extra = cp->extradata_size;
+    for (int i = 0; i < cp->extradata_size && i < 250; i++)
+        sprintf(m->hex + 2 * i, "%02x", cp->extradata[i]);
+    AVPacket *pkt = av_packet_alloc();
+    while (m->n < 256 && av_read_frame(fc, pkt) >= 0) {
+        if (pkt->stream_index == 0 && pkt->size > 0) {
+            AVPacket *c = av_packet_alloc();
+            av_packet_ref(c, pkt);
+            c->pts = pkt->pts == AV_NOPTS_VALUE
+                         ? AV_NOPTS_VALUE
+                         : av_rescale_q(pkt->pts, st->time_base, (AVRational){1, 1000000000});
+            m->pk[m->n++] = c;
+        }
+        av_packet_unref(pkt);
+    }
+    av_packet_free(&pkt);
+    avformat_close_input(&fc);
+    return m->n ? 0 : -1;
+}
+
+static int sh(const char *fmt, ...)
+{
+    char cmd[1024], line[900];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    const char *ff = getenv("FFMPEG");
+    snprintf(cmd, sizeof cmd, "%s -v error -y %s", ff && *ff ? ff : "ffmpeg", line);
+    return system(cmd);
+}
+
+/* ---- through the helper's path ---- */
+
+struct result {
+    int opened;
+    unsigned long long decoded, errors;
+    float peak;
+};
+
+static struct result run(const char *caps, AVPacket *const *pk, int count, int prefix)
+{
+    struct result r = {0};
+    AVFrame *f = av_frame_alloc();
+    S->caps = strdup(caps);
+    S->decoded = S->errors = 0;
+    open_codec(S, caps, 0);
+    r.opened = S->ctx != NULL;
+    for (int i = 0; r.opened && i < count; i++) {
+        /* a buffer as the guest sends it: prefix bytes the caps' format has in front */
+        int size = pk[i]->size + prefix;
+        uint8_t *buf = av_mallocz((size_t)size + AV_INPUT_BUFFER_PADDING_SIZE);
+        memcpy(buf + prefix, pk[i]->data, (size_t)pk[i]->size);
+        uint8_t *body = buf, *owned = NULL;
+        int body_size = caps_prepare(&S->prep, &body, size, &owned);
+        AVPacket *p = av_packet_alloc();
+        p->data = body;
+        p->size = body_size;
+        p->pts = pk[i]->pts == AV_NOPTS_VALUE ? (int64_t)i * 20000000 : pk[i]->pts;
+        p->dts = p->pts;
+        if (body_size > 0)
+            decode_packet(S, p, f, S->generation);
+        p->data = NULL;
+        av_packet_free(&p);
+        av_free(owned);
+        av_free(buf);
+    }
+    if (r.opened)
+        decode_packet(S, NULL, f, S->generation);
+    r.decoded = S->decoded;
+    r.errors = S->errors;
+    for (struct chunk *c = S->ahead, *next; c; c = next) {
+        next = c->next;
+        for (int i = 0; i < c->frames * 2; i++)
+            if (fabsf(c->data[i]) > r.peak)
+                r.peak = fabsf(c->data[i]);
+        free(c);
+    }
+    S->ahead = S->atail = NULL;
+    S->aqueued = 0;
+    free_frames(S);
+    close_codec(S);
+    free(S->caps);
+    S->caps = NULL;
+    av_frame_free(&f);
+    return r;
+}
+
+/* An audio sample must decode to about the amplitude it was made with (0.5). */
+static void audio_ok(const char *name, const char *caps, enum AVCodecID id, AVPacket *const *pk,
+                     int count, int prefix, float lo, float hi)
+{
+    ok(id_of(caps) == (int)id, "%s: maps to %s (%s)", name, avcodec_get_name(id),
+       avcodec_get_name(id_of(caps)));
+    struct result r = run(caps, pk, count, prefix);
+    ok(r.opened && r.decoded > 0 && r.errors == 0 && r.peak >= lo && r.peak <= hi,
+       "%s: decoded %llu frames, %llu errors, peak %.3f (want %.2f to %.2f)", name, r.decoded,
+       r.errors, r.peak, lo, hi);
+}
+
+/* ---- raw PCM, made here ---- */
+
+struct pcmfmt {
+    const char *caps;  /* the format's caps (after audio/x-raw, or whole when it has a slash) */
+    enum AVCodecID id; /* the decoder it must reach */
+    int container;     /* bytes per sample */
+    int depth;         /* bits that hold the sample, at the low end of the container */
+    int be, flt, uns;
+    int sign_extend;
+};
+
+static void put(uint8_t *o, uint64_t v, int bytes, int be)
+{
+    for (int k = 0; k < bytes; k++)
+        o[be ? bytes - 1 - k : k] = (uint8_t)(v >> (8 * k));
+}
+
+static void pcm_case(const struct pcmfmt *t)
+{
+    enum { FRAMES = 960, PACKETS = 20 };
+    AVPacket *pk[PACKETS];
+    for (int j = 0; j < PACKETS; j++) {
+        pk[j] = av_packet_alloc();
+        av_new_packet(pk[j], FRAMES * 2 * t->container);
+        pk[j]->pts = AV_NOPTS_VALUE;
+        for (int i = 0; i < FRAMES; i++) {
+            double x = 0.5 * sin(2 * M_PI * 440.0 * (j * FRAMES + i) / 48000.0);
+            for (int ch = 0; ch < 2; ch++) {
+                uint8_t *o = pk[j]->data + (i * 2 + ch) * t->container;
+                if (t->flt) {
+                    if (t->container == 8) {
+                        double d = x;
+                        uint64_t u;
+                        memcpy(&u, &d, 8);
+                        put(o, u, 8, t->be);
+                    } else {
+                        float fl = (float)x;
+                        uint32_t u;
+                        memcpy(&u, &fl, 4);
+                        put(o, u, 4, t->be);
+                    }
+                    continue;
+                }
+                int64_t v = (int64_t)llround(x * ldexp(1.0, t->depth - 1));
+                if (t->uns)
+                    v += (int64_t)1 << (t->depth - 1);
+                else if (!t->sign_extend)
+                    v &= ((int64_t)1 << t->depth) - 1;
+                put(o, (uint64_t)v, t->container, t->be);
+            }
+        }
+    }
+    char caps[200];
+    snprintf(caps, sizeof caps,
+             "audio/x-raw, format=(string)%s, layout=(string)interleaved, "
+             "rate=(int)48000, channels=(int)2",
+             t->caps);
+    audio_ok(t->caps, caps, t->id, pk, PACKETS, 0, 0.45f, 0.55f);
+    for (int j = 0; j < PACKETS; j++)
+        av_packet_free(&pk[j]);
+}
+
+static void lpcm_case(const char *name, int width, int container, enum AVCodecID id)
+{
+    enum { FRAMES = 960, PACKETS = 20 };
+    AVPacket *pk[PACKETS];
+    for (int j = 0; j < PACKETS; j++) {
+        pk[j] = av_packet_alloc();
+        av_new_packet(pk[j], FRAMES * 2 * container);
+        pk[j]->pts = AV_NOPTS_VALUE;
+        for (int i = 0; i < FRAMES; i++) {
+            double x = 0.5 * sin(2 * M_PI * 440.0 * (j * FRAMES + i) / 48000.0);
+            for (int ch = 0; ch < 2; ch++)
+                put(pk[j]->data + (i * 2 + ch) * container,
+                    (uint64_t)llround(x * ldexp(1.0, container * 8 - 1)), container, 1);
+        }
+    }
+    char caps[200];
+    snprintf(caps, sizeof caps,
+             "%s, width=(int)%d, depth=(int)%d, rate=(int)48000, channels=(int)2, "
+             "dynamic_range=(int)128, emphasis=(boolean)false, mute=(boolean)false",
+             name, width, width);
+    audio_ok(caps, caps, id, pk, PACKETS, 0, 0.45f, 0.55f);
+    for (int j = 0; j < PACKETS; j++)
+        av_packet_free(&pk[j]);
+}
+
+/* ---- the samples ffmpeg makes ---- */
+
+#define SINE "-f lavfi -i \"aevalsrc=0.5*sin(2*PI*440*t)|0.5*sin(2*PI*440*t):d=0.5:s=48000\""
+
+static int make(char *path, size_t size, const char *name)
+{
+    snprintf(path, size, "%s/%s", dir, name);
+    return 0;
+}
+
+static void file_audio(const char *name, const char *file, const char *args, const char *caps_fmt,
+                       enum AVCodecID id, int prefix, int strip, float lo, float hi, int drop_extra)
+{
+    char path[512];
+    make(path, sizeof path, file);
+    struct sample m;
+    if (sh(SINE " %s \"%s\"", args, path) || sample_load(&m, path)) {
+        ok(0, "%s: no sample made (%s)", name, args);
+        return;
+    }
+    if (strip)
+        for (int i = 0; i < m.n; i++) { /* the LOAS sync and length of each frame */
+            m.pk[i]->data += strip;
+            m.pk[i]->size -= strip;
+        }
+    char caps[600], hex[512];
+    snprintf(hex, sizeof hex, "%s", drop_extra ? m.hex + 2 * (m.extra - drop_extra) : m.hex);
+    snprintf(caps, sizeof caps, caps_fmt, m.rate, m.channels, m.block_align, hex);
+    audio_ok(name, caps, id, m.pk, m.n, prefix, lo, hi);
+    if (strip)
+        for (int i = 0; i < m.n; i++) {
+            m.pk[i]->data -= strip;
+            m.pk[i]->size += strip;
+        }
+    sample_free(&m);
+}
+
+static void file_video(const char *name, const char *file, const char *args, const char *caps_fmt,
+                       enum AVCodecID id)
+{
+    char path[512];
+    make(path, sizeof path, file);
+    struct sample m;
+    if (sh("-f lavfi -i testsrc=size=64x64:rate=25 -frames:v 16 -pix_fmt yuv420p %s \"%s\"", args,
+           path) ||
+        sample_load(&m, path)) {
+        ok(0, "%s: no sample made (%s)", name, args);
+        return;
+    }
+    char caps[300];
+    snprintf(caps, sizeof caps, caps_fmt, m.width, m.height);
+    ok(id_of(caps) == (int)id, "%s: maps to %s", name, avcodec_get_name(id));
+    struct result r = run(caps, m.pk, m.n, 0);
+    ok(r.opened && r.decoded == 16 && r.errors == 0, "%s: decoded %llu of 16 pictures, %llu errors",
+       name, r.decoded, r.errors);
+    sample_free(&m);
+}
+
+/* A format with no sample here: its mapping, and a decoder of that id in this FFmpeg build. */
+static void mapped(const char *caps, enum AVCodecID id)
+{
+    int got = id_of(caps);
+    ok(got == (int)id && avcodec_find_decoder(id), "%s: maps to %s, decoder present", caps,
+       avcodec_get_name(id));
+}
+
+static void unmapped(const char *caps)
+{
+    AVFrame *f = av_frame_alloc();
+    S->caps = strdup(caps);
+    open_codec(S, caps, 0);
+    int refused =
+        S->ctx == NULL && id_of(caps) == AV_CODEC_ID_NONE && !strcmp(S->codec_name, "none");
+    free(S->caps);
+    S->caps = NULL;
+    close_codec(S);
+    av_frame_free(&f);
+    ok(refused, "%s: refused without a decoder, no crash", caps);
+}
+
+int main(void)
+{
+    char tmpl[] = "/tmp/check-caps-decode.XXXXXX";
+    dir = mkdtemp(tmpl);
+    if (!dir) {
+        printf("Bail out! no temporary directory\n");
+        return 1;
+    }
+    av_log_set_level(AV_LOG_ERROR);
+
+    struct decoder *m = calloc(1, sizeof *m);
+    m->ports = 1;
+    snprintf(m->hwdec, sizeof m->hwdec, "none");
+    pthread_mutex_init(&m->hw_lock, NULL);
+    S = &m->streams[0];
+    S->m = m;
+    S->viewer = -1;
+    S->generation = 1;
+    snprintf(S->preference, sizeof S->preference, "none");
+    pthread_mutex_init(&S->lock, NULL);
+    pthread_cond_init(&S->cond, NULL);
+
+    /* AAC in LOAS and LATM, and raw without codec_data */
+    file_audio("aac loas", "a.loas", "-c:a aac -f latm",
+               "audio/mpeg, mpegversion=(int)4, stream-format=(string)loas, rate=(int)%1$d, "
+               "channels=(int)%2$d, framed=(boolean)true",
+               AV_CODEC_ID_AAC_LATM, 0, 0, 0.3f, 0.7f, 0);
+    file_audio("aac latm", "b.loas", "-c:a aac -f latm",
+               "audio/mpeg, mpegversion=(int)4, stream-format=(string)latm, rate=(int)%1$d, "
+               "channels=(int)%2$d, framed=(boolean)true",
+               AV_CODEC_ID_AAC_LATM, 0, 3, 0.3f, 0.7f, 0);
+    file_audio("aac raw without codec_data", "c.mp4", "-c:a aac -f mp4",
+               "audio/mpeg, mpegversion=(int)4, stream-format=(string)raw, rate=(int)%1$d, "
+               "channels=(int)%2$d",
+               AV_CODEC_ID_AAC, 0, 0, 0.3f, 0.7f, 0);
+    file_audio("aac raw with codec_data", "d.mp4", "-c:a aac -f mp4",
+               "audio/mpeg, mpegversion=(int)4, stream-format=(string)raw, rate=(int)%1$d, "
+               "channels=(int)%2$d, codec_data=(buffer)%4$s",
+               AV_CODEC_ID_AAC, 0, 0, 0.3f, 0.7f, 0);
+    {
+        struct codec_params p;
+        caps_codec("audio/mpeg, mpegversion=(int)4, stream-format=(string)raw, rate=(int)44100, "
+                   "channels=(int)2",
+                   &p);
+        ok(p.extradata_size == 2 && p.extradata[0] == 0x12 && p.extradata[1] == 0x10,
+           "aac raw: AudioSpecificConfig of LC, 44100 Hz, stereo is 12 10 (%d bytes)",
+           p.extradata_size);
+        av_free(p.extradata);
+        caps_codec("audio/mpeg, mpegversion=(int)4, stream-format=(string)raw, rate=(int)44100",
+                   &p);
+        ok(p.id == AV_CODEC_ID_NONE && !p.extradata, "aac raw without channels: refused cleanly");
+        caps_codec("audio/mpeg, mpegversion=(int)4, stream-format=(string)raw, rate=(int)50000, "
+                   "channels=(int)6, profile=(string)main",
+                   &p);
+        ok(p.extradata_size == 5 && p.extradata[0] == 0x0f && p.extradata[4] == 0x30,
+           "aac raw: an unusual rate is written out (%d bytes)", p.extradata_size);
+        av_free(p.extradata);
+    }
+
+    /* ALAC: the whole atom, and the bare cookie GStreamer's demuxers may give */
+    file_audio("alac", "e.m4a", "-c:a alac -f ipod",
+               "audio/x-alac, rate=(int)%1$d, channels=(int)%2$d, samplesize=(int)16, "
+               "codec_data=(buffer)%4$s",
+               AV_CODEC_ID_ALAC, 0, 0, 0.45f, 0.55f, 0);
+    file_audio("alac, cookie only", "f.m4a", "-c:a alac -f ipod",
+               "audio/x-alac, rate=(int)%1$d, channels=(int)%2$d, samplesize=(int)16, "
+               "codec_data=(buffer)%4$s",
+               AV_CODEC_ID_ALAC, 0, 0, 0.45f, 0.55f, 24);
+
+    /* ADPCM by layout */
+    file_audio("adpcm dvi", "g.wav", "-c:a adpcm_ima_wav -f wav",
+               "audio/x-adpcm, layout=(string)dvi, rate=(int)%1$d, channels=(int)%2$d, "
+               "block_align=(int)%3$d",
+               AV_CODEC_ID_ADPCM_IMA_WAV, 0, 0, 0.4f, 0.6f, 0);
+    file_audio("adpcm microsoft", "h.wav", "-c:a adpcm_ms -f wav",
+               "audio/x-adpcm, layout=(string)microsoft, rate=(int)%1$d, channels=(int)%2$d, "
+               "block_align=(int)%3$d",
+               AV_CODEC_ID_ADPCM_MS, 0, 0, 0.4f, 0.6f, 0);
+    file_audio("adpcm quicktime", "i.mov", "-c:a adpcm_ima_qt -f mov",
+               "audio/x-adpcm, layout=(string)quicktime, rate=(int)%1$d, channels=(int)%2$d, "
+               "block_align=(int)%3$d",
+               AV_CODEC_ID_ADPCM_IMA_QT, 0, 0, 0.4f, 0.6f, 0);
+    file_audio("adpcm yamaha", "j.wav", "-c:a adpcm_yamaha -f wav",
+               "audio/x-adpcm, layout=(string)yamaha, rate=(int)%1$d, channels=(int)%2$d, "
+               "block_align=(int)%3$d",
+               AV_CODEC_ID_ADPCM_YAMAHA, 0, 0, 0.3f, 0.7f, 0);
+    ok(id_of("audio/x-adpcm, layout=(string)unheard") == AV_CODEC_ID_NONE,
+       "adpcm: an unknown layout has no decoder");
+    ok(id_of("audio/x-adpcm") == AV_CODEC_ID_NONE, "adpcm: no layout has no decoder");
+
+    /* LPCM: Blu-ray in transport streams, DVD in program streams (first_access, header, data) */
+    file_audio("lpcm blu-ray", "k.ts", "-c:a pcm_bluray -f mpegts", "audio/x-private-ts-lpcm",
+               AV_CODEC_ID_PCM_BLURAY, 0, 0, 0.45f, 0.55f, 0);
+    file_audio("lpcm dvd", "l.vob", "-c:a pcm_dvd -f vob", "audio/x-private1-lpcm",
+               AV_CODEC_ID_PCM_DVD, 2, 0, 0.45f, 0.55f, 0);
+    lpcm_case("audio/x-lpcm", 16, 2, AV_CODEC_ID_PCM_S16BE);
+    lpcm_case("audio/x-lpcm", 24, 3, AV_CODEC_ID_PCM_S24BE);
+    lpcm_case("audio/x-lpcm-1", 16, 2, AV_CODEC_ID_PCM_S16BE);
+    lpcm_case("audio/x-private-lg-lpcm", 16, 2, AV_CODEC_ID_PCM_S16BE);
+    ok(id_of("audio/x-private2-lpcm") == AV_CODEC_ID_NONE, "lpcm: the 1394 form is unmapped");
+
+    /* Opus: no codec data, stereo and 5.1 from the caps' mapping fields */
+    file_audio("opus stereo without codec_data", "m.ogg", "-c:a libopus -f ogg",
+               "audio/x-opus, rate=(int)%1$d, channels=(int)%2$d, channel-mapping-family=(int)0",
+               AV_CODEC_ID_OPUS, 0, 0, 0.3f, 0.7f, 0);
+    {
+        char path[512];
+        make(path, sizeof path, "n.ogg");
+        struct sample ms;
+        if (sh("-f lavfi -i \"aevalsrc=0.5*sin(2*PI*440*t)|0.5*sin(2*PI*440*t)|0.5*sin(2*PI*440*t)|"
+               "0.5*sin(2*PI*440*t)|0.5*sin(2*PI*440*t)|0.5*sin(2*PI*440*t):d=0.5:s=48000:"
+               "c=5.1\" -c:a libopus -mapping_family 1 -f ogg \"%s\"",
+               path) ||
+            sample_load(&ms, path)) {
+            ok(0, "opus 5.1: no sample made");
+        } else {
+            audio_ok("opus 5.1 without codec_data",
+                     "audio/x-opus, rate=(int)48000, channels=(int)6, "
+                     "channel-mapping-family=(int)1, stream-count=(int)4, coupled-count=(int)2, "
+                     "channel-mapping=(array)< 0, 4, 1, 2, 3, 5 >",
+                     AV_CODEC_ID_OPUS, ms.pk, ms.n, 0, 0.4f, 1.5f);
+            audio_ok("opus 5.1 with the family's own table",
+                     "audio/x-opus, rate=(int)48000, channels=(int)6", AV_CODEC_ID_OPUS, ms.pk,
+                     ms.n, 0, 0.4f, 1.5f);
+            sample_free(&ms);
+        }
+        struct codec_params p;
+        caps_codec("audio/x-opus, rate=(int)48000, channels=(int)6", &p);
+        ok(p.extradata_size == 19 + 2 + 6 && !memcmp(p.extradata, "OpusHead", 8) &&
+               p.extradata[9] == 6 && p.extradata[18] == 1 && p.extradata[19] == 4 &&
+               p.extradata[20] == 2 && p.extradata[22] == 4 && p.extradata[26] == 5,
+           "opus 5.1: the OpusHead has family 1, 4 streams, 2 coupled, Vorbis order (%d bytes)",
+           p.extradata_size);
+        av_free(p.extradata);
+        caps_codec("audio/x-opus, rate=(int)48000, channels=(int)6, channel-mapping-family=(int)0",
+                   &p);
+        ok(p.id == AV_CODEC_ID_NONE, "opus: family 0 with 6 channels is refused");
+    }
+
+    /* the video that can be made */
+    file_video("divx 3", "o.avi", "-c:v msmpeg4 -f avi",
+               "video/x-divx, divxversion=(int)3, "
+               "width=(int)%d, height=(int)%d",
+               AV_CODEC_ID_MSMPEG4V3);
+    file_video("divx 5", "p.avi", "-c:v mpeg4 -f avi",
+               "video/x-divx, divxversion=(int)5, "
+               "width=(int)%d, height=(int)%d",
+               AV_CODEC_ID_MPEG4);
+
+    /* raw audio, made here */
+    static const struct pcmfmt pcms[] = {
+        {"U16LE", AV_CODEC_ID_PCM_U16LE, 2, 16, 0, 0, 1, 0},
+        {"U16BE", AV_CODEC_ID_PCM_U16BE, 2, 16, 1, 0, 1, 0},
+        {"U24LE", AV_CODEC_ID_PCM_U24LE, 3, 24, 0, 0, 1, 0},
+        {"U24BE", AV_CODEC_ID_PCM_U24BE, 3, 24, 1, 0, 1, 0},
+        {"U32LE", AV_CODEC_ID_PCM_U32LE, 4, 32, 0, 0, 1, 0},
+        {"U32BE", AV_CODEC_ID_PCM_U32BE, 4, 32, 1, 0, 1, 0},
+        {"S24_32LE", AV_CODEC_ID_PCM_S32LE, 4, 24, 0, 0, 0, 1},
+        {"S24_32BE", AV_CODEC_ID_PCM_S32BE, 4, 24, 1, 0, 0, 0},
+        {"S20LE", AV_CODEC_ID_PCM_S24LE, 3, 20, 0, 0, 0, 0},
+        {"S20BE", AV_CODEC_ID_PCM_S24BE, 3, 20, 1, 0, 0, 1},
+        {"S18LE", AV_CODEC_ID_PCM_S24LE, 3, 18, 0, 0, 0, 1},
+        {"S18BE", AV_CODEC_ID_PCM_S24BE, 3, 18, 1, 0, 0, 0},
+        {"F64BE", AV_CODEC_ID_PCM_F64BE, 8, 64, 1, 1, 0, 0},
+        {"S24LE", AV_CODEC_ID_PCM_S24LE, 3, 24, 0, 0, 0, 1}, /* unchanged */
+    };
+    for (unsigned i = 0; i < sizeof pcms / sizeof *pcms; i++)
+        pcm_case(&pcms[i]);
+
+    /* names and fields only: no encoder here, or none that makes a stream */
+    mapped("video/x-cavs", AV_CODEC_ID_CAVS);
+    mapped("video/x-gst_ff-avs", AV_CODEC_ID_AVS);
+    mapped("video/x-h266, stream-format=(string)byte-stream, alignment=(string)au",
+           AV_CODEC_ID_VVC);
+    mapped("video/x-h266, stream-format=(string)vvc1, alignment=(string)au", AV_CODEC_ID_VVC);
+    mapped("video/x-vp6", AV_CODEC_ID_VP6);
+    mapped("video/x-vp6-flash", AV_CODEC_ID_VP6F);
+    mapped("video/vc1", AV_CODEC_ID_VC1);
+    mapped("video/x-wmv, wmvversion=(int)3, format=(string)WMVA", AV_CODEC_ID_VC1);
+    mapped("video/x-wmv, wmvversion=(int)3, format=(string)WVC1", AV_CODEC_ID_VC1);
+    mapped("video/x-wmv, wmvversion=(int)3, format=(string)WMV3", AV_CODEC_ID_WMV3);
+    mapped("audio/ac3", AV_CODEC_ID_AC3);
+    mapped("audio/x-pn-realaudio, raversion=(int)8", AV_CODEC_ID_COOK);
+    mapped("audio/x-pn-realaudio, raversion=(int)1", AV_CODEC_ID_RA_144);
+    mapped("audio/x-pn-realaudio, raversion=(int)2", AV_CODEC_ID_RA_288);
+    mapped("audio/x-wma, wmaversion=(int)4", AV_CODEC_ID_WMALOSSLESS);
+    mapped("audio/x-wma, wmaversion=(int)3", AV_CODEC_ID_WMAPRO);
+    mapped("audio/x-wma, wmaversion=(int)2", AV_CODEC_ID_WMAV2);
+    mapped("audio/x-adpcm, layout=(string)swf", AV_CODEC_ID_ADPCM_SWF);
+    mapped("audio/x-adpcm, layout=(string)4xm", AV_CODEC_ID_ADPCM_4XM);
+    mapped("audio/x-adpcm, layout=(string)g726", AV_CODEC_ID_ADPCM_G726);
+    ok(id_of("audio/x-pn-realaudio, raversion=(int)9") == AV_CODEC_ID_NONE,
+       "realaudio: an unknown version has no decoder");
+
+    /* no FFmpeg decoder: refused cleanly */
+    unmapped("audio/x-ac4");
+    unmapped("audio/x-mpegh, stream-format=(string)mhas");
+    unmapped("audio/x-iamf");
+    unmapped("video/x-avs2");
+
+    printf("1..%d\n", n);
+    pthread_mutex_destroy(&m->hw_lock);
+    free(m);
+    char cmd[600];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
+    if (system(cmd))
+        return 1;
+    return failed ? 1 : 0;
+}

@@ -59,6 +59,18 @@ static const char *const taken[] = {
     "audio/x-raw, format=(string)F32BE",
     "audio/x-raw, format=(string)F64LE",
     "audio/x-raw, format=(string)S24_32LE",
+    "audio/x-raw, format=(string)S24_32BE",
+    "audio/x-raw, format=(string)S20LE",
+    "audio/x-raw, format=(string)S18BE",
+    "audio/x-raw, format=(string)U16LE",
+    "audio/x-raw, format=(string)U24BE",
+    "audio/x-raw, format=(string)U32LE",
+    "audio/x-raw, format=(string)F64BE",
+    "audio/mpeg, mpegversion=(int)4, stream-format=(string)loas",
+    "audio/mpeg, mpegversion=(int)4, stream-format=(string)latm",
+    "audio/ac3",
+    "video/x-h266, stream-format=(string)byte-stream",
+    "video/x-divx, divxversion=(int)5",
 };
 
 static const char *const refused[] = {
@@ -83,6 +95,20 @@ static const char *const refused[] = {
     "audio/x-wma, wmaversion=(int)3",
     "audio/x-alaw",
     "audio/x-mulaw",
+    "audio/x-wma, wmaversion=(int)4",
+    "audio/x-alac",
+    "audio/x-adpcm, layout=(string)dvi",
+    "audio/x-adpcm, layout=(string)microsoft",
+    "audio/x-pn-realaudio, raversion=(int)8",
+    "audio/x-private-ts-lpcm",
+    "audio/x-private1-lpcm",
+    "video/x-vp6",
+    "video/x-vp6-flash",
+    "video/x-cavs",
+    "video/x-gst_ff-avs",
+    "video/vc1",
+    "video/x-wmv, wmvversion=(int)3, format=(string)WMVA",
+    "video/x-divx, divxversion=(int)3",
 };
 
 static int codec_of(const char *caps)

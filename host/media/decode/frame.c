@@ -797,8 +797,10 @@ void *decoder_thread(void *arg)
             }
         } else if (it->type == WEBOS_MEDIA_BUFFER && s->ctx) {
             av_packet_unref(pkt);
-            pkt->data = it->data;
-            pkt->size = (int)it->size;
+            uint8_t *body = it->data, *owned = NULL;
+            int body_size = caps_prepare(&s->prep, &body, (int)it->size, &owned);
+            pkt->data = body;
+            pkt->size = body_size;
             pkt->pts = it->pts == NONE ? AV_NOPTS_VALUE : it->pts;
             pkt->dts = it->dts == NONE ? AV_NOPTS_VALUE : it->dts;
             pkt->duration = it->duration == NONE ? 0 : it->duration;
@@ -812,8 +814,8 @@ void *decoder_thread(void *arg)
             if (s->parser) {
                 /* NAL-aligned byte-stream: the parser assembles access units, with the
                  * timestamps of the buffer each one starts in */
-                const uint8_t *data = it->data;
-                int left = (int)it->size;
+                const uint8_t *data = body;
+                int left = body_size;
                 int64_t pts = pkt->pts, dts = pkt->dts;
                 while (left > 0 && s->ctx) {
                     uint8_t *out = NULL;
@@ -838,9 +840,10 @@ void *decoder_thread(void *arg)
                     frame->data = NULL;
                     av_packet_free(&frame);
                 }
-            } else
+            } else if (body_size > 0)
                 decode_packet(s, pkt, f, gen);
             s->decode_ns += mono_ns() - t0 - (s->wait_ns - w0);
+            av_free(owned);
             pkt->data = NULL;
             pkt->size = 0;
         } else if (it->type == WEBOS_MEDIA_EOS && s->ctx) {

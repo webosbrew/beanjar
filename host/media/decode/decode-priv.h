@@ -48,6 +48,12 @@ struct codec_params {
     int extradata_size;
     enum AVSampleFormat pcm;
     int split; /* buffers are not whole frames (alignment=nal): parse them */
+    /* what each buffer needs before the decoder (caps_prepare): bytes to drop at its start, and
+     * samples of conv_width bytes (3 or 4, 0: none) shifted left by conv_shift bits, in
+     * big-endian order when conv_be: raw formats FFmpeg has no id for (S24_32, S20, S18) */
+    int skip, conv_width, conv_be, conv_shift;
+    int loas; /* LATM without LOAS framing: each buffer gets the LOAS header FFmpeg's decoder reads
+               */
 };
 
 struct item {
@@ -127,6 +133,7 @@ struct stream {
     char *caps;
     AVCodecContext *ctx;
     AVCodecParserContext *parser; /* for streams whose buffers are not whole frames */
+    struct codec_params prep;     /* its skip and conv_* (extradata not kept) */
     enum AVPixelFormat hw_format;
     int hw_errors, hw_banned, hw_fallback, queue_max;
     /* what a hardware context took before its first picture, decoded again in software when it
@@ -192,6 +199,10 @@ int64_t mono_ns(void);
 int64_t due_mono(struct stream *s, int64_t rt);
 /* caps.c: GstCaps strings to codec parameters. */
 void caps_codec(const char *string, struct codec_params *p);
+/* A buffer made ready for the decoder as p asks (skip, conv_*, loas): *data becomes the bytes to
+ * decode, returned as a count (0: nothing left). Converted in place, except that a LOAS header
+ * needs a new buffer, in *owned (av_free it after the decode; NULL otherwise). */
+int caps_prepare(const struct codec_params *p, uint8_t **data, int size, uint8_t **owned);
 /* caps.c: whether a software-only decoder (decoder_create's software_only) takes the codec. */
 int caps_software_only(enum AVCodecID id);
 /* session.c: ingress queue, lifecycle handling, kind names and reports. */

@@ -38,6 +38,20 @@ check_media_software_only = executable('check-media-software-only',
   override_options: ['c_std=gnu11', 'warning_level=2', 'werror=true'])
 test('check-media-software-only', check_media_software_only, suite: ['unit', 'media'],
   timeout: 10, protocol: 'tap')
+# the helper's routing of caps to FFmpeg decoders, a sample of each format through the decode
+# path; against the full FFmpeg (the pinned helper build has only the decoders it was made with),
+# whose libavformat reads the samples that the ffmpeg command (FFMPEG) makes
+avformat_dep = declare_dependency(compile_args: ['-I' + vendor['ffmpeg'] / 'include'],
+  link_args: ['-L' + vendor['ffmpeg'] / 'lib', '-lavformat'])
+check_media_caps_decode = executable('check-media-caps-decode',
+  ['media/check-caps-decode.c', '../../host/media/ipc.c'] + lease_engine_sources,
+  dependencies: [vendor_deps['libavcodec'], vendor_deps['libavutil'],
+                 vendor_deps['libswresample'], avformat_dep, dependency('threads'),
+                 meson.get_compiler('c').find_library('m')],
+  build_rpath: vendor['ffmpeg'] / 'lib',
+  override_options: ['c_std=gnu11', 'warning_level=2', 'werror=true'])
+test('check-media-caps-decode', check_media_caps_decode, suite: ['unit', 'media'], timeout: 60,
+  protocol: 'tap')
 # a stream that grows while the guest holds a picture lays its slots out again at once
 check_media_relayout = executable('check-media-relayout',
   ['media/check-relayout.c', '../../host/media/ipc.c'] + lease_engine_sources,

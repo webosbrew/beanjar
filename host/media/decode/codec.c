@@ -86,6 +86,8 @@ static int open_context(struct stream *s, const char *caps, int allow_hw)
             codec = avcodec_find_decoder(p.id);
     } else if (p.id != AV_CODEC_ID_NONE)
         codec = avcodec_find_decoder(p.id);
+    s->prep = p; /* the buffers' preparation; the extradata is the codec context's */
+    s->prep.extradata = NULL;
     if (!codec) {
         elog(s->index, "media %d: no decoder for %.120s", s->index, caps);
         av_free(p.extradata);
