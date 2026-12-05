@@ -99,6 +99,35 @@ which.
   (`window.testSockets`, `window.testRfbs`). Without Chromium they skip. The pages against a
   served beanjar-web are `tests/integration/web`'s.
 
+## The media caps check
+
+`tests/regress/media-caps-check.py` compares what our media stand-ins declare with what each
+firmware's own stock elements declare, for every target of `tests/regress/tv-expect`, without a VM:
+
+```sh
+tests/regress/media-caps-check.py                     # every target, about 15 s once built
+tests/regress/media-caps-check.py --target 'o22*'     # some targets (fnmatch)
+tests/regress/media-caps-check.py --suggest           # also print entries for what is not recorded
+```
+
+For each target it builds the soc layer's plugin files in `build/guest-<target>` (ninja, under the
+build lock; `--no-build` takes them as they are) and mounts the firmware that `tv-expect` names, from
+the host's firmware collections, read-only with squashfuse. `capsprobe`
+(`tests/regress/mediacaps/capsprobe.c`, built with the webOS SDK) then loads each stock media
+plugin file the soc layer replaces, and our file for it, into the firmware's own GStreamer under
+`qemu-arm`, and prints every factory the file registers with its rank, long name, klass and pad
+templates, without making an element. The two are compared factory by factory, the caps with
+GStreamer's `Gst.Caps.is_equal` (`tests/regress/lib/mediacaps.py`). The expected formats are never
+written down: they are what the stock file registers in that firmware.
+
+A difference fails unless `tests/regress/media-caps.toml` records it, as intended (with the reason)
+or as known drift (with the reason and the issue that removes it); an entry that no longer matches a
+checked target fails too, so the file is cut down with each fix. A target whose firmware is not in
+the host's collections is skipped, saying so, as the expected formats come only from the firmware;
+when none can be checked, or `qemu-arm`, squashfuse, the SDK or GStreamer for Python is missing, the
+check exits 77. `tests/unit/regress/test_media_caps.py` tests the comparison and the file's form
+without firmware.
+
 ## In CI
 
 The Tests workflow (`.github/workflows/tests.yml`) runs on every pull request and push to main, in
