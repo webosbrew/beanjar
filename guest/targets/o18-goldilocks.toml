@@ -12,9 +12,9 @@ media.smp = "works"
 media.ndl1 = "works"
 media.lgnc = "works"
 media.audio = "works"
-format.ac4 = { state = "unsupported", evidence = "ac4_audiodec, ac4_dec declare audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
-format.mpegh = { state = "unsupported", evidence = "audio_dec, mpegh_audiodec declare audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
-format.private2-lpcm = { state = "unsupported", evidence = "audio_dec, pcm_audiodec declare audio/x-private2-lpcm as stock does; the host does not read its layout" }
+format.ac4 = { state = "unimplemented", reason = "ac4_audiodec, ac4_dec declare audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
+format.mpegh = { state = "unimplemented", reason = "audio_dec, mpegh_audiodec declare audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
+format.private2-lpcm = { state = "unimplemented", reason = "audio_dec, pcm_audiodec declare audio/x-private2-lpcm as stock does; the host does not read its layout" }
 
 # W18O goldilocks (05.50.70, "goldilocks-gorongosa" 4.4.3, HE_DTV_W18O_AFABATAA, the ATSC build):
 # W18H's platform (m16pp-goldilocks.toml) on LG's O18 with an OLED C8 board. Its release rows are

@@ -18,11 +18,11 @@ media.web = "works"
 media.smp = "works"
 media.ndl2 = "works"
 capture.histogram = "works"
-format.ac4 = { state = "unsupported", evidence = "ac4_audiodec declares audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
-format.mpegh = { state = "unsupported", evidence = "mpegh_audiodec declares audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
-format.iamf = { state = "unsupported", evidence = "iamf_audiodec declares audio/x-iamf as stock does; the host's FFmpeg has no IAMF decoder" }
-format.avs2 = { state = "unsupported", evidence = "lxvideodec, omx_lxvideodec declare video/x-avs2 as stock does; the host's FFmpeg has no AVS2 decoder" }
-format.private2-lpcm = { state = "unsupported", evidence = "pcm_audiodec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }
+format.ac4 = { state = "unimplemented", reason = "ac4_audiodec declares audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
+format.mpegh = { state = "unimplemented", reason = "mpegh_audiodec declares audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
+format.iamf = { state = "unimplemented", reason = "iamf_audiodec declares audio/x-iamf as stock does; the host's FFmpeg has no IAMF decoder" }
+format.avs2 = { state = "unimplemented", reason = "lxvideodec, omx_lxvideodec declare video/x-avs2 as stock does; the host's FFmpeg has no AVS2 decoder" }
+format.private2-lpcm = { state = "unimplemented", reason = "pcm_audiodec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }
 
 # W25O queue-qilian (44.00.67) exists only as the Japanese ARIB build (HE_DTV_W25O_AFABJAAA): its
 # model_id.json says region ARIB, so it boots the Japanese board (soc/o24n.toml). It keeps O24

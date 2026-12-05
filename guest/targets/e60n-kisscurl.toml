@@ -19,9 +19,9 @@ media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directme
 media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, lxboot.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
 soundbar.cec = "works"
 soundbar.earc = "works"
-format.ac4 = { state = "unsupported", evidence = "ac4_audiodec declares audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
-format.mpegh = { state = "unsupported", evidence = "mpegh_audiodec declares audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
-format.private2-lpcm = { state = "unsupported", evidence = "pcm_audiodec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }
+format.ac4 = { state = "unimplemented", reason = "ac4_audiodec declares audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
+format.mpegh = { state = "unimplemented", reason = "mpegh_audiodec declares audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
+format.private2-lpcm = { state = "unimplemented", reason = "pcm_audiodec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }
 
 # W21K kisscurl (03.70.25, "kisscurl-kolovesi" 6.6.0, HE_DTV_W21K_AFADATAA, the global build): as
 # W21O's (o20n-kisscurl.toml) on LG's E60N, with the same paks, kernel (4.4.84-229.kcl4tv.6) and

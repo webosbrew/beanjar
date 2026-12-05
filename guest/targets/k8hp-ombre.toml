@@ -15,10 +15,10 @@ media.smp = "works"
 # tuner.atsc: map, tune, watch and tracks pass in run k8hp-tuner-3 on the ROCK Pi (KVM); the BML item is the ARIB board's
 tuner.atsc = "works"
 media.ndl2 = "works"
-format.ac4 = { state = "unsupported", evidence = "omxac4dec, omxac4dec1, omxautoaudiodec and 1 more declare audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
-format.mpegh = { state = "unsupported", evidence = "omxmpeghdec, omxmpeghdec1 declare audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
-format.avs2 = { state = "unsupported", evidence = "omxavs2dec, omxavs2dec1 declare video/x-avs2 as stock does; the host's FFmpeg has no AVS2 decoder" }
-format.private2-lpcm = { state = "unsupported", evidence = "omxlpcmdec, omxlpcmdec1 declare audio/x-private2-lpcm as stock does; the host does not read its layout" }
+format.ac4 = { state = "unimplemented", reason = "omxac4dec, omxac4dec1, omxautoaudiodec and 1 more declare audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
+format.mpegh = { state = "unimplemented", reason = "omxmpeghdec, omxmpeghdec1 declare audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
+format.avs2 = { state = "unimplemented", reason = "omxavs2dec, omxavs2dec1 declare video/x-avs2 as stock does; the host's FFmpeg has no AVS2 decoder" }
+format.private2-lpcm = { state = "unimplemented", reason = "omxlpcmdec, omxlpcmdec1 declare audio/x-private2-lpcm as stock does; the host does not read its layout" }
 
 # The tuner: W22H ombre 23.25.75 has webos_tv.ko, atsc_dtv_soc.ko and si2178b.ko byte for byte as
 # W23H ombre's (K8HPP's tuner, soc/k8hpp.toml says what each value is); its legacy-broadcast-atsc and

@@ -15,10 +15,10 @@ media.audio = "works"
 media.web = "works"
 media.smp = "works"
 media.ndl2 = "works"
-format.ac4 = { state = "unsupported", evidence = "ac4_audiodec declares audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
-format.mpegh = { state = "unsupported", evidence = "mpegh_audiodec declares audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
-format.avs2 = { state = "unsupported", evidence = "lxvideodec, omx_lxvideodec declare video/x-avs2 as stock does; the host's FFmpeg has no AVS2 decoder" }
-format.private2-lpcm = { state = "unsupported", evidence = "pcm_audiodec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }
+format.ac4 = { state = "unimplemented", reason = "ac4_audiodec declares audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
+format.mpegh = { state = "unimplemented", reason = "mpegh_audiodec declares audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
+format.avs2 = { state = "unimplemented", reason = "lxvideodec, omx_lxvideodec declare video/x-avs2 as stock does; the host's FFmpeg has no AVS2 decoder" }
+format.private2-lpcm = { state = "unimplemented", reason = "pcm_audiodec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }
 
 # W22O number1-nameri keeps its mullet fstab pins, global paks and
 # legacy LLS/UCOM interfaces; graphics and app behavior need runtime validation.

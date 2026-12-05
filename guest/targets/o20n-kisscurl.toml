@@ -13,9 +13,9 @@ media.audio = "works"
 media.web = "works"
 media.smp = "works"
 media.ndl2 = "works"
-format.ac4 = { state = "unsupported", evidence = "ac4_audiodec declares audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
-format.mpegh = { state = "unsupported", evidence = "mpegh_audiodec declares audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
-format.private2-lpcm = { state = "unsupported", evidence = "pcm_audiodec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }
+format.ac4 = { state = "unimplemented", reason = "ac4_audiodec declares audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
+format.mpegh = { state = "unimplemented", reason = "mpegh_audiodec declares audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
+format.private2-lpcm = { state = "unimplemented", reason = "pcm_audiodec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }
 
 # W21O kisscurl (03.70.05, "kisscurl-kolovesi" 6.6.0, HE_DTV_W21O_AFABATAA, the global build): the
 # release's paks and services on LG's O20N. Its fstabs and jails pin O22's partitions, not the

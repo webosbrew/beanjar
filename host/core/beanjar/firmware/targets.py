@@ -381,7 +381,7 @@ GLES_LEVELS = ("2.0", "3.0", "3.1", "3.2")
 # system screenshot API (captureservice's one-shot of the blended screen and of video only), vt,
 # libvtcapture's video frame capture that apps use, and histogram, libvtcapture's histogram calls;
 # media.<api>: a media API of MEDIA_APIS playing; format.<name>: a format of MEDIA_FORMATS decoded
-# (unsupported where the stock elements declare it, with the elements as evidence).
+# (unimplemented where the stock elements declare it, with the elements as the reason).
 CAPABILITY_KEYS = (
     tuple(f"tuner.{b}" for b in BROADCASTS)
     + ("soundbar.cec", "soundbar.earc", "mic", "gles")

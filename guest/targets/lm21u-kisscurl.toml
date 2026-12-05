@@ -15,9 +15,9 @@ media.audio = "works"
 media.web = "works"
 media.smp = "works"
 media.ndl2 = "works"
-format.ac4 = { state = "unsupported", evidence = "omxac4dec declares audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
-format.mpegh = { state = "unsupported", evidence = "omxmpeghdec declares audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
-format.private2-lpcm = { state = "unsupported", evidence = "omxlpcmdec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }
+format.ac4 = { state = "unimplemented", reason = "omxac4dec declares audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
+format.mpegh = { state = "unimplemented", reason = "omxmpeghdec declares audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
+format.private2-lpcm = { state = "unimplemented", reason = "omxlpcmdec declares audio/x-private2-lpcm as stock does; the host does not read its layout" }
 
 [release]
 base = "kisscurl"
