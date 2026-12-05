@@ -161,6 +161,8 @@ fi
 [ -z "$NVM_EEPROM" ] || MODULE_PARAMS_lgemu="${MODULE_PARAMS_lgemu:-} nvm_disk=$(disk "$NVM_EEPROM")"
 [ -z "$PARTINFO_DISK" ] || [ -z "$(disk "$PARTINFO_DISK")" ] ||
 	MODULE_PARAMS_lgemu="${MODULE_PARAMS_lgemu:-} partinfo_disk=$(disk "$PARTINFO_DISK")"
+# the eMMC's serial number derives from the VM's own identity (emmc.c)
+MODULE_PARAMS_lgemu="${MODULE_PARAMS_lgemu:-} emmc_seed=$(arg webos.serial "")$(arg webos.ethaddr "")"
 # the micom's power-off timeout stretched as bootd's timers are (webos.time_scale, below)
 [ "$(arg webos.time_scale 1)" = 1 ] ||
 	MODULE_PARAMS_lgemu="${MODULE_PARAMS_lgemu:-} time_scale=$(arg webos.time_scale 1)"
