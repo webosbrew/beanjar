@@ -106,6 +106,32 @@ namespaces, `mode = "direct"` too, which once needed none of them. Debian 13 on 
 (the PC under WSL2, the Raspberry Pi, the RK3399 boards) has them all; the Debian package depends on
 slirp4netns and iproute2. A host without user namespaces has `link = "off"` only.
 
+## WiFi
+
+Every webOS release (`wifi` in `guest/targets/release/afro.toml`, inherited by the later ones) gets a
+WiFi radio: init loads the guest kernel's `mac80211_hwsim` with `radios=1` before webOS starts. That
+gives `wlan0` (the name `WiFiDevice=wlan0` in the firmware's `/etc/connman/main.conf` expects) and
+its P2P device. The firmware's own stack does the rest, unchanged: its `wpa_supplicant -u -s`
+(nl80211, built with P2P) takes the interface when connman asks over D-Bus, and connman lists the
+`wifi` and `p2p` technologies, powered and not connected. There is no access point, so the scan
+list is empty and nothing connects; the wired service stays connected and the default route
+stays on `eth0`. connman does not autoscan while the wired service is connected ("Other device is
+already connected"). The radio's MAC is mac80211_hwsim's own `02:00:00:00:00:00`.
+
+A set always has this radio, and LG's code assumes it: without it,
+`luna://com.palm.wifi/p2p/getstate` fails with "P2P technology unavailable" (errorCode 17), and
+webOS 23's `wowplay` asks again every 500 ms, together with three other WiFi calls. Measured on
+the Pi, W22O 13.30.56, idle at Home, 60 s: before, 240 "WiFi technology unavailable" and 120 "PNP
+technology unavailable" lines and about 110 KB of log a minute; with the radio, none of either and
+about 50 KB a minute, and `p2p/getstate` answers `returnValue: true` (`P2P: enabled`,
+`listenState: disabled`). The settings show "Wired Connection (Ethernet): Connected to Internet"
+and "Wi-Fi Connection: Not Connected".
+
+Not under qemu-user (`USERLAND=qemu-user`, which the x86-64 guest kernel uses): its qemu-arm
+refuses generic netlink sockets, so wpa_supplicant's nl80211 driver cannot start ("nl80211:
+Failed to connect to generic netlink"), and the radio would only turn "P2P technology unavailable"
+into "WiFi switched off" at the same rate. boot.conf has no `WIFI_RADIOS` there.
+
 ## LG services
 
 `lg_services` (`vm.toml`'s `network.lg_services`, `NET_LG_SERVICES`) is `mock`, the default, or

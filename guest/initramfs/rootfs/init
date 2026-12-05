@@ -189,6 +189,17 @@ if [ -n "${PERIPHERAL_MODULES:-}" ]; then
 	fi
 fi
 
+# --- boot.conf's WIFI_RADIOS: the set's WiFi, which the release's connman and wpa_supplicant drive
+# (targets.Release.wifi): the kernel's mac80211_hwsim with that many radios, wlan0 and its P2P
+# device, present and unconnected. No access point is simulated, so nothing connects. ---
+if [ -n "${WIFI_RADIOS:-}" ]; then
+	if modprobe mac80211_hwsim radios="$WIFI_RADIOS" 2>/run/modprobe.err; then
+		log "WiFi: mac80211_hwsim, $WIFI_RADIOS radio(s)"
+	else
+		log "WiFi: modprobe mac80211_hwsim failed: $(cat /run/modprobe.err)"
+	fi
+fi
+
 # --- the webos-verity target's trusted certificates (guest/kernel/patches/0030-dm-webos-verity.patch):
 # the firmware kernel's own built-in ones, which the launcher put at /host/webos-verity-certs
 # (targets.verity_certs), as LG's kernel has them in its .builtin_trusted_keys; then the empty

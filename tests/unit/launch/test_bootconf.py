@@ -593,6 +593,21 @@ class BootConfTest(unittest.TestCase):
         self.assertIn('USERLAND_AARCH64="qemu-user"\n', text)
         self.assertNotIn("USERLAND", targets.boot_conf(("h13", "afro"), layers, aarch64=True))
 
+    def test_wifi(self):
+        """The set's WiFi (mac80211_hwsim, one radio) on every webOS release, whose connman and
+        wpa_supplicant drive it; not on NetCast, SimpleSmart or the test guest, and not under
+        qemu-user, whose qemu-arm refuses wpa_supplicant's generic netlink socket."""
+        layers = ["normal", "gl", "webos", "soc", "common"]
+        with_wifi = {targets.name(p) for p in targets.all_targets() if targets.release(p).wifi}
+        for name in ("h13-afro", "m3-goldilocks", "lm21a-kisscurl", "o22-number1", "o22-queue"):
+            self.assertIn(name, with_wifi)
+        for name in ("lm14-netcast45", "h13-netcast4", "m2-simplesmart", "virt-testguest"):
+            self.assertNotIn(name, with_wifi)
+        self.assertIn('WIFI_RADIOS="1"\n', targets.boot_conf(("h13", "afro"), layers))
+        self.assertNotIn(
+            "WIFI_RADIOS", targets.boot_conf(("h13", "afro"), layers, userland="qemu-user")
+        )
+
     def test_pointer_wakeup_release_and_soc(self):
         """Tested targets use the native cursor-on pulse without enabling untested W20H."""
         self.assertFalse(targets.soc(("k8hp", "queue")).pointer_wakeup)

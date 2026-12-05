@@ -204,8 +204,20 @@ Release = namedtuple(
     "Release",
     "paks pak_lowers state_disks nvm_disks nvm init_system pmlog_mode pmlog_job trust_bundles "
     "trust_hash_dir ddr_sizes cap_last_cap partmap partitions emmc_disks platform version always_layers dram "
-    "board_in_kernel screen pointer_wakeup ssg_key peripherals init unions lgudid",
-    defaults=(WEBOS_LAYERS, None, False, "graphic", False, False, (), "/sbin/init", (), None),
+    "board_in_kernel screen pointer_wakeup ssg_key peripherals init unions lgudid wifi",
+    defaults=(
+        WEBOS_LAYERS,
+        None,
+        False,
+        "graphic",
+        False,
+        False,
+        (),
+        "/sbin/init",
+        (),
+        None,
+        False,
+    ),
 )
 # lgudid: where the release's LG code reads the set's LGUDID, a Lgudid (the eMMC partition's name,
 # the node number the code opens, /dev/mmcblk0pNUMBER, and the record's offset in the partition),
@@ -224,6 +236,11 @@ MACADR_DISK = "macadr"
 # modules.dep: the USB class drivers and filesystems the release's stock kernel has, built in or as
 # a module (its decoded config, modules.builtin and module files; scratch notes summarised in
 # docs/dev/architecture/build-and-boot.md, "Peripheral modules"); none where it has none.
+# wifi: the release's connman and wpa_supplicant drive a WiFi radio, which every set of it has (webOS
+# 1 on): init loads the guest kernel's mac80211_hwsim with one radio, wlan0 and its P2P device, so
+# connman has its WiFi and P2P technologies, present and unconnected as on a set whose WiFi is not
+# set up. Without them the WiFi service's calls fail, and webOS 23's wowplay asks again every 500 ms
+# (docs/dev/architecture/network.md, "WiFi").
 # ssg_key: the second screen gateway reads its TLS key from the secure store (getSSGSSL, webOS 5 on):
 # the VM's own key and certificate go into its layer (qemu.guest_layer).
 # board_in_kernel: the board's parameters (board_cmdline) go on the kernel's command line itself,
@@ -693,6 +710,7 @@ RELEASE_KEYS = {
     "screen": _screen,
     "pointer_wakeup": _bool,
     "ssg_key": _bool,
+    "wifi": _bool,
     "trust_bundles": _strs,
     "trust_hash_dir": _str,
     "peripherals": _strs,
@@ -2598,6 +2616,19 @@ def boot_conf(
             _words(r.peripherals),
             "the kernel's own modules to load with modprobe: the stock kernel's USB drivers and "
             "filesystems",
+        ),
+        *(
+            (
+                (
+                    "WIFI_RADIOS",
+                    "1",
+                    "the WiFi radios mac80211_hwsim makes: the set's WiFi, present and unconnected",
+                ),
+            )
+            # not under qemu-user: its qemu-arm refuses generic netlink sockets, so
+            # wpa_supplicant's nl80211 driver cannot start and the radio stays switched off
+            if r.wifi and userland != "qemu-user"
+            else ()
         ),
         *(
             (module_params_var(m.name), _words(params[m.name]), f"{m.name}.ko's parameters")

@@ -30,6 +30,8 @@ trust_bundles = [
     "etc/ssl/certs/ca-certificates.crt", "usr/share/ca-certificates/sdp/sdp-ca.pem",
 ]
 trust_hash_dir = "etc/ssl/certs"
+# the set's WiFi (Release.wifi): connman and wpa_supplicant in every webOS release
+wifi = true
 # The peripheral modules, by what each stock kernel has. hid-generic stays
 # built into the guest kernel (no transport without usbhid or uhid). hid-playstation drives the
 # DualShock 4, which LG's hid-sony did from Linux 3.15 (W15M's 3.16 on; not WT1H's or W16R's 3.10). FAT mounts take the guest
