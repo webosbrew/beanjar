@@ -10,14 +10,16 @@
  * decproxy, libpf's MSE pipeline links decoder -> queue -> sink.
  *
  * Here the factories are registered the same way, from the same file, with the stock classes'
- * metadata, pad templates and properties (omxclasses.h), and nothing is decoded: the decoders
+ * metadata and pad templates (stock.h: the stock plugin of the chip's gst_stock, each class by its
+ * type-name) and properties, and nothing is decoded: the decoders
  * pass the compressed stream through under raw caps of their src template that name the stream's
  * own (esdec.c), and omxaudiosink sends what it gets to the host (essink.c); mvsink
  * (mvsink.c) does the same for video. LM21's audio decoders hand the stream on as passthrough
  * (audio/x-raw(mode:passthrough)) to omxaudiopassthroughsink, which sends it the same way.
  * MSTAR_REL is the release (15: W15U, 16: W16R, 18: W18R, 21..23: W21A..W23A). W15U's are W16R's
  * without the video decoders' displayed-frames and dropped-frames and omxaudiosink's fade and
- * fade-volume (gst-inspect-1.0 of W15U 04.06.25's stock plugin). */
+ * fade-volume (gst-inspect-1.0 of W15U 04.06.25's stock plugin). Of the stock classes only the
+ * decoders and sinks are stood in: LM21's omxh264enc (an encoder) is not registered. */
 #include <gst/gst.h>
 #include <string.h>
 #include <syslog.h>
@@ -26,6 +28,7 @@
 #include "essink.h"
 #include "streaminfo.h"
 #include "omxconf.h"
+#include "stock.h"
 
 GST_DEBUG_CATEGORY_STATIC(omx_debug);
 #define GST_CAT_DEFAULT omx_debug
@@ -34,17 +37,19 @@ GST_DEBUG_CATEGORY_STATIC(omx_debug);
  */
 GType gst_audio_base_sink_slave_method_get_type(void);
 
-enum omx_kind { OMX_VIDEO_DEC, OMX_AUDIO_DEC, OMX_AUDIO_SINK, OMX_PASSTHROUGH_SINK };
-struct omx_class {
-    const char *type_name;
-    enum omx_kind kind;
-    const char *long_name, *description, *author;
-    const char *sink_caps, *src_caps;
-    const char *klass; /* the stock klass; NULL: Codec/Decoder/Video (Audio), Sink/Audio */
-};
-static const struct omx_class omx_classes[] = {
-#include "omxclasses.h"
-};
+enum omx_kind { OMX_VIDEO_DEC, OMX_AUDIO_DEC, OMX_AUDIO_SINK, OMX_PASSTHROUGH_SINK, OMX_NONE };
+
+/* A stock class's kind: the audio sinks (LM21's passthrough sink by its type), the decoders (a
+ * video decoder gives video); none for another (LM21's encoder) */
+static enum omx_kind stock_kind(const struct stock_factory *f)
+{
+    const struct stock_template *src = stock_template(f, GST_PAD_SRC);
+    if (strstr(f->klass, "Sink"))
+        return strstr(f->type_name, "Passthrough") ? OMX_PASSTHROUGH_SINK : OMX_AUDIO_SINK;
+    if (!strstr(f->klass, "Decoder"))
+        return OMX_NONE;
+    return src && g_str_has_prefix(src->caps, "video/") ? OMX_VIDEO_DEC : OMX_AUDIO_DEC;
+}
 
 #define R G_PARAM_READABLE
 #define W G_PARAM_WRITABLE
@@ -216,7 +221,7 @@ typedef struct {
 } GstOMXDec;
 typedef struct {
     GstElementClass parent_class;
-    const struct omx_class *omx;
+    enum omx_kind kind;
     const struct prop_def *props;
     guint n_props;
     void (*svp_handle)(GstOMXDec *self, gulong arg);
@@ -406,24 +411,12 @@ static void omx_dec_base_class_init(gpointer g_class, gpointer data)
     }
 }
 
-/* A class of omx_classes[] (class data: its entry) */
+/* A stock class (class data: a stock factory of it) */
 static void omx_dec_class_init(gpointer g_class, gpointer data)
 {
-    GstElementClass *element = GST_ELEMENT_CLASS(g_class);
     GstOMXDecClass *klass = g_class;
-    const struct omx_class *c = data;
-    klass->omx = c;
-    gst_element_class_add_pad_template(element,
-                                       gst_pad_template_new("sink", GST_PAD_SINK, GST_PAD_ALWAYS,
-                                                            gst_caps_from_string(c->sink_caps)));
-    gst_element_class_add_pad_template(element,
-                                       gst_pad_template_new("src", GST_PAD_SRC, GST_PAD_ALWAYS,
-                                                            gst_caps_from_string(c->src_caps)));
-    gst_element_class_set_metadata(element, c->long_name,
-                                   c->klass                   ? c->klass
-                                   : c->kind == OMX_VIDEO_DEC ? "Codec/Decoder/Video"
-                                                              : "Codec/Decoder/Audio",
-                                   c->description, c->author);
+    klass->kind = stock_kind(data);
+    stock_class_init(GST_ELEMENT_CLASS(g_class), data);
 }
 
 static void omx_dec_init(GTypeInstance *instance, gpointer g_class)
@@ -434,8 +427,8 @@ static void omx_dec_init(GTypeInstance *instance, gpointer g_class)
     props_init(self->values, klass->props, klass->n_props);
     es_dec_init((struct es_dec_element *)self, gst_element_class_get_pad_template(element, "sink"),
                 gst_element_class_get_pad_template(element, "src"),
-                klass->omx->kind == OMX_VIDEO_DEC ? video_raw_caps : audio_raw_caps);
-    if (klass->omx->kind == OMX_VIDEO_DEC)
+                klass->kind == OMX_VIDEO_DEC ? video_raw_caps : audio_raw_caps);
+    if (klass->kind == OMX_VIDEO_DEC)
         es_dec_report_underrun((struct es_dec_element *)self);
 }
 
@@ -677,12 +670,28 @@ static gboolean analog_takes_passthrough(void)
 }
 #endif
 
+/* The stock sink template, and on N21D the analog sink's passthrough */
+static void sink_extend(GstElementClass *element, enum omx_kind kind)
+{
+#ifdef MSTAR_N21D
+    if (kind == OMX_AUDIO_SINK && analog_takes_passthrough()) {
+        GstPadTemplate *t = gst_element_class_get_pad_template(element, "sink");
+        GstCaps *sink_caps = gst_caps_copy(GST_PAD_TEMPLATE_CAPS(t));
+        gst_caps_append(sink_caps, gst_caps_from_string(N21D_PASSTHROUGH_CAPS));
+        gst_element_class_add_pad_template(
+            element, gst_pad_template_new("sink", GST_PAD_SINK, GST_PAD_ALWAYS, sink_caps));
+        gst_caps_unref(sink_caps);
+    }
+#endif
+}
+
 static void omx_sink_class_init(gpointer g_class, gpointer data)
 {
     GObjectClass *gobject = G_OBJECT_CLASS(g_class);
     GstElementClass *element = GST_ELEMENT_CLASS(g_class);
     GstOMXAudioSinkClass *klass = g_class;
-    const struct omx_class *c = data;
+    const struct stock_factory *f = data;
+    const enum omx_kind kind = stock_kind(f);
     sink_parent_class = g_type_class_peek_parent(g_class);
     gobject->set_property = omx_sink_set_property;
     gobject->get_property = omx_sink_get_property;
@@ -690,7 +699,7 @@ static void omx_sink_class_init(gpointer g_class, gpointer data)
     klass->props = sprops;
     klass->n_props = N_SPROPS;
 #if MSTAR_REL >= 21
-    if (c->kind == OMX_PASSTHROUGH_SINK) {
+    if (kind == OMX_PASSTHROUGH_SINK) {
         klass->props = pprops;
         klass->n_props = N_PPROPS;
     }
@@ -701,18 +710,8 @@ static void omx_sink_class_init(gpointer g_class, gpointer data)
     g_signal_new("audio-underrun", G_TYPE_FROM_CLASS(g_class), G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION,
                  G_STRUCT_OFFSET(GstOMXAudioSinkClass, audio_underrun), NULL, NULL,
                  g_cclosure_marshal_VOID__VOID, G_TYPE_NONE, 0);
-    GstCaps *sink_caps = gst_caps_from_string(c->sink_caps);
-#ifdef MSTAR_N21D
-    if (c->kind == OMX_AUDIO_SINK && analog_takes_passthrough())
-        gst_caps_append(sink_caps, gst_caps_from_string(N21D_PASSTHROUGH_CAPS));
-#endif
-    gst_element_class_add_pad_template(
-        element, gst_pad_template_new("sink", GST_PAD_SINK, GST_PAD_ALWAYS, sink_caps));
-    /* gstomx.conf's empty src-template-caps: the stock sink registers an empty src template too */
-    gst_element_class_add_pad_template(
-        element, gst_pad_template_new("src", GST_PAD_SRC, GST_PAD_ALWAYS, gst_caps_new_empty()));
-    gst_element_class_set_metadata(element, c->long_name, c->klass ? c->klass : "Sink/Audio",
-                                   c->description, c->author);
+    stock_class_init(element, f);
+    sink_extend(element, kind);
 }
 
 static void omx_sink_init(GTypeInstance *instance, gpointer g_class)
@@ -726,18 +725,20 @@ static void omx_sink_init(GTypeInstance *instance, gpointer g_class)
 
 /* ---- registration from gstomx.conf ---- */
 
-static GType class_type(const struct omx_class *c)
+/* The class of a stock factory's type-name */
+static GType class_type(const gchar *type_name, const struct stock_factory *f)
 {
-    GType t = g_type_from_name(c->type_name);
-    if (t)
+    const enum omx_kind kind = stock_kind(f);
+    GType t = g_type_from_name(type_name);
+    if (t || kind == OMX_NONE)
         return t;
-    if (c->kind == OMX_AUDIO_SINK || c->kind == OMX_PASSTHROUGH_SINK) {
+    if (kind == OMX_AUDIO_SINK || kind == OMX_PASSTHROUGH_SINK) {
         GTypeInfo info = {sizeof(GstOMXAudioSinkClass),
                           NULL,
                           NULL,
                           omx_sink_class_init,
                           NULL,
-                          c,
+                          f,
                           sizeof(GstOMXAudioSink),
                           0,
                           omx_sink_init,
@@ -745,33 +746,44 @@ static GType class_type(const struct omx_class *c)
         /* the analog sink under gst-omx's abstract GstOMXAudioSink; LM21's passthrough sink is a
          * GstBaseSink */
         GType base = es_sink_get_type();
-        if (c->kind == OMX_AUDIO_SINK) {
+        if (kind == OMX_AUDIO_SINK) {
             base = g_type_from_name("GstOMXAudioSink");
             if (!base)
                 base = g_type_register_static_simple(
                     es_sink_get_type(), "GstOMXAudioSink", sizeof(GstOMXAudioSinkClass), NULL,
                     sizeof(GstOMXAudioSink), NULL, G_TYPE_FLAG_ABSTRACT);
         }
-        return g_type_register_static(base, c->type_name, &info, 0);
+        return g_type_register_static(base, type_name, &info, 0);
     }
     GTypeInfo info = {
-        sizeof(GstOMXDecClass), NULL, NULL, omx_dec_class_init, NULL, c, sizeof(GstOMXDec), 0,
+        sizeof(GstOMXDecClass), NULL, NULL, omx_dec_class_init, NULL, f, sizeof(GstOMXDec), 0,
         omx_dec_init,           NULL};
-    return g_type_register_static(omx_dec_base_type(c->kind), c->type_name, &info, 0);
+    return g_type_register_static(omx_dec_base_type(kind), type_name, &info, 0);
 }
 
+/* A factory's own class: the stock factory's templates and metadata, which gst-omx takes per
+ * factory where its gstomx.conf section gives them (sink-template-caps) */
+static void factory_init(gpointer klass, const gchar *factory)
+{
+    const struct stock_factory *f = stock_factory(factory);
+    if (f) {
+        stock_class_init(GST_ELEMENT_CLASS(klass), f);
+        sink_extend(GST_ELEMENT_CLASS(klass), stock_kind(f));
+    }
+}
+
+/* The class of a gstomx.conf type-name, from the stock plugin's factories of it; 0 where the stock
+ * plugin has none, or it is not stood in */
 static GType factory_type(const gchar *factory, const gchar *type_name)
 {
-    for (guint i = 0; i < G_N_ELEMENTS(omx_classes); i++)
-        if (!strcmp(omx_classes[i].type_name, type_name))
-            return class_type(&omx_classes[i]);
-    return 0;
+    const struct stock_factory *f = stock_factory_of_type(type_name);
+    return f ? class_type(type_name, f) : 0;
 }
 
 static gboolean plugin_init(GstPlugin *plugin)
 {
     GST_DEBUG_CATEGORY_INIT(omx_debug, "omx", 0, "MStar's gst-omx (emulator)");
-    omx_conf_register(plugin, factory_type, NULL);
+    omx_conf_register(plugin, factory_type, factory_init, NULL);
     return TRUE;
 }
 

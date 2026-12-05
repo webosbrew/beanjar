@@ -16,4 +16,5 @@ soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
 
 if 'goldilocks2' not in webos_reached
   gst_elements = 'lx-m16pp'
+  gst_stock = 'm16pp-goldilocks'
 endif

@@ -11,6 +11,7 @@ soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
 # W16M's LG elements are M16P's (omx_lxvideodec, omx_lxvideosink, audio_dec, audio_sink: LG's
 # gst-plugins-bsp 1.0.9) over GStreamer 1.2.4 and GLib 2.40, as W16R's
 gst_elements = 'lx-m16'
+gst_stock = 'm16-dreadlocks'
 # NDL's Esplayer (libndl-directmedia2.so.1) drives LG's OpenMAX IL core, libopenmaxil.so.2.0.0
 # (SONAME libopenmaxil.so.2), as on W15M: the same seven components, roles and imports (OMX_Init,
 # OMX_Deinit, OMX_GetHandle, OMX_FreeHandle, OMX_GetComponentsOfRole, OMX_SetupTunnel), NEEDing

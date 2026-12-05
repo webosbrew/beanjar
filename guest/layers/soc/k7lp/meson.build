@@ -20,6 +20,27 @@ gl_vendor_gl_soname = 'libmali.so.0'
 # The media elements: K6LP's, against W21P's GStreamer 1.16.2 (the decoders' third src memory,
 # DMABuf, and dvovideosink's NV12-only template among the differences).
 gst_elements = 'rtk-k7lp'
+# The stock tables (gst_stock) of the chips on this base follow the release: W21P's on kisscurl, then
+# one firmware's per release (the same plugin files on every chip of a release), but for KF23F's
+# number1 and the ponytail and queue of K24N and K25LP, which have their own gst-omx classes.
+gst_stock = 'k7lp-kisscurl'
+if 'queue' in webos_reached and soc in ['k24n', 'k25lp']
+  gst_stock = 'k24n-queue'
+elif 'queue' in webos_reached
+  gst_stock = 'k8hp-queue'
+elif 'ponytail' in webos_reached and soc in ['k24n', 'k25lp']
+  gst_stock = 'k24n-ponytail'
+elif 'ponytail' in webos_reached
+  gst_stock = 'k8hp-ponytail'
+elif 'ombre' in webos_reached
+  gst_stock = 'k8hp-ombre'
+elif 'number1' in webos_reached and soc == 'kf23f'
+  gst_stock = 'kf23f-number1'
+elif 'number1' in webos_reached
+  gst_stock = 'k8hp-number1'
+elif 'mullet' in webos_reached
+  gst_stock = 'k8hp-mullet'
+endif
 
 # this chip's part of the soc layer, after its base's (guest/layers/soc/meson.build)
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']

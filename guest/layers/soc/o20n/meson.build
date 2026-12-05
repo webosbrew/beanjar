@@ -28,6 +28,7 @@ hal_stock += {
 # older audio names (src/video/meson.build: lx-o20).
 gst_plugin_dir = 'usr/lib/gstreamer-1.0'
 gst_elements = 'lx-o20'
+gst_stock = 'o20n-kisscurl'
 soc_phys_base = '0xA0000000u' # emulator scratch arena, not a retail memory layout
 gl_vendor_stubs = []
 gl_vendor_gl = 'mali'

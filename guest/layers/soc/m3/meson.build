@@ -52,6 +52,7 @@ kadaptor_source = ['kadaptor-pvrkey.c']
 # and omxaudiosink of libgstomx.so (by gstomx.conf's sections), mvsink and masink.
 gst_plugin_dir = 'usr/lib/gstreamer-1.0'
 gst_elements = 'mstar-m3'
+gst_stock = 'm3-goldilocks'
 # The emulator's frame buffers in tvservice's physical memory (guest/layers/common/hal-common/physmem.c):
 # 64 MiB from here. M3's layout header (bsppart's tee/mmap.ini) is M2's: MIU0 at 0x20000000 on the
 # bus, MIU1 at 0xA0000000; the first address above MIU0's 512 MiB, as on M2.

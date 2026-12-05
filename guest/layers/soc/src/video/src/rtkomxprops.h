@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* The properties of Realtek's GstOMXVideoDec and GstOMXAudioDec on W16P, W17P, W19P, W20L and W21P,
  * with those its GstVideoDecoder and GstAudioDecoder add, in their installation order (the stock
- * classes' GParamSpecs, read under qemu-user as for rtkomxclasses.h). W16P's and W17P's were
- * read in the live guest (the stock plugins loaded by the firmware's own GStreamer, the classes'
- * templates and GParamSpecs printed), where the stock instances are made too. */
+ * classes' GParamSpecs, read under qemu-user as the stock tables are, stock.h). W16P's and W17P's
+ * were read in the live guest (the stock plugins loaded by the firmware's own GStreamer, the
+ * classes' templates and GParamSpecs printed), where the stock instances are made too. */
 #if RTK_REL == 16
 /* W16P */
 static const struct prop_def vprops[] = {

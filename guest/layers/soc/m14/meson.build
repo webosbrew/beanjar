@@ -24,6 +24,8 @@
 # ... over H13's and takes libhal_vt.so.2 below it); the shim implements the older one. tv.capture's
 # video plane is LG's library until then. W15M keeps libgstlxvdecbin-1.0.so and
 # libgstadecsink-1.0.so with GStreamer's own plugins (GStreamer 1.2.4 and GLib 2.34.3, as WT1H).
+# the stock tables of its media stand-ins (src/video/stock.h): W15M's libgstlxvdecbin-1.0.so
+gst_stock = 'm14-afro'
 m14_hal2 = 'usr/lib/libhal_lg115x.so.2.0.0'
 fw_questions += 'path ' + m14_hal2
 if fw_path.get(m14_hal2, false)

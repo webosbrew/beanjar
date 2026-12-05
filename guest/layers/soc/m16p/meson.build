@@ -44,6 +44,7 @@ hal_stock = {
 # omx_lxvideosink, audio_dec and audio_sink), not h13's vdecsink/adecsink.
 gst_plugin_dir = 'usr/lib/gstreamer-1.0'
 gst_elements = 'lx'
+gst_stock = 'm16p-dreadlocks2'
 # The emulator's frame buffers in tvservice's physical memory (guest/layers/common/hal-common/physmem.c;
 # only the libdile_vt shim allocates there, which M16P does not build): 64 MiB from here. LG1313's
 # registers start at 0xC0000000 (lxboot's device tree: the GIC at 0xc0001000), and the highest

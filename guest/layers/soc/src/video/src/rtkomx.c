@@ -10,16 +10,21 @@
  * decodebin3 reaches them through LG's decproxy.
  *
  * Here the factories are registered the same way, from the same file (omxconf.c), with the stock
- * classes' metadata, pad templates and properties (rtkomxclasses.h, rtkomxprops.h; the stock
- * classes have no signals), and nothing is decoded: the decoders pass the compressed stream through
+ * classes' metadata and pad templates (stock.h: the stock plugin of the chip's gst_stock, each
+ * class by its type-name) and properties (rtkomxprops.h; the stock classes have no signals), and
+ * nothing is decoded: the decoders pass the compressed stream through
  * under raw caps of their src template that name the stream's own (esdec.c):
  * video/x-raw(memory:dvo) NV12 of the stream's size for video, S16LE 48 kHz stereo for audio. The
  * buffers are the stream's, in ordinary memory, without a DVO meta: only our dvovideosink and
- * rtkalsasink (dvosink.c, rtkalsa.c) take them, and send them to the host. RTK_REL is the release:
- * 16, 17, 19, 20 or 21. The later releases (number1 and on, built as 21) add decoder factories
- * under their earlier names (dec_bin_register). W16P's and W17P's gst-omx 1.2.0 names the DVO
- * memory "memory:directvo", and its GstOMXVideoDec has a signal, "svp-handle" (a gulong), which
- * libpf connects to; there is no secure video path here, so it is never emitted. */
+ * rtkalsasink (dvosink.c, rtkalsa.c) take them, and send them to the host, which picks the
+ * decoder by the stream's caps; a format it cannot decode (AC-4, MPEG-H, IAMF, AVS2) is declared as
+ * the stock class declares it, as the target's capabilities say (format.<name>). A section whose
+ * type-name the stock plugin has no class for (ponytail's omxwmadec) registers nothing, as there.
+ * RTK_REL is the release: 16, 17, 19, 20 or 21. The later releases (number1 and on, built as 21)
+ * add decoder factories under their earlier names (dec_bin_register). W16P's and W17P's
+ * gst-omx 1.2.0 names the DVO memory "memory:directvo", and its GstOMXVideoDec has a signal,
+ * "svp-handle" (a gulong), which libpf connects to; there is no secure video path here, so it is
+ * never emitted. */
 #include <gst/gst.h>
 #include <string.h>
 #include <syslog.h>
@@ -27,6 +32,7 @@
 #include "esdec.h"
 #include "streaminfo.h"
 #include "omxconf.h"
+#include "stock.h"
 
 GST_DEBUG_CATEGORY_STATIC(omx_debug);
 #define GST_CAT_DEFAULT omx_debug
@@ -42,15 +48,13 @@ GST_DEBUG_CATEGORY_STATIC(omx_debug);
 #endif
 
 enum omx_kind { OMX_VIDEO_DEC, OMX_AUDIO_DEC };
-struct omx_class {
-    const char *type_name;
-    enum omx_kind kind;
-    const char *long_name, *description, *author;
-    const char *sink_caps, *src_caps;
-};
-static const struct omx_class omx_classes[] = {
-#include "rtkomxclasses.h"
-};
+
+/* A stock class's kind: a video decoder gives video */
+static enum omx_kind stock_kind(const struct stock_factory *f)
+{
+    const struct stock_template *src = stock_template(f, GST_PAD_SRC);
+    return src && g_str_has_prefix(src->caps, "video/") ? OMX_VIDEO_DEC : OMX_AUDIO_DEC;
+}
 
 #define R G_PARAM_READABLE
 #define W G_PARAM_WRITABLE
@@ -69,7 +73,7 @@ typedef struct {
 } GstOMXDec;
 typedef struct {
     GstElementClass parent_class;
-    const struct omx_class *omx;
+    enum omx_kind kind;
     const struct prop_def *props;
     guint n_props;
 } GstOMXDecClass;
@@ -176,22 +180,12 @@ static void omx_dec_base_class_init(gpointer g_class, gpointer data)
     props_install(gobject, klass->props, klass->n_props);
 }
 
+/* A stock class (class data: a stock factory of it) */
 static void omx_dec_class_init(gpointer g_class, gpointer data)
 {
-    GstElementClass *element = GST_ELEMENT_CLASS(g_class);
     GstOMXDecClass *klass = g_class;
-    const struct omx_class *c = data;
-    klass->omx = c;
-    gst_element_class_add_pad_template(element,
-                                       gst_pad_template_new("sink", GST_PAD_SINK, GST_PAD_ALWAYS,
-                                                            gst_caps_from_string(c->sink_caps)));
-    gst_element_class_add_pad_template(element,
-                                       gst_pad_template_new("src", GST_PAD_SRC, GST_PAD_ALWAYS,
-                                                            gst_caps_from_string(c->src_caps)));
-    gst_element_class_set_metadata(element, c->long_name,
-                                   c->kind == OMX_VIDEO_DEC ? "Codec/Decoder/Video"
-                                                            : "Codec/Decoder/Audio",
-                                   c->description, c->author);
+    klass->kind = stock_kind(data);
+    stock_class_init(GST_ELEMENT_CLASS(g_class), data);
 }
 
 static void omx_dec_init(GTypeInstance *instance, gpointer g_class)
@@ -202,9 +196,9 @@ static void omx_dec_init(GTypeInstance *instance, gpointer g_class)
     props_init(self->values, klass->props, klass->n_props);
     es_dec_init((struct es_dec_element *)self, gst_element_class_get_pad_template(element, "sink"),
                 gst_element_class_get_pad_template(element, "src"),
-                klass->omx->kind == OMX_VIDEO_DEC ? video_raw_caps : audio_raw_caps);
+                klass->kind == OMX_VIDEO_DEC ? video_raw_caps : audio_raw_caps);
     /* starvation: video-underrun from the sink (essink.c) */
-    if (klass->omx->kind == OMX_VIDEO_DEC)
+    if (klass->kind == OMX_VIDEO_DEC)
         es_dec_report_underrun((struct es_dec_element *)self);
     /* Something between the decoder and the sink (in decproxy's or playsink's part of the graph,
      * measured on W19P) cuts every buffer under these S16LE stereo caps down to whole frames of
@@ -235,30 +229,31 @@ static GType omx_dec_base_type(enum omx_kind kind)
     return types[kind];
 }
 
+/* A factory's own class: the stock factory's templates and metadata, which gst-omx takes per
+ * factory where its gstomx.conf section gives them (sink-template-caps) */
+static void factory_init(gpointer klass, const gchar *factory)
+{
+    const struct stock_factory *f = stock_factory(factory);
+    if (f)
+        stock_class_init(GST_ELEMENT_CLASS(klass), f);
+}
+
+/* The class of a gstomx.conf type-name, from the stock plugin's factories of it; 0 where the stock
+ * plugin has none */
 static GType factory_type(const gchar *factory, const gchar *type_name)
 {
-    for (guint i = 0; i < G_N_ELEMENTS(omx_classes); i++) {
-        const struct omx_class *c = &omx_classes[i];
-        GType t;
-        if (strcmp(c->type_name, type_name))
-            continue;
-        t = g_type_from_name(c->type_name);
-        if (!t) {
-            GTypeInfo info = {sizeof(GstOMXDecClass),
-                              NULL,
-                              NULL,
-                              omx_dec_class_init,
-                              NULL,
-                              c,
-                              sizeof(GstOMXDec),
-                              0,
-                              omx_dec_init,
-                              NULL};
-            t = g_type_register_static(omx_dec_base_type(c->kind), c->type_name, &info, 0);
-        }
-        return t;
+    const struct stock_factory *f = stock_factory_of_type(type_name);
+    GType t;
+    if (!f)
+        return 0;
+    t = g_type_from_name(type_name);
+    if (!t) {
+        GTypeInfo info = {
+            sizeof(GstOMXDecClass), NULL, NULL, omx_dec_class_init, NULL, f, sizeof(GstOMXDec), 0,
+            omx_dec_init,           NULL};
+        t = g_type_register_static(omx_dec_base_type(stock_kind(f)), type_name, &info, 0);
     }
-    return 0;
+    return t;
 }
 
 /* The decoder bins of Realtek's later gst-omx (number1 and later releases:
@@ -268,8 +263,8 @@ static GType factory_type(const gchar *factory, const gchar *type_name)
  * "omx<codec>dec" of type "GstOMX<Codec>DecBin" around the section's decoder, at primary + 1 (257),
  * or at none (0) if the name holds "auto". LG's decproxy picks only decoders at marginal or above,
  * so these are what it finds. Here the factory is a subtype of the section's decoder under the
- * stock name, rank and type name. The sections of the earlier releases ("omxh264dec") do not match:
- * nothing is added. */
+ * stock name, rank, type name, metadata and templates (stock.h), where the stock plugin has it. The
+ * sections of the earlier releases ("omxh264dec") do not match: nothing is added. */
 static void dec_bin_register(GstPlugin *plugin, GKeyFile *conf, const gchar *section, GType type)
 {
     GRegex *re = g_regex_new("(omx(.+)dec)1", 0, 0, NULL);
@@ -279,16 +274,22 @@ static void dec_bin_register(GstPlugin *plugin, GKeyFile *conf, const gchar *sec
         gchar *name = g_match_info_fetch(m, 1), *codec = g_match_info_fetch(m, 2);
         gchar *type_name =
             g_strdup_printf("GstOMX%c%sDecBin", g_ascii_toupper(codec[0]), codec + 1);
-        if (!g_strcmp0(component, "omx_vdec") || !g_strcmp0(component, "omx_adec")) {
+        const struct stock_factory *f = stock_factory(name);
+        if ((!g_strcmp0(component, "omx_vdec") || !g_strcmp0(component, "omx_adec")) && f &&
+            !strcmp(f->type_name, type_name)) {
             GType t = g_type_from_name(type_name);
             if (!t) {
                 GTypeQuery q;
                 g_type_query(type, &q);
-                t = g_type_register_static_simple(type, type_name, q.class_size, NULL,
-                                                  q.instance_size, NULL, 0);
+                const GTypeInfo info = {
+                    .class_size = q.class_size,
+                    .class_init = stock_subclass_init,
+                    .class_data = f,
+                    .instance_size = q.instance_size,
+                };
+                t = g_type_register_static(type, type_name, &info, 0);
             }
-            gst_element_register(plugin, name,
-                                 strstr(name, "auto") ? GST_RANK_NONE : GST_RANK_PRIMARY + 1, t);
+            gst_element_register(plugin, name, f->rank, t);
         }
         g_free(type_name);
         g_free(codec);
@@ -302,7 +303,7 @@ static void dec_bin_register(GstPlugin *plugin, GKeyFile *conf, const gchar *sec
 static gboolean plugin_init(GstPlugin *plugin)
 {
     GST_DEBUG_CATEGORY_INIT(omx_debug, "omx", 0, "Realtek's gst-omx (emulator)");
-    omx_conf_register(plugin, factory_type, dec_bin_register);
+    omx_conf_register(plugin, factory_type, factory_init, dec_bin_register);
     return TRUE;
 }
 

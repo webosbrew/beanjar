@@ -11,3 +11,4 @@ soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
 # W18H's GStreamer is 1.12.0 over GLib 2.48 (W17H: 1.8.0, 2.40), with the same LG element names
 # (omx_lxvideodec, omx_lxvideosink, audio_dec, audio_sink): M16P's set built over W18H's headers
 gst_elements = 'lx-m16pp'
+gst_stock = 'm16pp-goldilocks'

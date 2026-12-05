@@ -38,11 +38,13 @@
 #include "streaminfo.h"
 #include "mediaport.h"
 #include "esdec.h"
+#include "stock.h"
 
 GST_DEBUG_CATEGORY_STATIC(vdecsink_debug);
 #define GST_CAT_DEFAULT vdecsink_debug
 
-/* LG's sink_%d template caps, verbatim */
+/* LG's sink_%d template caps as H13's (the vdecsink's own are the stock plugin's of the chip's
+ * gst_stock, stock.h): what the inner sink takes */
 #define VDEC_CAPS                                                                                  \
     "video/x-divx;video/x-h263;video/x-h264;video/x-h265;video/x-hevc;"                            \
     "video/x-intel-h263;video/mpeg, systemstream = (boolean)FALSE;video/x-wmv,wmvversion = "       \
@@ -56,9 +58,6 @@ GST_DEBUG_CATEGORY_STATIC(vdecsink_debug);
 /* 3D_Type: libplayerAPIs maps it to videoInfo.mode3D with a table where 0 is "check_board" and
  * 11 is "2d" (StarfishMediaAPIs, the std::map built next to isLoadCompleted). */
 #define VIDEO_2D 11u
-
-static GstStaticPadTemplate sink_template =
-    GST_STATIC_PAD_TEMPLATE("sink_%d", GST_PAD_SINK, GST_PAD_REQUEST, GST_STATIC_CAPS(VDEC_CAPS));
 
 /* Order and types of GstLXVdecBin's class_init. */
 enum {
@@ -636,11 +635,8 @@ static void gst_vdec_sink_class_init(GstVdecSinkClass *klass)
         g_signal_new("video-underrun", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_FIRST,
                      G_STRUCT_OFFSET(GstVdecSinkClass, video_underrun), NULL, NULL,
                      g_cclosure_marshal_VOID__VOID, G_TYPE_NONE, 0);
-    gst_element_class_add_pad_template(element, gst_static_pad_template_get(&sink_template));
-    gst_element_class_set_static_metadata(
-        element, "LXVdecBin", "Sink/Image",
-        "LG's vdec sink bin for the emulator: stream info, and the stream to the host viewer",
-        "Beanjar");
+    G_STATIC_ASSERT(G_N_ELEMENTS(stock_factories) == 1); /* vdecsink alone */
+    stock_class_init(element, &stock_factories[0]);
     element->request_new_pad = gst_vdec_sink_request_new_pad;
     element->release_pad = gst_vdec_sink_release_pad;
 }
@@ -653,7 +649,8 @@ static void gst_vdec_sink_init(GstVdecSink *self)
 static gboolean plugin_init(GstPlugin *plugin)
 {
     GST_DEBUG_CATEGORY_INIT(vdecsink_debug, "vdecsink", 0, "vdecsink stub");
-    return gst_element_register(plugin, "vdecsink", GST_RANK_PRIMARY, gst_vdec_sink_get_type());
+    return gst_element_register(plugin, stock_factories[0].name, stock_factories[0].rank,
+                                gst_vdec_sink_get_type());
 }
 
 #define PACKAGE "beanjar"

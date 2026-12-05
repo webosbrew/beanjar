@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* "omx_lxvideodec" and "lxvideodec": W17H's GstLXVideoDec (libgstlxvideodec-1.0.so) for the
- * emulator.
+ * emulator, and the later LX video decoders of the same plugin.
  *
  * The stock element decodes on LG1313's VDEC (liblxv, /dev/vdec) into I420 frames in HMA memory
  * for omx_lxvideosink. playbin3's decodebin3 reaches it through LG's decproxy (gstcool.conf ranks
@@ -9,47 +9,28 @@
  * factory names and ranks, the pad templates, the properties with their types and flags, the
  * video-underrun signal, the svp-handle and convert-frame actions) and decodes nothing: the
  * compressed buffers go on to the sink unchanged under raw caps that name the stream's own
- * (esdec.c), and omx_lxvideosink (lxvideosink.c) sends them to the host. */
+ * (esdec.c), and omx_lxvideosink (lxvideosink.c) sends them to the host.
+ *
+ * The factories, their ranks, metadata and pad templates are the stock plugin's of the chip's
+ * gst_stock (stock.h), each a subtype of one abstract decoder with the properties and signals:
+ * every format the stock decoder takes goes to the host, which picks the decoder. Of the stock
+ * factories, dvbin (Dolby Vision's splitter and decoder) is left out: no stream here has it. W15H's
+ * (LX_OMX_BUNDLE) has omx_lxmjpegdec beside omx_lxvideodec, the same decoder for JPEG. */
 #include <gst/gst.h>
 #include <string.h>
 #include <syslog.h>
 #include "props.h"
 #include "esdec.h"
 #include "streaminfo.h"
+#include "stock.h"
 
 GST_DEBUG_CATEGORY_STATIC(lxvideodec_debug);
 #define GST_CAT_DEFAULT lxvideodec_debug
 
-/* The stock templates, verbatim; the modern LX one only with the stock entries, in stock order,
- * of the codecs carried here (W22O..W24G list these, and umediaserver's
- * device_codec_capability_config.json MPEG2, VP9 and AV1; YouTube picks AV1 and VP9 for VOD).
- * W24G's svp-handle action takes a pointer, the earlier ones a guint. */
-#ifdef O22N2_MEDIA
-#define SINK_CAPS                                                                                  \
-    "video/x-h264;video/x-h265,alignment = (string) { au, nal }, "                                 \
-    "stream-format = (string) { hvc1, hev1, byte-stream };video/x-hevc;"                           \
-    "video/mpeg, systemstream = (boolean)FALSE;video/x-vp8;video/x-vp9;video/x-av1"
-#if LX_REL >= 24
+/* W24G's svp-handle action takes a pointer, the earlier ones a guint. */
+#if defined(O22N2_MEDIA) && LX_REL >= 24
 #define SVP_HANDLE_POINTER
 #endif
-#else
-#define SINK_CAPS                                                                                  \
-    "video/x-divx;video/x-h263;video/x-h264;video/x-h265,alignment = (string) { au, nal }, "       \
-    "stream-format = (string) { hvc1, hev1, byte-stream };video/x-hevc;video/x-intel-h263;"        \
-    "video/mpeg, systemstream = (boolean)FALSE;video/x-wmv,wmvversion = (int)3;video/x-msmpeg;"    \
-    "video/x-pn-realvideo,rmversion = (int) { 3,4 };video/x-svq,svqversion = (int) { 1,3 "         \
-    "};video/x-ffv;"                                                                               \
-    "video/x-3ivx;video/x-vp8;video/x-vp9;video/x-xvid;video/x-flash-video;video/x-fd;video/"      \
-    "x-raw;"
-#endif
-#define SRC_CAPS                                                                                   \
-    "video/x-raw, format = (string) I420, width = (int) [ 16, 4096 ], "                            \
-    "height = (int) [ 16, 4096], framerate = (fraction) [ 0/1, 2147483647/1]"
-
-static GstStaticPadTemplate sink_template =
-    GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SINK, GST_PAD_ALWAYS, GST_STATIC_CAPS(SINK_CAPS));
-static GstStaticPadTemplate src_template =
-    GST_STATIC_PAD_TEMPLATE("src", GST_PAD_SRC, GST_PAD_ALWAYS, GST_STATIC_CAPS(SRC_CAPS));
 
 #define R G_PARAM_READABLE
 #define W G_PARAM_WRITABLE
@@ -139,12 +120,14 @@ static const struct prop_def props[N_PROPS] = {
 };
 #endif
 
+/* The abstract decoder: the stock type names are its subtypes' (stock_register) */
 typedef struct {
     GstElement parent;
     struct es_dec dec; /* first after the parent: esdec.c */
     GValue values[N_PROPS];
     struct stream_info info;
 } GstLXVideoDec;
+typedef GstLXVideoDec GstLXVideoDecBase;
 typedef struct {
     GstElementClass parent_class;
     void (*video_underrun)(GstLXVideoDec *self);
@@ -155,9 +138,10 @@ typedef struct {
 #endif
     GstBuffer *(*convert_frame)(GstLXVideoDec *self, GstCaps *caps);
 } GstLXVideoDecClass;
+typedef GstLXVideoDecClass GstLXVideoDecBaseClass;
 
 static GType gst_lx_video_dec_get_type(void);
-G_DEFINE_TYPE(GstLXVideoDec, gst_lx_video_dec, GST_TYPE_ELEMENT)
+G_DEFINE_ABSTRACT_TYPE(GstLXVideoDecBase, gst_lx_video_dec, GST_TYPE_ELEMENT)
 
 /* Raw caps for the stream, with what is known of its size and rate (the sink takes the stream's
  * parameters from the stream's own caps, ES_CAPS_FIELD; these only have to be fixed). */
@@ -264,7 +248,6 @@ static void gst_lx_video_dec_finalize(GObject *obj)
 static void gst_lx_video_dec_class_init(GstLXVideoDecClass *klass)
 {
     GObjectClass *gobject = G_OBJECT_CLASS(klass);
-    GstElementClass *element = GST_ELEMENT_CLASS(klass);
     gobject->set_property = gst_lx_video_dec_set_property;
     gobject->get_property = gst_lx_video_dec_get_property;
     gobject->finalize = gst_lx_video_dec_finalize;
@@ -300,44 +283,37 @@ static void gst_lx_video_dec_class_init(GstLXVideoDecClass *klass)
                  NULL, NULL, g_cclosure_marshal_VOID__BOOLEAN, G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
 #endif
 #endif
-    gst_element_class_add_pad_template(element, gst_static_pad_template_get(&sink_template));
-    gst_element_class_add_pad_template(element, gst_static_pad_template_get(&src_template));
-    gst_element_class_set_static_metadata(
-        element, "LX video decoder", "Codec/Decoder/Video",
-        "LG's video decoder for the emulator: passes the stream on to the sink, which sends it "
-        "to the host",
-        "Beanjar");
 }
 
 static void gst_lx_video_dec_init(GstLXVideoDec *self)
 {
-    GstElementClass *klass = GST_ELEMENT_GET_CLASS(self);
     props_init(self->values, props, N_PROPS);
-    es_dec_init((struct es_dec_element *)self, gst_element_class_get_pad_template(klass, "sink"),
-                gst_element_class_get_pad_template(klass, "src"), raw_caps);
-    es_dec_report_underrun((struct es_dec_element *)self);
 }
 
-/* The second factory, lxvideodec, as its own type: an element's factory is its type's. */
-typedef GstLXVideoDec GstLXVideoDecPlain;
-typedef GstLXVideoDecClass GstLXVideoDecPlainClass;
-static GType gst_lx_video_dec_plain_get_type(void);
-G_DEFINE_TYPE(GstLXVideoDecPlain, gst_lx_video_dec_plain, gst_lx_video_dec_get_type())
-static void gst_lx_video_dec_plain_class_init(GstLXVideoDecPlainClass *klass)
+/* A factory's instance: the pads from its own class (during the base's init the instance has the
+ * base's) */
+static void gst_lx_video_dec_factory_init(GTypeInstance *instance, gpointer klass)
 {
+    es_dec_init((struct es_dec_element *)instance,
+                gst_element_class_get_pad_template(klass, "sink"),
+                gst_element_class_get_pad_template(klass, "src"), raw_caps);
+    es_dec_report_underrun((struct es_dec_element *)instance);
 }
-static void gst_lx_video_dec_plain_init(GstLXVideoDecPlain *self)
-{
-}
+
+/* The stock video decoders (stock.h), at their stock ranks; gstcool.conf raises omx_lxvideodec to
+ * 290 */
+static const char *const decoders[] = {"omx_lxvideodec", "lxvideodec", "omx_lxmjpegdec"};
 
 static gboolean plugin_init(GstPlugin *plugin)
 {
     GST_DEBUG_CATEGORY_INIT(lxvideodec_debug, "lxvideodec", 0, "LX video decoder (emulator)");
-    /* the stock ranks; gstcool.conf raises omx_lxvideodec to 290 */
-    return gst_element_register(plugin, "omx_lxvideodec", GST_RANK_SECONDARY,
-                                gst_lx_video_dec_get_type()) &&
-           gst_element_register(plugin, "lxvideodec", GST_RANK_PRIMARY,
-                                gst_lx_video_dec_plain_get_type());
+    for (guint i = 0; i < G_N_ELEMENTS(decoders); i++) {
+        const struct stock_factory *f = stock_factory(decoders[i]);
+        if (f &&
+            !stock_register(plugin, f, gst_lx_video_dec_get_type(), gst_lx_video_dec_factory_init))
+            return FALSE;
+    }
+    return TRUE;
 }
 
 #ifdef LX_OMX_BUNDLE

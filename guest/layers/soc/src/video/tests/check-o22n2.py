@@ -12,7 +12,9 @@ dts-seamless and add dts_audiodec. W21K kisscurl's (LX_REL 21, gst-inspect of 03
 W21O 03.70.05's the same) are these elements under the older audio plugin names, lxaudiodec and
 lxaudiosink, with GstLx* types, an unsigned low-delay and low-latency-temp on the video sink,
 ac4-dialog-enhance-level in place of the dialog-enhancement limits and no pcm-bypass. This checks
-registration and property types, not device playback.
+registration and property types, not device playback. The factories, ranks and templates are each
+release's stock tables (src/stock.h, the gst_stock of a target of that release); the media caps check
+(tests/regress/media-caps-check.py) compares those with the firmware.
 """
 
 import os
@@ -90,6 +92,17 @@ LX26 = {
     "lxvideosink": ["transfer-until-pts", "video-sink-offset", "video-frame-info"],
     "audiosink": ["channel-map", "audio-sample-drop"],
 }
+# the stock tables of each release (a gst_stock of guest/layers/soc/o20n, o22)
+STOCK = {
+    (21, False): "o20n-kisscurl",
+    (22, False): "o22-number1",
+    (23, False): "o22-number1",
+    (24, False): "o22-ombre",
+    (25, False): "o22-ponytail",
+    (26, False): "o22-queue",
+    (25, True): "o22n-ponytail",
+    (26, True): "o22n-queue",
+}
 for rel, dts in (
     (21, False),
     (22, False),
@@ -100,10 +113,12 @@ for rel, dts in (
     (25, True),
     (26, True),
 ):
+    stock = video / "stock" / STOCK[rel, dts]
     with tempfile.TemporaryDirectory(prefix="beanjar-modern-lx-") as directory:
         for plugin, sources in sets.items():
             if rel == 21:
                 plugin = plugin.replace("lgaudio", "lxaudio")
+            table = "gst" + plugin + ".h"
             subprocess.run(
                 [
                     "cc",
@@ -113,6 +128,8 @@ for rel, dts in (
                     f"-DLX_REL={rel}",
                     *(["-DLX_DTS"] if dts else []),
                     '-DESSINK_TYPE_NAME="EsSink-' + plugin + '"',
+                    f'-DSTOCK_TABLE="{STOCK[rel, dts]}/{table}"',
+                    "-I" + str(video / "stock"),
                     "-Wno-deprecated-declarations",
                     "-I" + str(top / "include"),
                     *[str(video / "src" / (source + ".c")) for source in sources],
@@ -158,7 +175,11 @@ for rel, dts in (
         subprocess.run([probe], env=env, timeout=10, check=True)
         audiodec = "lxaudiodec" if rel == 21 else "lgaudiodec"
         output = subprocess.check_output(["gst-inspect-1.0", audiodec], env=env, text=True)
-        assert ("6 features" if dts else "5 features") in output, output
+        # every decoder of the stock plugin, DTS where its build has it
+        table = (stock / f"gst{audiodec}.h").read_text()
+        factories = table.count("G_N_ELEMENTS(stock_templates_")
+        assert f"{factories} features" in output, (rel, dts, factories, output)
+        has_dts = '"dts_audiodec"' in table
         # W22O 43.21's other factories: same properties and rank as aac_audiodec, own caps
         aac = subprocess.check_output(["gst-inspect-1.0", "aac_audiodec"], env=env, text=True)
         props = aac[aac.index("Element Properties:") :]
@@ -187,7 +208,7 @@ for rel, dts in (
                         "lgaudiodecdts0",
                     )
                 ]
-                if dts
+                if has_dts
                 else []
             ),
         ):
@@ -201,5 +222,5 @@ for rel, dts in (
                 == props
             ), (rel, factory, "properties differ from aac_audiodec")
 print(
-    "PASS: four modern plugins (eight factories, nine with DTS) load for LX_REL 21 to 26 and 25 and 26 with DTS; names, ranks and property/action types match"
+    "PASS: four modern plugins load for LX_REL 21 to 26 and 25 and 26 with DTS, with every stock factory of each release's tables; names, ranks and property/action types match"
 )

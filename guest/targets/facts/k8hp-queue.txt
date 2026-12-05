@@ -56,6 +56,7 @@ sym usr/lib/libglib-2.0.so.0 g_regex_unref func
 sym usr/lib/libglib-2.0.so.0 g_snprintf func
 sym usr/lib/libglib-2.0.so.0 g_str_has_prefix func
 sym usr/lib/libglib-2.0.so.0 g_strcmp0 func
+sym usr/lib/libglib-2.0.so.0 g_strdup func
 sym usr/lib/libglib-2.0.so.0 g_strdup_printf func
 sym usr/lib/libglib-2.0.so.0 g_strfreev func
 sym usr/lib/libglib-2.0.so.0 g_strlcpy func
@@ -123,6 +124,7 @@ sym usr/lib/libgstreamer-1.0.so.0 _gst_caps_features_memory_system_memory object
 sym usr/lib/libgstreamer-1.0.so.0 _gst_caps_type object 4
 sym usr/lib/libgstreamer-1.0.so.0 _gst_debug_category_new func
 sym usr/lib/libgstreamer-1.0.so.0 _gst_debug_min object 4
+sym usr/lib/libgstreamer-1.0.so.0 _gst_element_error_printf func
 sym usr/lib/libgstreamer-1.0.so.0 _gst_fraction_type object 4
 sym usr/lib/libgstreamer-1.0.so.0 _gst_int_range_type object 4
 sym usr/lib/libgstreamer-1.0.so.0 _gst_sample_type object 4
@@ -167,10 +169,10 @@ sym usr/lib/libgstreamer-1.0.so.0 gst_element_add_pad func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_class_add_pad_template func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_class_add_static_pad_template func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_class_get_pad_template func
-sym usr/lib/libgstreamer-1.0.so.0 gst_element_class_set_metadata func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_class_set_static_metadata func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_get_type func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_iterate_src_pads func
+sym usr/lib/libgstreamer-1.0.so.0 gst_element_message_full func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_post_message func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_query_position func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_register func
@@ -216,6 +218,7 @@ sym usr/lib/libgstreamer-1.0.so.0 gst_segment_clip func
 sym usr/lib/libgstreamer-1.0.so.0 gst_segment_init func
 sym usr/lib/libgstreamer-1.0.so.0 gst_segment_to_running_time func
 sym usr/lib/libgstreamer-1.0.so.0 gst_segment_to_stream_time func
+sym usr/lib/libgstreamer-1.0.so.0 gst_stream_error_quark func
 sym usr/lib/libgstreamer-1.0.so.0 gst_structure_copy func
 sym usr/lib/libgstreamer-1.0.so.0 gst_structure_fixate_field_nearest_int func
 sym usr/lib/libgstreamer-1.0.so.0 gst_structure_free func

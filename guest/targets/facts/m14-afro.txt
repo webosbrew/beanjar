@@ -20,6 +20,15 @@ path usr/lib/libsestore.so.0.1.0 no
 path usr/lib/nyx/modules/nyxSecureStore.module no
 path usr/lib/plugins/egldeviceintegrations/libeglfs-starfish-integration.so no
 path usr/palm/services/com.webos.service.secondscreen.gateway/helpers/bus/ssl-cert-getter.js no
+sym usr/lib/libglib-2.0.so.0 __bss_end__ notype
+sym usr/lib/libglib-2.0.so.0 __bss_start notype
+sym usr/lib/libglib-2.0.so.0 __bss_start__ notype
+sym usr/lib/libglib-2.0.so.0 __end__ notype
+sym usr/lib/libglib-2.0.so.0 _bss_end__ notype
+sym usr/lib/libglib-2.0.so.0 _edata notype
+sym usr/lib/libglib-2.0.so.0 _end notype
+sym usr/lib/libglib-2.0.so.0 _fini func
+sym usr/lib/libglib-2.0.so.0 _init func
 sym usr/lib/libglib-2.0.so.0 g_ascii_strtoll func
 sym usr/lib/libglib-2.0.so.0 g_free func
 sym usr/lib/libglib-2.0.so.0 g_get_monotonic_time func
@@ -47,6 +56,15 @@ sym usr/lib/libglib-2.0.so.0 g_strdup func
 sym usr/lib/libglib-2.0.so.0 g_strdup_printf func
 sym usr/lib/libglib-2.0.so.0 g_strlcpy func
 sym usr/lib/libglib-2.0.so.0 g_timeout_add_seconds func
+sym usr/lib/libgobject-2.0.so.0 __bss_end__ notype
+sym usr/lib/libgobject-2.0.so.0 __bss_start notype
+sym usr/lib/libgobject-2.0.so.0 __bss_start__ notype
+sym usr/lib/libgobject-2.0.so.0 __end__ notype
+sym usr/lib/libgobject-2.0.so.0 _bss_end__ notype
+sym usr/lib/libgobject-2.0.so.0 _edata notype
+sym usr/lib/libgobject-2.0.so.0 _end notype
+sym usr/lib/libgobject-2.0.so.0 _fini func
+sym usr/lib/libgobject-2.0.so.0 _init func
 sym usr/lib/libgobject-2.0.so.0 g_cclosure_marshal_VOID__VOID func
 sym usr/lib/libgobject-2.0.so.0 g_cclosure_marshal_generic func
 sym usr/lib/libgobject-2.0.so.0 g_object_class_install_property func
@@ -94,17 +112,44 @@ sym usr/lib/libgobject-2.0.so.0 g_value_set_ulong func
 sym usr/lib/libgobject-2.0.so.0 g_value_transform func
 sym usr/lib/libgobject-2.0.so.0 g_value_type_transformable func
 sym usr/lib/libgobject-2.0.so.0 g_value_unset func
+sym usr/lib/libgstaudio-1.0.so.0 __bss_end__ notype
+sym usr/lib/libgstaudio-1.0.so.0 __bss_start notype
+sym usr/lib/libgstaudio-1.0.so.0 __bss_start__ notype
+sym usr/lib/libgstaudio-1.0.so.0 __end__ notype
+sym usr/lib/libgstaudio-1.0.so.0 _bss_end__ notype
+sym usr/lib/libgstaudio-1.0.so.0 _edata notype
+sym usr/lib/libgstaudio-1.0.so.0 _end notype
+sym usr/lib/libgstaudio-1.0.so.0 _fini func
+sym usr/lib/libgstaudio-1.0.so.0 _init func
+sym usr/lib/libgstbase-1.0.so.0 __bss_end__ notype
+sym usr/lib/libgstbase-1.0.so.0 __bss_start notype
+sym usr/lib/libgstbase-1.0.so.0 __bss_start__ notype
+sym usr/lib/libgstbase-1.0.so.0 __end__ notype
+sym usr/lib/libgstbase-1.0.so.0 _bss_end__ notype
+sym usr/lib/libgstbase-1.0.so.0 _edata notype
+sym usr/lib/libgstbase-1.0.so.0 _end notype
+sym usr/lib/libgstbase-1.0.so.0 _fini func
+sym usr/lib/libgstbase-1.0.so.0 _init func
 sym usr/lib/libgstbase-1.0.so.0 gst_base_sink_get_type func
 sym usr/lib/libgstbase-1.0.so.0 gst_base_sink_set_qos_enabled func
 sym usr/lib/libgstbase-1.0.so.0 gst_base_sink_set_sync func
 sym usr/lib/libgstbase-1.0.so.0 gst_base_sink_set_ts_offset func
 sym usr/lib/libgstreamer-1.0.so.0 GST_CAT_DEFAULT object 4
+sym usr/lib/libgstreamer-1.0.so.0 __bss_end__ notype
+sym usr/lib/libgstreamer-1.0.so.0 __bss_start notype
+sym usr/lib/libgstreamer-1.0.so.0 __bss_start__ notype
+sym usr/lib/libgstreamer-1.0.so.0 __end__ notype
+sym usr/lib/libgstreamer-1.0.so.0 _bss_end__ notype
+sym usr/lib/libgstreamer-1.0.so.0 _edata notype
+sym usr/lib/libgstreamer-1.0.so.0 _end notype
+sym usr/lib/libgstreamer-1.0.so.0 _fini func
 sym usr/lib/libgstreamer-1.0.so.0 _gst_buffer_type object 4
 sym usr/lib/libgstreamer-1.0.so.0 _gst_caps_features_memory_system_memory object 4
 sym usr/lib/libgstreamer-1.0.so.0 _gst_caps_type object 4
 sym usr/lib/libgstreamer-1.0.so.0 _gst_debug_category_new func
 sym usr/lib/libgstreamer-1.0.so.0 _gst_debug_min object 4
 sym usr/lib/libgstreamer-1.0.so.0 _gst_structure_type object 4
+sym usr/lib/libgstreamer-1.0.so.0 _init func
 sym usr/lib/libgstreamer-1.0.so.0 gst_bin_add func
 sym usr/lib/libgstreamer-1.0.so.0 gst_bin_get_type func
 sym usr/lib/libgstreamer-1.0.so.0 gst_bin_remove func
@@ -205,6 +250,15 @@ sym usr/lib/libgstreamer-1.0.so.0 gst_system_clock_get_type func
 sym usr/lib/libgstreamer-1.0.so.0 gst_value_list_get_size func
 sym usr/lib/libgstreamer-1.0.so.0 gst_value_list_get_type func
 sym usr/lib/libgstreamer-1.0.so.0 gst_value_list_get_value func
+sym usr/lib/libgstvideo-1.0.so.0 __bss_end__ notype
+sym usr/lib/libgstvideo-1.0.so.0 __bss_start notype
+sym usr/lib/libgstvideo-1.0.so.0 __bss_start__ notype
+sym usr/lib/libgstvideo-1.0.so.0 __end__ notype
+sym usr/lib/libgstvideo-1.0.so.0 _bss_end__ notype
+sym usr/lib/libgstvideo-1.0.so.0 _edata notype
+sym usr/lib/libgstvideo-1.0.so.0 _end notype
+sym usr/lib/libgstvideo-1.0.so.0 _fini func
+sym usr/lib/libgstvideo-1.0.so.0 _init func
 sym usr/lib/libgstvideo-1.0.so.0 gst_buffer_add_video_meta_full func
 sym usr/lib/libluna-service2.so.3 LSCallOneReply func
 sym usr/lib/libluna-service2.so.3 LSErrorFree func
@@ -212,4 +266,13 @@ sym usr/lib/libluna-service2.so.3 LSErrorInit func
 sym usr/lib/libluna-service2.so.3 LSErrorPrint func
 sym usr/lib/libluna-service2.so.3 LSGmainAttach func
 sym usr/lib/libluna-service2.so.3 LSMessageGetPayload func
+sym usr/lib/libluna-service2.so.3 __bss_end__ notype
+sym usr/lib/libluna-service2.so.3 __bss_start notype
+sym usr/lib/libluna-service2.so.3 __bss_start__ notype
+sym usr/lib/libluna-service2.so.3 __end__ notype
+sym usr/lib/libluna-service2.so.3 _bss_end__ notype
+sym usr/lib/libluna-service2.so.3 _edata notype
+sym usr/lib/libluna-service2.so.3 _end notype
+sym usr/lib/libluna-service2.so.3 _fini func
+sym usr/lib/libluna-service2.so.3 _init func
 version usr/lib/libwayland-client.so.0 1.0

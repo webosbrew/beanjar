@@ -55,21 +55,25 @@
 gst_set = {
   'vdecsink': {'wrap': 'gstreamer', 'glib': '2_34', 'args': [], 'plugins': {
     'gstlxvdecbin-1.0': ['vdecsink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c'],
-    'gstadecsink-1.0': ['adecsink.c', 'esdec.c', 'mediaport.c']}},
+    'gstadecsink-1.0': ['adecsink.c', 'esdec.c', 'mediaport.c']},
+    'stock': ['gstlxvdecbin-1.0']},
   'lx': {'wrap': 'gstreamer18', 'glib': '2_40', 'args': [], 'plugins': {
     'gstlxvideodec-1.0': ['lxvideodec.c', 'esdec.c', 'streaminfo.c', 'mediaport.c'],
     'gstlxvideosink-1.0': ['lxvideosink.c', 'essink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c'],
     'gstaudiodec-1.0': ['audiodec.c', 'esdec.c', 'mediaport.c'],
-    'gstaudiosink-1.0': ['audiosink.c', 'essink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c']}},
+    'gstaudiosink-1.0': ['audiosink.c', 'essink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c']},
+    'stock': ['gstlxvideodec-1.0', 'gstlxvideosink-1.0', 'gstaudiodec-1.0', 'gstaudiosink-1.0']},
 }
 # M16 (W16M, W16N): M16P's elements over W16M's GStreamer 1.2.4, GLib 2.40
-gst_set += {'lx-m16': {'wrap': 'gstreamer', 'glib': '2_40', 'args': [], 'plugins': gst_set['lx']['plugins']}}
+gst_set += {'lx-m16': {'wrap': 'gstreamer', 'glib': '2_40', 'args': [], 'plugins': gst_set['lx']['plugins'],
+  'stock': gst_set['lx']['stock']}}
 # H15 (W15H): M16P's elements over W15H's GStreamer 1.2.4, GLib 2.34, the video decoder and sink
 # in one plugin file as the stock libgstomx-1.0.so (src/lxomx.c)
 gst_set += {'lx-h15': {'wrap': 'gstreamer', 'glib': '2_34', 'args': ['-DLX_OMX_BUNDLE'], 'plugins': {
   'gstomx-1.0': ['lxomx.c', 'lxvideodec.c', 'lxvideosink.c', 'essink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c'],
   'gstaudiodec-1.0': gst_set['lx']['plugins']['gstaudiodec-1.0'],
-  'gstaudiosink-1.0': gst_set['lx']['plugins']['gstaudiosink-1.0']}}}
+  'gstaudiosink-1.0': gst_set['lx']['plugins']['gstaudiosink-1.0']},
+  'stock': ['gstomx-1.0', 'gstaudiodec-1.0', 'gstaudiosink-1.0']}}
 # M16PP (W18H, W18M): M16P's elements over W18H's GStreamer 1.12.0, GLib 2.48, and the audio
 # elements of the plugins W18H adds beside M16P's (LX_AUDIO_NEW, src/audiodec.c, audiosink.c):
 #     <gst_plugin_dir>/libgstaudiodec_new-1.0.so  "aac_audiodec", ...              src/audiodec.c
@@ -80,6 +84,7 @@ gst_set += {'lx-m16pp': {'wrap': 'gstreamer112', 'glib': '2_48', 'args': [],
   'plugins': gst_set['lx']['plugins'] + {
     'gstaudiodec_new-1.0': gst_set['lx']['plugins']['gstaudiodec-1.0'],
     'gstaudiosink_new-1.0': gst_set['lx']['plugins']['gstaudiosink-1.0']},
+  'stock': gst_set['lx']['stock'] + ['gstaudiodec_new-1.0', 'gstaudiosink_new-1.0'],
   'plugin_args': {'gstaudiodec_new-1.0': ['-DLX_AUDIO_NEW'], 'gstaudiosink_new-1.0': ['-DLX_AUDIO_NEW']}}}
 # M16P3 (W19H; W19O, W19K): M16P's video elements over W19H's GStreamer 1.14.1, GLib 2.48, under
 # the stock plugin files without the -1.0 suffix, with W19H's properties (LX_M16P3), and W18H's
@@ -96,24 +101,27 @@ gst_set += {'lx-m16p3': {'wrap': 'gstreamer1141', 'glib': '2_48', 'args': ['-DLX
     'gstlxvideosink': gst_set['lx']['plugins']['gstlxvideosink-1.0'],
     'gstlxaudiodec': gst_set['lx']['plugins']['gstaudiodec-1.0'],
     'gstlxaudiosink': gst_set['lx']['plugins']['gstaudiosink-1.0']},
+  'stock': ['gstlxvideodec', 'gstlxvideosink', 'gstlxaudiodec', 'gstlxaudiosink'],
   'plugin_args': {'gstlxaudiodec': ['-DLX_AUDIO_NEW', '-DLX_AUDIO_LX'],
                   'gstlxaudiosink': ['-DLX_AUDIO_NEW', '-DLX_AUDIO_LX']}}}
+mstar_stock = ['gstomx']
 mstar_plugins = {
   'gstomx': ['omx.c', 'omxconf.c', 'essink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c'],
   'gstmvsink': ['mvsink.c', 'essink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c'],
   'gstmasink': ['masink.c', 'essink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c']}
 gst_set += {
-  'mstar-m2': {'wrap': 'gstreamer', 'glib': '2_40', 'args': ['-DMSTAR_REL=16'], 'plugins': mstar_plugins},
-  'mstar-m3': {'wrap': 'gstreamer112', 'glib': '2_48', 'args': ['-DMSTAR_REL=18'], 'plugins': mstar_plugins},
+  'mstar-m2': {'wrap': 'gstreamer', 'glib': '2_40', 'args': ['-DMSTAR_REL=16'], 'plugins': mstar_plugins, 'stock': mstar_stock},
+  'mstar-m3': {'wrap': 'gstreamer112', 'glib': '2_48', 'args': ['-DMSTAR_REL=18'], 'plugins': mstar_plugins, 'stock': mstar_stock},
   # M2R (W17R): MStar's elements over W17R's GStreamer 1.8.0, GLib 2.40
-  'mstar-m2r': {'wrap': 'gstreamer18', 'glib': '2_40', 'args': ['-DMSTAR_REL=16'], 'plugins': mstar_plugins},
+  'mstar-m2r': {'wrap': 'gstreamer18', 'glib': '2_40', 'args': ['-DMSTAR_REL=16'], 'plugins': mstar_plugins, 'stock': mstar_stock},
   # M3R (W19R): M3's elements over W19R's GStreamer 1.14.1, the same GLib 2.48
-  'mstar-m3r': {'wrap': 'gstreamer1141', 'glib': '2_48', 'args': ['-DMSTAR_REL=18'], 'plugins': mstar_plugins},
+  'mstar-m3r': {'wrap': 'gstreamer1141', 'glib': '2_48', 'args': ['-DMSTAR_REL=18'], 'plugins': mstar_plugins, 'stock': mstar_stock},
   # LM15U (W15U): W16R's elements over W15U's GLib 2.34; no masink, as the stock libgstmasink.so
   # fails to load there (it imports msil_audio_ErrorString, which no W15U library defines). LM14A
   # (W15A, W15B) takes this set too: the same GStreamer, GLib, gstomx.conf and plugin files.
   'mstar-lm15u': {'wrap': 'gstreamer', 'glib': '2_34', 'args': ['-DMSTAR_REL=15'],
-                  'plugins': {'gstomx': mstar_plugins['gstomx'], 'gstmvsink': mstar_plugins['gstmvsink']}},
+                  'plugins': {'gstomx': mstar_plugins['gstomx'], 'gstmvsink': mstar_plugins['gstmvsink']},
+                  'stock': mstar_stock},
 }
 rtk_plugins = {
   'gstomx': ['rtkomx.c', 'omxconf.c', 'esdec.c', 'streaminfo.c', 'mediaport.c'],
@@ -124,11 +132,16 @@ rtk_directvo_plugins = {
   'gstdirectvo': rtk_plugins['gstdvo'],
   'gstrtkalsa': rtk_plugins['gstrtkalsa']}
 gst_set += {
-  'rtk-k2lp': {'wrap': 'gstreamer', 'glib': '2_40', 'args': ['-DRTK_REL=16'], 'plugins': rtk_directvo_plugins},
-  'rtk-k3lp': {'wrap': 'gstreamer18', 'glib': '2_40', 'args': ['-DRTK_REL=17'], 'plugins': rtk_directvo_plugins},
-  'rtk-k5lp': {'wrap': 'gstreamer1141', 'glib': '2_48', 'args': ['-DRTK_REL=19'], 'plugins': rtk_plugins},
-  'rtk-k6lp': {'wrap': 'gstreamer1144', 'glib': '2_58', 'args': ['-DRTK_REL=20'], 'plugins': rtk_plugins},
-  'rtk-k7lp': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DRTK_REL=21'], 'plugins': rtk_plugins},
+  'rtk-k2lp': {'wrap': 'gstreamer', 'glib': '2_40', 'args': ['-DRTK_REL=16'], 'plugins': rtk_directvo_plugins,
+               'stock': ['gstomx', 'gstdirectvo', 'gstrtkalsa']},
+  'rtk-k3lp': {'wrap': 'gstreamer18', 'glib': '2_40', 'args': ['-DRTK_REL=17'], 'plugins': rtk_directvo_plugins,
+               'stock': ['gstomx', 'gstdirectvo', 'gstrtkalsa']},
+  'rtk-k5lp': {'wrap': 'gstreamer1141', 'glib': '2_48', 'args': ['-DRTK_REL=19'], 'plugins': rtk_plugins,
+               'stock': ['gstomx', 'gstdvo', 'gstrtkalsa']},
+  'rtk-k6lp': {'wrap': 'gstreamer1144', 'glib': '2_58', 'args': ['-DRTK_REL=20'], 'plugins': rtk_plugins,
+               'stock': ['gstomx', 'gstdvo', 'gstrtkalsa']},
+  'rtk-k7lp': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DRTK_REL=21'], 'plugins': rtk_plugins,
+               'stock': ['gstomx', 'gstdvo', 'gstrtkalsa']},
 }
 gst_set += {
   'mtk-mtka5lr': {'wrap': 'gstreamer', 'glib': '2_34', 'args': [], 'plugins': {
@@ -150,26 +163,27 @@ modern_lx = {
   'gstlxvideosink': ['lxvideosink.c', 'essink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c'],
   'gstlgaudiodec': ['audiodec.c', 'esdec.c', 'mediaport.c'],
   'gstlgaudiosink': ['audiosink.c', 'essink.c', 'esdec.c', 'streaminfo.c', 'mediaport.c']}
+modern_lx_stock = ['gstlxvideodec', 'gstlxvideosink', 'gstlgaudiodec', 'gstlgaudiosink']
 modern_lx_files = [['90-emulator-media.conf', 'etc/systemd/system.conf.d/90-emulator-media.conf']]
 gst_set += {
   'lx-o22': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=22'],
-             'plugins': modern_lx, 'files': modern_lx_files},
+             'plugins': modern_lx, 'stock': modern_lx_stock, 'files': modern_lx_files},
   'lx-o22n': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=23'],
-              'plugins': modern_lx, 'files': modern_lx_files},
+              'plugins': modern_lx, 'stock': modern_lx_stock, 'files': modern_lx_files},
   'lx-o22n2': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=24'],
-               'plugins': modern_lx, 'files': modern_lx_files},
+               'plugins': modern_lx, 'stock': modern_lx_stock, 'files': modern_lx_files},
   'lx-o22-ponytail': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=25'],
-                      'plugins': modern_lx, 'files': modern_lx_files},
+                      'plugins': modern_lx, 'stock': modern_lx_stock, 'files': modern_lx_files},
   'lx-o22-queue': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=26'],
-                   'plugins': modern_lx, 'files': modern_lx_files},
+                   'plugins': modern_lx, 'stock': modern_lx_stock, 'files': modern_lx_files},
   # W22O's ponytail and queue audio builds with DTS kept (LX_DTS: dts-seamless, dts_audiodec), as
   # W23O's, W24G's and W24O's of those releases are (gst-inspect of W24G 33.31 and 43.21, W23O 44.00)
   'lx-o22-ponytail-dts': {'wrap': 'gstreamer1162', 'glib': '2_58',
                           'args': ['-DO22N2_MEDIA', '-DLX_REL=25', '-DLX_DTS'],
-                          'plugins': modern_lx, 'files': modern_lx_files},
+                          'plugins': modern_lx, 'stock': modern_lx_stock, 'files': modern_lx_files},
   'lx-o22-queue-dts': {'wrap': 'gstreamer1162', 'glib': '2_58',
                        'args': ['-DO22N2_MEDIA', '-DLX_REL=26', '-DLX_DTS'],
-                       'plugins': modern_lx, 'files': modern_lx_files},
+                       'plugins': modern_lx, 'stock': modern_lx_stock, 'files': modern_lx_files},
 }
 #   lx-o20 (W21O and W21K kisscurl, O20N and E60N: GStreamer 1.16.2, GLib 2.58): the modern LX
 #   elements under the older LX names, LX_REL 21 (gst-inspect of W21K 03.70.25 under qemu-arm)
@@ -181,6 +195,7 @@ gst_set += {
                          'gstlxvideosink': modern_lx['gstlxvideosink'],
                          'gstlxaudiodec': modern_lx['gstlgaudiodec'],
                          'gstlxaudiosink': modern_lx['gstlgaudiosink']},
+             'stock': ['gstlxvideodec', 'gstlxvideosink', 'gstlxaudiodec', 'gstlxaudiosink'],
              'files': modern_lx_files},
 }
 #   lx-o20-jhericurl (W20O jhericurl: GStreamer 1.14.4, GLib 2.58): lx-o20's elements against 1.14,
@@ -191,15 +206,15 @@ gst_set += {
 mstar_lm21n_plugins = {'gstomx': mstar_plugins['gstomx'], 'gstmvsink': mstar_plugins['gstmvsink']}
 gst_set += {
   'mstar-lm21a': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DMSTAR_REL=21'],
-                  'plugins': mstar_plugins, 'files': modern_lx_files},
+                  'plugins': mstar_plugins, 'stock': mstar_stock, 'files': modern_lx_files},
   # N21D (lm21u): W21A's elements, with its analog omxaudiosink also taking the passthrough caps
   # (omx.c, MSTAR_N21D)
   'mstar-lm21u': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DMSTAR_REL=21', '-DMSTAR_N21D'],
-                  'plugins': mstar_plugins, 'files': modern_lx_files},
+                  'plugins': mstar_plugins, 'stock': mstar_stock, 'files': modern_lx_files},
   'mstar-lm21an': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DMSTAR_REL=22'],
-                   'plugins': mstar_lm21n_plugins, 'files': modern_lx_files},
+                   'plugins': mstar_lm21n_plugins, 'stock': mstar_stock, 'files': modern_lx_files},
   'mstar-lm21ann': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DMSTAR_REL=23'],
-                    'plugins': mstar_lm21n_plugins, 'files': modern_lx_files},
+                    'plugins': mstar_lm21n_plugins, 'stock': mstar_stock, 'files': modern_lx_files},
 }
 gst_set = gst_set[get_variable('gst_elements', 'vdecsink')]
 gst_headers = custom_target('gst-headers',
@@ -230,14 +245,26 @@ endforeach
 # Plugins are loaded with dlopen: modules, no SONAME (as GStreamer's own). In the soc layer
 # (../meson.build stages them).
 video_layer_args = []
+# The stock tables (src/stock.h): what each stock plugin file of the set's "stock" list registers in
+# the firmware the chip's gst_stock names (guest/layers/soc/<chip>/meson.build, beside gst_elements),
+# stock/<gst_stock>/<plugin>.h, written by scripts/media-stock-tables from that firmware's own file.
+gst_stock = get_variable('gst_stock', '')
+if gst_set.get('stock', []).length() > 0 and gst_stock == ''
+  error('soc ' + soc + ': element set ' + get_variable('gst_elements', 'vdecsink') + ' takes stock tables: no gst_stock')
+endif
 foreach name, srcs : gst_set['plugins']
   paths = []
   foreach f : srcs
     paths += 'src' / f
   endforeach
+  stock_args = []
+  if gst_set.get('stock', []).contains(name)
+    stock_args = ['-DSTOCK_TABLE="' + gst_stock + '/' + name + '.h"']
+  endif
   plugin = shared_module(name, files(paths), gst_headers,
     c_args: video_args + ['-DESSINK_TYPE_NAME="EsSink-' + name.replace('.', '_') + '"']
-      + gst_set.get('plugin_args', {}).get(name, []), link_args: video_link,
+      + stock_args + gst_set.get('plugin_args', {}).get(name, []), link_args: video_link,
+    include_directories: include_directories('stock'),
     link_depends: video_link_depends, dependencies: glib_headers)
   video_layer_args += ['--file', plugin, gst_plugin_dir / 'lib' + name + '.so', '755']
   # Realtek's gst-omx: the factories and ranks of the stock registration, read by the firmware's

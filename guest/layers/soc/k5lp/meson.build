@@ -45,6 +45,7 @@ hal_stock = {
 # rtkalsasink, against W19P's GStreamer and GLib.
 gst_plugin_dir = 'usr/lib/gstreamer-1.0'
 gst_elements = 'rtk-k5lp'
+gst_stock = 'k5lp-goldilocks2'
 # The emulator's frame buffers in tvservice's physical memory (guest/layers/common/hal-common/physmem.c):
 # 64 MiB from here, above the PAs rtk.ko hands out (RBUS at 0x18000000, the DCUs 0x20000000 to
 # 0x60000000: targets.py). Only the libdile_vt shim allocates there, which k5lp does not build.

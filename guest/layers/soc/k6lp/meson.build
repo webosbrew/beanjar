@@ -36,6 +36,7 @@ hal_stock += {'libhalgal': ['libhalgal.so', 'libhalgal.so.1.0.0', ['libhalgal.so
 # rtkalsasink, against W20L's GStreamer and GLib.
 gst_plugin_dir = 'usr/lib/gstreamer-1.0'
 gst_elements = 'rtk-k6lp'
+gst_stock = 'k6lp-jhericurl'
 # The emulator's frame buffers in physical memory (guest/layers/common/hal-common/physmem.c), K5LP's
 # place: above the PAs rtk.ko hands out there.
 soc_phys_base = '0x60000000u'

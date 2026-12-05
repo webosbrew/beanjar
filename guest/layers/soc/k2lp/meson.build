@@ -9,6 +9,7 @@
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
 # K3LP's Realtek media elements over W16P's GStreamer 1.2.4 (GLib 2.40, as W17P's)
 gst_elements = 'rtk-k2lp'
+gst_stock = 'k2lp-dreadlocks'
 # NDL's Esplayer (libndl-directmedia2.so.1, which W17P does not have) drives Realtek's OpenMAX IL
 # core directly (NEEDED libomx_core.so, no tunnels: decoders and renderers, the client keeping
 # time): the core stand-in replaces this file (src/omx_core), its only user besides the stock

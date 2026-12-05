@@ -57,6 +57,7 @@ kadaptor_source = ['kadaptor-xc.c', 'kadaptor-capture.c', 'kadaptor-pvrkey.c']
 # and omxaudiosink of libgstomx.so (by gstomx.conf's sections), mvsink and masink.
 gst_plugin_dir = 'usr/lib/gstreamer-1.0'
 gst_elements = 'mstar-m2'
+gst_stock = 'm2-dreadlocks'
 # The emulator's frame buffers in tvservice's physical memory (guest/layers/common/hal-common/physmem.c):
 # 64 MiB from here. M2's DRAM is two MIUs (bsppart's tee/mmap.ini: MIU_DRAM_LEN0 and _LEN1 512 MiB
 # each, MIU_INTERVAL 0x80000000); MIU0 is at 0x20000000 on the bus (the kernel's uImage loads at

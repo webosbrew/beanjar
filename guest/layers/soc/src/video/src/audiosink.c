@@ -16,11 +16,15 @@
  *
  * W19H's, W19O's and W19K's (LX_AUDIO_LX with LX_AUDIO_NEW: libgstlxaudiosink.so, plugin
  * lxaudiosink) is that sink as GstLxAudioRender, of rank secondary, without serverside-trickplay,
- * its version 20180329 (gst-inspect of W19H 05.50.00). */
+ * its version 20180329 (gst-inspect of W19H 05.50.00).
+ *
+ * The factory's name, rank, metadata and pad template are the stock plugin's of the chip's
+ * gst_stock (stock.h: its one factory). */
 #include <gst/gst.h>
 #include <string.h>
 #include "props.h"
 #include "essink.h"
+#include "stock.h"
 
 #ifdef LX_AUDIO_LX
 #define GstAdecSink      GstLxAudioRender
@@ -34,20 +38,6 @@
 
 GST_DEBUG_CATEGORY_STATIC(audiosink_debug);
 #define GST_CAT_DEFAULT audiosink_debug
-
-/* The stock template */
-#if defined(O22N2_MEDIA) && LX_REL >= 24
-#define SINK_CHANNELS "10"
-#else
-#define SINK_CHANNELS "8"
-#endif
-#define SINK_CAPS                                                                                  \
-    "audio/x-raw, format = (string) { S8, U8, S16LE, S16BE, U16LE, U16BE, S24LE, "                 \
-    "S24BE, U24LE, U24BE, S32LE, S32BE, U32LE, U32BE }, layout = (string) interleaved, "           \
-    "rate = (int) [ 1, 384000 ], channels = (int) [ 1, " SINK_CHANNELS " ]; "
-
-static GstStaticPadTemplate sink_template =
-    GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SINK, GST_PAD_ALWAYS, GST_STATIC_CAPS(SINK_CAPS));
 
 #define R G_PARAM_READABLE
 #define W G_PARAM_WRITABLE
@@ -188,7 +178,6 @@ static void gst_adec_sink_finalize(GObject *obj)
 static void gst_adec_sink_class_init(GstAdecSinkClass *klass)
 {
     GObjectClass *gobject = G_OBJECT_CLASS(klass);
-    GstElementClass *element = GST_ELEMENT_CLASS(klass);
     gobject->set_property = gst_adec_sink_set_property;
     gobject->get_property = gst_adec_sink_get_property;
     gobject->finalize = gst_adec_sink_finalize;
@@ -210,16 +199,8 @@ static void gst_adec_sink_class_init(GstAdecSinkClass *klass)
                  0, NULL, NULL, g_cclosure_marshal_VOID__POINTER, G_TYPE_NONE, 1, G_TYPE_POINTER);
 #endif
 #endif
-    gst_element_class_add_pad_template(element, gst_static_pad_template_get(&sink_template));
-    gst_element_class_set_static_metadata(
-        element, "audio sink",
-#if defined(O22N2_MEDIA) && LX_REL == 21
-        "Sink/Audio/Hardware", /* W21K's class */
-#else
-        "Sink/Audio",
-#endif
-        "LG's audio sink for the emulator: provides the clock, sends the audio to the host viewer",
-        "Beanjar");
+    G_STATIC_ASSERT(G_N_ELEMENTS(stock_factories) == 1); /* the sink alone */
+    stock_class_init(GST_ELEMENT_CLASS(klass), &stock_factories[0]);
 }
 
 static void gst_adec_sink_init(GstAdecSink *self)
@@ -232,16 +213,8 @@ static void gst_adec_sink_init(GstAdecSink *self)
 static gboolean plugin_init(GstPlugin *plugin)
 {
     GST_DEBUG_CATEGORY_INIT(audiosink_debug, "audio_sink", 0, "audio sink (emulator)");
-#ifdef O22N2_MEDIA
-    /* secondary in each firmware's own registration, W24G's too */
-    return gst_element_register(plugin, "audiosink", GST_RANK_SECONDARY, gst_adec_sink_get_type());
-#elif defined(LX_AUDIO_LX)
-    return gst_element_register(plugin, "audiosink", GST_RANK_SECONDARY, gst_adec_sink_get_type());
-#elif defined(LX_AUDIO_NEW)
-    return gst_element_register(plugin, "audiosink", GST_RANK_PRIMARY, gst_adec_sink_get_type());
-#else
-    return gst_element_register(plugin, "audio_sink", GST_RANK_PRIMARY, gst_adec_sink_get_type());
-#endif
+    return gst_element_register(plugin, stock_factories[0].name, stock_factories[0].rank,
+                                gst_adec_sink_get_type());
 }
 
 #define PACKAGE "beanjar"

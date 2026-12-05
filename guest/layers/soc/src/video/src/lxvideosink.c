@@ -13,23 +13,21 @@
  * (or its H.264 SPS: streaminfo.c), posted as LG's "media-info" and "video-info" messages, which
  * the pipeline needs before it reports the video loaded. Its VDEC channel is the video port of
  * the resource-info libpf sets, which is also the port tvservice connects the scaler window to
- * (HAL_VSC_Connect, guest/layers/soc/src/libhal_lg115x): the host matches the two. */
+ * (HAL_VSC_Connect, guest/layers/soc/src/libhal_lg115x): the host matches the two.
+ *
+ * The factories, their ranks, metadata and pad templates are the stock plugin's of the chip's
+ * gst_stock (stock.h), each a subtype of one abstract sink with the properties and signals. W15H's
+ * (LX_OMX_BUNDLE) also has omx_lxdumpsink, LG's sink that writes the frames to a file: here a sink
+ * that drops them. */
 #include <gst/gst.h>
 #include <string.h>
 #include <syslog.h>
 #include "props.h"
 #include "essink.h"
+#include "stock.h"
 
 GST_DEBUG_CATEGORY_STATIC(lxvideosink_debug);
 #define GST_CAT_DEFAULT lxvideosink_debug
-
-/* The stock template */
-#define SINK_CAPS                                                                                  \
-    "video/x-raw, format = (string) I420, width = (int) [ 16, 4096 ], "                            \
-    "height = (int) [ 16, 4096 ], framerate = (fraction) [ 0/1, 2147483647/1 ]"
-
-static GstStaticPadTemplate sink_template =
-    GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SINK, GST_PAD_ALWAYS, GST_STATIC_CAPS(SINK_CAPS));
 
 /* 3D_Type 11 is "2d" in libplayerAPIs' table. */
 #define VIDEO_2D 11u
@@ -127,9 +125,12 @@ typedef struct {
     EsSinkClass parent_class;
     void (*video_underrun)(GstLxVideoSink *self);
 } GstLxVideoSinkClass;
+/* The abstract sink: the stock type names are its subtypes' (stock_register) */
+typedef GstLxVideoSink GstLxVideoSinkBase;
+typedef GstLxVideoSinkClass GstLxVideoSinkBaseClass;
 
 static GType gst_lx_video_sink_get_type(void);
-G_DEFINE_TYPE(GstLxVideoSink, gst_lx_video_sink, es_sink_get_type())
+G_DEFINE_ABSTRACT_TYPE(GstLxVideoSinkBase, gst_lx_video_sink, es_sink_get_type())
 
 /* LG's two messages, as the stock sink's media_info_new and video_info_new build them (field names
  * and GTypes from its argument lists), posted as application messages. libpf reads "media-info"
@@ -229,7 +230,6 @@ static void gst_lx_video_sink_finalize(GObject *obj)
 static void gst_lx_video_sink_class_init(GstLxVideoSinkClass *klass)
 {
     GObjectClass *gobject = G_OBJECT_CLASS(klass);
-    GstElementClass *element = GST_ELEMENT_CLASS(klass);
     gobject->set_property = gst_lx_video_sink_set_property;
     gobject->get_property = gst_lx_video_sink_get_property;
     gobject->finalize = gst_lx_video_sink_finalize;
@@ -264,10 +264,6 @@ static void gst_lx_video_sink_class_init(GstLxVideoSinkClass *klass)
                  G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION, 0, NULL, NULL, g_cclosure_marshal_generic,
                  G_TYPE_BOOLEAN, 0);
 #endif
-    gst_element_class_add_pad_template(element, gst_static_pad_template_get(&sink_template));
-    gst_element_class_set_static_metadata(
-        element, "lxvideo sink", "Sink/Video",
-        "LG's video sink for the emulator: sends the stream to the host viewer", "Beanjar");
 }
 
 static void gst_lx_video_sink_init(GstLxVideoSink *self)
@@ -275,26 +271,20 @@ static void gst_lx_video_sink_init(GstLxVideoSink *self)
     props_init(self->values, props, N_PROPS);
 }
 
-/* The second factory, lxvideosink, as its own type: an element's factory is its type's. */
-typedef GstLxVideoSink GstLxVideoSinkPlain;
-typedef GstLxVideoSinkClass GstLxVideoSinkPlainClass;
-static GType gst_lx_video_sink_plain_get_type(void);
-G_DEFINE_TYPE(GstLxVideoSinkPlain, gst_lx_video_sink_plain, gst_lx_video_sink_get_type())
-static void gst_lx_video_sink_plain_class_init(GstLxVideoSinkPlainClass *klass)
-{
-}
-static void gst_lx_video_sink_plain_init(GstLxVideoSinkPlain *self)
-{
-}
+/* The stock video sinks (stock.h), at their stock ranks; gstcool.conf makes omx_lxvideosink the
+ * default video sink */
+static const char *const sinks[] = {"omx_lxvideosink", "lxvideosink"};
 
 static gboolean plugin_init(GstPlugin *plugin)
 {
+    const struct stock_factory *dump = stock_factory("omx_lxdumpsink");
     GST_DEBUG_CATEGORY_INIT(lxvideosink_debug, "lxvideosink", 0, "LX video sink (emulator)");
-    /* the stock ranks; gstcool.conf makes omx_lxvideosink the default video sink */
-    return gst_element_register(plugin, "omx_lxvideosink", GST_RANK_SECONDARY,
-                                gst_lx_video_sink_get_type()) &&
-           gst_element_register(plugin, "lxvideosink", GST_RANK_PRIMARY,
-                                gst_lx_video_sink_plain_get_type());
+    for (guint i = 0; i < G_N_ELEMENTS(sinks); i++) {
+        const struct stock_factory *f = stock_factory(sinks[i]);
+        if (f && !stock_register(plugin, f, gst_lx_video_sink_get_type(), NULL))
+            return FALSE;
+    }
+    return !dump || stock_register(plugin, dump, stock_discard_sink_get_type(), NULL);
 }
 
 #ifdef LX_OMX_BUNDLE

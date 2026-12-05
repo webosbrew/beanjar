@@ -23,6 +23,7 @@ hal_stock += {'libhal_libs': ['libhal_libs.so', 'libhal_libs.so.0.1.0', ['libhal
 # MStar video device (/dev/video20) and fail, so nothing reached the host.
 gst_plugin_dir = 'usr/lib/gstreamer-1.0'
 gst_elements = 'mstar-lm21a'
+gst_stock = 'lm21a-kisscurl'
 soc_phys_base = '0x40000000u'
 gl_vendor_stubs = []
 gl_vendor_gl = 'mali'

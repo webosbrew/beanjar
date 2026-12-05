@@ -46,6 +46,7 @@ sym usr/lib/libglib-2.0.so.0 g_log func
 sym usr/lib/libglib-2.0.so.0 g_main_loop_new func
 sym usr/lib/libglib-2.0.so.0 g_main_loop_quit func
 sym usr/lib/libglib-2.0.so.0 g_main_loop_run func
+sym usr/lib/libglib-2.0.so.0 g_malloc func
 sym usr/lib/libglib-2.0.so.0 g_malloc0 func
 sym usr/lib/libglib-2.0.so.0 g_match_info_fetch func
 sym usr/lib/libglib-2.0.so.0 g_match_info_free func
@@ -64,11 +65,19 @@ sym usr/lib/libglib-2.0.so.0 g_regex_unref func
 sym usr/lib/libglib-2.0.so.0 g_snprintf func
 sym usr/lib/libglib-2.0.so.0 g_str_has_prefix func
 sym usr/lib/libglib-2.0.so.0 g_strcmp0 func
+sym usr/lib/libglib-2.0.so.0 g_strdup func
 sym usr/lib/libglib-2.0.so.0 g_strdup_printf func
 sym usr/lib/libglib-2.0.so.0 g_strfreev func
 sym usr/lib/libglib-2.0.so.0 g_strlcpy func
 sym usr/lib/libglib-2.0.so.0 g_timeout_add_seconds func
 sym usr/lib/libglib-2.0.so.0 g_try_malloc func
+sym usr/lib/libgobject-2.0.so.0 __bss_end__ notype
+sym usr/lib/libgobject-2.0.so.0 __bss_start notype
+sym usr/lib/libgobject-2.0.so.0 __bss_start__ notype
+sym usr/lib/libgobject-2.0.so.0 __end__ notype
+sym usr/lib/libgobject-2.0.so.0 _bss_end__ notype
+sym usr/lib/libgobject-2.0.so.0 _edata notype
+sym usr/lib/libgobject-2.0.so.0 _end notype
 sym usr/lib/libgobject-2.0.so.0 _fini func
 sym usr/lib/libgobject-2.0.so.0 _init func
 sym usr/lib/libgobject-2.0.so.0 g_cclosure_marshal_VOID__ULONG func
@@ -122,8 +131,22 @@ sym usr/lib/libgobject-2.0.so.0 g_value_set_ulong func
 sym usr/lib/libgobject-2.0.so.0 g_value_transform func
 sym usr/lib/libgobject-2.0.so.0 g_value_type_transformable func
 sym usr/lib/libgobject-2.0.so.0 g_value_unset func
+sym usr/lib/libgstaudio-1.0.so.0 __bss_end__ notype
+sym usr/lib/libgstaudio-1.0.so.0 __bss_start notype
+sym usr/lib/libgstaudio-1.0.so.0 __bss_start__ notype
+sym usr/lib/libgstaudio-1.0.so.0 __end__ notype
+sym usr/lib/libgstaudio-1.0.so.0 _bss_end__ notype
+sym usr/lib/libgstaudio-1.0.so.0 _edata notype
+sym usr/lib/libgstaudio-1.0.so.0 _end notype
 sym usr/lib/libgstaudio-1.0.so.0 _fini func
 sym usr/lib/libgstaudio-1.0.so.0 _init func
+sym usr/lib/libgstbase-1.0.so.0 __bss_end__ notype
+sym usr/lib/libgstbase-1.0.so.0 __bss_start notype
+sym usr/lib/libgstbase-1.0.so.0 __bss_start__ notype
+sym usr/lib/libgstbase-1.0.so.0 __end__ notype
+sym usr/lib/libgstbase-1.0.so.0 _bss_end__ notype
+sym usr/lib/libgstbase-1.0.so.0 _edata notype
+sym usr/lib/libgstbase-1.0.so.0 _end notype
 sym usr/lib/libgstbase-1.0.so.0 _fini func
 sym usr/lib/libgstbase-1.0.so.0 _init func
 sym usr/lib/libgstbase-1.0.so.0 gst_base_sink_get_type func
@@ -131,12 +154,20 @@ sym usr/lib/libgstbase-1.0.so.0 gst_base_sink_set_qos_enabled func
 sym usr/lib/libgstbase-1.0.so.0 gst_base_sink_set_sync func
 sym usr/lib/libgstbase-1.0.so.0 gst_base_sink_set_ts_offset func
 sym usr/lib/libgstreamer-1.0.so.0 GST_CAT_DEFAULT object 4
+sym usr/lib/libgstreamer-1.0.so.0 __bss_end__ notype
+sym usr/lib/libgstreamer-1.0.so.0 __bss_start notype
+sym usr/lib/libgstreamer-1.0.so.0 __bss_start__ notype
+sym usr/lib/libgstreamer-1.0.so.0 __end__ notype
+sym usr/lib/libgstreamer-1.0.so.0 _bss_end__ notype
+sym usr/lib/libgstreamer-1.0.so.0 _edata notype
+sym usr/lib/libgstreamer-1.0.so.0 _end notype
 sym usr/lib/libgstreamer-1.0.so.0 _fini func
 sym usr/lib/libgstreamer-1.0.so.0 _gst_buffer_type object 4
 sym usr/lib/libgstreamer-1.0.so.0 _gst_caps_features_memory_system_memory object 4
 sym usr/lib/libgstreamer-1.0.so.0 _gst_caps_type object 4
 sym usr/lib/libgstreamer-1.0.so.0 _gst_debug_category_new func
 sym usr/lib/libgstreamer-1.0.so.0 _gst_debug_min object 4
+sym usr/lib/libgstreamer-1.0.so.0 _gst_element_error_printf func
 sym usr/lib/libgstreamer-1.0.so.0 _gst_sample_type object 4
 sym usr/lib/libgstreamer-1.0.so.0 _gst_structure_type object 4
 sym usr/lib/libgstreamer-1.0.so.0 _init func
@@ -174,10 +205,10 @@ sym usr/lib/libgstreamer-1.0.so.0 gst_debug_log func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_add_pad func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_class_add_pad_template func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_class_get_pad_template func
-sym usr/lib/libgstreamer-1.0.so.0 gst_element_class_set_metadata func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_class_set_static_metadata func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_get_type func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_iterate_src_pads func
+sym usr/lib/libgstreamer-1.0.so.0 gst_element_message_full func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_post_message func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_query_position func
 sym usr/lib/libgstreamer-1.0.so.0 gst_element_register func
@@ -222,6 +253,7 @@ sym usr/lib/libgstreamer-1.0.so.0 gst_segment_clip func
 sym usr/lib/libgstreamer-1.0.so.0 gst_segment_init func
 sym usr/lib/libgstreamer-1.0.so.0 gst_segment_to_running_time func
 sym usr/lib/libgstreamer-1.0.so.0 gst_segment_to_stream_time func
+sym usr/lib/libgstreamer-1.0.so.0 gst_stream_error_quark func
 sym usr/lib/libgstreamer-1.0.so.0 gst_structure_get_fraction func
 sym usr/lib/libgstreamer-1.0.so.0 gst_structure_get_int func
 sym usr/lib/libgstreamer-1.0.so.0 gst_structure_get_name func
@@ -236,6 +268,13 @@ sym usr/lib/libgstreamer-1.0.so.0 gst_value_get_structure func
 sym usr/lib/libgstreamer-1.0.so.0 gst_value_list_get_size func
 sym usr/lib/libgstreamer-1.0.so.0 gst_value_list_get_type func
 sym usr/lib/libgstreamer-1.0.so.0 gst_value_list_get_value func
+sym usr/lib/libgstvideo-1.0.so.0 __bss_end__ notype
+sym usr/lib/libgstvideo-1.0.so.0 __bss_start notype
+sym usr/lib/libgstvideo-1.0.so.0 __bss_start__ notype
+sym usr/lib/libgstvideo-1.0.so.0 __end__ notype
+sym usr/lib/libgstvideo-1.0.so.0 _bss_end__ notype
+sym usr/lib/libgstvideo-1.0.so.0 _edata notype
+sym usr/lib/libgstvideo-1.0.so.0 _end notype
 sym usr/lib/libgstvideo-1.0.so.0 _fini func
 sym usr/lib/libgstvideo-1.0.so.0 _init func
 sym usr/lib/libgstvideo-1.0.so.0 gst_buffer_add_video_meta_full func

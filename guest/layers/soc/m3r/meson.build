@@ -12,5 +12,6 @@ hal_stock += {
 }
 # W19R's GStreamer is 1.14.1 (GLib 2.48), with M3's MStar media elements
 gst_elements = 'mstar-m3r'
+gst_stock = 'm3r-goldilocks2'
 
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']

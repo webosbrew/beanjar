@@ -15,3 +15,4 @@ soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
 # libgstaudiosink-1.0.so and their _new siblings (gst-inspect of W19H 05.50.00): the lx-m16p3 set.
 gst_plugin_dir = 'usr/lib/gstreamer-1.0'
 gst_elements = 'lx-m16p3'
+gst_stock = 'm16p3-goldilocks2'

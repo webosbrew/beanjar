@@ -14,6 +14,15 @@ path usr/lib/libsestore.so.0.1.0 yes
 path usr/lib/nyx/modules/nyxSecureStore.module no
 path usr/lib/plugins/egldeviceintegrations/libeglfs-starfish-integration.so no
 path usr/palm/services/com.webos.service.secondscreen.gateway/helpers/bus/ssl-cert-getter.js no
+sym usr/lib/libglib-2.0.so.0 __bss_end__ notype
+sym usr/lib/libglib-2.0.so.0 __bss_start notype
+sym usr/lib/libglib-2.0.so.0 __bss_start__ notype
+sym usr/lib/libglib-2.0.so.0 __end__ notype
+sym usr/lib/libglib-2.0.so.0 _bss_end__ notype
+sym usr/lib/libglib-2.0.so.0 _edata notype
+sym usr/lib/libglib-2.0.so.0 _end notype
+sym usr/lib/libglib-2.0.so.0 _fini func
+sym usr/lib/libglib-2.0.so.0 _init func
 sym usr/lib/libglib-2.0.so.0 g_ascii_strtoll func
 sym usr/lib/libglib-2.0.so.0 g_free func
 sym usr/lib/libglib-2.0.so.0 g_get_monotonic_time func
@@ -38,8 +47,19 @@ sym usr/lib/libglib-2.0.so.0 g_rec_mutex_unlock func
 sym usr/lib/libglib-2.0.so.0 g_snprintf func
 sym usr/lib/libglib-2.0.so.0 g_str_has_prefix func
 sym usr/lib/libglib-2.0.so.0 g_strcmp0 func
+sym usr/lib/libglib-2.0.so.0 g_strdup func
+sym usr/lib/libglib-2.0.so.0 g_strdup_printf func
 sym usr/lib/libglib-2.0.so.0 g_strlcpy func
 sym usr/lib/libglib-2.0.so.0 g_timeout_add_seconds func
+sym usr/lib/libgobject-2.0.so.0 __bss_end__ notype
+sym usr/lib/libgobject-2.0.so.0 __bss_start notype
+sym usr/lib/libgobject-2.0.so.0 __bss_start__ notype
+sym usr/lib/libgobject-2.0.so.0 __end__ notype
+sym usr/lib/libgobject-2.0.so.0 _bss_end__ notype
+sym usr/lib/libgobject-2.0.so.0 _edata notype
+sym usr/lib/libgobject-2.0.so.0 _end notype
+sym usr/lib/libgobject-2.0.so.0 _fini func
+sym usr/lib/libgobject-2.0.so.0 _init func
 sym usr/lib/libgobject-2.0.so.0 g_cclosure_marshal_VOID__UINT func
 sym usr/lib/libgobject-2.0.so.0 g_cclosure_marshal_VOID__VOID func
 sym usr/lib/libgobject-2.0.so.0 g_cclosure_marshal_generic func
@@ -64,6 +84,7 @@ sym usr/lib/libgobject-2.0.so.0 g_type_check_instance_is_a func
 sym usr/lib/libgobject-2.0.so.0 g_type_check_value_holds func
 sym usr/lib/libgobject-2.0.so.0 g_type_class_adjust_private_offset func
 sym usr/lib/libgobject-2.0.so.0 g_type_class_peek_parent func
+sym usr/lib/libgobject-2.0.so.0 g_type_from_name func
 sym usr/lib/libgobject-2.0.so.0 g_type_name func
 sym usr/lib/libgobject-2.0.so.0 g_type_parent func
 sym usr/lib/libgobject-2.0.so.0 g_type_query func
@@ -181,7 +202,6 @@ sym usr/lib/libgstreamer-1.0.so.0 gst_segment_clip func
 sym usr/lib/libgstreamer-1.0.so.0 gst_segment_init func
 sym usr/lib/libgstreamer-1.0.so.0 gst_segment_to_running_time func
 sym usr/lib/libgstreamer-1.0.so.0 gst_segment_to_stream_time func
-sym usr/lib/libgstreamer-1.0.so.0 gst_static_pad_template_get func
 sym usr/lib/libgstreamer-1.0.so.0 gst_structure_get_fraction func
 sym usr/lib/libgstreamer-1.0.so.0 gst_structure_get_int func
 sym usr/lib/libgstreamer-1.0.so.0 gst_structure_get_name func
@@ -203,4 +223,13 @@ sym usr/lib/libluna-service2.so.3 LSErrorInit func
 sym usr/lib/libluna-service2.so.3 LSErrorPrint func
 sym usr/lib/libluna-service2.so.3 LSGmainAttach func
 sym usr/lib/libluna-service2.so.3 LSMessageGetPayload func
+sym usr/lib/libluna-service2.so.3 __bss_end__ notype
+sym usr/lib/libluna-service2.so.3 __bss_start notype
+sym usr/lib/libluna-service2.so.3 __bss_start__ notype
+sym usr/lib/libluna-service2.so.3 __end__ notype
+sym usr/lib/libluna-service2.so.3 _bss_end__ notype
+sym usr/lib/libluna-service2.so.3 _edata notype
+sym usr/lib/libluna-service2.so.3 _end notype
+sym usr/lib/libluna-service2.so.3 _fini func
+sym usr/lib/libluna-service2.so.3 _init func
 version usr/lib/libwayland-client.so.0 3.0

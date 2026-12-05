@@ -55,6 +55,26 @@ endif
 if soc in ['o22n', 'o22n2', 'o24'] and gst_elements in ['lx-o22-ponytail', 'lx-o22-queue']
   gst_elements += '-dts'
 endif
+# The stock tables (gst_stock): one firmware's per release and audio build, as the sets above, and
+# W24G spacebuns' video decoder and W26O queue's audio decoders, which are their own.
+gst_stock = 'o22-mullet'
+if soc == 'o26'
+  gst_stock = 'o26-queue'
+elif 'spacebuns' in webos_reached
+  gst_stock = 'o22n2-spacebuns'
+elif gst_elements == 'lx-o22-queue-dts'
+  gst_stock = 'o22n-queue'
+elif gst_elements == 'lx-o22-queue'
+  gst_stock = 'o22-queue'
+elif gst_elements == 'lx-o22-ponytail-dts'
+  gst_stock = 'o22n-ponytail'
+elif gst_elements == 'lx-o22-ponytail'
+  gst_stock = 'o22-ponytail'
+elif 'ombre' in webos_reached
+  gst_stock = 'o22-ombre'
+elif 'number1' in webos_reached
+  gst_stock = 'o22-number1'
+endif
 # libsestore (guest/layers/soc/meson.build adds it wherever nyx's secure store reads it): queue's
 # libsecretagent reads the model secret through nyx (nyxCrypto, nyxSecureStore), which asks
 # libsestore for the SDP_MODEL item with no DILE call between, so the libdile_crypto shim never saw

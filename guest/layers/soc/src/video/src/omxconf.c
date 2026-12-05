@@ -5,8 +5,18 @@
 #include "omxconf.h"
 #include <syslog.h>
 
+/* the plugin's factory_init (one plugin per file) */
+static void (*factory_class)(gpointer klass, const gchar *factory);
+
+/* class data: the factory's name, kept for the type's life */
+static void factory_class_init(gpointer klass, gpointer data)
+{
+    factory_class(klass, data);
+}
+
 guint omx_conf_register(GstPlugin *plugin,
                         GType (*type_of)(const gchar *factory, const gchar *type_name),
+                        void (*factory_init)(gpointer klass, const gchar *factory),
                         void (*also)(GstPlugin *plugin, GKeyFile *conf, const gchar *section,
                                      GType type))
 {
@@ -43,9 +53,16 @@ guint omx_conf_register(GstPlugin *plugin,
             GType t;
             g_type_query(parent, &q);
             t = g_type_from_name(sub);
-            if (!t)
-                t = g_type_register_static_simple(parent, sub, q.class_size, NULL, q.instance_size,
-                                                  NULL, 0);
+            if (!t) {
+                const GTypeInfo info = {
+                    .class_size = q.class_size,
+                    .class_init = factory_init ? factory_class_init : NULL,
+                    .class_data = factory_init ? g_strdup(*g) : NULL,
+                    .instance_size = q.instance_size,
+                };
+                factory_class = factory_init;
+                t = g_type_register_static(parent, sub, &info, 0);
+            }
             if (gst_element_register(plugin, *g, rank, t)) {
                 registered++;
                 if (also)

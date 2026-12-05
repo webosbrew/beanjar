@@ -9,5 +9,6 @@
 # lx-o20-jhericurl): GStreamer 1.14 refuses O20N's, made for 1.16, so no pipeline played.
 
 gst_elements = 'lx-o20-jhericurl'
+gst_stock = 'o20-jhericurl'
 
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']

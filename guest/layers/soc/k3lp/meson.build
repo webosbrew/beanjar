@@ -44,6 +44,7 @@ hal_stock = {
 # libgstdirectvo.so) and rtkalsasink, against W17P's GStreamer 1.8.0 and GLib 2.40 (K2LP: W16P's).
 gst_plugin_dir = 'usr/lib/gstreamer-1.0'
 gst_elements = 'rtk-k3lp'
+gst_stock = 'k3lp-dreadlocks2'
 # The emulator's frame buffers in tvservice's physical memory (guest/layers/common/hal-common/physmem.c):
 # 64 MiB from here, above the PAs rtk.ko hands out (RBUS at 0x18000000, the DCUs 0x20000000 to
 # 0x60000000: targets.py), as K5LP's. Only the libdile_vt shim allocates there, which k3lp does

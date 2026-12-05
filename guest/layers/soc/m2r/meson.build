@@ -21,5 +21,6 @@ hal_stock += {
 }
 # W17R's GStreamer is 1.8.0 (GLib 2.40), with MStar's media elements
 gst_elements = 'mstar-m2r'
+gst_stock = 'm2r-dreadlocks2'
 
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']

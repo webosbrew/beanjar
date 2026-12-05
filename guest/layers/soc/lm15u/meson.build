@@ -47,6 +47,7 @@ kadaptor_source = ['kadaptor-xc.c']
 # decoders and omxaudiosink of libgstomx.so (by gstomx.conf's sections) and mvsink, W16R's set.
 gst_plugin_dir = 'usr/lib/gstreamer-1.0'
 gst_elements = 'mstar-lm15u'
+gst_stock = 'lm15u-beehive'
 # NDL's Esplayer (libndl-directmedia2.so.1, webOS 2's NDL) drives MStar's OpenMAX IL core directly
 # (RPATH /usr/lib/openmax, no tunnels: decoders and renderers, the client keeping time): the core
 # stand-in replaces this file (src/omx_core).

@@ -49,6 +49,7 @@ kadaptor_source = ['kadaptor-xc.c']
 # the only other client of libOMX.MStar.
 gst_plugin_dir = 'usr/lib/gstreamer-1.0'
 gst_elements = 'mstar-lm15u'
+gst_stock = 'lm15u-beehive'
 # The emulator's frame buffers in tvservice's physical memory (guest/layers/common/hal-common/physmem.c):
 # 64 MiB from here. LM14A's DRAM is two 1 GiB MIUs (tee/mmap.ini: MIU_DRAM_LEN0 and _LEN1,
 # MIU_INTERVAL 0x80000000); MIU0 is at 0x20000000 on the bus (the uImage loads at 0x20208000), so

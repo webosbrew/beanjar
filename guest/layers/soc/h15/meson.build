@@ -21,6 +21,7 @@
 # audio_sink in libgstaudiodec-1.0.so and libgstaudiosink-1.0.so; gstcool.conf makes
 # omx_lxvideosink and audio_sink the default sinks, as on W17H.
 gst_elements = 'lx-h15'
+gst_stock = 'h15-beehive'
 
 # The GPU vendor libraries the gl layer replaces: W15H has no PowerVR file (H13's stand-ins are not
 # needed). Its Mali Midgard driver is one library, libmali.so.0.1 (no SONAME: its users record

@@ -30,6 +30,7 @@ hal_stock = {
 }
 # Where the media elements (guest/layers/soc/src/video) go: the stock plugins' directory.
 gst_plugin_dir = 'mnt/lg/res/lglib/gstreamer-1.0'
+gst_stock = 'h13-afro'
 # The emulator's frame buffers in tvservice's physical memory (guest/layers/common/hal-common/physmem.c):
 # 64 MiB from here, in the hole between LG1154's DDR (below 2 GiB) and its register space
 # (0xC0000000).
