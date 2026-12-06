@@ -56,9 +56,11 @@ def c_string(s):
 
 def header(firmware, stock_path, probe):
     """The C text of one plugin file's table (src/stock.h's structures)."""
+    # REUSE-IgnoreStart
     lines = [
         "// SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors",
         "// SPDX-License-Identifier: GPL-2.0-or-later",
+        # REUSE-IgnoreEnd
         f"/* Written by scripts/media-stock-tables from {firmware}'s /{stock_path} (plugin "
         f"{probe.plugin}), read by its own GStreamer: do not edit. */",
     ]

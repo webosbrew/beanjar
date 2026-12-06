@@ -60,7 +60,8 @@ lint() {
 }
 
 unit() {
-	apt-get install -y --no-install-recommends curl xz-utils equivs dpkg-dev
+	# ffmpeg: the command that makes the media caps decode check's samples
+	apt-get install -y --no-install-recommends curl xz-utils equivs dpkg-dev ffmpeg
 	arch=$(dpkg --print-architecture)
 	step "prebuilt programs ($arch)"
 	python3 -I "$TOP/meson/vendor.py" tree "$arch" qemu ffmpeg ffmpeg-helper neatvnc

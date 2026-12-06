@@ -211,7 +211,7 @@ class Entry:
     index: int = 0  # its place among the file's entries of its kind, from 1
 
     def where(self):
-        return f"[[{self.kind}]] #{self.index} ({self.what} of {', '.join(self.elements)})"
+        return f"[[{self.kind}]] entry {self.index} ({self.what} of {', '.join(self.elements)})"
 
     def matches(self, d):
         return (
@@ -240,7 +240,7 @@ def load_known(path=KNOWN_FILE, known_targets=None):
             raise KnownError(f"{path}: unknown table {kind!r} (intended or drift)")
     for kind in ("intended", "drift"):
         for i, e in enumerate(data.get(kind, []), 1):
-            where = f"{path}: [[{kind}]] #{i}"
+            where = f"{path}: [[{kind}]] entry {i}"
             keys = {"targets", "elements", "what", "reason"} | (
                 {"issue"} if kind == "drift" else set()
             )

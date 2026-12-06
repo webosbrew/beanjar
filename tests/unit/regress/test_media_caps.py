@@ -71,7 +71,7 @@ def test_compare_equal_and_factory_sets():
 
 @needs_gst
 def test_narrowed_template_fails():
-    """#514's narrowing: aac_audiodec taking only AAC where stock takes all of audio/mpeg."""
+    """The narrowing that stopped MP3: aac_audiodec taking only AAC, stock all of audio/mpeg."""
     stock = mediacaps.parse_probe(STOCK)
     got = mediacaps.compare(
         "o22-queue", stock, ours(aac_sink="audio/mpeg, mpegversion=(int){ 2, 4 }")
@@ -121,7 +121,7 @@ reason = "LX audio decoders not registered"
     assert [e.kind for _, e in recorded] == ["intended", "drift"]
     # o22-ombre was checked and shows no dvbin difference: the entry is stale there
     assert stale == [
-        "o22-ombre: dvbin missing: recorded in [[intended]] #1 (missing of dvbin), not seen"
+        "o22-ombre: dvbin missing: recorded in [[intended]] entry 1 (missing of dvbin), not seen"
     ]
     # a target not checked (no firmware) makes nothing stale
     assert mediacaps.judge(diffs, entries, {"o22-queue"})[2] == []
