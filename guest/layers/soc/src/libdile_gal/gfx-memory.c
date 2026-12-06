@@ -559,13 +559,35 @@ EXPORT uint8_t *webos_gfx_memory(void)
 
 /* ---- the display engine ---- */
 
-/* The cursor plane: its visibility, and the picture it shows, which is the size DILE_GAL_MoveCursor
- * last gave (libim draws each image at the top left of the plane's 256x256 frame buffer), from the
- * view rectangle's origin; the whole view rectangle (or frame buffer) before any move. */
+/* The picture the cursor plane shows, which is the size DILE_GAL_MoveCursor last gave (libim
+ * draws each image at the top left of the plane's 256x256 frame buffer), from the view
+ * rectangle's origin; the whole view rectangle (or frame buffer) before any move. 0 when there is
+ * none to show. */
+static int cursor_picture(const struct gfx_controller_state *c, const cursor_t *cur, rect_t *out)
+{
+    if (!c->has_fb || c->fb.pixelFormat != FMT_ARGB)
+        return 0;
+    rect_t v = c->view;
+    if (!v.w || !v.h)
+        v = (rect_t){0, 0, c->fb.width, c->fb.height};
+    if (cur->width && cur->height && cur->width <= v.w && cur->height <= v.h) {
+        v.w = (uint16_t)cur->width;
+        v.h = (uint16_t)cur->height;
+    }
+    if (v.w > WEBOS_CURSOR_MAX || v.h > WEBOS_CURSOR_MAX || (unsigned)v.x + v.w > c->fb.width ||
+        (unsigned)v.y + v.h > c->fb.height ||
+        c->fb.offset + (uint64_t)c->fb.pitch * c->fb.height > WEBOS_GFX_MEM_SIZE)
+        return 0;
+    *out = v;
+    return 1;
+}
+
+/* The cursor plane: its visibility, and the picture it shows (cursor_picture). */
 static void show_cursor_plane(struct gfx_controller_state *last, cursor_t *last_cursor, int first)
 {
     struct gfx_controller_state c;
     cursor_t cur;
+    rect_t v;
     memset(&cur, 0, sizeof cur);
     cursor_read(&cur);
     gfx_controller_get(GFX_CURSOR, &c);
@@ -576,20 +598,39 @@ static void show_cursor_plane(struct gfx_controller_state *last, cursor_t *last_
                cur.height == last_cursor->height;
     *last = c;
     *last_cursor = cur;
-    if (same || !c.has_fb || c.fb.pixelFormat != FMT_ARGB)
-        return;
-    rect_t v = c.view;
-    if (!v.w || !v.h)
-        v = (rect_t){0, 0, c.fb.width, c.fb.height};
-    if (cur.width && cur.height && cur.width <= v.w && cur.height <= v.h) {
-        v.w = (uint16_t)cur.width;
-        v.h = (uint16_t)cur.height;
-    }
-    if (v.w <= WEBOS_CURSOR_MAX && v.h <= WEBOS_CURSOR_MAX && (unsigned)v.x + v.w <= c.fb.width &&
-        (unsigned)v.y + v.h <= c.fb.height &&
-        c.fb.offset + (uint64_t)c.fb.pitch * c.fb.height <= WEBOS_GFX_MEM_SIZE)
+    if (!same && cursor_picture(&c, &cur, &v))
         cursor_channel_image(mem + c.fb.offset + (size_t)v.y * c.fb.pitch + (size_t)v.x * 4, v.w,
                              v.h, c.fb.pitch);
+}
+
+/* The cursor for a display that draws it itself (include/webos-gfx.h), from any process. */
+EXPORT int webos_gfx_cursor(struct webos_gfx_cursor *out)
+{
+    struct gfx_controller_state c;
+    cursor_t cur;
+    rect_t v;
+    if (!out || gfx_controller_get(GFX_CURSOR, &c) != GAL_OK)
+        return -1;
+    memset(out, 0, sizeof *out);
+    memset(&cur, 0, sizeof cur);
+    cursor_read(&cur);
+    out->visible = c.visible;
+    out->updates = c.updates;
+    out->x = cur.x;
+    out->y = cur.y;
+    out->screen_w = cur.panelWidth ? cur.panelWidth : 1920;
+    out->screen_h = cur.panelHeight ? cur.panelHeight : 1080;
+    out->hot_x = cur.hotX > 0 ? (uint32_t)cur.hotX : 0;
+    out->hot_y = cur.hotY > 0 ? (uint32_t)cur.hotY : 0;
+    if (cursor_picture(&c, &cur, &v)) {
+        out->offset = c.fb.offset + (uint32_t)v.y * c.fb.pitch + (uint32_t)v.x * 4;
+        out->pitch = c.fb.pitch;
+        out->width = v.w;
+        out->height = v.h;
+        out->draw_w = cur.width ? cur.width : v.w;
+        out->draw_h = cur.height ? cur.height : v.h;
+    }
+    return 0;
 }
 
 static void *display(void *unused)

@@ -57,6 +57,8 @@
  *                    window 0, webOS 5's fb0 screen, when it comes)
  *   EGL_KMS_EXIT_AFTER  exit(0) after this many frames (tests)
  *   EGL_KMS_DEBUG    1 = log every swap
+ *   EGL_KMS_CURSOR   1 = show LG's cursor on the display's cursor plane, 0 = never (default: on
+ *                    any display but virtio-gpu's, whose host viewer draws it)
  * LD_PRELOAD is removed from the environment at load in the compositor (surface-manager*), so
  * processes it starts do not inherit it; elsewhere (webOS 5's surface-manager.sh on its way to the
  * compositor) the library does nothing at load.
@@ -753,6 +755,150 @@ static void display_update(struct win *trigger)
     composite(o, cw, cbo);
 }
 
+/* ---- the cursor on the display controller's cursor plane ----
+ * In a VM the host viewer draws LG's cursor (libdile_gal's webos.cursor port). A display that is
+ * not virtio-gpu (a bare-metal board's display controller: rockchip-drm's cursor plane) shows it
+ * here: the cursor plane's picture and libim's position (webos_gfx_cursor) on the CRTC's cursor,
+ * with the legacy cursor calls (the compositor is the DRM master). EGL_KMS_CURSOR=1 shows it on any
+ * display, =0 on none. The picture is premultiplied (a KMS plane's default blend) and scaled from
+ * libim's screen to the mode, nearest pixel. */
+#define CURSOR_SIZE    256 /* WEBOS_CURSOR_MAX: libim's largest picture, unscaled */
+#define CURSOR_POLL_US 8000
+
+static struct {
+    webos_gfx_cursor_fn *get;
+    struct gbm_bo *bo; /* the cursor's buffer, written through gbm (a dumb buffer) */
+    uint32_t pitch;
+    uint8_t *map; /* what is written to it */
+    struct webos_gfx_cursor last;
+    int shown, warned;
+} C;
+
+static int cursor_wanted(void)
+{
+    const char *e = getenv("EGL_KMS_CURSOR");
+    if (e && *e)
+        return strcmp(e, "0") != 0;
+    drmVersionPtr v = drmGetVersion(S.fd);
+    int virtio = v && v->name && !strcmp(v->name, "virtio_gpu");
+    drmFreeVersion(v);
+    return !virtio;
+}
+
+static int cursor_buffer(void)
+{
+    C.bo = gbm_bo_create(S.gbm, CURSOR_SIZE, CURSOR_SIZE, GBM_FORMAT_ARGB8888,
+                         GBM_BO_USE_CURSOR | GBM_BO_USE_WRITE);
+    if (!C.bo)
+        return -1;
+    C.pitch = gbm_bo_get_stride(C.bo);
+    C.map = calloc(CURSOR_SIZE, C.pitch);
+    return C.map ? 0 : -1;
+}
+
+/* ---- the cursor's geometry ---- */
+/* Where the cursor c goes on a mode_w x mode_h display: its picture's size there (*w x *h, 1 to
+ * CURSOR_SIZE each way) and the top left corner (*x, *y), libim's position less the hotspot,
+ * scaled from libim's screen. 0 when there is nothing to show. */
+static int cursor_place(const struct webos_gfx_cursor *c, int mode_w, int mode_h, unsigned *w,
+                        unsigned *h, int *x, int *y)
+{
+    if (!c->visible || !c->width || !c->height || !c->screen_w || !c->screen_h)
+        return 0;
+    double sx = (double)mode_w / c->screen_w, sy = (double)mode_h / c->screen_h;
+    unsigned dw = c->draw_w ? c->draw_w : c->width, dh = c->draw_h ? c->draw_h : c->height;
+    *w = (unsigned)(dw * sx + 0.5);
+    *h = (unsigned)(dh * sy + 0.5);
+    *w = *w < 1 ? 1 : *w > CURSOR_SIZE ? CURSOR_SIZE : *w;
+    *h = *h < 1 ? 1 : *h > CURSOR_SIZE ? CURSOR_SIZE : *h;
+    double left = (c->x - (double)c->hot_x * dw / c->width) * sx;
+    double top = (c->y - (double)c->hot_y * dh / c->height) * sy;
+    *x = (int)left - (left < (int)left); /* floor, without libm */
+    *y = (int)top - (top < (int)top);
+    return 1;
+}
+
+/* The picture (c's, at src: BGRA, straight alpha) into dst (CURSOR_SIZE rows of pitch bytes),
+ * scaled to w x h at the top left, nearest pixel, premultiplied; the rest transparent. */
+static void cursor_draw(uint8_t *dst, uint32_t pitch, const struct webos_gfx_cursor *c,
+                        const uint8_t *src, unsigned w, unsigned h)
+{
+    memset(dst, 0, (size_t)CURSOR_SIZE * pitch);
+    for (unsigned y = 0; y < h; y++) {
+        const uint8_t *row = src + (size_t)(y * c->height / h) * c->pitch;
+        uint8_t *out = dst + (size_t)y * pitch;
+        for (unsigned x = 0; x < w; x++) {
+            const uint8_t *p = row + (size_t)(x * c->width / w) * 4; /* B, G, R, A */
+            unsigned a = p[3];
+            out[4 * x + 0] = (uint8_t)((p[0] * a + 127) / 255);
+            out[4 * x + 1] = (uint8_t)((p[1] * a + 127) / 255);
+            out[4 * x + 2] = (uint8_t)((p[2] * a + 127) / 255);
+            out[4 * x + 3] = (uint8_t)a;
+        }
+    }
+}
+/* ---- end of the cursor's geometry ---- */
+
+static void cursor_update(void)
+{
+    struct webos_gfx_cursor c;
+    unsigned w = 0, h = 0;
+    int x = 0, y = 0;
+    if (C.get(&c))
+        return;
+    int show = cursor_place(&c, S.w, S.h, &w, &h, &x, &y);
+    int picture = show && (!C.shown || c.updates != C.last.updates || c.offset != C.last.offset ||
+                           c.width != C.last.width || c.height != C.last.height ||
+                           c.draw_w != C.last.draw_w || c.draw_h != C.last.draw_h);
+    if (!show && C.shown) {
+        if (drmModeSetCursor(S.fd, S.crtc, 0, 0, 0) && !C.warned++)
+            OSDLOG("cursor: drmModeSetCursor(off): %s\n", strerror(errno));
+        C.shown = 0;
+    } else if (picture) {
+        cursor_draw(C.map, C.pitch, &c, D.mem + c.offset, w, h);
+        if (gbm_bo_write(C.bo, C.map, (size_t)CURSOR_SIZE * C.pitch) ||
+            drmModeSetCursor(S.fd, S.crtc, gbm_bo_get_handle(C.bo).u32, CURSOR_SIZE, CURSOR_SIZE)) {
+            if (!C.warned++)
+                OSDLOG("cursor: drmModeSetCursor: %s\n", strerror(errno));
+        } else if (!C.shown) {
+            OSDLOG("cursor: on the display's cursor plane (%ux%u, from %ux%u)\n", w, h, c.width,
+                   c.height);
+        }
+        C.shown = 1;
+    }
+    if (show && (picture || c.x != C.last.x || c.y != C.last.y) &&
+        drmModeMoveCursor(S.fd, S.crtc, x, y) && !C.warned++)
+        OSDLOG("cursor: drmModeMoveCursor: %s\n", strerror(errno));
+    C.last = c;
+}
+
+static void *cursor_thread(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        cursor_update();
+        usleep(CURSOR_POLL_US);
+    }
+    return NULL;
+}
+
+/* Under D.lock, once the display engine is found (gal: libdile_gal's handle). */
+static void cursor_start(void *gal)
+{
+    pthread_t t;
+    if (C.get || !cursor_wanted())
+        return;
+    C.get = (webos_gfx_cursor_fn *)dlsym(gal, "webos_gfx_cursor");
+    if (!C.get || !D.mem)
+        return;
+    if (cursor_buffer()) {
+        OSDLOG("cursor: no %dx%d buffer: %s\n", CURSOR_SIZE, CURSOR_SIZE, strerror(errno));
+        return;
+    }
+    if (pthread_create(&t, NULL, cursor_thread, NULL) == 0)
+        pthread_detach(t);
+}
+
 /* gm changing the plane between the compositor's frames */
 static void *display_thread(void *unused)
 {
@@ -801,6 +947,7 @@ static void display_register(struct win *w)
             w->registered = -1;
             return;
         }
+        cursor_start(gal);
     }
     memset(front, 0, sizeof front);
     memset(back, 0, sizeof back);

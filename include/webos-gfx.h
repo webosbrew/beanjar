@@ -66,4 +66,19 @@ typedef int webos_gfx_osd_fn(struct webos_gfx_osd *out);
 /* a word that changes with every display engine change (a futex to wait on) */
 typedef volatile uint32_t *webos_gfx_changes_fn(void);
 typedef uint8_t *webos_gfx_memory_fn(void);
+
+/* The cursor plane (frame buffer controller 2) and libim's cursor position, for a display that
+ * shows the cursor itself (egl-kms on a bare-metal board's display controller; in a VM the host
+ * viewer draws it, include/webos-cursor.h). The picture is width x height ARGB pixels (straight
+ * alpha) at offset in the graphics memory, pitch bytes a row; it is drawn draw_w x draw_h, its
+ * hotspot (in picture pixels) at (x, y) of a screen_w x screen_h screen. */
+struct webos_gfx_cursor {
+    uint32_t visible;
+    int32_t x, y;
+    uint32_t screen_w, screen_h;
+    uint32_t offset, pitch, width, height; /* width 0: no picture yet */
+    uint32_t draw_w, draw_h, hot_x, hot_y;
+    uint32_t updates; /* changes whenever the picture may have changed */
+};
+typedef int webos_gfx_cursor_fn(struct webos_gfx_cursor *out);
 #endif
