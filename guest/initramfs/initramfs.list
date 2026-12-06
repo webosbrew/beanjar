@@ -37,6 +37,8 @@ file /bin/sestore-load ${SESTORE_LOAD} 0755 0 0
 # firmware.updatable: the device-mapper ioctls for the whole-disk /dev/mmcblk0 (src/dm-linear.c,
 # bin/beanjar-emmc)
 file /bin/dm-linear ${DM_LINEAR} 0755 0 0
+# netboot: webOS's own network namespace (src/netns-link.c, bin/webos-start)
+file /bin/netns-link ${NETNS_LINK} 0755 0 0
 file /bin/beanjar-emmc ${SRC}/bin/beanjar-emmc 0755 0 0
 # SimpleSmart's GOP planes on virtio-gpu (src/gop-present.c)
 file /bin/gop-present ${GOP_PRESENT} 0755 0 0

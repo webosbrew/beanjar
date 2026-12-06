@@ -23,7 +23,8 @@ share (host, vm, out), -append the kernel command line. These are laid out as tw
 
 The kernel command line is the launcher's, without its console=, loglevel= (the board's boot is
 read on its consoles) and webos.time_scale= (the board runs at native speed), with HDMI's console
-(tty1), the board's serial console (ttyS2; the last, so /dev/console and the webOS console),
+(tty1), the board's serial console (ttyS2; the last, so /dev/console and the webOS console), loglevel=7
+(network and NFS events show on both),
 ip=dhcp and beanjar.netboot=. The guest's /init (guest/initramfs/rootfs/init) does the rest. The VM
 is planned with the arm64 kernel and the native userland, which the board has (AArch32 EL0), and a
 direct network: the board is on the LAN, with no proxy of the launcher's in front of it."""
@@ -86,7 +87,15 @@ def cmdline(append, server, path, words=()):
     ]
     return " ".join(
         keep
-        + ["console=tty1", CONSOLE, EARLYCON, "ip=dhcp", f"beanjar.netboot={server}:{path}", *words]
+        + [
+            "console=tty1",
+            CONSOLE,
+            EARLYCON,
+            "loglevel=7",
+            "ip=dhcp",
+            f"beanjar.netboot={server}:{path}",
+            *words,
+        ]
     )
 
 

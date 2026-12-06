@@ -95,7 +95,9 @@ fi
 # the display. Its modeset is done before anything of the firmware runs, so no compositor races it
 # for DRM master; it then waits in the background (never longer than its own bound here, and silent
 # without a GPU: log /run/splash.log).
-splash > /run/splash.log 2>&1
+# Not on a netboot (beanjar.netboot=): the board's only console is the framebuffer console on HDMI
+# (tty1), which the splash's modeset would replace until webOS's compositor takes the screen.
+[ -n "$(arg beanjar.netboot "")" ] || splash > /run/splash.log 2>&1
 
 disk() {
 	for s in /sys/block/vd*/serial; do

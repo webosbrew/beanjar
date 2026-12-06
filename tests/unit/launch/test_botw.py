@@ -45,7 +45,13 @@ class ParseTest(unittest.TestCase):
         line = botw.cmdline(botw.parse_argv(ARGV)[2], "192.0.2.1", "/srv/x/vm", ["extra=1"]).split()
         for w in ("console=ttyAMA0", "loglevel=3", "webos.time_scale=4"):
             self.assertNotIn(w, line)
-        for w in ("rdinit=/init", "webos.serial=X1", "virtio_gpu.modifiers=1", "ip=dhcp"):
+        for w in (
+            "rdinit=/init",
+            "loglevel=7",
+            "webos.serial=X1",
+            "virtio_gpu.modifiers=1",
+            "ip=dhcp",
+        ):
             self.assertIn(w, line)
         # the serial console last: /dev/console, and init's webOS console
         self.assertEqual([w for w in line if w.startswith("console=")][-1], botw.CONSOLE)

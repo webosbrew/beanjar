@@ -1,0 +1,40 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Check the network namespace webOS gets on a netboot (guest/initramfs/rootfs/bin/webos-start) under
+# QEMU, headless: the board kernel and initramfs, a virtio-net NIC with user networking, and a
+# staged VM (scripts/botw/stage) as a 9p share, with beanjar.netns=1 to switch the namespace on.
+# Passes if the NIC keeps its address and lease in the initial namespace, and webOS's processes
+# are in another namespace with eth0 of the TV's MAC (webos.ethaddr=) and a loopback.
+#
+#   scripts/botw/check-netns STAGED_NFS_DIR/NAME [BOOT_SECONDS]      (default 330: TCG)
+set -u
+top=$(cd "$(dirname "$0")/../.." && pwd)
+dir=$1 wait=${2:-330}
+mac=a8:23:fe:30:7b:0c
+log=$(mktemp)
+cmds='P=$(ps | grep "[c]rashd" | awk "{print \$1}" | head -1)
+echo "R-NS $(stat -L -c %i /proc/self/ns/net) $(stat -L -c %i /proc/$P/ns/net)"
+nsenter -t $P -n cat /proc/net/dev | sed "s/^/R-DEV /"
+mkdir -p /tmp/s; nsenter -t $P -n sh -c "mount -t sysfs s /tmp/s && echo R-MAC \$(cat /tmp/s/class/net/eth0/address); umount /tmp/s"
+echo "R-INIT $(cat /sys/class/net/eth0/address) $(cat /sys/class/net/eth0/operstate) $(grep -c DHCP /proc/net/pnp)"
+echo R-END'
+(sleep "$wait"; while IFS= read -r l; do echo "$l"; sleep 0.5; done <<<"$cmds"; sleep 10) |
+	timeout $((wait + 120)) "$top/build/qemu/bin/qemu-system-aarch64" -M virt -cpu cortex-a72 -accel tcg,thread=multi \
+		-smp 4 -m 3072 -display none -serial mon:stdio -monitor none \
+		-kernel "$top/build/rk3399/Image" -initrd "$top/build/rk3399/initramfs.cpio.gz" \
+		-append "console=ttyAMA0 rdinit=/init loglevel=3 webos.net=direct webos.ethaddr=$mac webos.serial=383FSOL13795 webos.time_scale=4 ip=dhcp beanjar.netboot=9p:nb beanjar.netns=1" \
+		-netdev user,id=n0 -device virtio-net-pci,netdev=n0,mac=52:54:00:12:34:56 \
+		-fsdev local,id=nb,path="$dir",security_model=none -device virtio-9p-pci,fsdev=nb,mount_tag=nb \
+		-device virtio-rng-pci >"$log" 2>&1
+r() { grep -a "^$1" "$log" | tr -d '\r' | tail -n 1; }
+read -r _ ini web <<<"$(r R-NS)"
+read -r _ imac istate dhcp <<<"$(r R-INIT)"
+rc=0
+[ -n "$ini" ] && [ -n "$web" ] && [ "$ini" != "$web" ] || { echo "FAIL: webOS is not in a network namespace of its own ($ini, $web)"; rc=1; }
+[ "$(r R-MAC)" = "R-MAC $mac" ] || { echo "FAIL: eth0 in webOS's namespace is not $mac: $(r R-MAC)"; rc=1; }
+grep -aq "^R-DEV *lo:" "$log" && grep -aq "^R-DEV *eth0:" "$log" || { echo "FAIL: no lo and eth0 in webOS's namespace"; rc=1; }
+{ [ "$istate" = up ] && [ "$imac" != "$mac" ] && [ "${dhcp:-0}" -gt 0 ]; } || { echo "FAIL: the NIC lost its state in the initial namespace: $imac $istate $dhcp"; rc=1; }
+[ $rc = 0 ] && echo "PASS: webOS in its own namespace (eth0 $mac), the NIC kept $imac and its lease"
+[ $rc = 0 ] && rm -f "$log" || echo "log: $log"
+exit $rc
