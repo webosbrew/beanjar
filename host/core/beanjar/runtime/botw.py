@@ -20,6 +20,10 @@ share (host, vm, out), -append the kernel command line. These are laid out as tw
     disks.conf                 "<serial> rw|ro|snapshot" per disk
     host/, vm/                 the shares as the launcher made them (copies, symbolic links kept)
     out/                       the guest's output share, kept
+    board/                     the board's own SSH server, which /init starts in the initial
+                               namespace: dropbear (build/rk3399/, static), authorized_keys (the
+                               staging user's public keys, ~/.ssh/*.pub), hostkeys/ (its host
+                               keys, made on the board at the first login and kept)
 
 The kernel command line is the launcher's, without its console=, loglevel= (the board's boot is
 read on its consoles) and webos.time_scale= (the board runs at native speed), with HDMI's console
@@ -34,6 +38,7 @@ import shlex
 import shutil
 
 KERNEL_FILES = ("Image", "initramfs.cpio.gz", "rk3399-rock-pi-4a.dtb")
+BOARD_SSHD = "dropbear"  # in the kernel directory, beside KERNEL_FILES
 CONSOLE = "console=ttyS2,1500000"
 EARLYCON = "earlycon=uart8250,mmio32,0xff1a0000"
 # what the board's plan differs in from the VM's own start (qemu.py's variables)
@@ -213,6 +218,28 @@ def stage_nfs(disks, shares, nfs_dir, reset_state=False, say=print):
     _copy_tree(shares["vm"], os.path.join(nfs_dir, "vm"))
     os.makedirs(os.path.join(nfs_dir, "out"), exist_ok=True)
     os.makedirs(os.path.join(nfs_dir, "host", "out"), exist_ok=True)
+
+
+def stage_board(kernel_dir, nfs_dir, pubkeys, say=print):
+    """NFS/<vm>/board/ (the module's doc): the SSH server and the keys it accepts. pubkeys: the
+    public key files; their lines are root's authorized_keys on the board. The host keys stay."""
+    src = os.path.join(kernel_dir, BOARD_SSHD)
+    if not os.path.isfile(src):
+        raise Error(f"no {src}: build the board kernel (meson configure -Drk3399_kernel=enabled)")
+    lines = []
+    for p in pubkeys:
+        with open(p) as f:
+            lines += [ln.strip() for ln in f if ln.strip() and not ln.startswith("#")]
+    if not lines:
+        raise Error("no public key for the board's SSH server (~/.ssh/*.pub)")
+    bdir = os.path.join(nfs_dir, "board")
+    os.makedirs(os.path.join(bdir, "hostkeys"), exist_ok=True)
+    tmp = os.path.join(bdir, BOARD_SSHD + ".tmp")
+    shutil.copyfile(src, tmp)
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, os.path.join(bdir, BOARD_SSHD))
+    _write(os.path.join(bdir, "authorized_keys"), "\n".join(lines) + "\n", 0o600)
+    say(f"board shell: {len(lines)} key(s) from {', '.join(os.path.basename(p) for p in pubkeys)}")
 
 
 def _write(path, text, mode=0o644):

@@ -19,6 +19,8 @@ file /bin/busybox ${BUSYBOX} 0755 0 0
 slink /bin/sh busybox 0777 0 0
 file /bin/webos-enter ${SRC}/bin/webos-enter 0755 0 0
 file /bin/webos-start ${SRC}/bin/webos-start 0755 0 0
+# the bare-metal board's restart, from its shell (init's board_shell)
+file /bin/board-reboot ${SRC}/bin/board-reboot 0755 0 0
 file /bin/beanjar-eswap ${SRC}/bin/beanjar-eswap 0755 0 0
 file /bin/firmware-prepare ${SRC}/bin/firmware-prepare 0755 0 0
 file /bin/beanjar-rotation ${SRC}/bin/beanjar-rotation 0755 0 0

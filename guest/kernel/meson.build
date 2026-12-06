@@ -238,4 +238,34 @@ if rk3399_kernel
     command: [kbuild, 'tree', sources['linux']['dir'], rk3399_obj, get_option('arm64_cross_compile'),
               rk3399_outputs[2], '@OUTPUT@', rk3399_ko['lgfs']],
     build_by_default: true)
+  # The board's own SSH server, build/rk3399/dropbear: Dropbear static for arm64 (glibc's static
+  # getpwnam reads /etc/passwd itself), key-only, with guest/tools/ssh's options and
+  # localoptions-board.h. /init starts it on a netboot in the initial namespace
+  # (guest/initramfs/rootfs/init); scripts/botw/stage puts it into the NFS directory beside the
+  # authorized keys. Built once in <shared_dir>/ssh/<key> as the guest's SSH programs are.
+  board_ssh_env = {'HOST': 'aarch64-linux-gnu', 'CC': arm64_gcc, 'CFLAGS': '-O2',
+                   'CONFIGURE_FLAGS': '--enable-static', 'STRIP': get_option('arm64_cross_compile') + 'strip'}
+  board_ssh_script = files('../tools/ssh/build-ssh.sh')
+  board_ssh_opts = files('../tools/ssh/localoptions.h', '../tools/ssh/localoptions-board.h')
+  board_ssh_key_lines = ['source ' + sources['dropbear']['dir'], 'board static']
+  foreach k, v : board_ssh_env
+    board_ssh_key_lines += k + ' ' + v
+  endforeach
+  board_ssh_root = shared_dir / 'ssh' / run_command(python, shared_py, 'key', board_ssh_key_lines,
+                                                    check: true).stdout().strip()
+  board_dropbear = custom_target('dropbear-rk3399',
+    output: 'dropbear-rk3399',
+    depfile: 'dropbear-rk3399.d',
+    depends: sources['dropbear']['stamp'],
+    depend_files: [board_ssh_script, board_ssh_opts],
+    env: board_ssh_env,
+    command: kernel_shared + ['--dir', board_ssh_root, '--depfile', '@DEPFILE@',
+              '--input', sources['dropbear']['dir'] / '.wrap-key', board_ssh_script, board_ssh_opts,
+              '--file', board_ssh_root / 'out/dropbear', '@OUTPUT@', '--',
+              board_ssh_script, 'dropbear', sources['dropbear']['dir'], board_ssh_root / 'obj',
+              board_ssh_root / 'out', board_ssh_opts, '--', 'dropbear'],
+    console: true,
+    build_by_default: true)
+  published += [['file', board_dropbear.full_path(), 'rk3399/dropbear']]
+  publish_depends += board_dropbear
 endif

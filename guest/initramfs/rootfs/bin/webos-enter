@@ -19,5 +19,8 @@ for s in /proc/[0-9]*/status; do
 done
 [ -n "$pid" ] || { echo "webOS namespace is not running" >&2; exit 1; }
 [ $# -gt 0 ] || set -- /bin/sh -l
-exec nsenter -t "$pid" -m -u -i -p chroot /webos \
+# webOS's own network namespace where it has one (a netboot, bin/webos-start)
+net=
+[ "$(stat -L -c %i /proc/$pid/ns/net 2>/dev/null)" = "$(stat -L -c %i /proc/self/ns/net 2>/dev/null)" ] || net=-n
+exec nsenter -t "$pid" -m -u -i -p $net chroot /webos \
 	/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/home/root TERM="${TERM:-linux}" "$@"

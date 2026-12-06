@@ -158,6 +158,34 @@ netboot() {
 }
 [ -z "$NETBOOT" ] || netboot
 
+# --- the board shell, on a netboot from an NFS server only (never under QEMU, nor in the 9p test
+# form, where the initial namespace is webOS's network too): PATH/board/dropbear (static, key-only;
+# scripts/botw/stage puts it there) as root's SSH server in the initial namespaces, on port 22 of
+# the board's own address (webOS has its own network namespace, bin/webos-start), accepting the keys
+# of PATH/board/authorized_keys. Its host keys are made at the first login into PATH/board/hostkeys
+# and kept. From it: `webos-enter` (webOS's namespaces, its network included), `board-reboot`. ---
+board_shell() {
+	b=/run/netboot/board
+	if [ ! -f "$b/dropbear" ] || [ ! -s "$b/authorized_keys" ]; then
+		log "board shell: no $b/dropbear or authorized_keys"
+		return
+	fi
+	cp "$b/dropbear" /bin/board-sshd && chmod 755 /bin/board-sshd || return
+	grep -q '^root:' /etc/passwd 2>/dev/null || echo 'root:x:0:0:root:/root:/bin/sh' >> /etc/passwd
+	grep -q '^root:' /etc/group 2>/dev/null || echo 'root:x:0:' >> /etc/group
+	mkdir -p /root/.ssh && chmod 700 /root /root/.ssh
+	cp "$b/authorized_keys" /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys
+	mkdir -p "$b/hostkeys" && ln -sfn "$b/hostkeys" /etc/dropbear
+	mkdir -p /dev/pts
+	grep -q ' /dev/pts ' /proc/mounts || mount -t devpts -o mode=620,ptmxmode=666 devpts /dev/pts
+	if board-sshd -R -E -j -k -p 22 -P /run/board-sshd.pid 2>/run/board-sshd.log; then
+		log "board shell: SSH on port 22 (root, key-only; log /run/board-sshd.log)"
+	else
+		log "board shell: dropbear failed: $(cat /run/board-sshd.log)"
+	fi
+}
+case $NETBOOT in ''|9p:*) ;; *) board_shell ;; esac
+
 # --- the host's shares: the VM's runtime tree, never the checkout
 # (host/core/beanjar/guestside/share.py). "host", read-only at /host: boot.conf, the layers, binds.conf
 # and the guest-side scripts the launcher put there. "out", read-write at /host/out: what the guest writes

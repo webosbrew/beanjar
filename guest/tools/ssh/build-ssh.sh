@@ -9,7 +9,8 @@
 #   build-ssh.sh openssh SRC OBJ OUTDIR -- sftp-server
 #
 # A PROGRAM may be given as NAME=OUTNAME to store it in OUTDIR under another name.
-# Env: HOST (configure --host), CC, CFLAGS, STRIP (all from the guest's cross file).
+# Env: HOST (configure --host), CC, CFLAGS, STRIP (all from the guest's cross file); CONFIGURE_FLAGS,
+# more configure options (the board's static dropbear: --enable-static, guest/kernel/meson.build).
 # The stripped programs land in OUTDIR, each replaced only when it changed. configure runs again
 # when the options header or the flags change (a stamp in OBJ records them); make is incremental.
 set -eu
@@ -35,6 +36,7 @@ openssh)
 		--disable-utmp --disable-utmpx --disable-wtmp --disable-wtmpx" ;;
 *) echo "build-ssh.sh: unknown $what" >&2; exit 1 ;;
 esac
+[ -z "${CONFIGURE_FLAGS:-}" ] || conf="$conf $CONFIGURE_FLAGS"
 
 # Configure checks add libcrypt even for key-only servers. Keep only libraries
 # the final program actually uses; newer firmware no longer ships libcrypt.

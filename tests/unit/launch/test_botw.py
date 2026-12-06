@@ -153,6 +153,33 @@ class StageTest(unittest.TestCase):
             botw.stage_tftp(str(kdir), str(tftp), "vm", "22:da:f7:af:c4:ef", "a=2"), str(theirs)
         )
 
+    def test_board_shell(self):
+        kdir = self.d / "k"
+        kdir.mkdir()
+        (kdir / botw.BOARD_SSHD).write_bytes(b"\x7fELF")
+        keys = []
+        for n, text in (
+            ("a.pub", "ssh-ed25519 AAAA a@x\n"),
+            ("b.pub", "# note\n\nssh-rsa BBBB b@x\n"),
+        ):
+            (self.d / n).write_text(text)
+            keys.append(str(self.d / n))
+        board = self.nfs / "board"
+        (board / "hostkeys").mkdir(parents=True)
+        (board / "hostkeys" / "dropbear_ed25519_host_key").write_bytes(b"k")
+        botw.stage_board(str(kdir), str(self.nfs), keys, say=lambda _: None)
+        self.assertEqual(
+            (board / "authorized_keys").read_text(), "ssh-ed25519 AAAA a@x\nssh-rsa BBBB b@x\n"
+        )
+        self.assertEqual((board / "authorized_keys").stat().st_mode & 0o777, 0o600)
+        self.assertEqual((board / botw.BOARD_SSHD).stat().st_mode & 0o777, 0o755)
+        # the board's host key is kept
+        self.assertEqual((board / "hostkeys" / "dropbear_ed25519_host_key").read_bytes(), b"k")
+        with self.assertRaises(botw.Error):
+            botw.stage_board(str(kdir), str(self.nfs), [], say=lambda _: None)
+        with self.assertRaises(botw.Error):
+            botw.stage_board(str(self.d / "none"), str(self.nfs), keys, say=lambda _: None)
+
 
 class KernelConfigTest(unittest.TestCase):
     def config(self):

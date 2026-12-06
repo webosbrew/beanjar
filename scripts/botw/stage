@@ -6,10 +6,13 @@ the TFTP tree (kernel, initramfs, device tree, pxelinux.cfg entry) and the NFS t
 by serial, its shares) its /init boots from. The VM must be off; nothing of QEMU is started.
 
   scripts/botw/stage NAME --server ADDRESS --mac MAC [--out DIR | --tftp DIR --nfs DIR]
+                     [--authorized-keys FILE...]
 
-The board kernel comes from build/rk3399/ (meson configure -Drk3399_kernel=enabled on a guest build)."""
+The board kernel comes from build/rk3399/ (meson configure -Drk3399_kernel=enabled on a guest build),
+with the board's own SSH server (root, key-only, in the initial namespace; the keys: ~/.ssh/*.pub)."""
 
 import argparse
+import glob
 import os
 import sys
 
@@ -44,7 +47,13 @@ def main():
     p.add_argument(
         "--kernel-dir",
         default=os.path.join(TOP, "build", "rk3399"),
-        help="the board kernel, initramfs and device tree (default: build/rk3399)",
+        help="the board kernel, initramfs, device tree and SSH server (default: build/rk3399)",
+    )
+    p.add_argument(
+        "--authorized-keys",
+        action="append",
+        metavar="FILE",
+        help="a public key file the board's SSH server accepts for root (repeatable; default: ~/.ssh/*.pub)",
     )
     p.add_argument(
         "--reset-state",
@@ -67,6 +76,8 @@ def main():
         disks, shares, append = botw.parse_argv(plan.argv)
         os.makedirs(nfs, exist_ok=True)
         botw.stage_nfs(disks, shares, nfs, a.reset_state, say=launch.say)
+        pubkeys = a.authorized_keys or sorted(glob.glob(os.path.expanduser("~/.ssh/*.pub")))
+        botw.stage_board(a.kernel_dir, nfs, pubkeys, say=launch.say)
         line = botw.cmdline(append, a.server, export, a.words)
         pxe = botw.stage_tftp(a.kernel_dir, tftp, a.name, a.mac, line, say=launch.say)
     except (

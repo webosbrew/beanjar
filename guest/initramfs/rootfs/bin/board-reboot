@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Restart the bare-metal board from its shell (the board shell, guest/initramfs/rootfs/init) as
+# webos-start restarts it when webOS asks: the file systems synced and read-only (sysrq u, done when
+# the kernel logs it), then sysrq b, the immediate restart. The state disks are loop devices on the
+# NFS directory, so they are clean when the board goes. -n: no remount, sync only.
+sync
+if [ "${1:-}" != -n ]; then
+	echo u > /proc/sysrq-trigger
+	n=0
+	until dmesg | grep -q 'Emergency Remount complete' || [ $n -ge 100 ]; do
+		sleep 0.05; n=$((n + 1))
+	done
+fi
+echo b > /proc/sysrq-trigger
