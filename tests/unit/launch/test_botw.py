@@ -1,0 +1,195 @@
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Boot to webOS on a bare-metal board (beanjar/runtime/botw.py, scripts/botw/stage): the launcher's
+QEMU command read as disks, shares and a kernel command line; the staged NFS and TFTP trees; the
+board kernel's config fragment; init's disk lookup by a loop device's file."""
+
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from beanjar.runtime import botw
+
+TOP = Path(__file__).resolve().parents[3]
+
+ARGV = [
+    "qemu-system-aarch64",
+    "-drive", "if=none,id=rootfs,format=raw,readonly=on,file=/fw/rootfs.pak",
+    "-device", "virtio-blk-pci,drive=rootfs,serial=rootfs",
+    "-drive", "if=none,id=macadr,format=raw,snapshot=on,file=/p/macadr.img",
+    "-drive", "if=none,id=db8,format=raw,file=/s/db8.img,discard=unmap,detect-zeroes=unmap",
+    "-fsdev", "local,id=host,path=/r/share/host,security_model=none,readonly=on",
+    "-fsdev", "local,id=vm,path=/r/share/vm,security_model=none,readonly=on",
+    "-fsdev", "local,id=out,path=/r/share/out,security_model=none",
+    "-append", "console=ttyAMA0 rdinit=/init loglevel=3 webos.time_scale=4 webos.serial=X1 virtio_gpu.modifiers=1",
+]  # fmt: skip
+
+
+class ParseTest(unittest.TestCase):
+    def test_disks_shares_append(self):
+        disks, shares, append = botw.parse_argv(ARGV)
+        self.assertEqual(
+            disks,
+            [("rootfs", "/fw/rootfs.pak", "ro"), ("macadr", "/p/macadr.img", "snapshot"),
+             ("db8", "/s/db8.img", "rw")],
+        )  # fmt: skip
+        self.assertEqual(
+            shares, {"host": "/r/share/host", "vm": "/r/share/vm", "out": "/r/share/out"}
+        )
+        self.assertTrue(append.startswith("console=ttyAMA0"))
+
+    def test_cmdline(self):
+        line = botw.cmdline(botw.parse_argv(ARGV)[2], "192.0.2.1", "/srv/x/vm", ["extra=1"]).split()
+        for w in ("console=ttyAMA0", "loglevel=3", "webos.time_scale=4"):
+            self.assertNotIn(w, line)
+        for w in ("rdinit=/init", "webos.serial=X1", "virtio_gpu.modifiers=1", "ip=dhcp"):
+            self.assertIn(w, line)
+        # the serial console last: /dev/console, and init's webOS console
+        self.assertEqual([w for w in line if w.startswith("console=")][-1], botw.CONSOLE)
+        self.assertEqual(line[-2:], ["beanjar.netboot=192.0.2.1:/srv/x/vm", "extra=1"])
+
+    def test_pxe_name(self):
+        self.assertEqual(botw.pxe_name("22:DA:F7:AF:C4:EF"), "01-22-da-f7-af-c4-ef")
+        with self.assertRaises(botw.Error):
+            botw.pxe_name("22:da:f7")
+
+
+class StageTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+        src = self.d / "src"
+        src.mkdir()
+        (src / "rootfs.pak").write_bytes(b"squash")
+        (src / "macadr.img").write_bytes(b"m" * 10)
+        with open(src / "db8.img", "wb") as f:  # sparse: a hole, then data
+            f.seek(4 << 20)
+            f.write(b"state")
+        for share in ("host", "vm", "out"):
+            (src / share).mkdir()
+        (src / "host" / "boot.conf").write_text("TARGET=x\n")
+        (src / "host" / "link").symlink_to("/usr/lib/thing")
+        self.disks = [
+            ("rootfs", str(src / "rootfs.pak"), "ro"),
+            ("macadr", str(src / "macadr.img"), "snapshot"),
+            ("db8", str(src / "db8.img"), "rw"),
+            ("gone", str(src / "missing.img"), "ro"),
+        ]
+        self.shares = {s: str(src / s) for s in ("host", "vm", "out")}
+        self.nfs = self.d / "nfs" / "vm"
+        self.nfs.mkdir(parents=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def stage(self, reset=False):
+        notes = []
+        botw.stage_nfs(self.disks, self.shares, str(self.nfs), reset, say=notes.append)
+        return notes
+
+    def test_nfs_tree(self):
+        notes = self.stage()
+        self.assertEqual(sorted(os.listdir(self.nfs / "disks")), ["db8", "macadr", "rootfs"])
+        self.assertEqual(
+            (self.nfs / "disks.conf").read_text(), "rootfs ro\nmacadr snapshot\ndb8 rw\n"
+        )
+        # a read-only disk is the same file (a hard link on one file system)
+        self.assertEqual(
+            os.stat(self.nfs / "disks" / "rootfs").st_ino, os.stat(self.disks[0][1]).st_ino
+        )
+        db8 = self.nfs / "disks" / "db8"
+        self.assertEqual(db8.stat().st_size, (4 << 20) + 5)
+        self.assertLess(db8.stat().st_blocks * 512, 4 << 20)  # the hole stays a hole
+        self.assertEqual((self.nfs / "host" / "boot.conf").read_text(), "TARGET=x\n")
+        self.assertEqual(os.readlink(self.nfs / "host" / "link"), "/usr/lib/thing")
+        self.assertTrue((self.nfs / "host" / "out").is_dir())
+        self.assertTrue((self.nfs / "out").is_dir())
+        self.assertTrue(any("gone" in n and "left out" in n for n in notes))
+
+    def test_state_kept_on_restage(self):
+        self.stage()
+        db8 = self.nfs / "disks" / "db8"
+        db8.write_bytes(b"the board wrote this")
+        (self.nfs / "disks" / "old").write_bytes(b"")
+        self.stage()
+        self.assertEqual(db8.read_bytes(), b"the board wrote this")
+        self.assertFalse((self.nfs / "disks" / "old").exists())
+        self.stage(reset=True)
+        self.assertEqual(db8.stat().st_size, (4 << 20) + 5)
+
+    def test_tftp_keeps_a_foreign_entry(self):
+        kdir = self.d / "k"
+        kdir.mkdir()
+        for f in botw.KERNEL_FILES:
+            (kdir / f).write_bytes(f.encode())
+        tftp = self.d / "tftp"
+        (tftp / "pxelinux.cfg").mkdir(parents=True)
+        theirs = tftp / "pxelinux.cfg" / "01-22-da-f7-af-c4-ef"
+        theirs.write_text("default debian\n")
+        notes = []
+        path = botw.stage_tftp(str(kdir), str(tftp), "vm", "22:da:f7:af:c4:ef", "a=1", notes.append)
+        self.assertEqual(path, str(theirs) + ".botw")
+        self.assertEqual(theirs.read_text(), "default debian\n")
+        text = Path(path).read_text()
+        self.assertIn("\tlinux /botw/vm/Image\n", text)
+        self.assertIn("\tinitrd /botw/vm/initramfs.cpio.gz\n", text)
+        self.assertIn("\tfdt /botw/vm/rk3399-rock-pi-4a.dtb\n", text)
+        self.assertIn("\tappend a=1\n", text)
+        for f in botw.KERNEL_FILES:
+            self.assertEqual((tftp / "botw" / "vm" / f).stat().st_mode & 0o777, 0o644)
+        # its own entry is rewritten in place
+        theirs.unlink()
+        Path(path).rename(theirs)
+        self.assertEqual(
+            botw.stage_tftp(str(kdir), str(tftp), "vm", "22:da:f7:af:c4:ef", "a=2"), str(theirs)
+        )
+
+
+class KernelConfigTest(unittest.TestCase):
+    def config(self):
+        out = {}
+        for line in (TOP / "guest/kernel/configs/rk3399.config").read_text().splitlines():
+            m = re.match(r"(CONFIG_\w+)=(.*)", line) or re.match(r"# (CONFIG_\w+) is not set", line)
+            if m:
+                out[m.group(1)] = m.group(2) if m.lastindex == 2 else "n"
+        return out
+
+    def test_boot_path_built_in(self):
+        c = self.config()
+        for opt in ("CLK_RK3399", "PINCTRL_ROCKCHIP", "GPIO_ROCKCHIP", "I2C_RK3X", "MFD_RK8XX_I2C",
+                    "REGULATOR_RK808", "SERIAL_8250_DW", "STMMAC_ETH", "DWMAC_ROCKCHIP",
+                    "REALTEK_PHY", "IP_PNP_DHCP", "NFS_FS", "NFS_V3", "DRM_ROCKCHIP",
+                    "FRAMEBUFFER_CONSOLE"):  # fmt: skip
+            self.assertEqual(c.get("CONFIG_" + opt), "y", opt)
+
+    def test_no_mmc(self):
+        # lgemu.ko's eMMC stand-in is mmcblk0 (179:0)
+        self.assertEqual(self.config().get("CONFIG_MMC"), "n")
+
+
+class InitDiskTest(unittest.TestCase):
+    """init's disk(): a virtio disk by its serial, else a loop device by its file's name."""
+
+    def test_loop_fallback(self):
+        init = (TOP / "guest/initramfs/rootfs/init").read_text()
+        body = re.search(r"^disk\(\) \{\n.*?^\}\n", init, re.S | re.M).group(0)
+        with tempfile.TemporaryDirectory() as sys_:
+            for name, serial in (("vda", "rootfs"),):
+                os.makedirs(f"{sys_}/block/{name}")
+                Path(f"{sys_}/block/{name}/serial").write_text(serial + "\n")
+            os.makedirs(f"{sys_}/block/loop3/loop")
+            Path(f"{sys_}/block/loop3/loop/backing_file").write_text("/run/netboot/disks/db8\n")
+            script = body.replace("/sys/", f"{sys_}/") + 'disk "$1"\n'
+            run = lambda s: subprocess.run(  # noqa: E731
+                ["sh", "-c", script, "sh", s], capture_output=True, text=True
+            ).stdout.strip()
+            self.assertEqual(run("rootfs"), "/dev/vda")
+            self.assertEqual(run("db8"), "/dev/loop3")
+            self.assertEqual(run("none"), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

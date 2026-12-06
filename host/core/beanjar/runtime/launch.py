@@ -407,8 +407,11 @@ def start_shell_relay(p):
         sock.close()
 
 
-def run(words, env=None):
-    """Boot in the foreground: exec QEMU (mode=direct), or run it in netns.py's wrapper."""
+def materialize(words, env=None):
+    """Everything of a boot short of starting QEMU and its helpers: the plan of env (qemu.plan),
+    its disks, board data, identity and per-VM layer, the host share (share.assemble) and the run
+    directory's records. Returns the plan, whose argv names the disks, the shares and the kernel
+    command line as QEMU would get them (run; scripts/botw/stage takes them for a bare-metal board)."""
     env = dict(os.environ if env is None else env)
     guest_preflight(env)
     p = qemu.plan(env, words)
@@ -494,6 +497,12 @@ def run(words, env=None):
     # without one, follows), which they follow in run/tv-volume while it runs (Library.set_tv_volume)
     tv = vm_config.peek(os.path.join(os.path.dirname(p.run_dir), base.CONFIG), ["tv_volume"])
     settings.write_tv_volume(p.run_dir, (tv or {}).get("tv_volume") or settings.DEFAULT_TV_VOLUME)
+    return p
+
+
+def run(words, env=None):
+    """Boot in the foreground: exec QEMU (mode=direct), or run it in netns.py's wrapper."""
+    p = materialize(words, env)
     if p.gpu_backend_argv:
         # the GPU process (beanjar.display.gpu_backend): the vhost-user socket listens before QEMU starts;
         # the child takes QEMU's connection and becomes the backend, which ends with it
@@ -1071,6 +1080,27 @@ def vm_env(vm_dir, env):
     return env
 
 
+def vm_boot_env(vm_dir, env):
+    """The environment a boot of the library VM in vm_dir runs in (vm_env, with its state
+    directory), its identity, keys and directories made where missing."""
+    try:
+        identity.ensure_identity(vm_dir, say)  # a vm.toml without mac, serial or slot gets them now
+        address = base.vm_address(
+            vm_dir, library.vm_config.read(os.path.join(vm_dir, "vm.toml"))["slot"]
+        )
+        keys.ensure(
+            identity.make_identity_dir(vm_dir), warn=say, address=address
+        )  # a missing key is made again
+        keys.ensure_ca(identity.ca_dir(vm_dir), warn=say)  # the library's CA
+    except (base.Error, keys.Error) as e:
+        raise Error(str(e)) from None
+    env = vm_env(vm_dir, env)
+    for d in ("state", "run", "logs"):
+        os.makedirs(os.path.join(vm_dir, d), exist_ok=True)
+    env.update(STATE=os.path.join(vm_dir, "state"), BUILD=env.get("BUILD") or "0")
+    return env
+
+
 def vm(cmd, vm_dir, words, env=None, power_off=None):
     env = dict(os.environ if env is None else env)
     if not os.path.isdir(vm_dir):
@@ -1104,22 +1134,7 @@ def vm(cmd, vm_dir, words, env=None, power_off=None):
     except base.Error as e:
         raise Error(str(e)) from None
     guest_preflight(dict(env, FW=fw), os.path.basename(vm_dir))
-    try:
-        identity.ensure_identity(vm_dir, say)  # a vm.toml without mac, serial or slot gets them now
-        address = base.vm_address(
-            vm_dir, library.vm_config.read(os.path.join(vm_dir, "vm.toml"))["slot"]
-        )
-        keys.ensure(
-            identity.make_identity_dir(vm_dir), warn=say, address=address
-        )  # a missing key is made again
-        keys.ensure_ca(identity.ca_dir(vm_dir), warn=say)  # the library's CA
-    except (base.Error, keys.Error) as e:
-        raise Error(str(e)) from None
-    env = vm_env(vm_dir, env)
-    for d in ("state", "run", "logs"):
-        os.makedirs(os.path.join(vm_dir, d), exist_ok=True)
-    env.update(STATE=os.path.join(vm_dir, "state"), BUILD=env.get("BUILD") or "0")
-    bg_start(words, env)
+    bg_start(words, vm_boot_env(vm_dir, env))
     if not vm_alive(vm_dir):
         raise Error(f"the VM did not start (see {env['LOG_DIR']}/qemu.out)")
     return 0

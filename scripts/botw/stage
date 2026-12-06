@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Stage a library VM for a bare-metal ROCK Pi 4A netbooted by U-Boot (host/core/beanjar/runtime/botw.py):
+the TFTP tree (kernel, initramfs, device tree, pxelinux.cfg entry) and the NFS tree (the VM's disks
+by serial, its shares) its /init boots from. The VM must be off; nothing of QEMU is started.
+
+  scripts/botw/stage NAME --server ADDRESS --mac MAC [--out DIR | --tftp DIR --nfs DIR]
+
+The board kernel comes from build/rk3399/ (meson configure -Drk3399_kernel=enabled on a guest build)."""
+
+import argparse
+import os
+import sys
+
+TOP = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+sys.path.insert(0, os.path.join(TOP, "host", "core"))
+
+from beanjar import base  # noqa: E402
+from beanjar.guestside import compat, share  # noqa: E402
+from beanjar.runtime import botw, launch, qemu  # noqa: E402
+from beanjar.vm import keys  # noqa: E402
+
+
+def main():
+    p = argparse.ArgumentParser(prog="scripts/botw/stage", description=__doc__.split("\n\n")[0])
+    p.add_argument("name", help="the library VM")
+    p.add_argument("--library", help="the library (default: the user's)")
+    p.add_argument(
+        "--server", required=True, help="the NFS server's IP address, as the board reaches it"
+    )
+    p.add_argument("--mac", required=True, help="the board's MAC (its pxelinux.cfg/01-<mac>)")
+    p.add_argument(
+        "--out",
+        help="one directory for both trees, OUT/tftp and OUT/nfs (default: build/botw/NAME)",
+    )
+    p.add_argument("--tftp", help="the TFTP root (default: OUT/tftp)")
+    p.add_argument(
+        "--nfs", help="the NFS directory the VM's goes into, as NFS/NAME (default: OUT/nfs)"
+    )
+    p.add_argument(
+        "--export", help="NFS/NAME as the server exports it (default: its absolute path)"
+    )
+    p.add_argument(
+        "--kernel-dir",
+        default=os.path.join(TOP, "build", "rk3399"),
+        help="the board kernel, initramfs and device tree (default: build/rk3399)",
+    )
+    p.add_argument(
+        "--reset-state",
+        action="store_true",
+        help="copy the state disks again (the board's state is lost)",
+    )
+    p.add_argument("words", nargs="*", help="more kernel command line words")
+    a = p.parse_args()
+    try:
+        vm_dir = base.vm_dir(base.library_root(a.library), a.name)
+        if launch.vm_alive(vm_dir):
+            raise botw.Error(f"{a.name} is running; stop it first")
+        out = a.out or os.path.join(TOP, "build", "botw", a.name)
+        tftp = os.path.abspath(a.tftp or os.path.join(out, "tftp"))
+        nfs = os.path.join(os.path.abspath(a.nfs or os.path.join(out, "nfs")), a.name)
+        export = a.export or nfs
+        env = launch.vm_boot_env(vm_dir, dict(os.environ))
+        env.update(botw.PLAN_ENV)
+        plan = launch.materialize([], env)
+        disks, shares, append = botw.parse_argv(plan.argv)
+        os.makedirs(nfs, exist_ok=True)
+        botw.stage_nfs(disks, shares, nfs, a.reset_state, say=launch.say)
+        line = botw.cmdline(append, a.server, export, a.words)
+        pxe = botw.stage_tftp(a.kernel_dir, tftp, a.name, a.mac, line, say=launch.say)
+    except (
+        base.Error,
+        launch.Error,
+        botw.Error,
+        compat.Error,
+        keys.Error,
+        qemu.Error,
+        share.Error,
+        OSError,
+    ) as e:
+        print(f"stage: {e}", file=sys.stderr)
+        return 1
+    print(f"TFTP: {tftp}\nNFS: {nfs} (exported as {export})\npxelinux: {pxe}\ncmdline: {line}")
+    return 0
+
+
+sys.exit(main())
