@@ -104,6 +104,9 @@ int main(void)
     /* a keyboard's own keys and events go to webOS's copy */
     assert(ev(EV_KEY, KEY_A, 1, &held, out) == -1);
     assert(ev(EV_KEY, KEY_RIGHT, 1, &held, out) == -1);
+    /* the keyboard's repeats are not passed on: the copy repeats a held key itself */
+    assert(ev(EV_KEY, KEY_RIGHT, 2, &held, out) == 0);
+    assert(ev(EV_KEY, KEY_RIGHT, 0, &held, out) == -1);
     assert(ev(EV_SYN, SYN_REPORT, 0, &held, out) == -1);
     assert(ev(EV_MSC, MSC_SCAN, 0x700e3, &held, out) == -1);
     /* Super is the remote's HOME: down, no repeats (the micom repeats), up */

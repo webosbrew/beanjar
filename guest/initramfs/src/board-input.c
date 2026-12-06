@@ -349,9 +349,13 @@ fail:
 /* What an event of a keyboard makes: -1 when it is the keyboard's own, for webOS (its copy);
  * else the number of IR records (0 to 2) put in out, for a key of the remote's functions, which
  * webOS never sees as a keyboard key. *held is the code held down. A key repeat (value 2) makes
- * none: the micom model repeats a held button itself. */
+ * none: the micom model repeats a held button itself, and the copy, a device with EV_REP, repeats
+ * a held key itself (the kernel's repeat, at the rate webOS sets on it), so the keyboard's own
+ * repeats passed on would come twice as often. */
 static int bridge_event(const struct input_event *ev, int *held, struct webos_ir_record *out)
 {
+    if (ev->type == EV_KEY && ev->value == 2)
+        return 0;
     int code = ev->type == EV_KEY ? webos_ir_of_evdev(ev->code) : -1;
     if (code < 0)
         return -1;
