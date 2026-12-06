@@ -27,8 +27,10 @@
  *       its name, ids and capabilities; the LEDs webOS sets on the copy (Caps Lock) are set on the
  *       keyboard. Ungrabbed, webOS would take Super as a keyboard key too: on WT1H libim opens Home
  *       on it itself, so with the remote's HOME the launcher opened and closed again. Devices
- *       are looked at every RESCAN_MS, so a keyboard plugged in later is taken. It forks into the
- *       background; errors go to stderr (/run/board-input.log).
+ *       are looked at every RESCAN_MS, so a keyboard plugged in later is taken. A copy made after
+ *       webOS started is announced to libim as LG's own uinput daemons announce theirs
+ *       (request_check). It forks into the background; errors go to stderr
+ *       (/run/board-input.log).
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -345,6 +347,64 @@ fail:
     return -1;
 }
 
+/* Ask libim (WT1H's input manager, in the compositor) to open the input devices that are new, as
+ * LG's daemons that make a uinput device (lginput2, btmngr, nlp, ajservice) do once they made it:
+ * libim opens devices when it starts and otherwise only when its own device CHECK INPUT gets the
+ * key CHECK_INPUT_KEY with value 2, which is what IM_RequestToCheckInput has libim write to it
+ * (IM_INPUT_RequestToCheckInput; docs/research/wt1h-bringup.md, "Input hotplug"). An evdev node
+ * takes events written to it as the device's own, so the key is written to CHECK INPUT's node.
+ * Physical devices are not announced here: on a set the uevent helper tells
+ * physical-device-manager, which asks for the check itself (bin/webos-uevent). Nothing to do before
+ * libim made its device, nor on firmware without it. */
+#define CHECK_INPUT_NAME "CHECK INPUT"
+#define CHECK_INPUT_KEY  0x4f2
+
+/* The /dev/input/eventN of the input device called name, by the names in sysfs: no node is opened
+ * to find it (closing one waits for an RCU grace period, see passed below). 0 when found. */
+static int node_named(const char *name, char *node, size_t size)
+{
+    glob_t paths = {0};
+    int found = -1;
+    if (glob("/sys/class/input/event*/device/name", 0, NULL, &paths))
+        return -1;
+    for (size_t i = 0; i < paths.gl_pathc && found < 0; i++) {
+        char have[256] = {0};
+        FILE *f = fopen(paths.gl_pathv[i], "r");
+        if (!f)
+            continue;
+        if (fgets(have, sizeof have, f)) {
+            have[strcspn(have, "\n")] = 0;
+            if (!strcmp(have, name)) {
+                const char *ev = paths.gl_pathv[i] + strlen("/sys/class/input/");
+                snprintf(node, size, "/dev/input/%.*s", (int)strcspn(ev, "/"), ev);
+                found = 0;
+            }
+        }
+        fclose(f);
+    }
+    globfree(&paths);
+    return found;
+}
+
+static void request_check(void)
+{
+    char node[64];
+    if (node_named(CHECK_INPUT_NAME, node, sizeof node))
+        return;
+    int fd = open(node, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) {
+        fprintf(stderr, "board-input: %s (" CHECK_INPUT_NAME "): %s\n", node, strerror(errno));
+        return;
+    }
+    struct input_event ev[2] = {{.type = EV_KEY, .code = CHECK_INPUT_KEY, .value = 2},
+                                {.type = EV_SYN, .code = SYN_REPORT}};
+    if (write_all(fd, ev, sizeof ev) < 0)
+        fprintf(stderr, "board-input: %s (" CHECK_INPUT_NAME "): %s\n", node, strerror(errno));
+    else
+        fprintf(stderr, "board-input: asked libim to open the new copies\n");
+    close(fd);
+}
+
 /* ---- the step: one event of a keyboard to the IR records it makes ---- */
 /* What an event of a keyboard makes: -1 when it is the keyboard's own, for webOS (its copy);
  * else the number of IR records (0 to 2) put in out, for a key of the remote's functions, which
@@ -419,6 +479,7 @@ static void forget_gone(const glob_t *paths)
 static void scan(struct keyboard *kb, int *count)
 {
     glob_t paths = {0};
+    int copied = 0;
     if (glob("/dev/input/event*", 0, NULL, &paths))
         return;
     forget_gone(&paths);
@@ -464,8 +525,11 @@ static void scan(struct keyboard *kb, int *count)
         kb[*count].held = -1;
         snprintf(kb[*count].node, sizeof kb[*count].node, "%s", node);
         (*count)++;
+        copied = 1;
     }
     globfree(&paths);
+    if (copied)
+        request_check();
 }
 
 static int board_input(void)

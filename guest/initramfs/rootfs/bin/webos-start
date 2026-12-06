@@ -24,6 +24,12 @@
 # firmware's init, so its PID names the namespace; the init script waits for /run/webos-net-ready
 # until the link is there. The QEMU path has no --net and no macvlan.
 #
+# Uevents: LG's kernel runs the firmware's own uevent helper (/mnt/lg/bin/hotplug) for every
+# uevent, and that is how physical-device-manager hears of a USB device plugged in after boot (a
+# keyboard, a mouse, a remote's dongle, storage). This kernel has none, so `uevent` (busybox) hears
+# them here and runs each through bin/webos-uevent, which runs that helper in webOS's mount, UTS and
+# IPC namespaces (nsenter -t on unshare, once unshare is in them). Output: /run/webos-uevent.log.
+#
 # POSIX message queues: the kernel charges each queue maxmsg * (msgsize + bookkeeping) to its
 # owner's RLIMIT_MSGQUEUE, and every webOS daemon is root. LG's kernels raise the default,
 # MQ_BYTES_MAX, from 819200 to 819200 * 4 (include/uapi/linux/mqueue.h in each GPL kernel, WT1H to
@@ -116,12 +122,20 @@ say() {
 			say "webos-start: no link for webOS's network namespace"
 		fi
 		: > /run/webos-net-ready
-		wait $upid
 	else
 		unshare --pid --fork --uts --ipc --mount --propagation private /run/webos-init \
-			<"$console" >"$console" 2>&1
+			<"$console" >"$console" 2>&1 &
+		upid=$!
 	fi
+	n=0
+	until [ "$(stat -L -c %i /proc/$upid/ns/ipc)" != "$(stat -L -c %i /proc/self/ns/ipc)" ] || [ $n -ge 200 ]; do
+		sleep 0.05; n=$((n + 1))
+	done
+	uevent /bin/webos-uevent "$upid" >/run/webos-uevent.log 2>&1 &
+	uev=$!
+	wait $upid
 	rc=$?
+	kill $uev 2>/dev/null
 	# webos.reset=0 (debugging): a power-off or restart of webOS leaves the VM up with the debug
 	# shell, so the crash that led to it can be inspected; the default turns it into the machine's.
 	case " $(cat /proc/cmdline) " in *" webos.reset=0 "*) [ $rc -ne 129 ] && [ $rc -ne 130 ] || {

@@ -38,8 +38,11 @@ system instead:
   ("PC keyboard" in `host/viewer/README.md`, `webos_ir_of_evdev` in `include/webos-ir.h`), sends
   those keys to `/dev/lgemu-ir` and the rest of the keyboard to webOS through a uinput copy of it,
   so Super is the remote's HOME only, as in the viewer. Errors go to `/run/board-input.log`.
-  WT1H's compositor opens input devices only when it starts, so a keyboard must be plugged in
-  before the board boots.
+  WT1H's compositor (libim) opens new input devices only when asked: board-input asks for each copy
+  it makes, as LG's uinput daemons do, and a USB device plugged in later reaches
+  physical-device-manager, which asks too, through the firmware's uevent helper
+  (`bin/webos-uevent`, started by `webos-start`). So keyboards and mice may be plugged in at any
+  time.
 
 ## Device names
 

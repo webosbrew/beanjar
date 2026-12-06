@@ -1,0 +1,28 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+# webos-uevent PID: one kernel uevent (its variables in the environment, as busybox `uevent`
+# passes them) to the firmware's own uevent helper, run in webOS's namespaces (those of PID,
+# webos-start's unshare) and root, as LG's kernel runs it on a set. webos-start starts
+# `uevent webos-uevent PID` once webOS's namespaces are there.
+#
+# WT1H's kernel has CONFIG_UEVENT_HELPER_PATH="/mnt/lg/bin/hotplug" (its embedded config), LG's
+# program also packed as /bin/hotplug; the kernel runs it for every uevent with the subsystem as its
+# argument. For a USB device (DEVTYPE=usb_device) it sends ACTION, BUSNUM, DEVNUM and TYPE to
+# physical-device-manager's SysV message queue (key 0x9497), and physical-device-manager takes the
+# device on from there (EXT_DEVICE_CONNECTED in PmLog): it mounts storage, and for a keyboard, mouse
+# or a remote's dongle calls IM_RequestToCheckInput, on which libim (in the compositor) opens the
+# input devices that are new. Without it nothing in webOS hears of a USB device plugged in after
+# it started. This kernel has no uevent helper, and webOS's IPC namespace and root are not its,
+# hence this relay.
+#
+# Only the subsystems LG's helper acts on (usb, firmware) are passed: each costs a fork and an
+# nsenter. Firmware without the helper (udev inside webOS, which hears the uevents itself) runs
+# nothing.
+case $SUBSYSTEM in
+usb|firmware) ;;
+*) exit 0 ;;
+esac
+[ -n "$1" ] && [ -e "/proc/$1/ns/ipc" ] || exit 0
+exec nsenter -t "$1" -m -u -i chroot /webos /bin/sh -c \
+	'h=/mnt/lg/bin/hotplug; [ -x $h ] || exit 0; exec $h "$1"' webos-uevent "$SUBSYSTEM"
