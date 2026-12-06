@@ -106,4 +106,30 @@ _Static_assert(sizeof(struct webos_micom_status) == 3 + 6 * WEBOS_MICOM_LED_CMDS
 #define WEBOS_IR_MUTE       0x09
 #define WEBOS_IR_BACK       0x28
 #define WEBOS_IR_HOME       0x7C
+
+#ifndef __KERNEL__
+#include <linux/input-event-codes.h>
+/* A PC keyboard's key (its evdev code) that goes to the micom as the remote's button: its LG data
+ * code, or -1 for a key that stays a keyboard key. One table for the viewer's PC keyboard
+ * (host/viewer/core/core.c) and a bare-metal board's USB keyboards
+ * (guest/initramfs/src/board-input.c). */
+static inline int webos_ir_of_evdev(unsigned evdev)
+{
+    switch (evdev) {
+    case KEY_LEFTMETA:
+    case KEY_RIGHTMETA:
+    case KEY_HOME:
+        return WEBOS_IR_HOME;
+    case KEY_ESC:
+        return WEBOS_IR_BACK;
+    case KEY_VOLUMEUP:
+        return WEBOS_IR_VOLUMEUP;
+    case KEY_VOLUMEDOWN:
+        return WEBOS_IR_VOLUMEDOWN;
+    case KEY_MUTE:
+        return WEBOS_IR_MUTE;
+    }
+    return -1;
+}
+#endif
 #endif

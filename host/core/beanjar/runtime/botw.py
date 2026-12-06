@@ -23,7 +23,9 @@ share (host, vm, out), -append the kernel command line. These are laid out as tw
     board/                     the board's own SSH server, which /init starts in the initial
                                namespace: dropbear (build/rk3399/, static), authorized_keys (the
                                staging user's public keys, ~/.ssh/*.pub), hostkeys/ (its host
-                               keys, made on the board at the first login and kept)
+                               keys, made on the board at the first login and kept),
+                               remote-keys (the VM's remote's key names and IR codes, for the
+                               board shell's board-key, guest/initramfs/src/board-input.c)
 
 The kernel command line is the launcher's, without its console=, loglevel= (the board's boot is
 read on its consoles) and webos.time_scale= (the board runs at native speed), with HDMI's console
@@ -240,6 +242,32 @@ def stage_board(kernel_dir, nfs_dir, pubkeys, say=print):
     os.replace(tmp, os.path.join(bdir, BOARD_SSHD))
     _write(os.path.join(bdir, "authorized_keys"), "\n".join(lines) + "\n", 0o600)
     say(f"board shell: {len(lines)} key(s) from {', '.join(os.path.basename(p) for p in pubkeys)}")
+
+
+def remote_keys(layout):
+    """The board's remote-keys file for a remote layout (beanjar.devices.remote_layouts): a line
+    "NAME 0xCODE" for each key name that sends a code, upper case, as `beanjar remote press` takes
+    it (display.pipe.Remote.code: the last key of a name counts; a word that reads as a number is a
+    code, so the digit keys are not named)."""
+
+    def named(n):
+        try:
+            int(n, 0)
+        except ValueError:
+            return n.split() == [n]
+        return False
+
+    codes = {k.name.upper(): k.code for k in layout.keys}
+    return "".join(f"{n} 0x{c:02x}\n" for n, c in codes.items() if c is not None and named(n))
+
+
+def stage_remote_keys(nfs_dir, layout, say=print):
+    """NFS/<vm>/board/remote-keys (the module's doc) for the VM's remote layout."""
+    bdir = os.path.join(nfs_dir, "board")
+    os.makedirs(bdir, exist_ok=True)
+    text = remote_keys(layout)
+    _write(os.path.join(bdir, "remote-keys"), text)
+    say(f"board keys: the {layout.name} remote, {text.count(chr(10))} keys (board-key NAME)")
 
 
 def _write(path, text, mode=0o644):

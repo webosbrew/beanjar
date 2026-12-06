@@ -20,9 +20,10 @@ TOP = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)
 sys.path.insert(0, os.path.join(TOP, "host", "core"))
 
 from beanjar import base  # noqa: E402
+from beanjar.display import pipe  # noqa: E402
 from beanjar.guestside import compat, share  # noqa: E402
 from beanjar.runtime import botw, launch, qemu  # noqa: E402
-from beanjar.vm import keys  # noqa: E402
+from beanjar.vm import keys, library  # noqa: E402
 
 
 def main():
@@ -78,6 +79,9 @@ def main():
         botw.stage_nfs(disks, shares, nfs, a.reset_state, say=launch.say)
         pubkeys = a.authorized_keys or sorted(glob.glob(os.path.expanduser("~/.ssh/*.pub")))
         botw.stage_board(a.kernel_dir, nfs, pubkeys, say=launch.say)
+        botw.stage_remote_keys(
+            nfs, pipe.vm_layout(library.Library(a.library).vm(a.name)), say=launch.say
+        )
         line = botw.cmdline(append, a.server, export, a.words)
         pxe = botw.stage_tftp(a.kernel_dir, tftp, a.name, a.mac, line, say=launch.say)
     except (

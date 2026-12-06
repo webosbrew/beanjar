@@ -22,6 +22,25 @@ The guest gets four kinds of input from the host, each the way a TV gets it:
 Both launchers attach `virtio-keyboard-pci`, `virtio-tablet-pci` and the `webos.ir` port through
 `host/core/beanjar/runtime/qemu.py`, and `virtio-multitouch-pci` for a touch model (`targets.Soc.touch`).
 
+## A bare-metal board
+
+A netbooted board (`beanjar.netboot=`, `scripts/botw/stage`) has no virtio ports, so the pumps
+above find nothing to read; `board-input.c` feeds the same stand-ins from the board's outer
+system instead:
+
+- `board-key KEY...` in the board shell writes the remote's records to `/dev/lgemu-ir`, as the IR
+  pump does. KEY is an IR code or a key name of the VM's remote (`HOME`, `RIGHT`), from the
+  `remote-keys` table the staging writes from the layout `beanjar remote press` uses.
+- `board-pointer move X Y | click [BUTTON] | wheel STEPS` writes events into the M-RCU device
+  `virtio-pointer` creates (an evdev node passes events written to it to every reader).
+- USB keyboards and mice are read by webOS itself (libim), as the VM's virtio keyboard is. The
+  bridge, started by init on a netboot, grabs each keyboard that has a remote key of the viewer's
+  ("PC keyboard" in `host/viewer/README.md`, `webos_ir_of_evdev` in `include/webos-ir.h`), sends
+  those keys to `/dev/lgemu-ir` and the rest of the keyboard to webOS through a uinput copy of it,
+  so Super is the remote's HOME only, as in the viewer. Errors go to `/run/board-input.log`.
+  WT1H's compositor opens input devices only when it starts, so a keyboard must be plugged in
+  before the board boots.
+
 ## Device names
 
 `LGE RCU` is the remote's device on lk5900, up7560 and oledc5 too: bus USB (0003), vendor/product 0001, version 0004, EV_KEY for every code through

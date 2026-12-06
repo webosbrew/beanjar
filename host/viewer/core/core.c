@@ -2187,26 +2187,6 @@ void wv_attach(struct wv *v)
         v->source = g_timeout_add(pace_poll_ms(v->output_hz ? v->output_hz : v->panel_hz), tick, v);
     screenshot_start(v);
 }
-/* The PC keyboard's keys for the remote's own functions go to the micom as the remote's buttons
- * (host/viewer/README.md, "PC keyboard"); every other key is a keyboard key. */
-static int evdev_ir(unsigned evdev)
-{
-    switch (evdev) {
-    case KEY_LEFTMETA:
-    case KEY_RIGHTMETA:
-    case KEY_HOME:
-        return WEBOS_IR_HOME;
-    case KEY_ESC:
-        return WEBOS_IR_BACK;
-    case KEY_VOLUMEUP:
-        return WEBOS_IR_VOLUMEUP;
-    case KEY_VOLUMEDOWN:
-        return WEBOS_IR_VOLUMEDOWN;
-    case KEY_MUTE:
-        return WEBOS_IR_MUTE;
-    }
-    return -1;
-}
 /* A point of the area (logical, unturned) in the remote's picture, the stream's pixels: 1 when it
  * is inside the picture; clamped to its edge either way. */
 static int remote_point(struct wv *v, int *x, int *y)
@@ -2222,7 +2202,7 @@ static int remote_point(struct wv *v, int *x, int *y)
 }
 int wv_key_evdev(struct wv *v, unsigned evdev, int down)
 {
-    int code = evdev_ir(evdev);
+    int code = webos_ir_of_evdev(evdev); /* host/viewer/README.md, "PC keyboard" */
     if (code >= 0) {
         if (v->remote)
             remote_ir(v->remote, (unsigned)code, down);

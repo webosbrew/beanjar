@@ -180,6 +180,31 @@ class StageTest(unittest.TestCase):
         with self.assertRaises(botw.Error):
             botw.stage_board(str(self.d / "none"), str(self.nfs), keys, say=lambda _: None)
 
+    def test_remote_keys(self):
+        """board-key's names: the VM's remote's, as `beanjar remote press` resolves them."""
+        from beanjar.devices import remote_layouts
+        from beanjar.display import pipe
+
+        for layout in remote_layouts.LAYOUTS.values():
+            botw.stage_remote_keys(str(self.nfs), layout, say=lambda _: None)
+            table = {}
+            for line in (self.nfs / "board" / "remote-keys").read_text().splitlines():
+                name, code = line.split(" ")
+                table[name] = int(code, 16)
+            remote = pipe.Remote.__new__(pipe.Remote)
+            remote.layout = layout
+            names = {k.name.upper() for k in layout.keys}
+            for name in names:
+                if name.isdigit():  # a number is a code, for board-key as for remote press
+                    self.assertNotIn(name, table)
+                elif name in table:
+                    self.assertEqual(table[name], remote.code(name), (layout.name, name))
+                else:  # only a key that sends nothing is left out
+                    with self.assertRaises(pipe.Error):
+                        remote.code(name)
+        self.assertIn("HOME 0x7c\n", botw.remote_keys(remote_layouts.NORMAL))
+        self.assertIn("BS 0xdb00\n", botw.remote_keys(remote_layouts.JAPAN))
+
 
 class KernelConfigTest(unittest.TestCase):
     def config(self):
