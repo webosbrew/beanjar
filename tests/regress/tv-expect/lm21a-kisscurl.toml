@@ -25,7 +25,7 @@ url = "http://lgtvonline.lge.com/"
 "mrcu.getAPIVersion" = { present = false, source = "getAPIVersion-no-string-50b4c3" }
 "mrcu.getSensorState" = { present = false, source = "getSensorState-no-string-2d4107" }
 "nyx.DeviceInfo.board_type" = { present = true, source = "nyxDeviceInfoMain-module-case-2-edc863" }
-"nyx.DeviceInfo.bt_addr" = { design = true, present = false, source = "absent-by-design-no-db3b97" }
+"nyx.DeviceInfo.bt_addr" = { design = true, present = false, source = "absent-by-design-no-062d93" }
 "nyx.DeviceInfo.device_name" = { present = true, source = "nyxDeviceInfoMain-module-case-4-238994" }
 "nyx.DeviceInfo.hardware_id" = { present = true, source = "nyxDeviceInfoMain-module-case-18-7c36dc" }
 "nyx.DeviceInfo.hardware_revision" = { present = true, source = "nyxDeviceInfoMain-module-case-5-3cf715" }
@@ -40,7 +40,7 @@ url = "http://lgtvonline.lge.com/"
 "nyx.DeviceInfo.serial_number" = { present = true, source = "nyxDeviceInfoMain-module-case-14-550dfb" }
 "nyx.DeviceInfo.storage_free" = { present = false, source = "nyxDeviceInfoMain-module-036cd8" }
 "nyx.DeviceInfo.storage_size" = { present = true, source = "nyxDeviceInfoMain-module-case-16-e99a28" }
-"nyx.DeviceInfo.wifi_addr" = { design = true, present = false, source = "absent-by-design-no-eef014" }
+"nyx.DeviceInfo.wifi_addr" = { design = true, present = false, source = "absent-by-design-no-29c6d0" }
 "nyx.DeviceInfo.wired_addr" = { present = true, source = "nyxDeviceInfoMain-module-case-22-4dba79" }
 "nyx.OSInfo.core_os_kernel_config" = { present = false, source = "libnyxcmdModuleOSInfo-so-has-no-3ef8d6" }
 "nyx.OSInfo.core_os_kernel_version" = { present = true, source = "nyxOSInfoMain-module-92c394" }
@@ -254,8 +254,8 @@ lginput2_prepare_suspend = true
 source = "rootfs.pak:/usr/sbin/lginput2: xpa_power_registerPrepareSuspendSubscribe is called from 0x26cd8, xpa_wbs_gap_responseBtPrepareSuspendDone is called from nowhere outside the callback"
 
 [sources]
-absent-by-design-no-db3b97 = "absent by design: no Wi-Fi/BT hardware (out of scope) (otycabi-global.pak:/usr/lib/nyx/modules/nyxDeviceInfoMain.module runs hcitool, which the firmware does not have)"
-absent-by-design-no-eef014 = "absent by design: no Wi-Fi/BT hardware (out of scope) (otycabi-global.pak:/usr/lib/nyx/modules/nyxDeviceInfoMain.module (case 17))"
+absent-by-design-no-062d93 = "absent by design: no Bluetooth hardware (out of scope) (otycabi-global.pak:/usr/lib/nyx/modules/nyxDeviceInfoMain.module runs hcitool, which the firmware does not have)"
+absent-by-design-no-29c6d0 = "absent by design: no Wi-Fi radio in this mode (qemu-user, or a release without one) (otycabi-global.pak:/usr/lib/nyx/modules/nyxDeviceInfoMain.module (case 17))"
 com-palm-connectionmanager-by-baf8c2 = "com.palm.connectionmanager by usr/share/luna-service2/roles.d/webos-connman-adapter.role.json (com.palm. names mapped by usr/sbin/ls-hubd), usr/share/luna-service2/services.d/webos-connman-adapter.service (com.palm. names mapped by usr/sbin/ls-hubd) -> /usr/sbin/webos-connman-adapter; 'getStatus' in the / table rootfs.pak:/usr/sbin/webos-connman-adapter (com.webos.service.connectionmanager, any) registers"
 com-palm-systemservice-by-67dd09 = "com.palm.systemservice by usr/share/luna-service2/roles.d/com.webos.service.systemservice.service.role.json (com.palm. names mapped by usr/sbin/ls-hubd), usr/share/luna-service2/services.d/com.webos.service.systemservice.service (com.palm. names mapped by usr/sbin/ls-hubd) -> /usr/sbin/LunaSysService; 'getSystemTime' in rootfs.pak:/usr/sbin/LunaSysService"
 com-webos-applicationManager-by-047c3f = "com.webos.applicationManager by usr/share/ls2/roles/prv/com.webos.app.liveginga.json, usr/share/ls2/roles/pub/com.webos.app.liveginga.json -> /usr/palm/applications/com.webos.app.liveginga/com.webos.app.liveginga; usr/share/luna-service2/roles.d/com.webos.sam.role.json, usr/share/luna-service2/services.d/com.webos.sam.service -> /usr/sbin/sam; 'getAppLoadStatus' in rootfs.pak:/usr/sbin/sam"

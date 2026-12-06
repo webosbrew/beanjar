@@ -38,7 +38,7 @@ def expect_table():
     return {t: tvsuite.load_expect(t) for t in tvsuite.expect_targets()}
 
 
-def ctx(checks=None, broadcast="dvb"):
+def ctx(checks=None, broadcast="dvb", wifi=False):
     """A W21P-like target: every check expected unless checks says otherwise."""
     present = {cid: dict(present=True, source="test") for cid in tvsuite.catalogue()}
     for m, keys in (("OSInfo", tvsuite.NYX_OS_INFO), ("DeviceInfo", tvsuite.NYX_DEVICE_INFO)):
@@ -55,6 +55,7 @@ def ctx(checks=None, broadcast="dvb"):
         ram=1536,
         broadcast=broadcast,
         now=NOW,
+        wifi=wifi,
         expect=dict(
             release=dict(name="Rockhopper", version="6.6.0-6", codename="kisscurl-kolovesi"),
             online=dict(url="http://lgtvonline.lge.com/", dns_as_online=True),
@@ -350,8 +351,16 @@ class LunaTest(unittest.TestCase):
         self.assertEqual(r["nyx.DeviceInfo.output"][0], "FAIL")
 
     def test_wifi_bt_absent_by_design(self):
+        """No radio in the VM (qemu-user, or a release without one): Wi-Fi is absent like
+        Bluetooth, and an answer fails."""
         design = {
-            k: dict(present=False, design=True, source=tvsuite.DESIGN_REASON)
+            k: dict(
+                present=False,
+                design=True,
+                source=tvsuite.DESIGN_REASON_WIFI
+                if k == tvsuite.WIFI_ADDR
+                else tvsuite.DESIGN_REASON,
+            )
             for k in tvsuite.DESIGN_ABSENT
         }
         text = facts(
@@ -362,8 +371,9 @@ class LunaTest(unittest.TestCase):
         )
         r = items_of(tvsuite.judge_luna(text, ctx(design)))
         self.assertEqual(r["nyx.DeviceInfo.wifi_addr"][0], "PASS")
-        self.assertIn("absent by design", r["nyx.DeviceInfo.wifi_addr"][1])
+        self.assertIn("no Wi-Fi radio in this mode", r["nyx.DeviceInfo.wifi_addr"][1])
         self.assertEqual(r["nyx.DeviceInfo.bt_addr"][0], "PASS")
+        self.assertIn("no Bluetooth hardware", r["nyx.DeviceInfo.bt_addr"][1])
         self.assertEqual(r["nyx.DeviceInfo.output"][0], "PASS")  # hcitool's message is the design's
         r = items_of(
             tvsuite.judge_luna(
@@ -371,6 +381,33 @@ class LunaTest(unittest.TestCase):
                 ctx(design),
             )
         )
+        self.assertEqual(r["nyx.DeviceInfo.wifi_addr"][0], "FAIL")
+        self.assertEqual(r["nyx.DeviceInfo.bt_addr"][0], "FAIL")
+
+    def test_wifi_with_radio(self):
+        """The VM has the radio (mac80211_hwsim): wifi_addr answers a MAC and passes, whatever the
+        table's row says; not available fails; Bluetooth stays absent."""
+        design = {k: dict(present=False, design=True, source="row") for k in tvsuite.DESIGN_ABSENT}
+        base = [
+            "nyx.DeviceInfo.keys=wifi_addr bt_addr",
+            "nyx.DeviceInfo.bt_addr=rc=1 Error: Device or value not available",
+            "nyx.DeviceInfo.bt_addr.err=sh: hcitool: not found",
+        ]
+        bt_only = {k: v for k, v in design.items() if k != tvsuite.WIFI_ADDR}
+        for checks in (design, bt_only):
+            text = facts(*base, "nyx.DeviceInfo.wifi_addr=rc=0 02:00:00:00:00:00")
+            r = items_of(tvsuite.judge_luna(text, ctx(checks, wifi=True)))
+            self.assertEqual(
+                r["nyx.DeviceInfo.wifi_addr"][0], "PASS", r["nyx.DeviceInfo.wifi_addr"]
+            )
+            self.assertEqual(r["nyx.DeviceInfo.bt_addr"][0], "PASS")
+            self.assertEqual(r["nyx.DeviceInfo.output"][0], "PASS")
+        text = facts(*base, "nyx.DeviceInfo.wifi_addr=rc=1 Error: Device or value not available")
+        r = items_of(tvsuite.judge_luna(text, ctx(design, wifi=True)))
+        self.assertEqual(r["nyx.DeviceInfo.wifi_addr"][0], "FAIL")
+        self.assertIn("has a Wi-Fi radio", r["nyx.DeviceInfo.wifi_addr"][1])
+        text = facts(*base, "nyx.DeviceInfo.wifi_addr=rc=0 not-a-mac")
+        r = items_of(tvsuite.judge_luna(text, ctx(design, wifi=True)))
         self.assertEqual(r["nyx.DeviceInfo.wifi_addr"][0], "FAIL")
 
     def test_webos11_nyx_cmd(self):

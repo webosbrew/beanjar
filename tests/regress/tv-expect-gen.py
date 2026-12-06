@@ -2194,10 +2194,12 @@ def target_row(target, fw_name, fw_dir):
     for cid, (present, src) in nyx_rows(fw, pak_order).items():
         checks[cid] = dict(present=present, source=src)
         if cid in tvsuite.DESIGN_ABSENT:
-            # expected not available whatever the module does: no adapter in the emulator
-            checks[cid] = dict(
-                present=False, design=True, source=f"{tvsuite.DESIGN_REASON} ({src})"
+            # expected not available whatever the module does: no adapter in the emulator (the Wi-Fi
+            # one only where the VM has no radio: the run decides, tvsuite.judge_luna)
+            reason = (
+                tvsuite.DESIGN_REASON_WIFI if cid == tvsuite.WIFI_ADDR else tvsuite.DESIGN_REASON
             )
+            checks[cid] = dict(present=False, design=True, source=f"{reason} ({src})")
     # the firmware's model_id.json; a firmware before it (jhericurl) names it only in its paks
     broadcast = targets.firmware_broadcast(fw_dir) or targets.broadcast_of_paks(list(fw.paks))
     return dict(

@@ -246,10 +246,25 @@ NYX_OS_INFO = (
 )
 
 
-# Wi-Fi and Bluetooth are absent by design (no adapter; out of scope): these checks expect the
-# guest to report them not available, and fail if they ever answer a value
+# Bluetooth is absent by design (no adapter; out of scope), and so is Wi-Fi where the VM has no
+# radio: these checks expect the guest to report them not available, and fail if they ever answer
+# a value. The guest has a Wi-Fi radio (mac80211_hwsim) where the release has one and the userland
+# is not qemu-user (context()'s "wifi"); there nyx's wifi_addr is expected to answer a MAC.
 DESIGN_ABSENT = {"nyx.DeviceInfo.wifi_addr": "Wi-Fi", "nyx.DeviceInfo.bt_addr": "Bluetooth"}
-DESIGN_REASON = "absent by design: no Wi-Fi/BT hardware (out of scope)"
+DESIGN_REASON = "absent by design: no Bluetooth hardware (out of scope)"
+DESIGN_REASON_WIFI = (
+    "absent by design: no Wi-Fi radio in this mode (qemu-user, or a release without one)"
+)
+WIFI_ADDR = "nyx.DeviceInfo.wifi_addr"
+MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$", re.I)
+
+
+def design_absent(cid, ctx):
+    """Whether check cid is expected not available in this run: Bluetooth always, nyx's wifi_addr
+    only where the VM has no radio (ctx["wifi"])."""
+    return cid in DESIGN_ABSENT and not (cid == WIFI_ADDR and ctx.get("wifi"))
+
+
 # nyx queries whose value is many lines (the kernel's config)
 MULTILINE = ("core_os_kernel_config",)
 
@@ -394,10 +409,13 @@ def load_expect(target):
     return row
 
 
-def context(target, fw, env, expect=None, tree=None):
+def context(target, fw, env, expect=None, tree=None, userland=None):
     """What the checks compare with: the target's board (its board.cmdline: model name, serial, MAC,
     chip, RAM), its firmware (the name: version; the OTA id is the guest's, tv.sh's ota_id), its broadcast standard, and its row of
-    the expected table (expect, else load_expect)."""
+    the expected table (expect, else load_expect). wifi: whether the VM has a Wi-Fi radio, which the
+    launcher gives where the release has one (targets.Release.wifi) and the userland is not qemu-user
+    (targets.boot_conf); userland: the run's, else env's USERLAND, else qemu-user for GUEST_KERNEL
+    x86-64."""
     import sys
 
     sys.path.insert(0, os.path.join(TOP, "host", "core"))
@@ -414,6 +432,10 @@ def context(target, fw, env, expect=None, tree=None):
     board_model = targets.board_model(p, fw_dir)  # the firmware line's own board (C22L's)
     board_broadcast = targets.board_broadcast(p, fw_dir, model=board_model)
     board = nvm.board_params(p, broadcast=board_broadcast, model=board_model)
+    if userland is None:
+        userland = env.get("USERLAND") or "auto"
+        if userland == "auto" and env.get("GUEST_KERNEL") == "x86-64":
+            userland = "qemu-user"
     broadcast = checklist.broadcast_of_firmware(fw_dir, targets.pak_files(p, fw_dir)) or row.get(
         "broadcast"
     )
@@ -427,6 +449,7 @@ def context(target, fw, env, expect=None, tree=None):
         ram=nvm.board_ram(p, broadcast=board_broadcast, model=board_model),
         broadcast=broadcast,
         expect=row,
+        wifi=bool(targets.release(p, fw_dir).wifi) and userland != "qemu-user",
     )
 
 
@@ -695,7 +718,20 @@ def judge_luna(text, ctx):
 
     def skip_or(cid, judge):
         exp = checks.get(cid)
-        if exp is not None and exp.get("design"):
+        if cid == WIFI_ADDR and ctx.get("wifi"):
+            # the VM has the radio (mac80211_hwsim): a MAC answers, whatever the table's row says
+            rc, v = nyx(facts.get(cid))
+            ok = rc == 0 and bool(MAC_RE.match(v or ""))
+            out.append(
+                (
+                    cid,
+                    "PASS" if ok else "FAIL",
+                    f"{v}, the VM's Wi-Fi radio"
+                    if ok
+                    else f"the VM has a Wi-Fi radio, but it answered: rc={rc} {v!r}",
+                )
+            )
+        elif exp is not None and exp.get("design"):
             rc, v = nyx(facts.get(cid))
             v = " ".join(x for x in (v, facts.get(cid + ".err", "")) if x)
             ok = rc not in (None, 0) and "not available" in v
@@ -764,7 +800,7 @@ def judge_luna(text, ctx):
         noisy = [
             (k, " ".join(facts.get(f"nyx.{module}.{k}.{w}", "") for w in ("more", "err")).strip())
             for k in listed
-            if f"nyx.{module}.{k}" not in DESIGN_ABSENT
+            if not design_absent(f"nyx.{module}.{k}", ctx)
             and nyx(facts.get(f"nyx.{module}.{k}"))[0] == 0
             and k not in MULTILINE
         ]

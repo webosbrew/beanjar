@@ -1326,6 +1326,9 @@ def parse(argv, found=None, env=None):
     # its userland under qemu-user, which takes TCG's factor: qemu.time_scale)
     a.accel = qemu.vm_accel(a.vm_env) if a.local else (a.vm_env.get("ACCEL") or "kvm")
     userland = (qemu.vm_userland(a.vm_env) if a.local else a.vm_env.get("USERLAND")) or "native"
+    # tvsuite.context: the Wi-Fi radio is not there under qemu-user (a remote host's own "auto" is
+    # left to its GUEST_KERNEL)
+    a.userland = qemu.vm_userland(a.vm_env) if a.local else None
     a.scale = qemu.time_scale(a.accel, userland)
     a.timeout *= a.scale
     found = find_firmwares(firmware_dirs()) if found is None else found
@@ -2352,7 +2355,9 @@ def tv_suite(h, a, r, out, target, fw):
     needs one (app_needs), and not removed: the lane's state (STATE=none) goes with its end; each
     step's seconds go to r.timeline."""
     ident = {k: v for k, v in r.identity.items() if k in ("MAC", "SERIAL")}
-    ctx = tvsuite.context(target, fw, dict(a.vm_env, **ident))
+    ctx = tvsuite.context(
+        target, fw, dict(a.vm_env, **ident), userland=getattr(a, "userland", None)
+    )
     if getattr(
         a, "broadcast", None
     ):  # --broadcast: the VM's board is of this standard, whatever the firmware's paks say
