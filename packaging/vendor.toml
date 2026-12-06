@@ -36,9 +36,9 @@ arm64 = "d088d6b4a2ce45d4516dfe89bde8aa3f7524cc0b045b6021d34c7d25e44ff045"
 # decoders the helper can open (scripts/media-helper-decoders), their parsers and VA-API, Vulkan,
 # NVDEC and V4L2 request decoding; no encoder, no libavformat (beanjar)
 [ffmpeg-helper]
-tag = "ffmpeg-helper-7.1.5+beanjar1"
-amd64 = "f8b31a2447a26a5343cc0a3974872b49707739d5e137eec66aee83bc365110f9"
-arm64 = "ff546a21d1780ac94a03a09467a6ae081d6b4870bf60fe8b115be5bb7eb241a2"
+tag = "ffmpeg-helper-7.1.5+beanjar2"
+amd64 = "74b0a97896c26c331a9be5d2f9205e66ba1357dcfa72ac00af784778851cf269"
+arm64 = "87c76ef31ae96ece43495def38c2b9371345ba1b6352d12d3705ec1aeb091b7b"
 
 # neatvnc 1.0 and aml 1.0, /usr/lib/beanjar/neatvnc: beanjar-vnc
 [neatvnc]
