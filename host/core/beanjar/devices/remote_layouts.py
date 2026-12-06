@@ -495,7 +495,7 @@ SIMPLESMART = NORMAL._replace(name="simplesmart", title="SimpleSmart Remote")
 
 # ---- the Japanese remote --------------------------------------------------------------------
 # The normal remote with a Japanese (ISDB) remote's keys, for an ARIB board. Codes from two JP
-# builds' key tables (docs/research/arib-data-broadcasting.md, "LG JP firmwares"): d 0x9F
+# builds' key tables (docs/research/arib-data-broadcasting.md, "JP remote infrared codes"): d 0x9F
 # (885 Key_webOS_BMLData, which the firmware keeps for country JPN only), display 0xAC (886
 # Key_webOS_JapanDisplay), 3-digit input 0x23 (884 Key_webOS_3DigitInput); the broadcast types are
 # extended codes, 0xDB N: BS 00, CS 10, terrestrial 30, BS4K 40. 1-10 are the ordinary 0x11-0x19 and

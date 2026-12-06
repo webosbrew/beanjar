@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The tuner's antenna from the shell (io tuner list, map, unmap, lineup show/set/reset) on an
-o22 (W22O, webOS 24, US: ATSC), and the feed: the stand-in QEMU (FAKE_TUNER) runs the host's real
+o22 (W22O, webOS 9, US: ATSC), and the feed: the stand-in QEMU (FAKE_TUNER) runs the host's real
 feeder as the launcher does, and plays the guest's tuner on run/tuner.sock, tuning to the first
 channel of each map the feeder sends and keeping what it is fed (run/tuner-rx.ts). That stream is
 checked with TSDuck (tsp) and ffprobe, as a guest's demuxer would read it."""

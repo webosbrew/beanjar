@@ -36,7 +36,7 @@
  *   others (0x400/0x401 RPMB, 0x1619 DRM key, 0x10000.. MFi, ...): TEEC_ERROR_NOT_SUPPORTED, which
  *                            the helpers turn into a clean failure
  *
- * histogram: the TA behind webOS 24's libvtcapture histogram calls on Realtek (UUID
+ * histogram: the TA behind webOS 9's libvtcapture histogram calls on Realtek (UUID
  * db746f3c-a412-260c-df7a-f02ead429afa; W24H 23.23.30 and W24P 33.20.23, libvtcapture
  * 1.0.0-54.obr4tv.1). Verified from their bsppart libhistogram and libkadaptor: HAL_Start,
  * SetPreset, Get and StopHistogram are kadp_histogram_*, which ask /dev/vivtdev for the VT

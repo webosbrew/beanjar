@@ -133,7 +133,7 @@ if guest_lane
     endif
   endif
   # A chip's or release's directory may name its base, another of the same axis, in a file 'base'
-  # (docs/dev/architecture/build-and-boot.md, "Layer bases"): the base's meson.build is read first (its table, its rootfs/
+  # (docs/dev/guides/build.md, "Layer bases"): the base's meson.build is read first (its table, its rootfs/
   # and files in the layer), then the directory's own, which set what differs and add or replace
   # files. soc_dirs and webos_dirs: the chain, the base first.
   axis_dirs = {}

@@ -1,13 +1,25 @@
 # Guest networking
-<!-- covers: host/core/beanjar/network/** host/helpers/network/** tests/integration/network/** -->
 
-A VM's network is two settings in its `vm.toml`, `link` (`nat`, `lan` or `off`: where the guest's
-NIC is attached) and `mode` (`mitm` or `direct`: whether its traffic is intercepted), with the
-defaults `nat` and `mitm`. Every network setting, its values and its validation:
-`beanjar config set --help` and `host/core/beanjar/vm/settings.py`. LG's own hosts are treated apart
-only by `lg_services` ([LG services](#lg-services)). Earlier canned-response, selective relay and
-zero-egress-default designs, and the single `NET=off | direct | mitm` setting these two replaced, are
-historical.
+A VM's network is two settings in its `vm.toml`:
+
+```toml
+[network]
+link = "nat"        # nat | lan | off
+mode = "mitm"       # mitm | direct   (ignored when link = "off")
+listen = "0.0.0.0"  # link = "nat" only: where the TV-service ports listen (default: the slot address)
+address = "dhcp"    # link = "lan" with mode = "mitm" only: "dhcp" or "A.B.C.D/NN,gateway"
+lan_access = "on"   # link = "nat" only: the LAN and this host's addresses too (default "off")
+lg_services = "real" # mock | real: LG's online services (default "mock", below)
+slot = 1            # assigned, not a setting
+```
+
+`link` says where the guest's NIC is attached, `mode` whether its traffic is intercepted. They are
+set with `beanjar config set NAME link=lan mode=direct` (and the GUI's Network page), and reach the launcher
+as `NET_LINK` and `NET_MODE` (`NET_ADDRESS` for `address`, `NET_LAN_ACCESS` for `lan_access`,
+`NET_LG_SERVICES` for `lg_services`). The defaults are `link = "nat"` and `mode = "mitm"`. LG's
+own hosts are treated apart only by `lg_services` ([LG services](#lg-services)). Earlier
+canned-response, selective relay and zero-egress-default designs, and the single
+`NET=off | direct | mitm` setting these two replaced, are historical.
 
 | `link` | `mode` | Guest connection | Host implementation |
 |---|---|---|---|
@@ -34,6 +46,8 @@ Rules the settings enforce:
 - Privileges: a small helper with only `CAP_NET_ADMIN` creates the macvlan on the allowed
   `lan_parent` only, with the VM's MAC, in that VM's namespace, for both modes. The rest of
   Beanjar stays rootless.
+
+The guest's kernel command line keeps `webos.net=mitm|direct|off`, informational.
 
 ## What the guest reaches
 
@@ -133,9 +147,16 @@ study behind it is
 The host classes are one table, `host/helpers/network/lg_hosts.py`: per class its DNS name
 patterns, any literal addresses, and what `mock` does (`refuse`, `online`, `answer` or `reach`;
 no class is reached at present), each with
-a comment naming its row of the study: refused are the telemetry, ads, ACR, ThinQ, push,
-billing, firmware update and remote diagnostics hosts; answered are SDP and the rest of LG's
-domains (Home content, store, LG Account). All of them count as LG's for the TLS rule below.
+a comment naming its row of the study. Refused: crash and analytics uploads (`rdx2.*` on the SDP
+domains, `*.rdl.lgtvcommon.com`), beacons (`*cdpbeacon*.lgtvcommon.com`), ads (`lgsmartad.com`),
+ACR (`alphonso.tv`, `acrcloud.com`, `gracenote.com`), ThinQ, IoT, push and billing
+(`lgtviot.com`, `lgthinq.com`, `ebp2.lgsmartplatform.com`), UEI QuickSet and its Azure IoT hub,
+firmware update and its download logs (`snu`, `su`, `su-ssl`, `nsu` and the `-dev` hosts of
+`lge.com`, and `156.147.69.32`), remote diagnostics (`rone-*.lge.com`, `165.244.62.249`) and the
+voice cloud. Answered: SDP (`lgtvsdp.com`, `nextlgsdp.com`, `wiselg.com`, `wiselg.cn`), and
+the rest of LG's domains (Home content, store, LG Account, ngfts: `lge.com`, `lgtvcommon.com`,
+`lgappstv.com`, `lgwebostv.com`, `lgsmartplatform.com`). All of them count as LG's for the TLS
+rule below.
 
 Enforcement is below mitmweb, in the inner namespace, beside the loopback and LAN rules:
 
@@ -161,7 +182,7 @@ Enforcement is below mitmweb, in the inner namespace, beside the loopback and LA
   administratively prohibited, not a timeout), in `mitm` before mitmweb sees it, and mitmweb's
   own upstream connections are refused too.
 - **The online check.** `lg_mock.py` serves port 80 on `10.0.2.254` with LG's own answer to
-  `GET http://lgtvonline.lge.com/` (fetched from LG's server): `200 OK`, `Content-Type: text/html`,
+  `GET http://lgtvonline.lge.com/` (fetched 2026-11-21): `200 OK`, `Content-Type: text/html`,
   `Server: Apache`, `Accept-Ranges: bytes`, `X-ConnMan-Status: online` and its 347-byte "LDAS
   Service html Test" page, without the `Date`, `Last-Modified` and `ETag` that vary between LG's
   servers, and closing the connection (`lg_mock.ONLINE_RESPONSE`). connman's online check
@@ -199,17 +220,31 @@ Enforcement is below mitmweb, in the inner namespace, beside the loopback and LA
   raises LG's restart prompt (`lg_sdp.first_use_pending`, [country
   setting](../../research/country-setting.md)). With `lg_services = "real"` nothing is withheld.
 
-  The routes and their JSON bodies are in `lg_answers.py` (its docstring says how a route is
-  matched). A request no route matches gets a 404 JSON that echoes the request, logged
-  as `unknown`: JSON because firmware parsers expect it (iconnectivity trims a reply back to its
-  last `}` and spins on one without).
+  | Path (per layout) | Answer |
+  |---|---|
+  | v5.1 (WT1H): `rest/sdp/v5.1/authentication` (GET, DELETE) | `authentication` with `deviceSecret`, `sessionID`, `deviceUniqueID`; `Set-Cookie` |
+  | v5.1: `notice`, `rest/appstore/v5.1/device/hardwarefeature`, `app/update` | empty notice lists, `fck` 0, no updates |
+  | v5.1: `services`, `loggingstatus` | notice, country, `account.termsList` empty, `loggingStatus` with every unit off |
+  | v7.0 to v14.0 (`rest/sdp/vN/`), 6.5.0, 9.0.0, 11.0.0 (`init/x.y.z/`): `initservices` | `initServices` with `authentication` (`sessionID` and the token layout's `accessToken`, `refreshToken`, `accessTokenDuration`; `blockStolenTV` `N`), `activationDate`, `deviceFeatureResult`, `services`; `blockStolenTV` at the root too; `WMONID` and `JSESSIONID` cookies |
+  | `authentication` (any method) | the same `authentication` object; `accessTokenDuration` in milliseconds, one day (sdx refreshes a token with 600 s or less left at once and sends no `initservices` with it) |
+  | `authentication/refresh` (POST, 6.5.0 on) | `accessToken` and `accessTokenDuration` at the root, no `authentication` wrapper (sdx's `getRefreshTokenData`) |
+  | `services`, `loggingstatus` | `services` (below), `loggingStatus` |
+  | `notice`, `eula` (GET), `eulamapping` | empty `noticeList`, `eulaList` (no `eulas`), `eulaMappingList` |
+  | `eula` (POST), `deviceinfo` (terms withdrawal), `serverstatus/status` | 200 `{}` (the last for its `X-Server-Time`) |
+  | `app/appResource` (POST) | `appUpdateList` with `appCount` 0 and an empty `appUpdateCheck` (iconnectivity's key list, screenmanager's option file, broadcast-conf-downloader: each stops at no count) |
+  | `app/resources/packagelist` (GET) | `packageList` empty (aiservice's `checkUpdate`) |
+  | `acrconfig` | 404: no ACR configuration, so no ACR |
+  | `getConfig` on LG's other hosts (smartConfig) | sdx's own default, `smartConfigVer` 0.0, no items |
+  | anything else | 404 JSON that echoes the request (`result` `Mocked result`, `request` the request line, `headers` every request header; no body), logged as `unknown`. JSON because firmware parsers expect it: iconnectivity trims a reply back to its last `}` and spins on one without |
 
-  The `services` answer has every `loggingStatus` switch `off` and the whitelist not updated, so
-  uploadd schedules no upload ("no server-side consent"), and a `serverDomain` of version 0, never
-  newer than the firmware's own, so no domain list is fetched. Country detection (`country`) is not
-  answered, so the TV keeps the country it was set up with. Each request is logged as `answered
-  METHOD URL STATUS (route)` or `unknown ...`, its query reduced to the parameter names; no header
-  or body is logged.
+  `services` has `loggingStatus` with `normal_log`, `crash_log` and `crash_log_nosyslog` all
+  `switch` `off` and the whitelist not updated (`updateYn` `N`), so uploadd schedules no upload
+  ("no server-side consent") and tells rdxd both switches are off; `itemList` with every feature
+  switch LG's clients ask for `off`; the TV's country and region code; empty notice, terms, app
+  and blocked lists; and a `serverDomain` of version 0, never newer than the firmware's own, so no
+  domain list is fetched. Country detection (`country`) is not answered, so the TV keeps the
+  country it was set up with. Each request is logged as `answered METHOD URL STATUS (route)` or
+  `unknown ...`, its query reduced to the parameter names; no header or body is logged.
 - **TLS.** In `mitm` the addon (`mitm_addon.Capture`) passes no host of the table through
   undecrypted: when the guest rejects the proxy's certificate for an LG name (SNI), or the
   upstream TLS fails, the connection fails as before but no `ignore_hosts` bypass is added, so
@@ -217,11 +252,47 @@ Enforcement is below mitmweb, in the inner namespace, beside the loopback and LA
   Other hosts keep the automatic pass-through. mitmweb's sandbox binds `lg_hosts.py` read-only
   beside the addon, and `NET_LG_SERVICES` is in its environment.
 
-The checks are `tests/integration/network/test_netns.py` (`test_reach_lg_services`: the resolver, the
-bypass refusal, the literal address, the online check and an SDP answer over HTTPS, in both modes,
-and that `real` has none of them) and `tests/unit/launch/test_lg_sdp.py` (the certificates, the
-answers per SDP layout and the fallback). Dated measurements against real firmware are in
-[the study](../../research/lg-services-block-or-mock.md#measurements-in-the-guest-2026-11-21).
+Measured on WT1H (synthetic key, 2026-11-21) in `mitm` and in `direct`: `rdx2.lgtvsdp.com`,
+`aic.cdpbeacon2.lgtvcommon.com`, `us.ad.lgsmartad.com`, `snu.lge.com` and `qt2-kic.lgtviot.com`
+did not resolve, through connman's proxy or asked of `10.0.2.3` or `8.8.8.8` directly;
+`www.youtube.com` and `us.lgtvsdp.com` did. Connections to `156.147.69.32:8080` and
+`165.244.62.249:6120` failed with "No route to host" within 0.1 s. The online check returned the
+page above and connman reported the wired service online (`onInternet: yes`,
+`isInternetConnectionAvailable: true`, `dns1: 10.0.2.254`); the boot reached `boot-done` with the
+first app launched. In `mitm` the inspector listed the forwarded lookups from `10.0.2.254` and
+none of the refused ones; WT1H's sdx still reached `EU7.lgtvsdp.com` (SDP, reached in this
+phase). With `lg_services = "real"` (`direct`) the guest's name server was `10.0.2.3` again and
+the same names resolved, but for `rdx2.lgtvsdp.com`, which LG's own DNS does not have.
+`tests/integration/network/test_netns.py` (`test_reach_lg_services`) checks the resolver, the
+bypass refusal, the literal address, the online check and an SDP answer over HTTPS end to end
+with a fake guest in both modes, and that `real` has none of them; `tests/unit/launch/
+test_lg_sdp.py` the certificates, the answers per SDP layout and the fallback.
+
+With SDP answered (2026-11-21, headless, on the PC): WT1H (synthetic key) in `mitm` and in
+`direct` asked for `rest/sdp/v5.1/authentication`, `hardwarefeature` and `services`, all
+answered; sdx reported `isDeviceAuthenticated: true` with the session `emulator-session`, the
+clock was set from `X-Server-Time` (`systemTimeSource: sdp`, the host's second), uploadd logged
+`SET_LOG_SWITCH {"analytics":0,"crash":0}`, no `AUTH.ERR` was logged and the boot reached
+`boot-done` with LiveTV as the first app. Its only other LG request, `lgrecommends`' `api`, got
+the 404. The inspector had no flow at all: every name WT1H looks up is LG's. W22O number1 with
+a real model key (`1D492999_a` of a W22O export) in `mitm` sent `initservices` (answered, twice:
+before and after the country was known), `loggingstatus`, `serverstatus/status`, `app/update` and
+`acrconfig` (404); `app/appResource`, `app/resources/packagelist`, `device/udid` and nudge's
+`reset_log` fell to the 404 (the first two have routes since). sdx was authenticated with the clock from `sdp`, Home launched, and
+the names it went on to look up for ThinQ, push, QuickSet, ads and `rdl` were refused. With
+`generalTermsAllowed` then set to true through the settings service, as the terms screen does,
+rdxd and uploadd went on making analytics tarballs (four in nine minutes, kept in
+`/var/spool/uploadd/pending`), and a `kill -SEGV` of `sportsalarm` gave crashd's `CRASHED` and
+rdxd's crash report in `/tmp/rdxd/crash`, which uploadd refused (`REPORTTYPE_NOT_FOUND`, "Not
+supported to current setting"); no `UPLOAD_SUCCESS` was logged, no `rdx2` name was even looked up,
+and the inspector's 274 flows had no LG host (reverse lookups of the guest's own subnet and Hue
+discovery only). The reports stay in the guest; nothing sends them. The same VM in `direct`,
+its terms still agreed, was authenticated with the clock from `sdp` and Home up; in five minutes
+it made three more analytics tarballs and logged no `UPLOAD_SUCCESS` and no `AUTH.ERR`, and
+`netns-lgmock.log` had every LG name it asked for answered or refused. WT1H with
+`lg_services = "real"` in `mitm` had no resolver of ours and no CA answers: the inspector showed
+`EU7.lgtvsdp.com` resolved by LG's DNS and sdx's `authentication`, `services` and `country`
+going to LG's server (which refused the synthetic key: 406 and 400), as before this change.
 
 ## The proxy's start
 
@@ -247,8 +318,11 @@ only its confdir (the library's CA), `mitmweb.d/` in the socket directory (the r
 and makes no user or network namespace of its own, so tun mode works as before. Not `$HOME`, not
 the VM's shares (the guest writes `out`), not the run directory. Without `bwrap` the inspector is
 off (`mitmtool.check`). Then `mitm_addon.Freeze`, at mitmweb's `running`, freezes the options that
-load code or files, open listeners or set the password (`FROZEN` in `mitm_addon.py`) and refuses the
-commands that take a path or start a program. It subscribes to the
+load code or files, open listeners or set the password (`FROZEN`: `scripts`, `save_stream_file`,
+`hardump`, `rfile`, the replay files, `map_local`, `web_static_viewer`, `protobuf_definitions`,
+`proxyauth`, `confdir`, `certs`, `client_certs`, `cert_passphrase`, the upstream trust paths,
+`mode`, `listen_host`, `listen_port`, `server`, the `web_*` listener, password, debug and browser
+options) and refuses the commands that take a path or start a program. It subscribes to the
 options, whose subscribers run before any addon's `configure`, so a refused `scripts` is never
 loaded; the update is rolled back whole and the API answers 400. It is a deny-list over an
 allow-list: every option of mitmproxy 12.3.1 was reviewed (`REVIEWED`), the rest of them stay
@@ -266,10 +340,11 @@ has no such connection. A mitmweb that exits, or is not ready within 60 s (`PROX
 the hold removed and the guest's traffic goes directly, as with no inspector; so does a start with
 no mitmweb or one older than 12.0.1, whose reason is printed and recorded.
 
-`tests/integration/network/test_netns_failopen.py` (mode `late`) shows a connection opened during the
-hold completing once the TUN device is there. On an RK3399 board mitmweb took about 10 s to listen;
-the guest's network is up some 30 s after QEMU starts, so in practice nothing is held, and the start
-no longer waits those 10 s.
+`tests/integration/network/test_netns_failopen.py` shows it (mode `late`): a stand-in makes its TUN
+device only 1.5 s after the fake guest has its lease and opens its HTTP connection, which is
+carried through the device once it is there and completes about 2 s after it was opened. On an RK3399 board mitmweb took about 10 s to listen; the
+guest's network is up some 30 s after QEMU starts, so in practice nothing is held, and the start no
+longer waits those 10 s.
 
 ## `lan` with `mitm`
 
@@ -310,15 +385,21 @@ host ── VM_ADDRESS relay (127.0.1.N: service ports, inspector)
   socket directory, on which beanjar-vnc listens beside `VM_ADDRESS` ([vnc](vnc.md)). The guest stays
   on its private 10.0.2.0/24. Dedicated discovery helpers carry IPv4 SSDP and mDNS between that
   network and the LAN; this is protocol forwarding, not a general Ethernet broadcast bridge.
-- **Hostname.** The DHCP request carries the VM's name as its hostname (option 12, `NET_LAN_HOSTNAME`),
-  so a router that registers DHCP hostnames gives the VM a name in the LAN's own domain. The name is
-  made a DNS label (`VM.lan_hostname` in `host/core/beanjar/vm/library.py`); two names that map to one label collide at
-  the router. A renamed VM sends its new name from its next start. The checkout's own VM
-  (`host/scripts/vm-launcher`) sends none.
-- **Status.** The lease is in `run/lan.json` while the VM runs, and `beanjar show` reads it (`lan_address`,
-  `inspector.url` for the LAN, `inspector.local_url` for the host itself, `vnc.url`, `vnc.local_url`).
-  The host's browser cannot reach its own macvlan child, so the GUI's Open in Browser uses the local URL
-  and Copy URL the LAN one.
+- **Hostname.** The DHCP request carries the VM's name as its hostname (option 12,
+  `udhcpc -x hostname:NAME`; the manager passes `NET_LAN_HOSTNAME`), so a router that registers DHCP
+  hostnames gives the VM a name in the LAN's own domain (`tv1` as `tv1.home.arpa` on a router whose domain
+  is `lan`; the domain is the router's). The name is made a DNS label: lower-case, every character
+  outside `a-z`, `0-9` and `-` (a name allows `.` and `_`) becomes `-`, none at either end, at most 63
+  characters; two names that map to one label collide at the router. `beanjar show` shows it as
+  `lan_hostname`. A VM renamed (`beanjar rename`) sends its new name from its next start. The
+  checkout's own VM (`host/scripts/vm-launcher`) sends none.
+- **Status.** The lease is in `run/lan.json` while the VM runs; `beanjar show` (`lan_address`),
+  `beanjar list` (its ADDRESS column) and the GUI's summary (LAN address) show it. The inspector's
+  URL is the LAN one: `beanjar show`'s `inspector.url`, with `inspector.local_url` for the host
+  itself, and the GUI's Traffic Inspector, whose Copy URL copies the LAN URL and whose Open in
+  Browser, the browser being on the host, opens the local one (shown as "On this host"). VNC's is
+  shown the same way, while it runs: `beanjar show`'s `vnc.url` and `vnc.local_url`, and the
+  GUI's VNC group.
 - **Cleanup.** A stop releases the lease and deletes lan0. lan0 also belongs to the LAN namespace,
   and every process there is started with `PR_SET_PDEATHSIG`, so a killed wrapper takes the
   namespace, and lan0, with it. The kernel may keep such a namespace, and with it lan0 and the
@@ -397,8 +478,11 @@ host ── (nothing of the VM: no relay, no address; beanjar-vnc on VM_ADDRESS 
 - **Cleanup.** As `mitm`'s: a stop deletes lan0 and `lan.json`; every process of the namespace dies
   with its parent; the next start waits for the MAC.
 
-`tests/integration/network/netns_lan_cases.py` (`LanDirect`) runs this mode end to end with a veth pair
-as the LAN; `tests/unit/launch/test_netns_lan_direct.py` covers the tc commands and the ACK reading.
+`tests/integration/network/netns_lan_cases.py` (`LanDirect`) runs it end to end with a veth pair as
+the LAN and the fake guest on the TAP: the guest's lease and its unicast renewal from the LAN's
+DHCP server, its connection to a LAN server arriving from its lease, a LAN client reaching a guest
+port at the lease, `lan.json` from the ACK, no address in the LAN namespace, and nothing left after
+the stop. `tests/unit/launch/test_netns_lan_direct.py` covers the tc commands and the ACK reading.
 
 ## Ownership and interception
 
@@ -429,28 +513,51 @@ the proxy is unavailable.
 
 ## Discovery on LAN with MITM
 
-`discovery.py` runs one helper beside `lan0` and one beside the guest TAP, exchanging framed messages
-and fixed-guest service tunnels over a private Unix socket. Their lifetime is the VM's, independently
-of mitmweb; the system `python3-dnspython` package supplies the DNS codec without the optional proxy.
-This is protocol forwarding of SSDP and mDNS, in both directions, not a general broadcast bridge.
+`discovery.py` runs one helper beside `lan0` and one beside the guest TAP. They
+exchange framed messages and fixed-guest service tunnels over a private Unix
+socket. Namespace startup waits for each helper's readiness. Their lifetime is
+the VM's, independently of mitmweb; the system `python3-dnspython` package supplies
+the DNS codec without the optional proxy.
 
-Reasons the code is the way it is:
-- Only verified guest advertisements and actual guest descriptions admit dynamic TCP/UDP listeners,
-  each ready before its advertisement is published, and every backend is the fixed guest address:
-  the guest cannot make the helper open arbitrary ports. SSDP LOCATION and HTTP endpoint references
-  are translated to the LAN address. All the listener, client, session, packet and body counts are
-  bounded.
-- Reflection is prevented by multicast loopback controls, source checks and a bounded transmission
-  cache.
-- A registered SSDP description is treated as bounded text even without a MIME type: queue's Gramlink
-  XML omits `Content-Type` and carries a plain `X_LGLINK-LOCATION` address. Other untyped binary
-  resources stream unchanged, and HEAD responses keep their empty body.
-- Guest AAAA records are omitted, because this topology does not forward IPv6 services; guest A
-  records become the LAN IPv4 address. Actual SRV TTLs govern listeners, and a goodbye retires a
-  port only after its other SSDP/mDNS references end (`discovery_dns.py`).
+SSDP searches and mDNS queries cross in both directions. Temporary query sockets
+correlate private replies with the requesting client; normal mDNS multicast,
+legacy queries and QU replies keep distinct routing. Genuine advertisements and
+goodbyes cross too. Multicast loopback controls, source checks and a bounded,
+locked transmission cache prevent reflection. Guest-origin queries were checked
+live against real LAN services, including Google Cast and Home Assistant.
 
-The live verification against real LAN clients is in
-[network proxy](../../research/network-proxy.md#lan-discovery-verification-on-the-pi).
+Only verified guest advertisements and actual guest descriptions admit dynamic
+TCP/UDP listeners. Each listener is ready before its advertisement is published,
+and every backend is the fixed guest address. SSDP LOCATION and HTTP endpoint
+references are translated to the LAN address. The HTTP proxy discovers DIAL's
+application port from its actual `Application-URL` header. A registered SSDP
+description is treated as bounded text even without a MIME type: queue's Gramlink
+XML omits `Content-Type` and carries a plain `X_LGLINK-LOCATION` address. Other
+untyped binary resources stream unchanged. HEAD responses preserve their empty
+body without guessing the transformed GET length.
+
+`discovery_dns.py` preserves compressed names, IDs, questions, QU/cache-flush bits,
+record TTLs and service identities. Guest A records become the LAN IPv4 address;
+guest AAAA records are omitted because this topology does not forward IPv6
+services. A bounded host cache handles separate A and SRV packets. Actual SRV
+TTLs govern listeners, positive refreshes cannot shorten an existing lifetime,
+and a goodbye retires a port only after its other SSDP/mDNS references end.
+Listener counts, clients, sessions, framed packets and rewritable bodies are
+bounded; established service streams remain independent of discovery refreshes.
+
+On the Pi's queue firmware, external native Windows probes received 44 SSDP
+replies and five mDNS replies. All five advertised device descriptions returned
+HTTP 200 with no private-address leaks; a normal Avahi browser resolved the
+emulator's AirPlay, display, GHP and HAP services. AirPlay's read-only `/info`
+returned HTTP 200, and SSAP accepted a WebSocket upgrade on port 3001. DIAL's
+YouTube GET returned HTTP 200 with the stock-required YouTube Origin; an absent
+Origin returned the stock 403. A separate LAN SSAP client then completed normal
+PROMPT pairing, with consent accepted through the emulator's UI. Foreground-app
+and audio queries succeeded; the advertised pointer-input WebSocket used the LAN
+address on port 3001. RIGHT, HOME, BACK and volume buttons visibly changed the
+Home screen selection, recent-items panel and volume overlay. No vendor
+permission or application policy changed. The user's phone also listed the
+emulator; its own pairing remains unverified. Media playback was not exercised.
 
 ## Host addresses and ports
 

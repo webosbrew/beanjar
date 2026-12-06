@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-# lgemu.ko, LG kernel interfaces for the stock firmware (docs/dev/architecture/build-and-boot.md, "Kernel module lgemu"):
+# lgemu.ko, LG kernel interfaces for the stock firmware (docs/dev/guides/build.md, "Kernel module lgemu"):
 # built by the kernel's own Kbuild as an external module (`make M=` with this directory as the
 # source and MO= in the build directory) against the kernel's object tree, so it always matches
 # the Image it is loaded into. guest/initramfs/rootfs/init loads it from the initramfs; it is published as

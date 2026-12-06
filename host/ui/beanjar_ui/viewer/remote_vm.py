@@ -162,15 +162,15 @@ def last_line(text):
 def vm_info(show, row=None):
     """The parts of `beanjar show --json` the window uses, under vm-info.toml's names
     (main.vm_info): the platform and the broadcast (the remote's layout), the firmware (the
-    titles). row, the VM's row of `beanjar list --host HOST --json`, adds the title
-    (its platform, "webOS 23 (8)", is the title a local VM's viewer shows) and whether the model has a
+    titles). row, the VM's row of `beanjar list --host HOST --json`, adds the platform's version
+    (its platform, "webOS 23", is the title a local VM's viewer shows) and whether the model has a
     touch screen or turns to portrait."""
     info = {}
     if show.get("platform"):
         info["platform"] = show["platform"]
         titled = str((row or {}).get("platform") or "")
         if titled.startswith(show["platform"] + " "):
-            info["title"] = titled
+            info["version"] = titled[len(show["platform"]) + 1 :]
     for key in ("touch", "portrait"):
         if (row or {}).get(key):
             info[key] = True

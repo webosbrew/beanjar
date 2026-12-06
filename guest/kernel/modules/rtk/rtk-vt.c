@@ -82,7 +82,7 @@ MODULE_PARM_DESC(vt, "the VT capture device, node:max_width:max_height:framerate
 #define VT_NR_DATASHOW      23
 #define VT_NR_INITEX        24
 #define VT_NR_FRC_MODE      27
-#define VT_NR_CARVEOUT      28 /* get_vt_carvdout_buffer_info: webOS 24's kadp_histogram_* */
+#define VT_NR_CARVEOUT      28 /* get_vt_carvdout_buffer_info: webOS 9's kadp_histogram_* */
 
 #define VT_BUFFERS_MAX     5
 #define VT_PLANE1_OFFSET   0x1FD000 /* libhal_vt's chroma plane */

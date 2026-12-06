@@ -5,14 +5,17 @@
 # with GUEST_ARCH=x86_64 in the environment, the experimental x86-64 guest kernel's (bzImage), its
 # modules and busybox, which build with the build machine's own compiler (CROSS_COMPILE empty):
 #
-#   kbuild.sh linux   SRC OBJ CROSS_COMPILE DEFCONFIG OUT CPIO MODULES
+#   kbuild.sh linux   SRC OBJ CROSS_COMPILE DEFCONFIG OUT CPIO MODULES [DTB DTBOUT]
 #                                                          DEFCONFIG -> arch/arm64/boot/Image
 #                                                          (x86_64: arch/x86/boot/bzImage),
 #                                                          the tree's usr/gen_init_cpio (a host
 #                                                          program: the initramfs is made with it),
 #                                                          and MODULES, the kernel's own modules as
 #                                                          modules_install lays them out
-#                                                          (<release>/kernel/..., modules.dep, ...)
+#                                                          (<release>/kernel/..., modules.dep, ...);
+#                                                          with DTB (a bare-metal board's, e.g.
+#                                                          rockchip/rk3399-rock-pi-4a.dtb), its
+#                                                          device tree -> DTBOUT
 #   kbuild.sh busybox SRC OBJ CROSS_COMPILE CONFIG OUT     CONFIG -> static busybox
 #   kbuild.sh module  SRC OBJ CROSS_COMPILE MSRC MOBJ OUT [SYMVERS...]
 #                                                          the external module in MSRC (its
@@ -70,7 +73,7 @@ linux)
 	# before the srctree), and `make <name>_defconfig` expands it into .config. That only happens
 	# when the file changed or there is no .config: otherwise make keeps the .config and its own
 	# syncconfig follows a changed source tree.
-	DEFCONFIG=$1 OUT=$2 CPIO=$3 MODULES=$4
+	DEFCONFIG=$1 OUT=$2 CPIO=$3 MODULES=$4 DTB=${5:-} DTBOUT=${6:-}
 	name=$(basename "$DEFCONFIG")
 	configs="$OBJ/arch/$SRCARCH/configs"
 	mkdir -p "$configs"
@@ -94,6 +97,10 @@ linux)
 	make -s -C "$SRC" O="$OBJ" CC="$KCC" -j"$JOBS" "$IMAGE" modules
 	update "$OBJ/arch/$SRCARCH/boot/$IMAGE" "$OUT"
 	update "$OBJ/usr/gen_init_cpio" "$CPIO"
+	if [ -n "$DTB" ]; then
+		make -s -C "$SRC" O="$OBJ" CC="$KCC" "$DTB"
+		update "$OBJ/arch/$SRCARCH/boot/dts/$DTB" "$DTBOUT"
+	fi
 	# modules_install, stripped of debug sections, runs the host's depmod for modules.dep,
 	# modules.alias and modules.builtin; the build symlink points into this machine's tree and
 	# is left out. MODULES is replaced only when something in it changed.
@@ -166,7 +173,12 @@ tree)
 	rm -rf "$stage" && mkdir -p "$stage/lib/modules"
 	cp -a "$MODULES/$release" "$stage/lib/modules/"
 	mkdir -p "$stage/lib/modules/$release/extra"
-	for ko in "$@"; do cp "$ko" "$stage/lib/modules/$release/extra/"; done
+	# by the module's own name (lgfs.ko, not the build's lgfs-x86_64.ko: modprobe finds a module
+	# by its file's name)
+	for ko in "$@"; do
+		name=$(modinfo -F name "$ko" 2>/dev/null) || name=
+		cp "$ko" "$stage/lib/modules/$release/extra/${name:-$(basename "$ko" .ko)}.ko"
+	done
 	depmod -b "$stage" "$release"
 	if ! diff -r "$stage/lib/modules" "$OUT" >/dev/null 2>&1; then
 		rm -rf "$OUT" && mv "$stage/lib/modules" "$OUT"

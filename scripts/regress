@@ -270,10 +270,7 @@ boot checks, in either mode, with NET_LINK=nat NET_MODE=direct (another network 
              StarfishMediaAPIs client as ss4s's player, which feeds the clip and logs every
              callback; the viewer decodes what the sink sends; tvsuite.judge_smp: FRAMEREADY
              while it plays, advancing to the clip's end, the clip decoded on the host (webOS 1 and 2: the
-             older ABI, item smp.frameready.old, with currentTime for FRAMEREADY). On webOS 3+ the
-             same run pauses at 3 s, seeks back while paused and plays on to the end;
-             tvsuite.judge_smp_pause, item smp.pause: the PAUSED callback and the seek's picture on
-             screen while paused. Headless, or a firmware whose library lacks a symbol the app looks up
+             older ABI, item smp.frameready.old, with currentTime for FRAMEREADY). Headless, or a firmware whose library lacks a symbol the app looks up
              (the expected table's smp row, tvsuite.smp_plan): SKIP
   ndl        graphics: the direct media check app (tests/regress/ndl/pack.sh here, with
              build/tests/regress/ndl/ndlcheck and a 10 s H.264 clip with its sound as PCM) installed with
@@ -591,7 +588,7 @@ def all_targets():
 
 def soc_tables(target, top=TOP):
     """The meson.build texts of the target's chip table and of its bases, the chip's first
-    (docs/dev/architecture/build-and-boot.md "Layer bases"); [] for a chip with no soc layer."""
+    (docs/dev/guides/build.md "Layer bases"); [] for a chip with no soc layer."""
     chip, out = target.split("-")[0], []
     if not os.path.isdir(os.path.join(top, "guest", "layers", "soc", chip)):
         return out
@@ -609,7 +606,7 @@ def soc_tables(target, top=TOP):
 
 def gl_expected(target, top=TOP):
     """Whether the chip enables GL through vendor stand-ins or gl_standard_abi.
-    Values absent from its table come from its base (docs/dev/architecture/build-and-boot.md "Layer bases")."""
+    Values absent from its table come from its base (docs/dev/guides/build.md "Layer bases")."""
     leaf = target.split("-")[0]
     stubs = gl = standard = None
     tables = soc_tables(target, top)
@@ -1329,9 +1326,6 @@ def parse(argv, found=None, env=None):
     # its userland under qemu-user, which takes TCG's factor: qemu.time_scale)
     a.accel = qemu.vm_accel(a.vm_env) if a.local else (a.vm_env.get("ACCEL") or "kvm")
     userland = (qemu.vm_userland(a.vm_env) if a.local else a.vm_env.get("USERLAND")) or "native"
-    # tvsuite.context: the Wi-Fi radio is not there under qemu-user (a remote host's own "auto" is
-    # left to its GUEST_KERNEL)
-    a.userland = qemu.vm_userland(a.vm_env) if a.local else None
     a.scale = qemu.time_scale(a.accel, userland)
     a.timeout *= a.scale
     found = find_firmwares(firmware_dirs()) if found is None else found
@@ -2358,9 +2352,7 @@ def tv_suite(h, a, r, out, target, fw):
     needs one (app_needs), and not removed: the lane's state (STATE=none) goes with its end; each
     step's seconds go to r.timeline."""
     ident = {k: v for k, v in r.identity.items() if k in ("MAC", "SERIAL")}
-    ctx = tvsuite.context(
-        target, fw, dict(a.vm_env, **ident), userland=getattr(a, "userland", None)
-    )
+    ctx = tvsuite.context(target, fw, dict(a.vm_env, **ident))
     if getattr(
         a, "broadcast", None
     ):  # --broadcast: the VM's board is of this standard, whatever the firmware's paks say
@@ -3797,9 +3789,8 @@ def tv_smp(h, a, r, out, target, ctx, state):
     """--tv smp: the SMP check app (tests/regress/smp, installed with the run's other test apps:
     install_apps) run by sam while the run's
     viewer (the --viewer window, else a headless one) decodes what the sink sends; its lines and the
-    viewer's log judged (tvsuite.judge_smp). On webOS 3+ the one run also pauses and seeks back while
-    paused, judged by tvsuite.judge_smp_pause from the same lines and captures. Headless, or a firmware whose
-    StarfishMediaAPIs library lacks a symbol the app looks up (the expected table's smp row): SKIP."""
+    viewer's log judged (tvsuite.judge_smp). Headless, or a firmware whose StarfishMediaAPIs
+    library lacks a symbol the app looks up (the expected table's smp row): SKIP."""
     say(f"{target}: smp")
     skip = (
         [("smp.frameready", "SKIP", tvsuite.SMP_HEADLESS)]
@@ -3816,44 +3807,33 @@ def tv_smp(h, a, r, out, target, ctx, state):
     if app_ok(state, tvsuite.SMP_APP):
         if not a.viewer:
             viewer(h, out, True, headless=True)
-        abi = ((ctx["expect"] or {}).get("smp") or {}).get("abi")
-        text, media = smp_run(h, a, r, out, d, "smp/run")
-        if not a.dry_run:
-            items.append(tvsuite.judge_smp(text, media, abi))
-            say(f"{target}:     {items[-1][1]} {items[-1][2][:200]}")
-            if abi != "old" and "smp=abi old" not in text.splitlines():
-                items.append(tvsuite.judge_smp_pause(text, media))
-                say(f"{target}:     {items[-1][1]} {items[-1][2][:200]}")
+        log, ctl = f"{out}/host/viewer.log", f"{h.inst.run_dir}/{CAPTURE_CTL}"
+        helper_log = f"{h.inst.run_dir}/media/media-helper.log"
+        # the viewer's log from here on, and its captures while the app runs (one kept, to look at)
+        _, mark = h.run(f"echo $PWD/{d}/shot.ppm > {ctl} && {{ {sizes(log, helper_log)}; }}", 30)
+        gstep(h, a, r, out, "smp", tvsuite.SMP_APP, 60, save="smp/run")
+        text = r.text
+        h.run(f"sleep {2 * a.scale}; rm -f {ctl}", 30 * a.scale)
+        start = (mark.split() + ["0", "0"])[:2]
+        h.run(
+            f"python3 tests/regress/lib/tvsuite.py slice {log} {start[0]} {d}/viewer.log && "
+            f"python3 tests/regress/lib/tvsuite.py slice {helper_log} {start[1]} {d}/media-helper.log; true",
+            60,
+        )
         if not a.viewer:
             viewer(h, out, False)
+        media = {}
+        if not a.dry_run:
+            rc, ftext = h.run(f"python3 tests/regress/lib/tvsuite.py media {d} --prune", 120)
+            try:
+                media = json.loads(ftext.strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                media = dict(error=f"media facts failed ({rc}): {ftext.strip()[-160:]}")
+            items.append(
+                tvsuite.judge_smp(text, media, ((ctx["expect"] or {}).get("smp") or {}).get("abi"))
+            )
+            say(f"{target}:     {items[-1][1]} {items[-1][2][:200]}")
     media_end(r, "smp", items, target, a.dry_run)
-
-
-def smp_run(h, a, r, out, d, save):
-    """The launch of the SMP check app (tv.sh smp) with the
-    viewer's captures, a second apart, in d and its log and the media helper's cut to the run:
-    (the app's lines, the media facts of d)."""
-    log, ctl = f"{out}/host/viewer.log", f"{h.inst.run_dir}/{CAPTURE_CTL}"
-    helper_log = f"{h.inst.run_dir}/media/media-helper.log"
-    # the viewer's log from here on, and its captures while the app runs (one kept, to look at)
-    _, mark = h.run(f"echo $PWD/{d}/shot.ppm > {ctl} && {{ {sizes(log, helper_log)}; }}", 30)
-    gstep(h, a, r, out, "smp", tvsuite.SMP_APP, 60, save=save)
-    text = r.text
-    h.run(f"sleep {2 * a.scale}; rm -f {ctl}", 30 * a.scale)
-    start = (mark.split() + ["0", "0"])[:2]
-    h.run(
-        f"python3 tests/regress/lib/tvsuite.py slice {log} {start[0]} {d}/viewer.log && "
-        f"python3 tests/regress/lib/tvsuite.py slice {helper_log} {start[1]} {d}/media-helper.log; true",
-        60,
-    )
-    media = {}
-    if not a.dry_run:
-        rc, ftext = h.run(f"python3 tests/regress/lib/tvsuite.py media {d} --prune", 120)
-        try:
-            media = json.loads(ftext.strip().splitlines()[-1])
-        except (ValueError, IndexError):
-            media = dict(error=f"media facts failed ({rc}): {ftext.strip()[-160:]}")
-    return text, media
 
 
 def tv_ndl(h, a, r, out, target, ctx, state):

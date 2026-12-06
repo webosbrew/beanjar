@@ -1,5 +1,4 @@
 # Quick Start+ (instant on) and suspend
-<!-- covers: host/core/beanjar/devices/ir_relay.py host/core/beanjar/board/lls.py tests/regress/standby.py -->
 
 Decisions for making LG's Quick Start+ work in the emulator. They rest on facts gathered from the
 firmwares and LG's GPL kernels. Each fact is to be
@@ -13,7 +12,7 @@ re-checked when its step is implemented.
     panel and audio off.
   - tvpowerd's `PowerStatesMgr::stateSuspendReady` then calls `ioctl(/dev/lgib, 0x6901)`
     (`LGIB_SUSPEND_TO_RAM`). LG's kernel answers that with `pm_suspend(PM_SUSPEND_MEM)`; the driver
-    lives in `kernel/power/user.c` of LG's kernel under `CONFIG_LG_INSTANT_BOOT`.
+    lives in `guest/kernel/power/user.c` under `CONFIG_LG_INSTANT_BOOT`.
   - The micom stays powered. Its power key, or a timer, wakes the SoC, and tvservice reads the wake
     reason from the micom.
 - **Snapshot boot is a separate mechanism.** It is hibernation to a raw `hib` partition through
@@ -23,9 +22,9 @@ re-checked when its step is implemented.
   model offers it.
   On W22H (9.2.1, webOS 24) the settings service read `option/quickStartMode` "on" on that VM,
   `option/supportQuickStart` is no settings key (errorKey), and tvpower's `/power/getPowerState` and
-  `/power2/getPowerState` report `Active` and `ACTIVE`/`active` while on (read).
+  `/power2/getPowerState` report `Active` and `ACTIVE`/`active` while on (read 2026-10-26).
 
-- **Suspend or cold is decided at tvpowerd's Request Suspend** (W22O 43.21.89, read).
+- **Suspend or cold is decided at tvpowerd's Request Suspend** (W22O 43.21.89, read 2026-12-04).
   tvpowerd asks its suspend clients (`registerSuspendRequest`); one `ack:false` makes the next sub
   state "cold" and the set powers off. The ones seen nacking:
   - qbd (inside tvpowerd) while first use is not finished (`/var/luna/preferences/ran-firstuse`
@@ -39,7 +38,7 @@ re-checked when its step is implemented.
   (`setWarmForOffrs`); without a panel it then sends `powerOff` reason `pnwashFailOff`, and only
   then may tvpowerd suspend: W22O reaches the SoC's suspend 66 to 73 s after POWER.
 - **W20O 04.74.00 stays in Active Standby at the first power-off of a fresh state** (read
-  on the ROCK Pi, tvpowerd at debug). Not the OLED: eplmanager NACKs Request Active
+  2026-12-04 on the ROCK Pi, tvpowerd at debug). Not the OLED: eplmanager NACKs Request Active
   Standby there. audiod ACKs it to play its power-off sound, because it set `tvPowerSound` "on"
   for the US earlier in that boot (`_settingTVpowerSoundCallback`). After the sound it mutes the
   active sound output and the previous one, and calls tvpower `powerOff` only if the last mute's
@@ -51,7 +50,7 @@ re-checked when its step is implemented.
   boot reads the previous output from `/var/luna/preferences/sound`, finds `tvPowerSound` "off",
   NACKs, and suspends about 1 s after POWER. W22O's libumi accepts the empty output.
   The same failed mute sometimes shows with no Active Standby: audiod's false reply, then tvpowerd
-  restarts the set (Reboot, reason quickStart) about 9 s after POWER (seen in two runs of
+  restarts the set (Reboot, reason quickStart) about 9 s after POWER (seen 2026-12-04, two runs of
   five). The regress standby step recognizes both from audiod's log (the empty-output mute and its
   false reply, with the set not suspending), power-cycles the VM keeping its state (or takes the
   firmware's own restart) and tests the standby on the second boot.
@@ -125,7 +124,7 @@ restore. Decided instead:
 - **ir.sock does it for every client**. The micom model in the guest sleeps with it, and the IR
   pump that feeds it is frozen, so a key written to the `webos.ir` port while the SoC is suspended
   waited in the port: it woke nothing and reached tvservice after the next wake (measured on W22O
-  queue: a POWER and a local key sent by `tests/regress/ir-key.py` during a suspend, then
+  queue, 2026-11-09: a POWER and a local key sent by `tests/regress/ir-key.py` during a suspend, then
   `MICOM send key to IM` for both after a wake from `beanjar remote`). The micom's always-on part is
   therefore on the host: the launcher listens on `ir.sock` and relays it to QEMU's socket for the port
   (`ir-qemu.sock`) through `beanjar/devices/ir_relay.py`. With QMP's standby chardev open, a key-down of the
@@ -197,7 +196,7 @@ the wake. No guest kernel change beyond one export (patch 0029), no QEMU patch.
   and cont, and on the Pi (W22O queue, 2026-11-26) aborted at the third cont; the guest's
   captureservice then hung in virtio-gpu (D state) and every later suspend failed to freeze it.
   beanjar-vendor's QEMU 10.0.2+beanjar3 (patch 0005) takes the new display socket QEMU hands it at
-  the cont (docs/dev/architecture/gpu-process.md, "Limits of QEMU 10.0.2's backend"), so the relay stops every VM, the ARM
+  the cont (docs/dev/architecture/gpu-process.md, "Limits"), so the relay stops every VM, the ARM
   hosts' default GPU included: 6 standby cycles on the Pi with W22O queue kept the display.
 - **The relay alone wakes it**: the power key (decision 3) is `system_powerdown`, then `cont` if the
   relay stopped the VM. The edge is latched by QEMU's PL061 (and ACPI's PM1 status) while the VM is
@@ -225,7 +224,15 @@ the wake. No guest kernel change beyond one export (patch 0029), no QEMU patch.
 
 ## Verification
 
-- Stop and cont (decision 6) on W22O queue (43.21.89.01): five power off/on cycles on the Pi (one of 519 s) and two on the PC, each stopped about 66 s after POWER and continued at the wake, with no crash report; the clocks and the rest are in [the measurements](../../research/design-doc-measurements.md#suspend).
+- Stop and cont (decision 6), 2026-11-26, W22O queue (43.21.89.01): on the Pi (KVM, arm64 guest
+  kernel, `gpu = "virtio-gpu-gl"`) five power off/on cycles, one of 519 s and four of about 97 s;
+  each stopped about 66 s after POWER (W22O's own pre-suspend work) and continued at the wake. Over
+  the long one, 581 s of host time, `CLOCK_MONOTONIC` moved 128.7 s and `CLOCK_BOOTTIME` and
+  `CLOCK_REALTIME` 581 s (452.55 s injected); WebAppMgr kept its pids, no crash report, no
+  watchdog line, Home after each wake, and no rtc0 alarm was armed at any suspend. `beanjar stop`
+  of a stopped VM took 80 s (60 s of it the log save's wait, as before). On the PC (x86-64 guest
+  kernel, q35, KVM) two cycles of about 190 s: the ACPI power button woke it, 254 s of host time
+  moved `CLOCK_MONOTONIC` 133.7 s and `CLOCK_BOOTTIME` 255 s (121.5 s injected), no crash report.
 
 - On W16R, W17H, W18R and W19P, with Quick Start+ on:
   - The power key gives warm standby, then `/dev/lgib`, then the guest in s2idle with its vCPUs idle.

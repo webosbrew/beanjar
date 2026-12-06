@@ -38,8 +38,6 @@ class TestHooks:
             ".clang-format",
             "pyproject.toml",
             "scripts/format-hooks/install-hooks.py",
-            "scripts/format-hooks/commit-msg.sh",
-            "scripts/format-hooks/commit-subject.py",
             "scripts/format-hooks/pre-commit.sh",
             "scripts/format-hooks/pre-push.sh",
             "scripts/format-hooks/python-format.py",
@@ -184,42 +182,3 @@ class TestHooks:
         for name in list(files)[3:]:
             assert (self.repo / name).read_text() == files[name]
         self.run_cmd("scripts/format", "check")
-
-    @pytest.mark.skipif(
-        not (ROOT / "scripts/publish/sync.py").exists(), reason="no publishing machinery here"
-    )
-    def test_commit_subject_checked_with_the_publishing_machinery(self):
-        ref = "#" + "12"  # spelt so that the published tree has no issue reference
-        # without scripts/publish (the public repository) any subject goes, as above
-        self.run_cmd("git", "commit", "-q", "--allow-empty", "-m", "fix " + ref)
-        sync = self.repo / "scripts/publish/sync.py"
-        sync.parent.mkdir(parents=True)
-        shutil.copy2(ROOT / "scripts/publish/sync.py", sync)
-        leaks = self.repo / ".github/publish/leaks.txt"
-        leaks.parent.mkdir(parents=True)
-        leaks.write_text("fixture-host\n")
-        calls = self.repo / ".git/commit-msg-calls"
-        before = calls.read_text()
-        for subject in ("fix " + ref, "ui: fixture-host only", "x" * 101, "notes from Claude"):
-            result = self.run_cmd("git", "commit", "-q", "--allow-empty", "-m", subject, ok=False)
-            assert result.returncode != 0, subject
-            assert "commit subject: " in result.stdout + result.stderr, subject
-        # the body and trailers are not checked
-        self.run_cmd(
-            "git", "commit", "-q", "--allow-empty", "-m", "ui: a subject that reads well",
-            "-m", f"Refs {ref} on fixture-host.\n\nCo-Authored-By: Claude <x@example.invalid>",
-        )  # fmt: skip
-        assert calls.read_text().count("called") == before.count("called") + 5
-
-    def test_reinstall_wraps_an_inherited_commit_msg_link(self):
-        # an install from before commit-msg was wrapped linked the inherited hook as commit-msg
-        dispatch = self.repo / ".git/format-hooks"
-        for name in ("commit-msg", "commit-msg.inherited"):
-            (dispatch / name).unlink()
-        (dispatch / "commit-msg").symlink_to(self.commit_msg)
-        self.run_cmd("python3", "scripts/format-hooks/install-hooks.py")
-        assert self.commit_msg.read_bytes() == self.original_hook
-        assert (dispatch / "commit-msg.inherited").resolve() == self.commit_msg.resolve()
-        assert not (dispatch / "commit-msg").is_symlink()
-        self.run_cmd("git", "commit", "-q", "--allow-empty", "-m", "again")
-        assert (self.repo / ".git/commit-msg-calls").read_text() == "called\ncalled\n"

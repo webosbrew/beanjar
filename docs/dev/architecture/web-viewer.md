@@ -1,5 +1,4 @@
 # beanjar-web: VMs in a browser
-<!-- covers: host/web/** tests/integration/web/** tests/unit/web/** -->
 
 
 `beanjar-web` (`host/web/`, Debian package `beanjar-web`) shows a VM's TV picture in a browser,
@@ -282,7 +281,17 @@ command's expensive headless viewer for a VM without beanjar-vnc. This is a poin
 the manager can change between list and capture. The explicit full-size screenshot in the
 viewer keeps its existing behavior.
 
-Measured against an RK3399 board's running `w22o-queue`: the first image took 2.3 s instead of 4.8 s and a stale image 0.0011 s instead of 5.2 s ([the measurements](../../research/design-doc-measurements.md#beanjar-web)).
+Measured 2026-10-28 on the PC against an RK3399 board's running `w22o-queue`, using a private
+loopback web server and read-only list/screenshot requests. Both runs first populated the page's
+VM list; browser/service caches started empty in each private server. The user's port 8059
+service and board VMs/VNC were left running.
+
+| Preview time to first byte | Before | Shared list and background refresh |
+|---|---:|---:|
+| First image | 4.8171 s | 2.3135 s |
+| Cached image | 0.0013 s | 0.0008 s |
+| Stale image, after 5.2 s | 5.1663 s | 0.0011 s |
+| Next image, 4 s later | 0.0009 s | 0.0009 s |
 
 The next response contained the refreshed PNG. A second board's `wt1h-afro` was Off without
 beanjar-vnc: its first kept `--last` image took 3.3511 s before and 1.2115 s after. This does not
@@ -487,51 +496,128 @@ named ([above](#only-some-hosts---hosts)).
 
 ## The pages
 
-The pages are in `host/web/beanjar_web/static/` (`index.html`, `viewer.html`, `remote.html`,
-`login.html` and their scripts); `tests/` drives them in headless Chromium. What the markup and the
-scripts do not say:
-
-- **List.** Thumbnail and operation behavior is in [the server](#the-server). Running first is a
-  per-browser toggle (`beanjar-web-running-first`) that sorts within each host's section.
-- **Viewer.** The header bar is laid out as the GTK viewer's (`host/ui/data/viewer/window.blp`), and
-  the remote's Back, Home and Settings keys are sent with the layout's `BACK`, `HOME` and `MENU`
-  codes (NetCast's Home is its dashboard key). Planes (`layers`) are the VM's, not the page's:
-  beanjar-vnc composes one picture for all its clients, so a plane toggle is shared by every page
-  and VNC client and lasts until beanjar-vnc stops. The page sends `beanjar:planes=N` as noVNC
-  clipboard text, asks with `beanjar:planes?` when it connects and shows what beanjar-vnc answers
-  ([vnc.md](vnc.md#planes)); Save Screenshot keeps every plane. Before connecting the page asks
-  for VNC (`POST .../vnc`) and shows the manager's refusal. While the VM is off the page says so
-  with Start beside Reconnect, and the TV keys, Sound, Remote and Save Screenshot are disabled. In
-  portrait windows up to 640 px wide the system keys, Sound, Remote and More move to a fixed bottom
-  toolbar of 44 px controls that reserves picture space and respects the safe areas; desktop and
-  landscape keep the header layout.
-- **Remote.** On desktop the remote floats over the picture, drawn in the page by `remote-draw.js`
-  from `layout.json` rather than as an iframe of `remote.html`, because a press inside an iframe
-  reaches neither the parent's pointer events (the drag would need the frame to post them back)
-  nor leaves the keyboard where it was (the frame takes the focus, so the PC's keys would stop
-  reaching noVNC). Presses on it keep the focus where it was (`preventDefault` on `pointerdown`).
-  A press that starts on a key is that key's only, however it moves; a press on the body drags it
-  after 8 px (the GTK remote's `gtk-dnd-drag-threshold`). Its spot is kept per browser as its
-  distance from the nearer edges, so it keeps its corner as the window changes size. More's
-  Remote in a Window opens `remote.html` as a popup, one per VM by window name; it closes itself
-  when its opener is gone. `pointerdown` sends `down` and `pointerup`/`pointercancel` send `up`
-  with pointer capture, so holding a key is a long press (the micom repeats it). In narrow
-  portrait windows the same page opens in an in-page panel above the toolbar instead, and its
-  frame is unloaded when dismissed, ending its input WebSocket.
-- **Lite remote (phones).** `#lite` in `viewer.html`, shown by default on phones (portrait up to
-  640 px wide, or landscape up to 500 px high; the two media queries are in `style.css`): in
-  portrait a bottom sheet on the toolbar, in landscape a strip on the right. More's Full remote
-  opens the full remote panel in landscape, whose strip has no 123 key. The grip is for pointers
-  only, not focusable, since the toolbar's Remote button is the sheet's accessible control. Its
-  touch area reaches 28 px up into the letterbox under the picture (a finger's width; the 16:9
-  picture is width-bound and leaves far more letterbox than that, so it never covers the
-  picture's own input). The picture stays centred in the space the sheet leaves without noVNC
-  rescaling every frame: the layout changes once, when the sheet starts to open or has finished
-  closing, and meanwhile a transform on `#screen` moves and scales the picture as the sheet moves.
-  Under 6x CPU throttling in headless Chromium ten slides kept every frame within 16.8 ms, two
-  rescales per slide and no long task. Each key is a `layout.json` name (`data-key`) wired as the
-  bar's keys; a key the layout lacks is disabled (the service remote has no BACK, HOME or
-  INPUT_HUB), and a key the layout draws otherwise takes the layout's words or glyph.
+- **List.** A grid of TV cards grouped by host, this machine first; one column on a phone.
+  A card has its preview or placeholder, name, one details line and a small corner state dot.
+  Off cards have a Start button; running cards open the viewer and have Open and Stop buttons;
+  pending actions pulse amber. See [the server](#the-server)
+  for thumbnail and operation behavior. The header
+  keeps the title centred; at its end a filter box (a card shows when every word of it is in its
+  name, a tag or its host, `local` or "this machine" for this machine's), Running first (a toggle,
+  on by default and kept per browser as `beanjar-web-running-first`: within each host's section
+  running VMs first, then starting or stopping ones, then the rest in the manager's order) and
+  Refresh; with `--auth password`, Log Out (`box-arrow-right`) sits before Refresh. Below 960 px
+  the filter and the toggles take a second header row. An empty list shows "No Virtual
+  Machines", a filter that matches nothing "No Matching VMs".
+- **Viewer.** A header bar laid out as the GTK viewer's (`host/ui/data/viewer/window.blp`), icon-only
+  buttons with tooltips, Bootstrap icons. At the start the remote's Back, Home and Settings keys as
+  one linked group (shared edges, as GTK's `linked` box), sent with the layout's `BACK`, `HOME` and
+  `MENU` codes (NetCast's Home is its dashboard key; held, they are long presses). In the middle the
+  VM's name as the title, and under it its host (another host's), platform and board and firmware
+  version ("webOS 1 · WT1H 05.06.10.01"), from the list's row.
+  At the end Sound, Save Screenshot (a PNG download named `NAME-TIME.png`), Remote, Fullscreen
+  (the picture alone) and More appear in that order.
+  More contains Quality, Planes and Stats for nerds (checked while the overlay is shown), Portrait,
+  Full remote, Traffic Inspector and Remote in a Window where they apply, and last, after a separator, Stop VM…, which
+  opens the list's Stop dialog (shown while the VM is not off). Planes (`layers`) opens a popover of three
+  check items, UI, Video and Cursor: beanjar-vnc composes one picture for all its clients, so
+  they are the VM's, shared by every page and VNC client, as its note says, and last until
+  beanjar-vnc stops. The page sends `beanjar:planes=N` (the hidden `WV_PLANE_*` bits) as noVNC
+  clipboard text, asks with `beanjar:planes?` when it connects, and shows what beanjar-vnc answers
+  ([vnc.md](vnc.md#planes)). Save Screenshot keeps every plane. The Remote toggle is pressed while the remote shows (floating, or its window); a click then closes it. The toggle uses `static/tv-remote.svg`, a TV remote drawn on Bootstrap Icons' 16px
+  grid with a one-pixel outline. The popup remote uses the same
+  system icon masks for the keys the GTK layout draws as symbols (power, navigation, volume and
+  media), in each key's ink colour; keys it labels with text (CC, GUIDE, BACK...) keep the text.
+  The controls the GTK window has no counterpart for: All VMs before the keys, the
+  speaker (the GTK viewer's sound is the desktop's), and Quality (a popover) in More. Under the bar noVNC's canvas, scaled to fit
+  (`scaleViewport`), with the keyboard and pointer as noVNC sends
+  them. Before connecting the page asks for VNC (`POST .../vnc`) and shows the manager's refusal;
+  a lost connection says so, with a Reconnect button. Once a stop it sent has returned (or right
+  away) the page asks the list for the VM's state: while the VM is off it says "VM NAME is not
+  running" with Start beside Reconnect, and the TV keys (the header's and the lite remote's),
+  Sound, Remote and Save Screenshot are disabled. Start posts `start`, follows `/operation` until
+  the manager has returned, then connects as Reconnect does; a refusal shows with both buttons.
+  In portrait windows up to 640 px wide, All VMs and the title stay in a single 48 px header.
+  The same system-key, Sound and Remote buttons move to a fixed bottom toolbar, followed by
+  More (Quality, Planes, Save Screenshot, Stats for nerds, Fullscreen, Traffic Inspector, Stop VM…). Each visible toolbar control is 44 × 44 px; the
+  system keys keep their linked group at the start, and flat controls stay together at the end. The toolbar reserves picture space
+  and includes `env(safe-area-inset-bottom)`; the header respects the top safe area. The picture
+  still scales to fit between them. Desktop and landscape keep the header layout.
+  CSS moves the groups; Save Screenshot and Fullscreen join the shared native overflow popover in portrait. More closes on selection, Escape or an outside click and supports arrow keys; Quality opens above the
+  toolbar, stays in the viewport on resize, and Escape returns focus to More.
+- **Remote.** On desktop the Remote button (on a touch screen's model, its menu's Show remote)
+  shows the remote floating over the picture, as the GTK remote window: `#remote-float` in
+  `#screen` (so fullscreen keeps it), drawn in the page by `remote-draw.js` from `layout.json` and
+  sending over the viewer's own remote socket. It is drawn in the page rather than as an iframe of
+  `remote.html` because a press inside an iframe reaches neither the parent's pointer events (the
+  drag would need the frame to post them back) nor leaves the keyboard where it was (the frame takes
+  the focus, so the PC's keys would stop reaching noVNC). The remote's own body is its only frame,
+  with a round close control on its chin (between the lowest key and the body's bottom edge). A
+  press that starts on a key is that key's only, however it moves; a press on the body between
+  the keys drags it once it has moved 8 px (the GTK remote's `gtk-dnd-drag-threshold`), and the
+  close control never drags. Presses on it keep the focus where it was (`preventDefault` on
+  `pointerdown`), so the PC's keys go on reaching the TV. It stays inside the picture's area, 12 px
+  from its edges, snaps to an edge within 24 px, and is kept per browser
+  (`beanjar-web-remote-float`) as its distance from the nearer horizontal and vertical edges, so it
+  keeps its corner as the window changes size and is clamped back into view; its first spot is top
+  right under the header. A picture area shorter than the remote scales it down to fit. It hides
+  on phones and while the VM is off. More's Remote in a Window opens the remote's own page instead:
+  `window.open('/remote.html?vm=HOST/NAME', 'beanjar-remote-HOST-NAME',
+  'popup,width=W,height=H')`, sized to the layout (1.25 times, at most 90% of the screen's height);
+  the window name keeps one popup per VM. `pointerdown` sends `down`,
+  `pointerup` and `pointercancel` send `up`, with pointer capture, so holding a key is a long press
+  (the micom repeats it). While it has the focus, the arrow keys, Enter and Backspace are the
+  remote's arrows, OK and Back. It closes itself when its opener is gone (checked twice a second),
+  and the viewer closes it when it unloads. In narrow portrait windows, the same remote page
+  opens in an in-page panel above the toolbar instead, with a Close button and Escape to return
+  focus to Remote. Its frame is unloaded when dismissed, ending its input WebSocket; embedded
+  remotes do not run the standalone window's opener check. Desktop keeps no such panel: its remote
+  floats (above). Embedded, the remote page is
+  transparent and fits the remote's body (the layout's `body`) rather than its whole panel, and
+  the frame is as wide as that body at its height, so the remote's own body sits directly inside
+  the panel's frame.
+  On phones that panel is opened by the lite remote's 123 key in portrait and by More's Full remote in
+  landscape, whose strip has no 123 key (More's item is hidden in portrait: it would duplicate 123).
+  The audit of the other layouts found no further duplicates: Back, Home and Settings leave the bar
+  while the lite remote shows them; the bar's Sound button is the page's audio stream, not the TV's
+  Mute key; the Mouse button is gone (Remote button menu) and Rotate lives in More.
+- **Lite remote (phones).** `#lite` in `viewer.html`, shown on phones by default beside the
+  picture: portrait up to 640 px wide, or landscape up to 500 px high (`style.css`'s two media
+  queries; desktop never shows it). In portrait it is a bottom sheet on the toolbar, black outside
+  its rounded top corners as the letterbox: a grip, then Back, Home and Settings (icon and label);
+  a VOL rocker, a round D-pad with OK and a CH rocker; Mute, Input, Play, Pause and 123. Collapsed,
+  only its top 21 px stay above the toolbar (the peek strip: the border and the 20 px grip, enough
+  for the rounded top and the bar); a negative margin of the sheet's height (`--lite-h`, kept by
+  `viewer.js`) takes the rest out of the flow, behind the toolbar, and its keys are `inert`. The
+  grip (one bar) is for pointers only: a plain `aria-hidden` element, not focusable, since the
+  toolbar's Remote button is the sheet's accessible control. A tap on it toggles the sheet;
+  dragged either way, the sheet follows the finger and settles open or collapsed by distance (a
+  third of the travel from where it started) or a flick (over 0.5 px/ms and 24 px). Its touch area
+  reaches past the bar (a transparent `::before`): collapsed, 28 px up into the letterbox under
+  the picture (48 px in all, a finger's width; at phone sizes the 16:9 picture is width-bound and
+  leaves far more letterbox than that, so it never covers the picture's own input), and open only
+  the 8 px gap down to the keys, since above the open sheet the picture may come close. In landscape
+  it is a strip about 224 px wide on the right, clear of `env(safe-area-inset-*)`: Back, Home and
+  Settings icons, the D-pad, Vol−, VOL, Vol+ and Mute; closed, it is gone. Opening and closing
+  slide (220 ms for the whole way, ease-out, Web Animations on `transform`; no slide with
+  `prefers-reduced-motion`). The picture stays centred in the space the sheet leaves, without
+  noVNC rescaling every frame: the layout changes once, when the sheet starts to open or has
+  finished closing (then `rfb.scaleViewport = true` rescales in the same frame), and meanwhile a
+  transform on `#screen` (computed from the framebuffer's aspect, sampled at seven points along
+  the way) moves and scales the picture as the sheet moves. Under 6× CPU throttling in headless
+  Chromium ten slides kept every frame within 16.8 ms, two rescales per slide and no long task.
+  While the sheet is open the bar's own Back, Home and Settings group is hidden; on phones the
+  Remote button toggles it with the same slide (`aria-expanded` and `aria-controls="lite"` there,
+  titled "Hide remote" or "Show remote", shaded while open; Enter or Space keep the focus on it;
+  on desktop it stays the remote panel's `aria-pressed` toggle), and the choice is kept per
+  browser (`beanjar-web-lite`); in landscape, closed, the page is exactly the layout above. Keys
+  are at least 48 × 48 px,
+  fill with the accent and shrink slightly while held, and vibrate 8 ms where `navigator.vibrate`
+  exists. Each key is a layout.json name (`data-key`) wired as the bar's keys: its code from
+  `layout.json`, `down CODE` on `pointerdown` and `up CODE` on `pointerup`, `pointercancel` or lost
+  capture, over the same `/remote` socket; a key the layout lacks is disabled (the service remote
+  has no BACK, HOME or INPUT_HUB). A key the layout draws otherwise than the usual remote
+  (`data-glyph`/`data-text` against its `glyph`/`text`) takes the layout's words, as NetCast's
+  HOME shows "NetCast", or its glyph's icon, as the service remote's ± channel keys.
 
 The RFB connection defines the page's session. Losing it stops the audio context, audio socket,
 H.264 decoder and video socket, and cancels media retries. Reconnect restores the selected
@@ -679,7 +765,28 @@ pages, and other VMs, are not touched. noVNC and neatvnc are not patched.
 - **A changed bitrate** closes the stream and opens another; when the old one ends first, the RFB
   picture is resumed for that moment, and one whole-screen update comes.
 
-In H.264 mode the page received 0.20 Mbit/s of video at 20 frames a second against 0.87 Mbit/s of JPEG at 31 updates a second in VNC mode (home screen navigated, W22O on the PC under TCG); the rest of that run (a still screen, software decoding in headless Chromium, a killed `video-pipe`) and the RFB pause's numbers are in [the measurements](../../research/design-doc-measurements.md#beanjar-web).
+Measured 2026-10-25 on the x86 PC (WSL, TCG), W22O webOS 23 (`w22o-number1`) at 1280x720, headless
+Chromium 156 on `http://127.0.0.1` (a secure context), 15 s per mode:
+
+- The home screen navigated with the remote (RIGHT, LEFT every 0.3 s): VNC at JPEG quality 3
+  received 0.87 Mbit/s at 31 RFB updates a second. H.264 (NVENC, `avc1.4D401F`, 6 Mbit/s cap)
+  drew 20 frames a second from 0.20 Mbit/s, while noVNC's RFB stream at quality 0 still took
+  0.63 Mbit/s underneath (before the pause below).
+- A still screen re-encoded once a second: about 60 bytes a unit (0.5 kbit/s).
+- Headless Chromium decoded in software: `VideoDecoder.isConfigSupported` with
+  `hardwareAcceleration: "prefer-hardware"` said no. Every unit received was decoded and drawn.
+- The two pictures look alike; H.264 at constant quality 23 is a little sharper than JPEG
+  quality 3 around text.
+- A `video-pipe` killed under the page: the notice "H.264 stopped (beanjar failed): back to VNC",
+  the picture back on noVNC at quality 3. On `http://lan.test` (a host name mapped to 127.0.0.1,
+  not a secure context) the H.264 choice is disabled with "WebCodecs needs a secure context".
+
+The RFB pause, measured 2026-10-25 the same way (no other client), with YouTube open in the TV's
+browser and RIGHT, LEFT every 0.3 s, 15 s per run: in H.264 mode noVNC's RFB socket took 253, 199
+and 288 kbit/s before (at quality 0) and 0 bytes in each of three runs after, H.264 drawing 11 to
+13 frames a second either way; VNC alone at quality 3 took 315 kbit/s. A `video-pipe` killed after
+8 s, and after 60 s, of H.264: the notice, 484 kB (the whole screen at quality 3) in the first
+second, then about 230 to 315 kbit/s as in VNC mode; noVNC never disconnected.
 
 ## Packaging
 
@@ -689,11 +796,14 @@ and `/usr/bin/beanjar-web`, depending on `beanjar (= <version>)` (the pipes and 
 from the PATH; from the checkout, `host/web/bin/beanjar-web` runs the checkout's manager
 (`host/core`), and `--beanjar COMMAND` overrides either.
 
-## Not supported, by design
+## Not in version 1
 
+- Several servers as units, or another unit name than `beanjar-web` (besides the tests'
+  `BEANJAR_WEB_UNIT`); making a certificate.
 - A volume slider: the speaker is on or off; the TV's own volume keys set the level.
 - A/V sync compensation for the browser's buffer: the media audio is mixed against the VM's clock
   as heard at beanjar-vnc, so the page plays it after the adaptive jitter buffer and browser output delay.
+- The status bar's numbers (CPU, disk, network) of the GTK viewer.
 - The same VM in the GTK viewer and the web at once: both front ends take QEMU's single-client
   chardevs. Several browsers on the same VM share beanjar-vnc (`shared`).
 - With `--native-cursor` and a neatvnc without VMware's alpha cursor, noVNC shows LG's cursor with
@@ -703,10 +813,133 @@ from the PATH; from the checkout, `host/web/bin/beanjar-web` runs the checkout's
 
 ## Tests
 
-The tests are `tests/integration/web/` (`check-web.py` and `check-viewer.py` against beanjar-vnc and
-fake-qemu with `tests/fakes/fake-beanjar.py` as the manager, headless Chromium for the page;
-`check-mitm.py` against a real mitmweb), `tests/unit/web/` (`test_hosts.py` for `--hosts`,
-`test_mitm.py` for the inspector route) and `tests/unit/manager/test_remote.py`'s pipe and `mitm` cases. Each
-file's docstring says what it checks and what makes it skip.
+- `check-vnc` (`tests/integration/vnc/check-vnc.py`): the local socket (None alone, mode 0600, a frame, a key)
+  and `Display1.Ir` (edges in fake-qemu's IR log, a code over 255 refused, a held button released
+  when its client leaves the bus).
+- `check-vnc-pipe` (`tests/integration/vnc/check-pipe.py`): `vnc_pipe`, `audio_pipe` (both formats, fake-qemu's
+  tone decoded), `remote_pipe`, `press` and the layout (`host/core/beanjar/display/pipe.py`) on a
+  stand-in VM over fake-qemu and beanjar-vnc.
+- `test_remote.py`'s `test_pipes`: `vnc pipe`, `vnc audio-pipe` and `remote pipe` of `HOST/NAME`
+  run there with this process's stdio; `remote press` and `remote layout` are forwarded.
+- `check-vnc-video` (`tests/integration/vnc/check-video.py`): the video socket ([vnc](vnc.md#tests)); and
+  `check-vnc-pipe`'s `video_pipe` (the header and a keyframe first).
+- `check-web` (`tests/integration/web/check-web.py`): beanjar-web with an aiohttp client against beanjar-vnc and
+  fake-qemu, the manager stood in by `tests/fakes/fake-beanjar.py` (whose pipes are the manager's
+  code): the token and its cookie, the token file (0600, the same token at the next run, the
+  plain-HTTP warning on a host name), the password mode (the login page, a wrong password refused
+  a second later, the right one opening the list and the three WebSockets, Log Out), `none` on
+  127.0.0.1 and refused on 0.0.0.0, HTTPS with a self-signed certificate made by the test (skipped
+  without openssl), and `start`/`status`/`stop` as a unit of the test's own name (skipped without a
+  working `systemctl --user`); the list, VNC started or refused, an RFB handshake and a frame
+  through `/rfb`, a cross-origin WebSocket refused, IR edges and a release at close through
+  `/remote`, fake-qemu's tone through `/audio` as PCM and as Opus (decoded with libopus) and
+  another format refused, the x264 stream through `/video?bitrate=800` (the header, a keyframe
+  first, decoded by ffmpeg to fake-qemu's picture) and bitrates out of range refused, the RFB
+  pause (fake-qemu `--animate`; a client that asks for updates as noVNC does, with and without
+  continuous updates: no update in 3 s while its page's `/video` plays, a key and a pointer move
+  reaching fake-qemu meanwhile, beanjar-vnc's `RFB client paused` and `resumed` lines with the
+  same `vnc_feeds` (no frame fed to neatvnc) while the video went on, the whole screen within
+  0.5 s of the video's end (with update requests the second update: the one asked before the pause
+  is answered first) and updates after it, another page's video ignored, the marker over
+  beanjar-vnc's TCP listener doing nothing, a bad page id refused), `layout.json` equal to `remote_layouts.as_json`, a 1280x720 screenshot,
+  the pages, noVNC and the icons served, and a clean SIGTERM.
+  `check-viewer` adds headless Chromium against the same fake display and manager: actual audio
+  playback counters and H.264 frames, RFB dropped while media are playing, no media retry until
+  reconnect, audio-only and video-only recovery with RFB retained, and an idle WebSocket's server
+  ping/pong; and the phone lite remote in portrait and landscape: shown by default, every key at
+  least 48 px, a touch on Home and Up sending their IR codes down and up (fake-qemu's input log),
+  the Remote button collapsing (portrait) or hiding (landscape) it and opening it, remembered;
+  both slides frozen halfway with the picture centred in the space left, ending in the state's own
+  layout, and none with reduced motion; in portrait black pixels just outside the sheet's rounded
+  corners open and collapsed, a 21 px peek, a grip with one indicator that is no button, has no
+  name and is outside the tab order, its touch area 27 px above the collapsed sheet (the picture
+  just beyond) and the gap under it open, and touch drags on it either way (the sheet and the
+  picture follow; a short one springs back, a long one and a flick settle it), a tap, and Enter and
+  Space on the Remote button (which carries `aria-expanded`). For a VM with a touch screen, a finger on the picture sends MultiTouch begin, move and end in slot 0 and no mouse press; with the Mouse toggle on, a click on the turned picture is a tap at the panel's own pixels, the choice, made in the Remote button's menu, survives a reload, a drag on the upright picture is a swipe (begin, moves, end in one slot, no mouse press), hovering sends nothing, the right button stays the pointer's (at the spot clicked), and toggled back a click is the pointer's left button again. For a set that turns (the fake VM made portrait, its rotation 90), the picture is turned 270 degrees, a finger and a click on it reach the panel's own pixels, the list's preview is turned 270 clockwise inside its box for rotation 90 and not at 0, and Portrait in More toggles 90 to 0, 0 to 270 and 270 to 0 with its `aria-checked` following. It prints counters and state assertions without judging screenshots, and skips if
+  Chromium or python3-aiohttp is unavailable.
+  Start/stop tests change fake-manager state files only: local and remote success, prompt 202
+  while held pending, duplicate start/stop refused without another manager invocation, state
+  changes in `/api/vms`, memory/limit/already-running refusals as 409 with their messages,
+  successful stop fallback diagnostics, GET and invalid names refused, cross-site POSTs refused
+  in token/password/none modes (also VNC, login and logout), authentication, a pending CLI ended
+  at shutdown, and a restart returning to the manager's state without stale operation metadata.
+  Thumbnail tests verify that Starting cards and a Running VM without beanjar-vnc never invoke
+  screenshot, that an Off VM gets its kept thumbnail (`screenshot --last`) or 204, and that
+  concurrent plus repeated preview requests share one 384×216 capture and the page's list.
+  Four stale requests must return within 0.5 s while capture is deliberately held; the completed
+  refresh publishes a changed fake-display picture. A failed refresh preserves the last PNG,
+  Off results are fetched only once, a new ineligible state returns 204, and shutdown reaps a
+  held background capture's CLI process.
+  Reverse proxy tests cover forwarded HTTPS with public Host and with a Host override,
+  matching POST/RFB Origins and mismatches in all authentication modes, Secure/HttpOnly/Strict
+  token and password cookies, and IPv4/IPv6 non-loopback headers ignored by the origin helper.
+  Two-viewer tests use distinct shared RFB WebSockets against the same fake display. For both
+  incremental requests and continuous updates, they measure two-second windows with A alone,
+  B connecting, B requesting a smaller desktop, B disconnecting/reconnecting, then A
+  disconnecting/reconnecting. Each live client must receive at least five pixel updates per
+  window with no gap over one second, remain connected, and retain the configured geometry.
+  Counts, maximum gaps and the resize response are printed; all readers and sockets are closed
+  at the end. These are RFB picture checks, not two-browser audio/H.264 tests.
+- `test_hosts.py` (`tests/unit/web/`): `--hosts` with the manager stood in: the list asks only the
+  named hosts (`list --host`) and shows only their VMs, one failing host left out and all failing
+  a 502; every route of the route table naming a host (and each WebSocket's handshake) refused with
+  403 for `local`, another configured host and an unknown one, with no `beanjar` command run, while
+  the allowed host passes; an unknown, malformed, empty or repeated `--hosts` exit status 2 for
+  `serve`, `start` and `enable` (no unit made); `local` alone asks nothing; and without `--hosts`
+  one `list --json` and no route refused. `test_unit.py` checks that `start` and `enable` put
+  `--hosts` in the unit's command line and that `status` prints it.
+- `test_mitm.py` (`tests/unit/web/`): the inspector route against a stand-in mitmweb with 12.2.3's
+  login and XSRF rules and a stand-in manager whose `mitm connect` is a real process: no inspector
+  route on the main origin, whatever its session; the main origin refusing a same-site fetch, a
+  framed page, a POST and a WebSocket from the inspector's origin, but not a page opened there;
+  the inspector origin serving nothing else, taking no main session cookie, passing neither it nor
+  its grant to mitmweb; the grant from `inspector.json` exchanged for its cookie (`HttpOnly`,
+  `SameSite=Strict`, the VM's path), another VM's grant and a missing one refused; the main
+  token and `--hosts` before anything runs; a VM without mitm and a stopped one 409 with the manager's
+  message, an inspector that does not answer 502 after a second `mitm connect`, failures not
+  kept; the page, the API with its query as sent, the script's two `/flows/dump` made relative and
+  another script untouched; the password checked once, the Bearer on every request, no
+  `beanjar_web` cookie or `Origin` upstream, no `mitmproxy-auth` cookie to the browser; `/updates`
+  both ways and its XSRF cookie under the prefix, a PUT with it accepted and without it refused
+  by mitmweb, a cross-origin PUT and WebSocket refused here; a VM restart (new password, cookies
+  void) answered after one new `mitm connect`; `/mitm` redirected; `inspector.json`; one `mitm
+  connect` kept while a WebSocket is open, ended when idle and at shutdown, no process left.
+  `test_hosts.py` walks the new routes (`*` methods as GET and PUT) and the `/mitm/updates`
+  handshake. `test_remote.py`'s `MitmConnectTest`: `mitm connect HOST/NAME` asks the host once,
+  forwards `127.0.0.1:PORT` to the VM's address (`local_url` with link lan) on the shared
+  connection while it holds, prints the URL and password, cancels at the end and on SIGTERM;
+  refusals (no mitm, not running, not ready, a bad or older answer) add no forward; a killed run's
+  forward is cancelled by the next. `MitmShowTest`: `mitm show`'s fields and the password only
+  with `--password`; a local `mitm connect` at the VM's own address.
+- `check-mitm` (`tests/integration/web/check-mitm.py`): the same route against the real mitmweb
+  (the user's own, as `mitmtool.py` finds it; skipped without one of 12.0.1 or newer) run with `mitm_addon.py`'s password as
+  a regular proxy on loopback: the page and its assets, File > Save rewritten twice, `/options`
+  read and set with the XSRF cookie from `/updates`, a request through the proxy arriving over
+  `/updates` and in `/flows`; and headless Chromium (skipped without it) showing that flow in the
+  page's list, every request and the WebSocket under the prefix, no script error.
+- `test_installed.py`'s `test_web_package`: the package's dependencies and tree.
 
-Dated measurements are in [web viewer checks](../../research/web-viewer-checks.md).
+Measured 2026-10-28 on the x86 PC with fake-qemu `--animate`, beanjar-vnc and neatvnc 0.9.1:
+both clients received 60–62 pixel updates in each two-second window, with a maximum observed
+gap of 0.053 s, across both clients' connects, disconnects and reconnects. Requesting a 320×180
+desktop returned ExtendedDesktopSize reason 1/status 1 (administratively prohibited); both
+clients and their reconnect handshakes stayed at the configured 640×360. The web viewer sets
+`scaleViewport=true` and `resizeSession=false`: resizing a browser window scales its picture
+locally. The protocol resize probe verifies that even a client explicitly requesting another
+desktop size does not resize the other stream in the current server.
+
+Measured 2026-10-24 on the x86 PC (WSL, TCG), WT1H afro (`default`), with headless Chromium driven
+over the DevTools protocol: the viewer page connected through `vnc pipe` and showed Live TV's
+"No Signal" screen at 1280x720, scaled into the page; the popup opened with the normal remote. A
+press of the popup's HOME brought up the launcher bar (Premium, My Programmes, LiveTV, Web Browser,
+...), and RIGHT in Live TV opened its side panel ("Programmes"), each seen in `beanjar screenshot`.
+
+Measured 2026-10-25 on the x86 PC (WSL, TCG), WT1H afro (`default`), the guest playing
+`speaker-test -t sine -f 1000` (through `beanjar ares-shell`): 12 s from `beanjar vnc audio-pipe`
+as PCM and as Opus, decoded to WAV, each had a 1000.0 Hz peak at -42.3 dBFS RMS (-39 dBFS peak;
+the guest's master volume was low); the longest silence inside was speaker-test's channel switch.
+Headless Chromium 156 (`--disable-audio-output`, a fake sink that pulls in real time) on
+`http://127.0.0.1`: a click on the speaker turned it to "Sound on: Opus (WebCodecs)"; in 12 s 596
+packets were decoded to 572160 frames and the worklet played 568448 with no underrun and no skip.
+With `AudioDecoder` removed before the page loads (as on a LAN address) it took PCM: 284640 frames
+in 6 s, no underrun.

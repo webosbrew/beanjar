@@ -17,10 +17,10 @@ import sys
 import tempfile
 
 CASES = (
-    ("no [beanjar] record", 'platform = "webOS"\ntitle = "webOS 4.5"\n'),
+    ("no [beanjar] record", 'platform = "webOS"\nversion = "4.5"\n'),
     (
         "another minor",
-        'title = "webOS 4.5"\n\n[beanjar]\nhost_version = "0.99.0"\nguest_version = "0.98.3"\n',
+        'version = "4.5"\n\n[beanjar]\nhost_version = "0.99.0"\nguest_version = "0.98.3"\n',
     ),
     ("unknown versions", '[beanjar]\nhost_version = "unknown"\nguest_version = "unknown"\n'),
 )

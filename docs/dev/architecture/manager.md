@@ -1,5 +1,4 @@
 # VM manager and host runtime
-<!-- covers: host/core/beanjar/vm/** host/core/beanjar/runtime/** host/core/beanjar/cli/** host/scripts/vm-launcher -->
 
 Beanjar manages stock webOS, NetCast and SimpleSmart VMs. The Python package in
 `host/core/beanjar` owns VM configuration and the host runtime; `host/scripts/vm-launcher` is the
@@ -88,11 +87,16 @@ closed until the work ends (so a closed dialog never leaves the settings saved w
 unprepared), and a failure is shown in Settings (the settings stay saved; a start prepares again). Shared per-firmware caches stay
 where they were: the VM's `FW_CACHE` (the pak digests and the original map) and the host's LLS cache.
 
-A start only reads it. Its record names the inputs it was made from and the size and mtime of each
-file it came from (`board/prepare.py`), so checking costs a few stats and no firmware read. A record
-that is missing or stale is made again at the start, which says so and why: the checkout's
-development and regress VMs have no create step, and an update of the tree changes every VM's inputs
-at once, so failing would only move the same work behind a manual command.
+A start only reads it. Its record names what it was made from: the inputs (the module's version,
+the firmware directory, the target, the broadcast standard, the serial, the debug mode and a digest
+of the target's table rows), and the size and mtime of each file it came from (every pak, the
+board's `board.cmdline`, the LLS probe and, where the firmware's LLS is a nyx module, the guest
+kernel, initramfs and `lgemu.ko` it runs under; the derived-parameter helpers). Checking that
+costs a few stats and no firmware read. A record that is missing or stale is made again at the
+start, which says so and why (`prepared board data made with another serial: preparing it
+again`): the checkout's development and regress VMs have no create step, and an update of the
+tree changes every VM's inputs at once, so failing would only move the same work behind a manual
+command.
 
 On an RK3399 board with the firmware on NFS this moved about 17 s of a first start (the LLS key's
 extraction 10.5 s, the generators 2.6 s, the partition map's digest 1.6 s) to `beanjar create`.
@@ -123,15 +127,20 @@ namespace of its own).
   and the taking of the start lock happen under `<library>/.admission.lock`, so two starts at
   the same moment cannot both be admitted on the same free memory. Otherwise it refuses and says
   how much is needed, available and claimed; the GUI greys Start with that reason as its tooltip.
-- **How many at once.** `max_running` in this machine's config (`beanjar host config set
-  max_running=N`; unset, no limit) caps the VMs running on the host, since they share its CPU, GPU
-  and memory (four GL VMs at once on the PC left services unstarted). Every unit up in the
-  `beanjar.slice` tree counts (`vmunits.vm_units`), the development VMs' and the regress harness's
-  too; a VM run by the process-session fallback has no unit and is not counted. A start beyond the
-  limit is refused before anything changes, and the VM being started is not counted, so a restart
-  needs no free place. The launcher asks again under `.running.lock` and holds it until
-  `systemd-run` has made the unit, so two starts at once cannot both take the last place; only that
-  second check is locked, not a guest build or a boot.
+- **How many at once.** `max_running` in this machine's `$XDG_CONFIG_HOME/beanjar/config.toml`
+  (`beanjar host config set max_running=N`; unset, no limit) caps the VMs running on the host,
+  since they share its CPU, GPU and memory (four GL VMs at once on the PC left services
+  unstarted). Every unit up in the `beanjar.slice` tree counts (`vmunits.vm_units`): every library's,
+  the development VMs' and the regress harness's. A VM run by the process-session fallback (no user
+  systemd) has no unit and is not counted. A start beyond the limit (`Library.start` for the CLI
+  and the GUI, `vm-launcher start` with or without `--dir`) is refused before anything changes:
+  no QEMU, no helpers, no start lock, no identity or development VM made. The message names the
+  running VMs and the limit, and gives the command that raises it; the GUI greys Start with it as
+  the tooltip. The VM being started is not counted, so a restart of one that runs needs no free
+  place. Races: the launcher asks again under `.running.lock` (`fcntl.flock`, beside the setting)
+  and holds it until `systemd-run` has made the unit, so the next start's count includes it; two
+  starts at once cannot both take the last place. Only that second check is locked: the early ones
+  give the refusal before anything changes, and the lock is not held across a guest build or a boot.
 - **Resources.** Each VM's unit has `CPUWeight=50` (the host's own processes, at the default
   100, come first under contention) and, under KVM only, `MemoryHigh` at its RAM and the headroom: above it the
   kernel reclaims and throttles the unit instead of OOM-killing QEMU as `MemoryMax` would. Under
@@ -205,10 +214,16 @@ line on the host's section, and the viewer prints it instead of opening. Within 
 commit drift warning above still applies. There are no fallbacks for older hosts: a host is
 updated instead.
 
-`tests/contract/` pins each of these interfaces with a fixture per item, and `manifest.json` holds
-`PROTOCOL` and a hash of the fixtures. To change an interface: change the code and its fixture, bump
-`compat.PROTOCOL`, and update the manifest (`python3 tests/contract/manifest.py --update`), all in
-one commit; the manifest test fails until all three agree. The suite runs with the unit tier
+`tests/contract/` pins each of these interfaces: a fixture per item in `fixtures/` (JSON samples of
+what the host prints, the forwarded argv, request lines, header bytes, the remote line transcript
+both ways, the socket names, the upload path), tests that today's code produces and accepts exactly
+those shapes on both sides (`test_*.py` for the Python ones, `check-streams.c` for beanjar-vnc's and
+the viewer core's bytes), and `manifest.json`, which holds `PROTOCOL` and a hash of the fixtures. To
+change an interface: change the code and its fixture, bump `compat.PROTOCOL`, and update the manifest
+(`python3 tests/contract/manifest.py --update`), all in one commit; the manifest test fails until all
+three agree. `tests/contract/test_loopback.py` runs a whole session between two fixture worlds on
+this machine (`tests/lib/world.py`) through a stand-in `ssh` (`tests/fakes/fake-ssh`), feeding the
+viewer core's remote mode, the protocol mismatch included. Meson runs the suite with the unit tier
 (`meson test -C build/host --suite contract`).
 
 `list` merges the machines' rows (a failing host is a warning, not a failure). A VM is `NAME`
@@ -219,31 +234,44 @@ a third without the third's VMs appearing twice. `viewer open HOST/NAME` opens t
 machine, which takes the VM's picture, sound and input through that host's `vnc video-pipe`, `vnc
 audio-pipe`, `vnc pipe` and `remote pipe` over the same ssh ([viewer](viewer.md#a-vm-on-another-host));
 `viewer close HOST/NAME` closes it. `screenshot` makes the host print the PNG on stdout
-(`screenshot NAME -`) and writes it here. The GTK manager builds its `Library` for this machine's VMs and lists each registered host's after
-them, refreshed in a thread (`beanjar_ui/manager/hosts.py`); a remote VM is keyed `HOST/NAME`, its
-actions are the CLI with that name, and its Summary is `list` and `show` rows, without the local
-tiles, picture, inspector and files. The list's search and filters are `beanjar_ui/manager/filters.py`,
-without GTK. The choices are the session's only: the manager keeps no UI state (the library's
-`config.toml` holds library settings such as `auto_reconnect`, not window state). Commands that need a file or directory of the machine they run on (`create`, `key model
+(`screenshot NAME -`) and writes it here. The GTK manager builds its `Library` for this machine's VMs and
+lists each registered host's after them: one `list --host HOST --json` per host in turn, in a
+thread every 10 seconds and after an action (`beanjar_ui/manager/hosts.py`), a host that fails
+being a warning line under its name; a remote VM is keyed `HOST/NAME` in the window, its actions
+are the CLI with that name (Operation subprocesses) and its Summary is `list` and `show` rows,
+without the local tiles, picture, inspector and files. The list's search and filters (search bar,
+Machine and State choices of the funnel button) are `beanjar_ui/manager/filters.py`, without GTK:
+a `Filter` and `visible()` say whether an entry (a VM, or a host's note) shows, as an AND of the
+search words against name, firmware label and platform text, the machine and the state (a
+warning note follows the Machine choice alone; a note that stands for rows needs the search and
+state to be off). The window applies it as a `Gtk.CustomFilter` of a `Gtk.FilterListModel` between
+the store and the list, so the store's indexes stay the refresh's own; the 10 s host refresh and
+each VM refresh apply it again while a filter is set. A selected VM that a filter hides is
+deselected (the Summary shows its empty state) and selected again once it shows. The choices are
+the session's only: the manager keeps no UI state (the library's `config.toml` holds library
+settings such as `auto_reconnect`, not window state). Commands that need a file or directory of the machine they run on (`create`, `key model
 install`, the viewer) stay local. The ares tools (`beanjar ares-TOOL -d NAME`, `beanjar/access/ares.py`)
 always run on this machine, with `HOME` a private directory whose device lists name that VM alone;
 a remote VM is reached through an `ssh -L` forward of its developer-mode port, made for the one
 command, with its developer key read from the host, so only this machine needs the tools and path
-arguments stay local. USB devices follow the same split (`beanjar/devices/usb.py`): the hot-plug runs on the VM's host, and
-`usbredirect` runs where the device is, reaching the VM's usbredir unix socket through a relay (local)
-or an `ssh -L` forward of the shared connection (remote). `io usb attach --image FILE` makes a disk
-image of the VM's host a USB stick, never copied, as the guest writes to it. `io usb gamepad attach`
-is the exception to the split: the virtual pad (`host/helpers/virtpad`) runs on the VM's host and
-stays after the command, so that `io usb gamepad press` can reach it later. A hot-plugged device is
-the running VM's, not a setting: a guest restart keeps it (`beanjar/runtime/lifecycle.py`), a new
-start of the VM drops it.
+arguments stay local. USB devices follow the same split (`beanjar/devices/usb.py`): `io usb attach` on the
+VM's host hot-plugs a QEMU `usb-redir` device whose usbredir socket is a unix socket in the run
+directory, and `io usb attach`, where the device is, runs `usbredirect` against it through a relay
+(local) or an `ssh -L` forward of the shared connection to that socket (remote), and detaches at
+the end. `io usb attach --image FILE` makes a disk image a USB stick instead (`blockdev-add` and
+`usb-storage`); the image is a file of the VM's host, never copied, as the guest writes to it.
+`io usb gamepad attach` is the exception to the split: a virtual Xbox 360 pad
+(`beanjar/devices/gamepad.py`, `host/helpers/virtpad`) runs on the VM's host against the socket and stays
+after the command, so that `io usb gamepad press` can reach it later. A
+hot-plugged device is the running VM's, not a setting: a guest restart keeps it (the unit records
+it and puts it back on the new QEMU, `beanjar/runtime/lifecycle.py`), a new start of the VM drops it.
 See the [manager README](../../../host/core/README.md#several-machines).
 
 ## Identity and presentation
 
 VM identity is separate from firmware and state: [identity](identity.md) describes MAC/serial,
 SSH keys, model-key storage and the per-VM layer. The platform title comes from the resolved
-release (`webOS`, `NetCast`, or `SimpleSmart`), followed by its marketing version and, where LG's release number differs, that in parentheses ("webOS 27 (12)", "webOS 4.5"), only where a version is known. A release file states both as `marketing` (what LG sells it as) and `release` (the major of the firmware's `etc/starfish-release`), together or neither; they are for display, and logic keys on the codename.
+release (`webOS`, `NetCast`, or `SimpleSmart`), with a marketing version only where known.
 
 The GTK manager and [viewer](viewer.md) use generated layouts from the host build. Core
 configuration and runtime operations remain usable through the CLI without GTK.

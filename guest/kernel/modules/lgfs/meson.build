@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 # lgfs.ko, LG's filesystem names (tfat, tntfs, ntfs) on the kernel's vfat and ntfs3 (lgfs.c): built as
-# lgemu.ko is (docs/dev/architecture/build-and-boot.md, "Kernel module lgemu"), but loaded with the kernel's own
+# lgemu.ko is (docs/dev/guides/build.md, "Kernel module lgemu"), but loaded with the kernel's own
 # peripheral modules: the kernel target's modules tree with it in extra/ and depmod run again
 # (guest/kernel/meson.build, peripheral_modules), so /init's modprobe finds it when boot.conf's
 # PERIPHERAL_MODULES names it. Published as build/lgfs.ko too.

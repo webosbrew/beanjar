@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""A qemu-user VM's swap in host RAM (docs/dev/architecture/qemu-user-bridge.md, "The setting").
+"""A qemu-user VM's swap in host RAM (docs/dev/architecture/qemu-user-bridge.md, "Memory").
 
 Under qemu-user every 32-bit process carries a qemu-arm of its own, and most of that (its
 translated-code buffer above all) is touched once and then left cold. The guest gets a swap disk

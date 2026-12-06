@@ -88,3 +88,26 @@ if x86_64_kernel
   published += [['file', initramfs_x86_64[1].full_path(), 'x86_64/initramfs.cpio.gz']]
   publish_depends += initramfs_x86_64
 endif
+
+# The bare-metal ROCK Pi 4A kernel's initramfs, build/rk3399/initramfs.cpio.gz (guest/kernel/meson.build,
+# rk3399_kernel): the same list, rootfs/, busybox and programs as the guest's (the same arm64), with the
+# kernel modules built against that kernel.
+if rk3399_kernel
+  initramfs_rk3399_args = initramfs_args
+  foreach name, ko : rk3399_ko
+    if name != 'lgfs'   # in KERNEL_MODULES' extra/
+      initramfs_rk3399_args += ['--var', name.to_upper().replace('-', '_') + '_KO', ko]
+    endif
+  endforeach
+  initramfs_rk3399_args += ['--var', 'KERNEL_MODULES', rk3399_peripheral_modules]
+  initramfs_rk3399 = custom_target('initramfs-rk3399',
+    input: 'initramfs.list',
+    output: ['initramfs-rk3399.list', 'initramfs-rk3399.cpio.gz'],
+    depfile: 'initramfs-rk3399.d',
+    command: [python, initramfs_py, '--list', '@INPUT@', '--src', meson.current_source_dir() / 'rootfs',
+              '--out-list', '@OUTPUT0@', '--cpio', '@OUTPUT1@', '--depfile', '@DEPFILE@',
+              '--gen-init-cpio', gen_init_cpio, '--gzip', gzip] + initramfs_rk3399_args,
+    build_by_default: true)
+  published += [['file', initramfs_rk3399[1].full_path(), 'rk3399/initramfs.cpio.gz']]
+  publish_depends += initramfs_rk3399
+endif

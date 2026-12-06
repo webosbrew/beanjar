@@ -853,7 +853,7 @@ def tee_of(fw, pak_order, target):
 
 
 AUDIO_METHODS = ("getVolume", "setMuted", "volumeUp", "volumeDown")
-# Chromium's libcbe.so: in usr/lib, from webOS 27 (spacebuns) in the com.palm.webruntime package
+# Chromium's libcbe.so: in usr/lib, from webOS 12 (spacebuns) in the com.palm.webruntime package
 CBE = ("usr/lib/libcbe.so", "usr/palm/services/com.palm.webruntime/lib/libcbe.so")
 WEB_ENGINES = CBE + ("usr/lib/libQt5WebKit.so.5",)
 WEBAUDIO = b"AudioContext"
@@ -1037,7 +1037,7 @@ def alsa_of(fw):
 # from the elements the stock pipeline builds: gst-omx's codec sections in /etc/xdg/gstomx.conf (MStar, Realtek), else LG's decoder
 # bin's sink pad caps (vdecsink on h13/m14, omx_lxvideodec on m16p, lxvideodec on o22) and its
 # audio decoder's (adecsink, audio_dec, lgaudiodec on o22, lxaudiodec on o20n and e60n); where umediaserver has a codec
-# capability table, it must list the codec too. From webOS 23 on (release 8), Realtek's sections carry the
+# capability table, it must list the codec too. From webOS 8 on, Realtek's sections carry the
 # decoder instance (omxh264dec1); MediaTek's (W15L) carry the vendor after "omx" (omxmtkh264dec,
 # omxmtkaacdec: VENDOR_SECTION). AV1 is keyed by the host's decoder for it, libdav1d.
 GSTOMX_CONF = "etc/xdg/gstomx.conf"
@@ -1753,7 +1753,7 @@ def process_of(fw, pak, app_dir, main):
     return dict(name=names[0], source=f"{pak}:/{app_dir}/{main}: exec .../{names[0]}")
 
 
-# The input apps' (Live TV's, HDMI's) no-signal screen of webOS 26: with the general setting
+# The input apps' (Live TV's, HDMI's) no-signal screen of webOS 11: with the general setting
 # noSignalScreenSaver "on" (defaultSettings.json), inputcommon's NoSignalPhotoModel shows photos and
 # hides the "No Signal" popup (Screensaver.qml: the popup only while !isPhotoRunning), the photos
 # those ScreensaverPhotoList.js names: the OLED list in the apps partition's factory gallery
@@ -2194,12 +2194,10 @@ def target_row(target, fw_name, fw_dir):
     for cid, (present, src) in nyx_rows(fw, pak_order).items():
         checks[cid] = dict(present=present, source=src)
         if cid in tvsuite.DESIGN_ABSENT:
-            # expected not available whatever the module does: no adapter in the emulator (the Wi-Fi
-            # one only where the VM has no radio: the run decides, tvsuite.judge_luna)
-            reason = (
-                tvsuite.DESIGN_REASON_WIFI if cid == tvsuite.WIFI_ADDR else tvsuite.DESIGN_REASON
+            # expected not available whatever the module does: no adapter in the emulator
+            checks[cid] = dict(
+                present=False, design=True, source=f"{tvsuite.DESIGN_REASON} ({src})"
             )
-            checks[cid] = dict(present=False, design=True, source=f"{reason} ({src})")
     # the firmware's model_id.json; a firmware before it (jhericurl) names it only in its paks
     broadcast = targets.firmware_broadcast(fw_dir) or targets.broadcast_of_paks(list(fw.paks))
     return dict(

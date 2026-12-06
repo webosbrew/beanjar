@@ -223,64 +223,6 @@ def test_configure_hwdec(broken_vm):
     assert "hwdec" not in lib.vm("tv").config
 
 
-def test_configure_unset_enum_keys(broken_vm):
-    """config unset (an empty value) removes every enum key that has a default, so the default
-    applies, instead of validating the empty value against the enum."""
-    lib, toml = broken_vm
-    values = {
-        "userland": "qemu-user",
-        "guest_kernel": "x86-64",
-        "gpu": "virtio-gpu-gl",
-        "hwdec": "none",
-    }
-    for key in values:
-        assert settings.SETTING_HELP[key][3]
-    for key, value in values.items():
-        lib.configure("tv", prepare=False, **{key: value})
-        assert key in lib.vm("tv").config
-        lib.configure("tv", prepare=False, **{key: ""})
-        assert key not in lib.vm("tv").config
-        assert f"{key} =" not in toml.read_text()
-
-
-def enum_keys_with_default():
-    """The keys of the settings table whose values are a fixed list of words and that have a
-    default to unset to. broadcast is left out: it needs a firmware with a board for the value."""
-    keys = []
-    for key, (values, _default, _what, unset) in settings.SETTING_HELP.items():
-        words = values.split("|")
-        if unset and len(words) > 1 and all(w.replace("-", "").isalnum() for w in words):
-            if key != "broadcast":
-                keys.append(key)
-    return keys
-
-
-def test_enum_keys_found():
-    """The table walk finds the keys that were once missed, so it is not silently empty."""
-    assert {"userland", "guest_kernel", "gpu", "hwdec", "debug_mode", "lg_services"} <= set(
-        enum_keys_with_default()
-    )
-
-
-@pytest.mark.parametrize("key", enum_keys_with_default())
-def test_configure_unset_resets_every_enum_key(broken_vm, key):
-    """Every enum key with a default: set to a value other than the default, config unset (an
-    empty value) removes the key from vm.toml, and unsetting again changes nothing."""
-    lib, toml = broken_vm
-    values, default, _what, unset = settings.SETTING_HELP[key]
-    value = next(w for w in values.split("|") if w not in (default, unset))
-    lib.configure("tv", prepare=False, **{key: value})
-    assert lib.vm("tv").config[key] == value
-    assert f"{key} =" in toml.read_text()
-    lib.configure("tv", prepare=False, **{key: ""})
-    assert key not in lib.vm("tv").config
-    assert f"{key} =" not in toml.read_text()
-    once = toml.read_text()
-    lib.configure("tv", prepare=False, **{key: ""})
-    assert toml.read_text() == once
-    assert key not in lib.vm("tv").config
-
-
 def test_tv_volume(path):
     """audio.tv_volume: follow (the default, not a launcher variable) or ignore."""
     base_doc = {"firmware": {"directory": "firmware"}}

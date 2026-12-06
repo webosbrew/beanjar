@@ -1,6 +1,0 @@
-# Words for the guest kernel's command line (share.kernel_args): queue's display as a set's, the
-# same as spacebuns' (../../../../native-tv-rootfs). One virtio scanout whose connector is a TV
-# connector (guest kernel patch 0020) and whose CRTC has an overlay plane (patch 0028); LG's
-# drm-backend copies the connector into a second head, TV-2, and gives that output the overlay plane
-# (docs/research/graphics/compositors.md, "Spacebuns outputs on a set").
-virtio_gpu.tv_connector=1 virtio_gpu.overlay_plane=1

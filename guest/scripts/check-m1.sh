@@ -28,7 +28,7 @@
 # which the launcher saves to the saved logs (build/logs/LOGNAME for the checkout VM).
 # TIME_SCALE (default 1; 4 under TCG, from tests/regress/guest.sh) stretches each call's limit.
 scale=${TIME_SCALE:-1}
-# busybox's timeout takes -t on the older firmwares (before busybox 1.30), the plain number from webOS 22 (release 7)
+# busybox's timeout takes -t on the older firmwares (before busybox 1.30), the plain number from webOS 7
 if timeout -t 1 true 2>/dev/null; then T="timeout -t"; else T="timeout"; fi
 t() { echo "### $*"; $T $((20 * scale)) "$@" 2>&1 | head -c 1200; echo; }
 fail=0

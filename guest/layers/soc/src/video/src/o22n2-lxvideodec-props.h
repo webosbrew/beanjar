@@ -4,7 +4,7 @@
  * GeneratingVideoHash; W22O queue (26) adds enable-corrupted-check-using-av1-order-hint. */
 enum {
     P_NONE, /* property ids start at 1 */
-#if LX_REL >= WEBOS_OMBRE
+#if LX_REL >= 24
     P_GENERATINGVIDEOHASH,
 #endif
     P_APP_TYPE,
@@ -15,7 +15,7 @@ enum {
     P_DISH_TRICK_IGNORE_RATE,
     P_DOLBY_VISION_LAYER,
     P_DPB_COMPRESS,
-#if LX_REL >= WEBOS_QUEUE
+#if LX_REL >= 26
     P_ENABLE_CORRUPTED_CHECK_USING_AV1_ORDER_HINT,
 #endif
     P_ENLARGE_MAX_LATENESS,
@@ -42,7 +42,7 @@ enum {
     N_PROPS = P_VDEC_MONOPOLIZE
 };
 static const struct prop_def props[N_PROPS] = {
-#if LX_REL >= WEBOS_OMBRE
+#if LX_REL >= 24
     {"GeneratingVideoHash", "GeneratingVideoHash", G_TYPE_UINT, 0, NULL, G_PARAM_READWRITE, NULL, 0,
      2147483647, TRUE},
 #endif
@@ -56,7 +56,7 @@ static const struct prop_def props[N_PROPS] = {
     {"dolby-vision-layer", "dolby-vision-layer", G_TYPE_STRING, 0, "none", G_PARAM_READWRITE, NULL,
      0, 0, FALSE},
     {"dpb-compress", "dpb-compress", G_TYPE_BOOLEAN, 1, NULL, G_PARAM_READWRITE, NULL, 0, 0, FALSE},
-#if LX_REL >= WEBOS_QUEUE
+#if LX_REL >= 26
     {"enable-corrupted-check-using-av1-order-hint", "enable-corrupted-check-using-av1-order-hint",
      G_TYPE_BOOLEAN, 0, NULL, G_PARAM_READWRITE, NULL, 0, 0, FALSE},
 #endif

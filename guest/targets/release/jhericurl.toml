@@ -13,8 +13,7 @@
 # 4G, 5G (scratch/w20l-model-values.md, measured with W20L's own generator).
 
 base = "goldilocks2"
-marketing = "5"
-release = "5"
+version = "5"
 init_system = "systemd"
 pmlog_mode = "preload-systemd"
 pmlog_job = "pm-log-daemon"

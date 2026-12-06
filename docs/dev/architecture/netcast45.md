@@ -1,5 +1,4 @@
 # NetCast 4.5 (LM14) on the emulator
-<!-- covers: guest/layers/netcast45/** guest/targets/lm14-netcast45.toml guest/targets/release/netcast45.toml -->
 
 LG's NetCast 4.5 is not webOS: BusyBox init, LG's process manager (procmgr) and one large
 application, RELEASE, drawing through LG's GX layer. The firmware here is LM14's US 04.11.18

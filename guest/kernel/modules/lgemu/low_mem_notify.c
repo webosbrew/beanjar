@@ -5,8 +5,7 @@
  * LG's kernel has it built in (mm/low-mem-notify.c, CONFIG_LOW_MEM_NOTIFY, after a Chromium OS
  * notifier). The version here is the WT1H kernel's (3.10.19-32.afro.6, read from its code: the
  * 2014 GPL source, linux-3.10-lg115x, is an earlier one without xreclaimable, ratio, zramswap and
- * force). docs/dev/architecture/build-and-boot.md, "Kernel module lgemu", has the whole account; in
- * short:
+ * force). docs/dev/guides/build.md, "Kernel module lgemu", has the whole account; in short:
  *
  * "Usable" memory, in pages, is
  *     free - reserved + free swap - swap cache - (zramswap ? free swap / 3 : 0)

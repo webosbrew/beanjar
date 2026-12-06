@@ -29,3 +29,5 @@ option('kernel_debug', type: 'boolean', value: false,
   description: 'the guest kernel with guest/kernel/configs/debug.config over the defconfig (KASAN, lockdep, kmemleak, KUnit): for a build directory of its own with its own publish_dir, never the published Image')
 option('x86_64_kernel', type: 'feature', value: 'auto',
   description: 'The experimental x86-64 guest kernel, its modules and initramfs (build/x86_64/; hardware.guest_kernel = "x86-64"), built with the build machine\'s own compiler; auto: on an x86-64 build machine, without kernel_debug')
+option('rk3399_kernel', type: 'feature', value: 'disabled',
+  description: 'The bare-metal ROCK Pi 4A (RK3399) kernel: the arm64 guest kernel with guest/kernel/configs/rk3399.config over its defconfig, its device tree, its modules and initramfs (build/rk3399/), for booting the guest without QEMU (scripts/botw/stage); off by default, never with kernel_debug')

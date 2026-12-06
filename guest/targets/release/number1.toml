@@ -2,8 +2,7 @@
 # Stock runtime preparation succeeds through the existing firmware-owned LLS interface.
 
 base = "mullet"
-marketing = "23"
-release = "8"
+version = "23"
 paks = [
     { file = "rootfs", serial = "rootfs", mount = "/" },
     { file = "bsppart", serial = "bsppart" },

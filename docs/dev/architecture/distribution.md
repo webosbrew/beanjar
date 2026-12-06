@@ -1,5 +1,4 @@
 # Distribution layout
-<!-- covers: packaging/** Formula/** -->
 
 Debian 13 packages for the Raspberry Pi (arm64) and x86_64 (amd64), below; on macOS, a Homebrew
 tap for the programs a VM needs from outside Beanjar ("macOS: the Homebrew tap").
@@ -39,9 +38,12 @@ Build the native host packages separately on Debian 13 arm64 and amd64.
 Beanjar ships its mitmproxy addon but no mitmproxy: the inspector runs the user's own
 (below).
 
-The lanes are arm64 and amd64 for `beanjar`, `beanjar-vnc` and `beanjar-qemu`, one shared guest build
-for `beanjar-guest` (identical input payload for both host lanes), and either lane for `beanjar-ui`
-and `beanjar-web` (`packaging/debian/build.py`, `packaging/debian/README.md`).
+| Build lane | Host artifacts |
+|---|---|
+| arm64 | `beanjar_*_arm64.deb`, `beanjar-vnc_*_arm64.deb`, `beanjar-qemu_*_arm64.deb` |
+| x86_64 / amd64 | `beanjar_*_amd64.deb`, `beanjar-vnc_*_amd64.deb`, `beanjar-qemu_*_amd64.deb` |
+| Shared guest build | `beanjar-guest_*_all.deb`, identical input payload for both host lanes |
+| Either lane | `beanjar-ui_*_all.deb`, `beanjar-web_*_all.deb` |
 
 The guest package's `all` designation describes host independence: its ARM guest
 binaries are the same data for both host architectures. Build that payload once
@@ -64,16 +66,62 @@ remain under `scripts/`.
 
 ## Installed paths
 
-The installed layout is whatever `packaging/debian/build.py` stages; the shape is: `/usr/bin` holds
-the user's commands, `/usr/lib/beanjar/` the Python packages, the viewer's native library, the
-private FFmpeg and neatvnc, the host helpers and `installation.toml` (version, commit and
-architecture, the installed-layout marker), `/usr/libexec/beanjar/` the host executables
-(launcher, headless viewer, media helper and the patched QEMU programs), and
-`/usr/share/beanjar/` the guest payload (`guest/`: kernel, initramfs, modules, `layers/`,
-`scripts/`, `boards/`, `targets/`, `binds.conf`, `installation.toml`), the patched QEMU's data and
-qemu-user's static qemu-arm per guest-kernel architecture (`qemu-user/<arch>/`). Each package owns
-its subtree and its documentation and component copyright notices under `/usr/share/doc/<package>/`;
-packages may share parent directories but never ship the same file.
+```text
+/usr/bin/
+  beanjar                         CLI with commands; without, the manager GUI (beanjar-ui)
+  beanjar-ui                      manager GUI
+  beanjar-viewer                  viewer entry point (headless without beanjar-ui)
+  beanjar-web                     web viewer
+
+/usr/lib/beanjar/
+  core/beanjar/                   the core package: VM library, CLI, host runtime
+  ui/beanjar_ui/                  the GTK windows: manager and viewer
+  web/beanjar_web/                the web viewer
+  viewer/                         the viewer's native shared library
+  ffmpeg/lib/                     the private FFmpeg (beanjar)
+  neatvnc/lib/                    the private neatvnc and aml (beanjar-vnc)
+  helpers/                        host Python runtime helpers and MITM addons
+  installation.toml               version, commit, architecture; installed-layout marker
+
+/usr/libexec/beanjar/
+  vm-launcher                     VM launcher
+  viewer-headless                 headless viewer helper
+  media-helper                    native media helper
+  qemu-system-aarch64             patched QEMU (beanjar-qemu)
+  qemu-system-x86_64              the x86-64 guest kernel's, amd64 only (beanjar-qemu)
+  vhost-user-gpu                  its GPU process (beanjar-qemu)
+
+/usr/share/beanjar/
+  ui/                             compiled manager and viewer GResources
+  guest/
+    Image                         virtual-TV kernel
+    initramfs.cpio.gz
+    x86_64/bzImage                experimental x86-64 guest kernel (beanjar-guest-x86-64)
+    x86_64/initramfs.cpio.gz      its initramfs, with its modules (beanjar-guest-x86-64)
+    modules/                      virtual-TV kernel modules
+    layers/common/                shared guest support
+    layers/soc/<soc>/              SoC-specific components
+    layers/release/<release>/      release-specific components
+    layers/{gl,rootssh,...}/       optional feature components
+    scripts/                      guest logging and diagnostic runtime scripts
+    ssh/bin/                      guest SSH binaries
+    bin/lls-probe                  guest ARM probe, invoked through qemu-arm
+    boards/<soc>/board.cmdline     board inputs to RAM and EEPROM derivation
+    boards/guest/<board source>/...  those of a target whose board source is not its soc layer
+    targets/                      board definitions, the target table the host reads
+    binds.conf                    guest bind configuration
+    installation.toml             guest version, commit and payload digest
+  qemu/                           data of the patched QEMU (beanjar-qemu)
+  qemu-user/<arch>/qemu-arm       qemu-user's static qemu-arm, run inside the guest kernel of
+                                  <arch>: arm64, and amd64 on amd64 hosts (beanjar-qemu)
+
+/usr/share/applications/
+  org.webosbrew.beanjar.desktop
+/usr/share/icons/hicolor/scalable/apps/
+  org.webosbrew.beanjar.svg
+/usr/share/doc/<package>/
+  documentation and license/source notices
+```
 
 Guest executables are placed in `share` because they are data consumed by the
 virtual machine, rather than programs executed natively by the host. The ARM LLS
@@ -90,8 +138,8 @@ without it, so an arm64 host carries nothing it cannot use. Nothing pulls it in;
 Host Python helpers are executable code and belong under `/usr/lib/beanjar/helpers`,
 including networking addons, firmware inspection and preparation, and SSH key
 support.
-The installed guest payload has `layers/`, `scripts/` and `boards/` at its top,
-without repeating the `guest` directory. Assembling a VM's 9p share
+The installed guest payload uses `guest/layers`, `guest/scripts` and
+`guest/boards`, without repeating the `guest` directory. Assembling a VM's 9p share
 keeps the guest-visible script paths it already uses (`guest/scripts/...`).
 
 ## Separate guest components and runtime composition
@@ -156,8 +204,22 @@ change from eliminating preassembled package combinations.
 
 ## Package ownership
 
-No maintainer script creates a VM library, CA or firmware cache. Installing or upgrading changes
-only package-owned files.
+| Installed subtree | Owner |
+|---|---|
+| `/usr/bin/beanjar`, `/usr/bin/beanjar-viewer` | `beanjar` |
+| `/usr/lib/beanjar/` but `ui/` and `web/` | `beanjar` |
+| Host launchers/helpers in `/usr/libexec/beanjar/` | `beanjar` |
+| `/usr/bin/beanjar-ui`, `/usr/lib/beanjar/ui/`, `/usr/share/beanjar/ui/` | `beanjar-ui` |
+| `/usr/bin/beanjar-web`, `/usr/lib/beanjar/web/` | `beanjar-web` |
+| `/usr/bin/beanjar-vnc` | `beanjar-vnc` |
+| `/usr/share/beanjar/guest/` | `beanjar-guest` |
+| `/usr/share/beanjar/qemu/`, `/usr/share/beanjar/qemu-user/`, QEMU's programs in `/usr/libexec/beanjar/` | `beanjar-qemu` |
+| `/usr/libexec/beanjar/qemu-system-aarch64`, `/usr/share/beanjar/qemu/` | `beanjar-qemu` |
+| Desktop entry and application icon | `beanjar-ui` |
+
+Each package owns its documentation and component copyright notices under
+`/usr/share/doc/<package>/`. Packages may share parent directories; they do not
+ship the same file. No maintainer script creates a VM library, CA or firmware cache. Installing or upgrading changes only package-owned files.
 
 The host asks apt for a guest of the same `0.Y`, not one of its own version; the Pi updates
 its host alone while the minor stays the same. The optional QEMU package
@@ -289,6 +351,12 @@ in that workflow. A `beanjar` formula for Beanjar itself can join them once its 
 viewer exist.
 
 ## Design record
+
+Host native builds are independent
+arm64/amd64 lanes; the shared ARM guest input is reused unchanged. Device
+validation uses installed Debian packages, not a synchronized source checkout.
+mitmproxy is not Beanjar's to install: the user's own, 12.0.1 or newer. Component variants
+are selected from compatibility metadata; no full target stack is packaged.
 
 Public release licensing and source-distribution work is tracked in the issue;
 this document records the runtime and package structure.

@@ -125,9 +125,7 @@ def register(cli):
         usage="beanjar remote press NAME KEY... [--hold DURATION] [--json]",
     )
     vm_name(s)
-    s.add_argument(
-        "keys", nargs="+", metavar="KEY", help="the remote key names or IR codes, pressed in turn"
-    )
+    s.add_argument("keys", nargs="+", metavar="KEY")
     s.add_argument(
         "--hold",
         type=duration,
@@ -163,8 +161,8 @@ def register(cli):
             + " [--json]",
         )
         vm_name(s)
-        s.add_argument("x", type=coordinate, metavar="X", help="the horizontal position")
-        s.add_argument("y", type=coordinate, metavar="Y", help="the vertical position")
+        s.add_argument("x", type=coordinate, metavar="X")
+        s.add_argument("y", type=coordinate, metavar="Y")
         s.add_argument(
             "--frame",
             default="1280x720",
@@ -215,11 +213,11 @@ def register(cli):
             + " [--frame WxH] [--json]",
         )
         vm_name(s)
-        s.add_argument("x", type=coordinate, metavar="X", help="the horizontal position")
-        s.add_argument("y", type=coordinate, metavar="Y", help="the vertical position")
+        s.add_argument("x", type=coordinate, metavar="X")
+        s.add_argument("y", type=coordinate, metavar="Y")
         if verb == "swipe":
-            s.add_argument("x2", type=coordinate, metavar="X2", help="the horizontal end position")
-            s.add_argument("y2", type=coordinate, metavar="Y2", help="the vertical end position")
+            s.add_argument("x2", type=coordinate, metavar="X2")
+            s.add_argument("y2", type=coordinate, metavar="Y2")
             s.add_argument(
                 "--time",
                 type=duration,

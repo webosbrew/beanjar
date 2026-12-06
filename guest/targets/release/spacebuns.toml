@@ -5,8 +5,7 @@
 # PID1 and NYX preparation remain ARM32 despite additional usr/lib64 content.
 
 base = "queue"
-marketing = "27"
-release = "12"
+version = "12"
 peripherals = [
     "sit",
     "usbhid", "uhid", "joydev", "input-leds", "hid-axff", "hid-dr", "hid-logitech",

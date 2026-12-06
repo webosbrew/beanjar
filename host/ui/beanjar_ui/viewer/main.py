@@ -248,7 +248,7 @@ def vm_name(sockets):
 
 
 def vm_info(sockets):
-    """The launch's vm-info.toml (platform, title, board, soc, release, firmware, local_key on
+    """The launch's vm-info.toml (platform, version, board, soc, release, firmware, local_key on
     a model with a local key and touch on one with a touch screen) next to the
     sockets, which the launcher writes at each start (beanjar/paths.py vm_info); {} if there is none."""
     try:
@@ -271,8 +271,7 @@ def remote_layout(requested, info):
 
 def titles(name, info):
     """(title, subtitle, window title) of a VM named name (None: the checkout's) whose launch wrote
-    info (vm_info). The header bar's title is the platform with its version (title: "webOS 4.5",
-    "webOS 27 (12)"), its
+    info (vm_info). The header bar's title is the platform with its version ("webOS 4.5"), its
     subtitle the VM's name, board and firmware version ("tv1 · W19P 04.10.20.01"); the window's
     title says it all in one line, with the release's codename and the SoC: "tv1 - webOS 4.5
     (goldilocks2) - W19P k5lp 04.10.20.01 - Beanjar Viewer". Without a platform in info the
@@ -281,7 +280,7 @@ def titles(name, info):
     def words(*keys):
         return " ".join(str(info[k]) for k in keys if info.get(k))
 
-    platform = words("title") or words("platform")
+    platform = words("platform", "version")
     title = platform or name or "Beanjar Viewer"
     subtitle = (
         " · ".join(x for x in (name if platform else None, words("board", "firmware")) if x) or None

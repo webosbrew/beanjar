@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 # mtk.ko, MediaTek's kernel drivers for its MTAL userland (libmtal.so): built as lgemu.ko is
-# (docs/dev/architecture/build-and-boot.md, "Kernel module lgemu"), carried in the initramfs, and loaded by /init
+# (docs/dev/guides/build.md, "Kernel module lgemu"), carried in the initramfs, and loaded by /init
 # when boot.conf's SOC_MODULES names it (the chip table, guest/targets/soc/). Published as
 # build/mtk.ko too. Its SIF (I2C) buses carry lgemu.ko's devices: it is built after lgemu.ko, with
 # its Module.symvers and lgemu-i2c.h, as mstar-utopia.ko is.

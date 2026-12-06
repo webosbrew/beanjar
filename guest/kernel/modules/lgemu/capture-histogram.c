@@ -8,7 +8,7 @@
  * channel. Nothing runs while no one has started it. No front end, no data: a read waits for
  * the first update after START (at most HIST_FIRST) and without data gets -ENODATA; a failed
  * capture keeps the last data, as a read between two updates does on the set. rtk.ko's histogram
- * TA (rtk/tee-ta.c), libvtcapture's path on Realtek's webOS 24 builds, reads the same blocks
+ * TA (rtk/tee-ta.c), libvtcapture's path on Realtek's webOS 9 builds, reads the same blocks
  * through lgemu-drv.h's calls: a user of its own, which never waits. */
 #define pr_fmt(fmt) "capture: " fmt
 #include <linux/build_bug.h>

@@ -48,11 +48,8 @@ from . import memory, probe
 # UNTESTED (untested_warning). Remove the line once the target passes regress --headless.
 
 # LG's platforms, as LG names them: a VM's platform (vm.toml's platform, the viewer's title) is its
-# target's release's (Release.platform), and so is the version it is shown with: Release.marketing, what
-# LG sells the release as ("27": webOS 27), and Release.release, LG's own release number as the
-# firmware's starfish-release reports it ("12": Rockhopper release 12.0.0). Both are set together, or
-# neither where the platform has no number (SimpleSmart, the test guest: the platform's name alone).
-# Display only (version_text): logic keys on the codename (WEBOS_ORDER), never on either number.
+# target's release's (Release.platform), and so is the version it is shown with (Release.version: LG's
+# marketing version, e.g. webOS 4.5; None where it is not known, the platform's name alone).
 # "Test" is not LG's: the open test guest (guest/testguest, docs/dev/architecture/test-guest.md), a
 # Buildroot userland from beanjar-vendor that CI boots without LG firmware.
 PLATFORMS = ("webOS", "NetCast", "SimpleSmart", "Test")
@@ -206,7 +203,7 @@ EU_BOARD = "/etc/emulator/board-dvb.cmdline"
 Release = namedtuple(
     "Release",
     "paks pak_lowers state_disks nvm_disks nvm init_system pmlog_mode pmlog_job trust_bundles "
-    "trust_hash_dir ddr_sizes cap_last_cap partmap partitions emmc_disks platform marketing release always_layers dram "
+    "trust_hash_dir ddr_sizes cap_last_cap partmap partitions emmc_disks platform version always_layers dram "
     "board_in_kernel screen pointer_wakeup ssg_key peripherals init unions lgudid wifi",
     defaults=(
         WEBOS_LAYERS,
@@ -705,8 +702,7 @@ def _screen(where, v):
 RELEASE_KEYS = {
     "base": _str,
     "platform": _one_of(PLATFORMS),
-    "marketing": _str,
-    "release": _str,
+    "version": _str,
     "always_layers": _strs,
     "init_system": _one_of(INIT_SYSTEMS),
     "init": _str,
@@ -740,8 +736,7 @@ RELEASE_REQUIRED = (
 )  # fmt: skip
 # what a release row stated whole without these keys has
 RELEASE_OPTIONAL = {
-    "marketing": None,
-    "release": None,
+    "version": None,
     "pmlog_mode": None,
     "pmlog_job": None,
     "trust_hash_dir": None,
@@ -1035,9 +1030,6 @@ def load(directory):
         )
         for n in _files(rel("release"))
     }
-    for n, (where, t) in releases.items():
-        if ("marketing" in t) != ("release" in t):
-            raise Error(f"{where}: marketing and release are set together, or neither")
     models = {
         n: (
             rel("model", n + ".toml"),
@@ -1801,21 +1793,10 @@ def takes_power_off(target):
 
 
 def platform_title(target):
-    """The target's platform with its version, as the viewer's title shows it: "webOS 27 (12)" (the
-    marketing version, then LG's release number where it differs), "webOS 4.5", or the platform's
-    name alone where it has no version."""
+    """The target's platform with its version, as the viewer's title shows it: "webOS 4.5", or the
+    platform's name alone where its version is not known."""
     r = release(target)
-    return platform_text(r.platform, r.marketing, r.release)
-
-
-def platform_text(platform, marketing, release):
-    """platform_title's text of a release's fields: "webOS 27 (12)", "webOS 4.5" when the two numbers
-    are equal, the platform alone without them."""
-    if not marketing:
-        return platform
-    if release and release != marketing:
-        return f"{platform} {marketing} ({release})"
-    return f"{platform} {marketing}"
+    return f"{r.platform} {r.version}" if r.version else r.platform
 
 
 # hwopt=: the digit of the DDR size, the same in every release here

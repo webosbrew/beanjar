@@ -1,11 +1,8 @@
 # afro: webOS 1.x (WT1H's 1.4.0, "afro-ashley")
 
-# the platform (PLATFORMS), the version LG markets it as (marketing: "webOS 27") and LG's own release
-# number, the major of the firmware's etc/starfish-release (release: "Rockhopper release 12.0.0"); the
-# releases after it say theirs. Both are for display; before webOS 22 the two are the same number
+# the platform (PLATFORMS) and its version as LG markets it; the releases after it say theirs
 platform = "webOS"
-marketing = "1"
-release = "1"
+version = "1"
 # the firmware's init, which webos-start runs as PID 1 of the webOS namespace: "upstart" (webOS 1
 # to 4) or "systemd" (webOS 5 on)
 init_system = "upstart"

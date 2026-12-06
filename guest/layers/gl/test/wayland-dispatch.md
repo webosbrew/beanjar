@@ -1,6 +1,10 @@
 # Wayland dispatch compatibility regression
 
-Run `guest/layers/gl/test/wayland-dispatch.sh` after the guest build has fetched the Wayland archive (the script's header has the needs and `BASELINE=1`, which must fail on the first case). It builds a native library and tests it without a compositor or VM.
+Run `guest/layers/gl/test/wayland-dispatch.sh` after the guest build (`scripts/build.sh guest`) has
+fetched the Wayland archive into `subprojects/packagecache`. It builds a native library and tests it
+without a compositor or VM. Native build dependencies are a C compiler, libffi and expat
+headers, Meson, and Ninja. `BASELINE=1 guest/layers/gl/test/wayland-dispatch.sh` tests the unpatched
+library: the first case should hit the five-second alarm and fail.
 
 The wire peer sends only a callback event for another queue, without a `wl_display.delete_id`
 event. QtWayland 5.0 expects an untimed dispatch to return zero in that case; Wayland 1.26 waits

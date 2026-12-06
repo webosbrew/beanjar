@@ -1,5 +1,4 @@
 # The open test guest
-<!-- covers: guest/testguest/** guest/targets/virt-testguest.toml scripts/testguest-* -->
 
 Public CI may not use LG firmware, so without something else it cannot boot a VM. The test guest
 is that something else: a small, freely licensed 32-bit ARM userland, booted by the guest kernel
@@ -144,11 +143,14 @@ their `key=value` lines and writes them to the out share as `testguest/results.t
 `results.tmp` and renamed, so the host never reads half a file) and to the console (`webos.log`).
 Each check adds `<check>=pass` or `fail`; `result=pass` when all passed.
 
-The checks are `guest/testguest/src/tg-*.c` and `guest/testguest/arm64/` (`gpu`, `ports`, `input`, `bridge`, `arm64`) and `tg-run`
-(`shares`); each file's header says what it asserts and which `key=value` numbers it reports. Two
-orderings matter: `bridge` runs after `input`, as it creates an input device of its own; and `arm64`
-runs natively on the arm64 guest kernel whatever `hardware.userland` says, and under qemu-aarch64
-on the x86-64 one. `bridge` is the same program as `tests/integration/bridge/bridgetest.c`.
+| Check | What it does | Numbers |
+|---|---|---|
+| `gpu` (`tg-gpu.c`) | GBM on `/dev/dri/renderD128`, an EGL GLES 2 context (surfaceless), a 256x256 offscreen framebuffer cleared and drawn 100 times, the centre pixel read back; passes when it is the colour drawn and the renderer is virgl | `gpu.renderer`, `gpu.frame_ms` (draw and `glFinish`) |
+| `ports` (`tg-ports.c`) | every port of `qemu.py` by name (15); on `webos.media.0` a decode session of `include/webos-media.h` (OPEN, CAPS, DECODE, EOS) that the host's media helper answers with a PICTURE marked LAST; one SYNC frame of `include/webos-video.h` on `webos.video`, which is guest to host only | `ports.found`, `ports.media_rtt_ms` |
+| `shares` (`tg-run`) | the read-only `host` share's `boot.conf` read and a write there refused; 32 MiB written to the `out` share, read back and compared | `shares.out_write_ms`, `shares.out_read_ms` |
+| `input` (`tg-input.c`) | the evdev node of QEMU's virtio keyboard; once open, it creates `testguest/input-ready` and waits up to 60 s for a key | `input.key`, `input.wait_ms` |
+| `bridge` (`tg-bridge.c`, the same program as `tests/integration/bridge/bridgetest.c`) | the 32-bit ABI through the kernel's compat table: uinput and evdev, DRM and virtio-gpu ioctls, a robust mutex, signals, fork, exec and wait, `/proc/<pid>/exe`; after `input`, as it creates an input device of its own | `bridge.userland` (`native`, or `qemu-user` under qemu-arm), `bridge.failed` |
+| `arm64` (`arm64/tg-arm64.c`) | a 64-bit ARM program on the AArch64 glibc in `/usr/lib64`: 8-byte pointers, `uname` says aarch64, `clock_gettime`, a file written to the out share, read back and removed, a thread, fork and wait, and DRM's version ioctl on the render node naming `virtio_gpu`; it runs natively on the arm64 guest kernel whatever `hardware.userland` says, and under qemu-aarch64 on the x86-64 one | `arm64.machine`, `arm64.failed` |
 
 `webos.ir` and `webos.memory` are held by the initramfs's pumps, and `webos.standby` and
 `webos.suspended` must not be opened (holding them open is the guest's standby and its SoC down,
@@ -176,8 +178,31 @@ guest kernel, the 32-bit programs under qemu-arm and `tg-arm64` under qemu-aarch
 `QEMU_AARCH64` and `QEMU_X86_64` name local builds).
 
 It prints every result, deletes the VM (unless `--keep`; `--logs DIR` keeps its logs and the guest's
-output) and exits 0 when all passed, 1 when one failed, 2 when the run itself failed. A recorded run
-and its numbers are in [the research note](../../research/open-test-guest.md).
+output) and exits 0 when all passed, 1 when one failed, 2 when the run itself failed. One run on the
+x86 PC (TCG, virgl on the d3d12 renderer, 2026-11-15, on the hard-float userland of `+beanjar1`,
+before the `arm64` check):
+
+```
+boot.uptime_ms=2520
+gpu.renderer=virgl (D3D12 (the PC's GPU))
+gpu.gl_version=OpenGL ES 3.0 Mesa 26.0.1
+gpu.pixel=3399ccff
+gpu.frame_ms=4.686
+ports.found=15
+ports.media_rtt_ms=231.603
+shares.out_write_ms=1400
+shares.out_read_ms=4070
+input.key=30
+input.wait_ms=202.2
+bridge.userland=native
+bridge.failed=0
+host.start_s=5.0
+host.results_s=20.1
+host.poweroff_s=6.5
+result=pass
+```
+
+The whole command took 32 s.
 
 ## CI
 
@@ -192,7 +217,16 @@ that is beanjar-vendor's job. The workflow caches the vendored downloads (`build
 the userland and QEMU, keyed by `packaging/vendor.toml`) and Meson's package cache,
 and keeps the results and the VM's logs as the run's artifact.
 
-The recorded run of the script (278 s in all) is in [the research note](../../research/open-test-guest.md).
+The script was run in a fresh `debian:trixie` container on the PC (2026-11-15; no GPU passed in, as
+on the runner; the userland the softfp `+beanjar2` build named by `BEANJAR_VENDOR_TESTGUEST`, QEMU's
+tarball already downloaded): packages 113 s, the userland 1 s (no toolchain to fetch any more), the
+layer, kernel and initramfs 133 s, the host build 3 s, the check 28 s: 278 s in all. Every check
+passed there on virgl over llvmpipe (`gpu.renderer=virgl (LLVMPIPE (LLVM 19.1.7, 256 bits))`,
+OpenGL ES 3.2, `gpu.frame_ms=10.723`, `ports.media_rtt_ms=2.439`, `bridge.failed=0`,
+`arm64.failed=0` with `arm64.drm-version=pass (virtio_gpu 0.1)`, `host.poweroff_s=6.0`). A program
+built with the webOS SDK's compiler (`arm-webos-linux-gnueabi-gcc`, calling `pow` and `sqrt` in
+libm with `double` arguments), added to the layer for one run, ran in the guest on its glibc 2.42
+and printed the right result.
 
 ## Licensing
 

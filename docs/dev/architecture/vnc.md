@@ -1,5 +1,4 @@
 # beanjar-vnc: the TV picture over VNC
-<!-- covers: host/vnc/** tests/integration/vnc/** -->
 
 `beanjar-vnc` (`host/vnc/`, Debian package `beanjar-vnc`) serves one VM's TV picture as a VNC
 server. It exists for headless hosts such as the Pi, where watching a VM used to mean the GTK
@@ -104,7 +103,20 @@ the renderer is D3D12 the core uploads the scanout through one (`core.c` `tex_up
 direct: a 1920x1080 luminance plane takes 4 ms on the RTX. The GTK viewer uses the same core,
 so it would take that path too if it ran on D3D12.
 
-beanjar-vnc took 33 to 38% of a core under llvmpipe and 4 to 7% under d3d12 (RTX 4070 Ti or UHD 770), in H.264 mode and in VNC mode alike, on W22O under TCG; the three rounds are in [the measurements](../../research/design-doc-measurements.md#beanjar-vnc).
+Measured 2026-10-25 on the x86 PC (WSL, Mesa 25.0.7) on `w22o-number1` (W22O, webOS 23, TCG, 4
+vCPUs) at 1280x720, a headless Chromium page from a beanjar-web of the checkout (the user's
+closed) and the home screen's app row navigated with RIGHT and LEFT every 0.3 s; beanjar-vnc
+restarted for each GL, 30 s in H.264 mode (NVENC), then 30 s in VNC mode, two 10 s windows in
+each; three rounds, in the orders llvmpipe, RTX, UHD; UHD, RTX, llvmpipe; default (UHD), llvmpipe,
+RTX. CPU in % of one core:
+
+| | llvmpipe | d3d12, RTX 4070 Ti | d3d12, UHD 770 |
+|---|---|---|---|
+| beanjar-vnc, H.264 mode | 34.9, 38.1; 35.5, 34.9; 33.0, 33.1 | 6.2, 6.2; 6.9, 6.5; 5.4, 5.3 | 5.8, 6.0; 5.2, 5.7; 4.3, 4.4 |
+| beanjar-vnc, VNC mode | 34.4, 34.3; 33.2, 33.0; 32.2, 32.1 | 6.1, 6.0; 6.4, 6.4; 5.0, 5.0 | 5.9, 5.8; 5.9, 6.4; 4.3, 4.5 |
+| its main thread | 4 to 6 | 4 to 7 | 4 to 6 |
+| QEMU | 76 to 97 | 78 to 144 | 72 to 211 |
+| frames a second, H.264 / VNC | 9.9, 8.3, 7.9 / 16.0, 12.2, 12.4 | 9.9, 6.8, 8.1 / 14.6, 11.0, 12.4 | 8.6, 8.3, 8.6 / 11.4, 4.9, 13.8 |
 
 With llvmpipe the rest of the process is its 24 worker threads at about 2% each. The frame rates
 (the page's H.264 pictures drawn, noVNC's updates) follow the TCG guest and the navigation, not
@@ -177,96 +189,163 @@ be decoded.
 ## Video
 
 With `--video-local PATH` beanjar-vnc also serves the composed picture, the frames its RFB clients
-get, cursor included, as H.264 on an owner-only (0600) unix socket, made and removed as the audio
-one is. `beanjar vnc start` passes `run/sockets/video-local.sock` when beanjar-vnc is built with it;
-`beanjar vnc video-pipe [HOST/]NAME` relays stdio to it, and the
+get, cursor included, as H.264 on an owner-only (0600) unix socket, made and removed as
+the audio one is. `beanjar vnc start` passes `run/sockets/video-local.sock` when beanjar-vnc is built with it (its
+`--help` names the option); `beanjar vnc video-pipe [HOST/]NAME` relays stdio to it, and the
 [web viewer](web-viewer.md#the-h264-picture) decodes it with WebCodecs. neatvnc's own H.264 (RFB
-encoding 50) needs GBM frames and a VA-API or V4L2 encoder that imports them; beanjar-vnc gives it
-GBM frames where a V4L2 encoder makes H.264 from RGB ([GBM frames](#gbm-frames)). Without
-libavcodec, libavutil and libswscale beanjar-vnc is built without `--video-local`.
+encoding 50) needs GBM frames and a VA-API or V4L2 encoder that imports them;
+beanjar-vnc gives it GBM frames where
+a V4L2 encoder makes H.264 from RGB ([GBM frames](#gbm-frames)).
 
-**The stream.** A client sends one request line (`h264`, optionally `bitrate=N`) and gets a 32-byte
-header, then length-prefixed access units: the wire format is `host/vnc/stream-proto.h`
-(`stream_video_request`, `stream_video_header`, `stream_video_unit`), pinned by `tests/contract/`.
-Units are Annex-B, no B-frames, SPS and PPS before every IDR. A request it does not understand is
-closed without a header.
+**The stream** (`host/vnc/video.h`). A client sends one request line: `h264`, optionally followed
+by `bitrate=N` (kbit/s, the most the stream may take: 100 to 50000; default 10000, sized for 720p60). It gets a
+32-byte header, all little-endian: `BJVI`, u32 32 (the header's length), u16 width, u16 height,
+u16 fps (`--fps`, the most a second), u16 codec (1: H.264), u32 bitrate (kbit/s), and the
+encoder's name in 12 bytes, NUL-padded (`nvenc`, `vaapi`, `v4l2`, `x264`). Then units, each a
+u32 length, u32 flags (1: keyframe) and u64 timestamp (microseconds since beanjar-vnc started)
+before its bytes: an access unit, Annex-B, no B-frames, SPS and PPS before every IDR. Anything
+else (`vp8`, `jpeg`, a bitrate out of range, no line within 5 s) is closed without a header.
 
-**Encoders.** `--video-encoder auto|nvenc|vaapi|v4l2|x264`; auto takes the first that opens, in that
-order, and keeps it. The settings of each are in `host/vnc/video.c` and `host/vnc/h264v4l2.c`;
-what is not obvious from them:
-- The requested bitrate is a cap, not a target. With CBR NVENC spent the whole budget on every
-  unit: a still screen re-encoded once a second cost 25 kB a unit (200 kbit/s at 6 Mbit/s) and
-  LG's cursor moving over a still picture 3.6 Mbit/s. At constant quality the still screen's units
-  are about 60 bytes. `v4l2` is CBR but the encoder writes no filler, so a still picture costs
-  little.
-- libx264 164 with sliced threads codes every slice after the first wrong under VBV at a QP below
-  10 (a flat picture at 20 Mbit/s decoded grey), hence the QP floor.
-- NVENC and `v4l2` take RGB as it is (`v4l2`: a GBM frame's dma-buf, or RGBX copied into its
-  buffer; full-range BT.709 signalled in the VUI). x264 and VA-API take NV12, converted on the GPU
-  (below).
-- `v4l2` is the first `/dev/video*` that is a stateful mem2mem H.264 encoder taking 32-bit RGB
-  (RK3399's VEPU2 with the hantro-vpu DKMS module). It needs the user in group `video` (Debian's
-  0660 `root:video`); otherwise none is found and auto goes on to x264. The Pi 5 has no H.264
-  encoder, so x264.
-- On the WSL PC NVENC works without `/dev/dri` (`libnvidia-encode.so.1` in `/usr/lib/wsl/lib`).
+**Encoders** (libavcodec, and V4L2 for `v4l2`; `--video-encoder auto|nvenc|vaapi|v4l2|x264`; auto
+takes the first that opens, in this order, and keeps it):
 
-**RGB to YUV on the GPU** (`host/vnc/yuv.c`, [research](../../research/gpu-color-conversion.md)).
-x264 and VA-API take YUV 4:2:0, which libswscale made on the encoder thread until 2026-10-28; now
-beanjar-vnc's own GL context makes it with one GLES 2 pass after a frame is composed, writing NV12
-into an RGBA target read back by one `glReadPixels` (1.5 bytes a pixel where the RGBX copy was 4).
-The conversion is the one swscale made (BT.601 limited range, `SWS_BILINEAR`'s chroma siting, even
-width and height): on the PC it matches swscale within 1 code value; on the Pi it is closer to the
+| Encoder | Input | Settings |
+|---|---|---|
+| `h264_nvenc` | the RGBX frame as it is (`rgb0`), converted on the GPU | preset p1, tune ll, VBR at `cq` 23, Main, `zerolatency`, `delay` 0, `forced-idr` |
+| `h264_vaapi` (the first `/dev/dri/renderD*`) | NV12 [converted on the GPU](#rgb-to-yuv-on-the-gpu) (libswscale where it cannot), uploaded to a VA surface | VBR at half the bitrate, Main, `async_depth` 1 |
+| `v4l2` (`host/vnc/h264v4l2.c`: the first `/dev/video*` that is a stateful mem2mem H.264 encoder taking 32-bit RGB; RK3399's VEPU2 with the hantro-vpu DKMS module) | the RGB as it is: a GBM frame's dma-buf imported (`XBGR32`), or RGBX copied into its buffer (`RGBX32`); the encoder converts (full-range BT.709, signalled in the VUI) | CBR at the bitrate (the encoder writes no filler, so a still picture costs little), GOP of ten seconds, keyframes forced on demand (`V4L2_CID_MPEG_VIDEO_FORCE_KEY_FRAME`), SPS and PPS before each keyframe (the driver's), one frame at a time |
+| `libx264` | NV12 [converted on the GPU](#rgb-to-yuv-on-the-gpu) (libswscale's yuv420p where it cannot) | ultrafast, zerolatency (sliced threads), Constrained Baseline, CRF 23, QP at least 10 |
+
+All of them: the requested bitrate as the maximum rate with a VBV of half a second, constant
+quality below it (VA-API: VBR), no B-frames, a GOP of ten seconds' worth of frames with keyframes forced on demand, BT.601 limited
+range signalled as the conversion (NVENC's, the GPU pass's and libswscale's) makes it. The bitrate is a cap, not a
+target: with CBR NVENC spent the whole budget on every unit, so a still screen re-encoded once a
+second cost 25 kB a unit (200 kbit/s at 6 Mbit/s) and LG's cursor moving over a still picture
+3.6 Mbit/s; at constant quality the still screen's units are about 60 bytes. libx264 164 with sliced
+threads codes every slice after the first wrong under VBV at a QP below 10 (a flat picture at
+20 Mbit/s decoded grey), hence the QP floor. On the WSL PC NVENC works without `/dev/dri`
+(`libnvidia-encode.so.1` in `/usr/lib/wsl/lib`). The Pi 5 has no H.264 encoder, so x264. The
+`v4l2` encoder's `/dev/video*` need the user running beanjar-vnc in group `video` (Debian's 0660
+`root:video`); otherwise none is found and auto goes on to x264.
+
+**RGB to YUV on the GPU** (`host/vnc/yuv.c`). x264 and VA-API take YUV 4:2:0, which libswscale
+made from each RGB frame on the encoder thread until 2026-10-28; now beanjar-vnc's own GL context
+makes it, so the CPU it took is left to the VM. After a frame is composed at the output size, one
+GLES 2 pass samples it (without GBM frames from a texture of beanjar-vnc's own that the scene is
+composed into, then read back for neatvnc and the [unchanged frames'](#unchanged-frames)
+comparison as before; with [GBM frames](#gbm-frames) the frame's own texture) and writes NV12 into
+an RGBA target a quarter of the width wide and one and a half times the height high, four bytes in
+each pixel. One `glReadPixels` reads it into a buffer of the encoder thread's pool: 1.5 bytes a
+pixel where the RGBX copy it replaces was 4, rows padded to a multiple of 4 bytes. x264 takes it as
+NV12, the chroma layout it keeps internally, and VA-API uploads it to a VA surface
+(`av_hwframe_transfer_data`) as it did swscale's: on WSL Mesa's d3d12 cannot export the planes as
+dma-bufs, so there is no upload-free path there. The conversion is the
+one swscale made: BT.601 limited range, chroma the mean of two columns over four rows weighted 1,
+3, 3, 1 (`SWS_BILINEAR`'s siting), edges repeated, the picture cut to even width and height as the
+encoders' size is. On the PC it matches swscale within 1 code value; on the Pi it is closer to the
 standard than the system's swscale, whose Raspberry Pi fast path takes chroma from one pixel of
-four. libswscale stays as the fallback: the pass is checked at start on a 14x6 test picture
-against the same conversion in double precision, and without high-precision fragment floats, with
-a shader that does not compile or with a larger difference beanjar-vnc logs the reason and the
-encoders open as before; a later read back that fails drops to swscale for the rest of the run.
-`BEANJAR_VNC_SWSCALE=1` forces the fallback, for its test (`check-vnc-video`) and for comparisons,
-not as a setting. On the Pi, composing into memory as it does by default, the pass saves nothing
-(the RGB read back for neatvnc stays, and on V3D the NV12 read back costs the main loop what
-swscale cost the encoder thread); with `--frames gbm` there is no RGB read back. The numbers are in
-the research file.
+four. NVENC (RGB
+in) and `v4l2` (the GBM frame's dma-buf) are unchanged; with `--video-encoder nvenc` or `v4l2` the
+pass is not set up.
 
-**No JPEG stream.** The socket served whole-frame JPEGs (codec 2) for a week from 2026-10-27, for
-hosts without a hardware H.264 encoder, and dropped them with the web viewer's MJPEG choice: the
-RK3399's VEPU2 makes H.264 with the hantro-vpu DKMS module, so every host that matters has H.264,
-and a browser without WebCodecs (plain HTTP from another machine) stays on noVNC's Tight, which
-needs no stream of its own ([RK3399 media](../../research/rk3399-media.md)).
+Each encoder's opening line says which conversion it gets: `, RGB to NV12 on the GPU`,
+`, RGB to YUV by swscale` or `, RGB to YUV in NVENC`. The frame handed on for a new client
+precedes the encoder's opening, so it is RGB and swscale converts it; once open, the encoder thread
+asks the main loop for a fresh frame, which comes as NV12. libswscale stays as the fallback. At the
+start the pass is compiled and checked on a 14x6 test picture against the same conversion done in
+double precision on the CPU (at most 1 code value apart); without high-precision floats in fragment
+shaders, with a shader that does not compile or link, or with a larger difference, beanjar-vnc logs
+`video: no RGB to NV12 on the GPU (the reason): swscale converts` and the encoders open as before
+(x264 on swscale's yuv420p). A read back that fails later logs `RGB to NV12 on the GPU failed:
+swscale from now on`: the open encoder converts the RGB frames to NV12 with swscale, and later ones
+open as without the GPU. `BEANJAR_VNC_SWSCALE=1` in the environment forces the fallback; it exists
+for its test (`check-vnc-video`) and for comparisons, not as a setting. At exit
+`video: N frames converted to NV12 on the GPU` counts them.
 
-**VA-API on WSL.** There is no `/dev/dri` until `sudo modprobe vgem` (beanjar never loads it), and
-the VA driver is Mesa's d3d12 over vgem's render node, which needs `LIBVA_DRIVER_NAME=d3d12`,
-`GALLIUM_DRIVER=d3d12` and, to choose the GPU, `MESA_D3D12_DEFAULT_ADAPTER_NAME`. beanjar-vnc's own
-GL is chosen after it, with its own adapter ([GL](#gl)), so the VA device does not take these from
-its environment: with `--video-encoder vaapi`, where `/dev/dxg` exists, it opens the VA device at
-start, before EGL and before any thread, with the three variables set (those not already set; the
-adapter from `--vaapi-adapter NAME`), unsets them again, and keeps the device for every encoder it
-opens. Elsewhere the device is opened with the encoder. `auto` never opens a GPU device at start,
-so on WSL its VA-API attempt has no d3d12 variables, fails, and x264 follows. The render node must
-be readable and writable by the user running beanjar-vnc: the PC's standing setup is vgem loaded
-at boot and the user in `render` and `video` ([research](../../research/hardware-h264-encoding.md)).
-Mesa's EGL also tries vgem first and logs `failed to create dri2 screen` before settling on its
-software winsys, which is harmless. The same PC's Intel UHD 770 is no use for this: with Windows
-driver 31.0.101.3222 the d3d12 VA driver offers it only video processing, and with 32.0.101.7092
-`h264_vaapi` hangs at the first frame (Mesa waits on the encode fence without a timeout).
+Measured 2026-10-28 through beanjar-vnc itself (`tests/integration/vnc/bench-vnc.py`: fake-qemu `--animate`,
+one video client, CPU of all its threads per unit):
+on the WSL PC x264 went from 6.5 to 5.0 ms a frame at 720p and from 14.8 to 10.2 at 1080p, VA-API
+from 5.9 to 4.0 and from 9.3 to 5.6, at the same 30 frames a second. On the Pi 5, composing into
+memory as it does by default, nothing is saved (x264 720p 21.8 and 21.2 ms): the RGB read back
+for neatvnc and the comparison stays, and on V3D the NV12 read back costs the main loop about what
+swscale cost the encoder thread; at 1080p the frame rate fell from 22.7 to 20.7 with the main
+loop waiting on both read backs. With `--frames gbm`, no RGB read back, the Pi took 16.8 ms a
+frame at 720p.
 
-**When it encodes.** The encoder runs on a thread of its own, which owns the clients. It is opened
-for the first client and closed after the last. A video client counts as a client for rendering, so
-frames are composed for it with no RFB client connected. Each composed frame is copied, or converted
-on the GPU and read back, to the thread, which encodes the latest one, so a slow encoder skips
-frames rather than hold up the main loop. That copy is the only one before the encoder: the buffers
-come from an `AVBufferPool` and NVENC gets its frame as a reference to the thread's buffer
-(`buf[0]` set), so `avcodec_send_frame` skips the copy libavcodec makes of a frame it does not own.
-A buffer goes back to the pool once the slot, the thread and libavcodec have all let it go (NVENC
-keeps a frame it cannot upload yet until a later call), so none is written while libavcodec still
-reads it. A frame is encoded when the picture changed, up to `--fps`, and the last one again once a
-second when it did not. One encoder serves all the clients: a request with another bitrate reopens
-it, the latest request's bitrate applying to all.
+**No JPEG stream.** The socket also served whole-frame JPEGs (codec 2) from 2026-10-27, for
+hosts without a hardware H.264 encoder:
+on the RK3399 Hantro's JPEG encoder with RGA converting ahead of it through dma-bufs made 78.8
+frames a second at 1280x720 for 4.1 ms of CPU each, libjpeg-turbo 97.1 for 10.3 ms. It was
+removed the same week, with the web viewer's MJPEG choice: the RK3399's VEPU2 makes H.264 with
+the hantro-vpu DKMS module (neatvnc's Open H.264 and the `v4l2` encoder above), so every host that
+matters has H.264, and a browser without WebCodecs (plain HTTP from another machine) stays on
+noVNC's Tight, which needs no stream of its own.
+
+**VA-API on WSL.** There is no `/dev/dri`
+until `sudo modprobe vgem` (beanjar never loads it), and the VA driver is Mesa's d3d12 over vgem's
+render node, which needs `LIBVA_DRIVER_NAME=d3d12`, `GALLIUM_DRIVER=d3d12` and, to choose the GPU,
+`MESA_D3D12_DEFAULT_ADAPTER_NAME`. beanjar-vnc's own GL is chosen after it, with its own adapter
+([GL](#gl)), so the VA device does not take these from its environment: with
+`--video-encoder vaapi`, where `/dev/dxg` exists, it opens the VA device at start, before EGL and
+before any thread, with the three variables set (those not already set; the adapter from
+`--vaapi-adapter NAME`, a part of the GPU's name such as `NVIDIA` or `Intel`, else Mesa's default),
+unsets them again, and keeps the device for every encoder it opens. Through the manager:
+`beanjar vnc start NAME --video-encoder vaapi --vaapi-adapter NVIDIA`. Elsewhere (a Linux host with
+a VA driver of its own) the device is opened with the encoder, as before. `auto` stays NVENC, then
+VA-API, then x264, and on WSL its VA-API attempt has no d3d12 variables, so it fails there and x264
+follows; auto never opens a GPU device at start, and nothing loads vgem.
+
+The render node must be readable and writable by the user running beanjar-vnc. systemd-udevd
+does run under WSL and Debian's rules give vgem's nodes `video` (`card0`) and `render`
+(`renderD128`, 0660), so the PC's standing setup is vgem loaded at boot
+(`/etc/modules-load.d/vgem.conf`, one line `vgem`) and the user in `render` and `video`. Right
+after a `modprobe` the nodes can show `root:root 0600` until udev has handled them; the first test
+used an ACL instead (`setfacl -m u:USER:rw /dev/dri/renderD128 /dev/dri/card0`), which goes with
+the module. With the node readable, Mesa's EGL also tries vgem
+first and logs `failed to create dri2 screen` before settling on its software winsys (d3d12 or
+llvmpipe), which is harmless.
+
+Measured 2026-10-25 on the x86 PC (WSL, Mesa 25.0.7), RTX 4070 Ti (`--vaapi-adapter NVIDIA`):
+`check-vnc-video` with `BEANJAR_TEST_VAAPI_ADAPTER=NVIDIA` got the header and 29 units that ffmpeg
+decoded to fake-qemu's picture (`avc1.4D4C1E`, Main); on `w22o-number1` 76 units in 5 s from
+`beanjar vnc video-pipe` decoded without an error, and the web viewer (headless Chromium 156)
+showed "VAAPI" and drew 17.7 frames a second from 8 kbit/s on a nearly still YouTube page, with no
+RFB bytes underneath. The same PC's Intel UHD 770 is no use for this: with Windows driver
+31.0.101.3222 the d3d12 VA driver offers it only video processing, and with 32.0.101.7092 it lists
+H.264 `EncSlice` but `h264_vaapi` hangs at the first frame (Mesa waits on the encode fence without
+a timeout).
+
+**When it encodes.** The encoder runs on a thread of its own, which owns the clients. It is
+opened for the first client and closed after the last (`video encoder closed: no clients`). A video client counts as a client
+for rendering, so frames are composed for it with no RFB client connected; each composed frame is
+copied (`video_server_frame`), or converted on the GPU and read back
+([above](#rgb-to-yuv-on-the-gpu)), to a thread of its own, which encodes the latest one, so a slow
+encoder skips frames rather than hold up the main loop. That copy is the only one
+before the encoder: the frames' buffers come from an `AVBufferPool`, and NVENC gets its frame as
+a reference to the thread's buffer (`buf[0]` set), so `avcodec_send_frame` takes it without the
+copy libavcodec makes of a frame it does not own (`av_frame_ref` on one without `buf[0]`: a new
+buffer and `av_frame_copy`). A buffer goes back to the pool once the slot, the thread and
+libavcodec have all let it go (NVENC keeps a frame it cannot upload yet, for want of a free input
+surface, until a later call), so none is written while libavcodec still reads it. On fake-qemu
+`--animate` at 1280x720 with NVENC, `av_frame_copy` ran 135 times in 5 s before (once a unit)
+and not at all after; the encoder thread took 4.7, 6.8 and 5.4% of a core before, 3.7 and 5.0%
+after (the rest of beanjar-vnc, llvmpipe's composing, is the bulk and noisy). On `w22o-number1` (as under [Paused RFB
+clients](#paused-rfb-clients)) the encoder thread took 3.1, 3.0 and 2.3, 2.3% before, 2.0, 2.1
+and 1.7, 1.8% after. A frame is encoded when the
+picture changed, up to `--fps`, and the last one again once a second when it did not, so a still
+screen costs a unit a second (about 60 bytes with NVENC at 720p). One encoder serves all the
+clients: a request with another bitrate reopens it, the latest request's bitrate applying to all.
 
 **Clients.** A new client is sent nothing until a keyframe, forced for it at once (the others get
 it too). Sends never wait: each socket has a 256 kB send buffer; a unit that does not fit is
 dropped for that client, and so is every unit after it until a keyframe, which is forced (at most
-every 250 ms) once its socket has room again, so its stream never misses a reference. A client that
-takes nothing for 3 s is disconnected.
+every 250 ms) once its socket has room again, so its stream never misses a reference. A client
+that takes nothing for 3 s is disconnected. The thread polls the clients, so one that closes is
+noticed at once. At exit `beanjar-vnc: video clients=` counts the clients and refusals, the
+encoder, its openings, units, keyframes (forced ones too), bytes, drops and slow disconnects.
+
+Without libavcodec, libavutil and libswscale (`libavcodec-dev`, `libswscale-dev`) beanjar-vnc is
+built without `--video-local` (meson warns; `--help` does not list it).
 
 ## GBM frames
 
@@ -327,7 +406,17 @@ instead of 8.4 to 10.8. The comparison costs the main thread about 2.2 ms a rend
 second against 19.1 without it (the table below), which the [CPU placement](#cpu-placement)
 more than wins back.
 
-The steps of the RK3399 read-back cap like for like, on three rounds of the launcher row: 12.1 units a second with the read back, 12.2 answering at a fence, 29.4 with GBM frames and no read back ([the measurements](../../research/design-doc-measurements.md#beanjar-vnc)).
+The steps of the RK3399 read-back cap like for like (2026-10-27, the netboot base's shared root, the same build of
+the board's manager, the same 15 s of RIGHT/LEFT presses on the launcher row, the JPEG stream (since removed), three
+rounds in rotating order; frames a second as means, CPU in % of one core):
+
+| | units a second | changed frames a second | gap p50 | beanjar-vnc main thread | QEMU main thread |
+|---|---|---|---|---|---|
+| before (read back, `glFinish`) | 12.1 | 8.5 | 84 ms | 52 | 33 |
+| answer at a fence | 12.2 | 8.3 | 84 ms | 54 | 33 |
+| GBM frames, no read back | 29.4 | 19.1 | 35 ms | 24 | 51 |
+| unchanged frames dropped | 17.0 | 17.0 | 70 ms | 28 | 49 |
+| and on the big cores | 20.8 | 20.8 | 40 ms | 16 | 36 |
 
 Tight reads the mapped GBM buffer although that is slower per byte than cached memory: on the
 RK3399 a Tight client got 17.7 and 18.7 updates a second with GBM frames, 10.8 and 11.5 with
@@ -362,7 +451,7 @@ frame handed on. A frame is read back only for the consumers that take it:
 - With no RGB consumer nothing is read back for the comparison: it runs on the GPU between the
   two textures ([Unchanged frames](#unchanged-frames)).
 - NV12, for a changed frame, while the video socket's encoder takes NV12 from the GPU (x264,
-  VA-API: [RGB to YUV on the GPU](../../research/gpu-color-conversion.md)).
+  VA-API: [RGB to YUV on the GPU](#rgb-to-yuv-on-the-gpu)).
 
 So a video client alone (beanjar-web's H.264 picture, its RFB client paused) costs the GPU
 comparison and one NV12 read back a changed frame, no RGB one; with no consumer nothing is composed
@@ -401,7 +490,16 @@ until the answer). The core copied the guest's 1920x1080 buffer into its cache o
 a frame; it now copies on the update only, and on a draw if a scanout comes with no update
 (`refresh`).
 
-Measured on the RK3399 boards, with one copy a frame instead of two (rounds on w22o-queue and wt1h-afro: [the measurements](../../research/design-doc-measurements.md#beanjar-vnc)):
+Measured 2026-10-27 on the RK3399 boards ([Counters](#counters), `fps60.py`-style rounds: an RFB
+client asking for Open H.264 updates back to back, the launcher row navigated with RIGHT/LEFT,
+15 s each, the two builds alternating; means):
+
+| | guest frames/s | copies a frame | QEMU's wait, ms an update (share of time) | render ms | client updates/s |
+|---|---|---|---|---|---|
+| w22o-queue (webOS 26), two copies (3 rounds) | 23.8 | 2.0 | 12.4 (30%) | 14.3 | 22.1 |
+| w22o-queue, one copy (3 rounds) | 27.2 | 1.1 | 5.8 (16%) | 12.6 | 25.1 |
+| wt1h-afro (webOS 1), two copies (2 rounds) | 21.3 | 2.0 | 9.8 (21%) | 12.5 | 20.5 |
+| wt1h-afro, one copy (2 rounds) | 21.5 | 1.0 | 4.2 (9%) | 11.7 | 20.5 |
 
 The wait QEMU sees per frame halves on both. On w22o-queue the guest then draws more frames; on
 wt1h-afro it does not, so there the guest's own rate (about 21 a second in this motion) is the
@@ -456,7 +554,14 @@ level in 0.001 of the mean (PSNR 77.9 dB, no pixel over 8; two shots of one buil
 the 1920x1080 screenshot is identical. Not softer. `check-vnc` checks that a 1920x1080
 screenshot halved is the stream's frame and that the stream's frames follow it.
 
-Board 1 (RK3399), the builds alternating: the copy at 720p cut the answer QEMU waits for by about 0.6 ms with the real guest ([the measurements](../../research/design-doc-measurements.md#beanjar-vnc)).
+Board 1 (RK3399, 2026-10-27), the builds alternating, one measurement at a time:
+
+| | answer, ms an update (share of time) | render ms | guest updates/s | client updates/s |
+|---|---|---|---|---|
+| wt1h-afro launcher motion, copy at 1080p (3 rounds, 15 s) | 3.15 (9.7%) | 9.9 | 30.8 | 24.3 |
+| same, copy at 720p (3 rounds) | 2.55 (7.8%) | 9.5 | 30.4 | 23.0 |
+| steady 60 source, copy at 1080p (2 runs, 8 s) | 9.6 | 9.2 | 50.2 | 49.8 |
+| same, copy at 720p (2 runs) | 8.8 | 9.3 | 49.8 | 49.7 |
 
 The wait QEMU sees fell by about 0.6 ms (19%) with the real guest and by 0 to 0.8 ms with the
 steady source, much less than the 2.25 times fewer pixels written suggest, and between runs of one
@@ -531,7 +636,19 @@ frames they can. The stats line has `fps=` (the rate now) and `frame_main_us=`,
 `frame_encode_us=` (the last window's means in us; 0 and -1 before one, and -1 for the encoding of
 a window with nothing encoded).
 
-Measured at 1280x720 with one video client on the PC (NVENC) and the Pi 5 (x264), 120 and 60 Hz panels, 120 and 60 fps clips: [the measurements](../../research/design-doc-measurements.md#beanjar-vnc).
+Measured 2026-11-12 at 1280x720 with one video client (`beanjar vnc video-pipe`, `bitrate=20000`)
+and the same clips as the [viewer's](viewer.md#output-rate), 20 s from two stats lines, the media
+from the `present` reports around them (about 25 s):
+
+| | panel | clip | encoder, frames | rate | main loop, encoding (ms a frame) | frames, units a second | received, shown |
+|---|---|---|---|---|---|---|---|
+| x86 PC, TCG, W22O | 120 Hz | 120 fps | NVENC, memory | 120 kept | 3.5, 4.9 | 110.1, 109.3 | 2905, 2774 |
+| the same | 120 Hz | 60 fps | NVENC, memory | 120 kept | 3.6, 5.1 | 63.2, 60.5 | 1481, 1477 |
+| Pi 5, KVM, W22O | 120 Hz | 120 fps | x264, memory | 120 to 60 | 15.6, 9.0 | 47.7, 47.7 | 2986, 1154 |
+| the same | 120 Hz | 120 fps | x264, `--frames gbm` | 120 to 60 | 17.8, 7.7 | 42.7, 42.7 | 2994, 1032 |
+| the same | 120 Hz | 60 fps | x264, memory | 60 | | 54.0, 54.0 | 1496, 1291 |
+| Pi 5, KVM, W22P | 60 Hz | 120 fps | x264, memory | 60 | | 39.0, 38.9 | 2869, 934 |
+| the same | 60 Hz | 60 fps | x264, memory | 60 | | 55.1, 55.0 | 1495, 1336 |
 
 The PC keeps 120 (its TCG guest delivers about 114 pictures a second); the Pi 5, which has no
 H.264 encoder, does not: its main loop alone needs about 16 ms a frame with the guest's virgl on
@@ -569,7 +686,16 @@ keyframe. RFB clients without video clients cost no H.264 work (frames are copie
 only while one is connected), and video clients alone do not feed neatvnc, nor do they with RFB
 clients that are all paused (below).
 
-Measured on the PC (W22O, TCG), beanjar-vnc's CPU before and after: [the measurements](../../research/design-doc-measurements.md#beanjar-vnc).
+Measured 2026-10-25 on the x86 PC (WSL, TCG), W22O webOS 23 (`w22o-number1`) at 1280x720, the home
+screen's category row navigated with RIGHT and LEFT every 0.3 s throughout, beanjar-vnc's CPU (all
+threads, % of one core) over two 10 s windows each, a headless Chromium page from beanjar-web as
+the client:
+
+| State | Before | After |
+|---|---|---|
+| no client | 47, 47 | 2.0, 2.1 |
+| one noVNC page (Tight JPEG q3) | 79, 83 (19 updates/s) | 108, 118 (35 updates/s); 118, 111 (35/s) |
+| the page with H.264 (NVENC; noVNC at q0) | 116, 108 (30 updates/s) | 111, 116 (31/s); 111, 106 (29/s) |
 
 Idle went from 47% of a core to 2%. With the 2D shadow (above) the same VM idled at 1.8 and 1.9%
 (2.1 and 2.0 just before, with the YouTube page open in its browser): it uses the shared surface
@@ -580,7 +706,28 @@ host's CPU no longer spent on an unwatched beanjar-vnc goes to TCG), so per upda
 
 ## Against WayVNC on the Pi
 
-What watching a VM costs the Pi 5 through beanjar-vnc, against the setup it replaces: the GTK viewer on the desktop with WayVNC capturing the whole desktop. The setup, the build and the table are in [the measurements](../../research/design-doc-measurements.md#beanjar-vnc).
+What watching a VM costs the Pi 5 through beanjar-vnc, against the setup it replaces: the GTK
+viewer on the desktop (labwc, 1920x1080) with WayVNC capturing the whole desktop. Measured
+2026-11-25 (22:25 to 22:38 UTC) on the Pi 5 (KVM), W22O 43.21.89.01 (webOS 26, 2560 MiB, nat and
+mitm), the checkout's build of a47c617, nothing else of ours running. The same RFB client for both,
+`tests/lib/rfbclient.py` with noVNC's encodings (Tight JPEG, continuous updates); beanjar-vnc on
+its `--local` socket at its default 1280x720, `--fps 60` or `--fps 30`; WayVNC as a second
+instance like the desktop's (`wayvnc` 0.10.2, neatvnc 1.0.4, `--gpu`, its default 30 fps limit),
+but on a Unix socket without authentication, so with no TLS; the viewer window at its default
+size. "Playing" is a looping 1280x720 60 fps H.264 test pattern in the video test app
+(`tests/regress/video/app`, a 960x540 window); "idle" is Home with nothing moving (a key pressed
+before each window keeps the screen on). 20 s windows, three setups in turn, two rounds in
+alternating order. CPU in % of one core (all threads; the host's is all cores busy, other
+users' services included):
+
+| | client updates/s | watching it | QEMU | media-helper | host |
+|---|---|---|---|---|---|
+| playing, beanjar-vnc at 60 | 57.5, 57.8 | 72.0, 75.0 (main thread 57, 60) | 55.7, 60.0 | 42.5, 44.2 | 236, 235 |
+| playing, beanjar-vnc at 30 | 30.0, 30.0 | 40.3, 38.9 (main thread 32, 31) | 48.2, 49.2 | 38.2, 36.9 | 186, 180 |
+| playing, viewer and WayVNC | 28.0, 28.4 | 66.8, 67.7: WayVNC 34.1, 33.8, viewer 26.6, 27.3, labwc 6.1, 6.6 | 55.9, 55.7 | 44.0, 43.8 | 240, 232 |
+| idle, beanjar-vnc at 60 | 0 | 1.3, 1.3 | 22.2, 23.1 | 0.6, 0.5 | 37, 38 |
+| idle, beanjar-vnc at 30 | 0 | 1.4, 1.3 | 23.5, 26.8 | 0.5, 0.5 | 38, 42 |
+| idle, viewer and WayVNC | 1.3, 1.2 | 3.7, 3.6: WayVNC 1.0, 1.0, viewer 2.4, 2.3, labwc 0.3, 0.3 | 23.0, 24.8 | 0.6, 0.6 | 43, 39 |
 
 At the same 30 updates a second beanjar-vnc takes about 40% of a core where the viewer, WayVNC
 and the compositor take 67%, and the host as a whole is about 50 points lower; at 60 it sends
@@ -617,7 +764,16 @@ When the VM stops the manager keeps its last thumbnail (any screenshot of 640x36
 `vms/NAME/thumbnail.png`), and beanjar-web's Off card shows it dimmed under the Start button
 (`beanjar screenshot NAME - --last`).
 
-Measured with `tests/integration/vnc/bench-thumbnail.py` (fake-qemu `--animate`, 5 calls a second for 10 s; PC with D3D12 and Pi 5 with V3D, 1280x720 and 1920x1080): a cached call takes 0.7 ms, and the rest is in [the measurements](../../research/design-doc-measurements.md#beanjar-vnc).
+Measured with `tests/integration/vnc/bench-thumbnail.py` (fake-qemu `--animate`, 5 calls a second for 10 s;
+2026-10-28). "Made" is the counter `thumbnail_us` a thumbnail, the main thread's time to compose if
+need be, draw and read back; the call's time includes waiting for the frame due:
+
+| Machine | Desktop | Cached, call | Idle, made / call | With a Tight client, made / call | Frames a second with the client, without / with calls |
+|---|---|---:|---:|---:|---:|
+| PC / D3D12 | 1280x720 | 0.70 ms | 5.10 / 5.41 ms | 1.36 / 7.06 ms | 29.4 / 29.4 |
+| PC / D3D12 | 1920x1080 | 0.67 ms | 8.14 / 8.44 ms | 1.86 / 9.77 ms | 29.3 / 29.4 |
+| Pi 5 / V3D | 1280x720 | 0.76 ms | 10.44 / 10.73 ms | 2.99 / 15.20 ms | 29.4 / 29.3 |
+| Pi 5 / V3D | 1920x1080 | 0.75 ms | 17.56 / 19.02 ms | 6.71 / 34.71 ms | 29.3 / 29.2 |
 
 The idle cost is mostly the compose and the upload of fake-qemu's shared surface; a cached call
 costs the bus round trip and writing 249 KB. The frame rate beside a client did not change.
@@ -643,7 +799,13 @@ connection is no longer paused. With paused clients and no video client the core
 client. Each change logs `RFB client paused|resumed (N of M paused, vnc_feeds=F)`, and
 `vnc_feeds=` at exit counts the frames fed to neatvnc (`vnc_frames=`: those composed).
 
-During a pause, feeding neatvnc took the main thread 6.4 to 7.7% of a core and not feeding it 5.3 to 5.7% on W22O under TCG; the whole process is too noisy to show either change ([the measurements](../../research/design-doc-measurements.md#beanjar-vnc)).
+Measured 2026-10-25 on the x86 PC (WSL, TCG), `w22o-number1` at 1280x720, a headless Chromium page
+from beanjar-web in H.264 mode (NVENC) and the home screen's app row navigated with RIGHT and LEFT
+every 0.3 s, beanjar-vnc's threads (% of one core, two 10 s windows each, two rounds in opposite
+orders): its main thread, where neatvnc's refinery runs, took 7.5, 7.7 and 6.5, 6.4 with the
+feed (with the NVENC change), and 5.7, 5.7 and 5.3, 5.6 without; `vnc_feeds` stayed at 13
+through each 30 s pause. The whole process (48 to 98%, most of it llvmpipe composing, and moving
+with the guest's frame rate, 15 to 26 a second over the rounds) is too noisy to show either change.
 
 ## Planes
 
@@ -886,7 +1048,13 @@ looked worse than the composed one, and the released neatvnc has nothing else.
   them swapped, and noVNC on the local socket (the web viewer) sees them swapped. VMware's cursor
   has no such bug, so with the alpha cursor nothing is swapped.
 
-LG's arrow is 60x85 on a 1920x1080 UI screen. What each release draws, what beanjar-vnc sends in its default 1280x720 desktop with `--native-cursor`, and the grow-in frames are in [the measurements](../../research/design-doc-measurements.md#beanjar-vnc).
+Measured 2026-10-12, LG's cursors (all on a 1920x1080 UI screen), and what beanjar-vnc sends in
+its default 1280x720 desktop with `--native-cursor`:
+
+| Release | LG's arrow | Sent | Appearance |
+|---|---|---|---|
+| WT1H afro (PC, TCG) | 60x85, visible 57x71 at 2,7, hotspot 9,9 | 40x48, hotspot 4,1 (0.9: 40 is a multiple of 8) | grow-in on an 80x95 buffer (hotspot 12,11): 4 frames, then the arrow; 5 updates, 1 more when it hides |
+| W22O queue, webOS 26 (Pi, KVM) | 60x85, visible 50x50 at 3,7, hotspot 9,9 | 33x34, hotspot 4,1 | grow-in on 80x95: 3 frames, then the arrow; 4 updates |
 
 Clients:
 
@@ -900,18 +1068,20 @@ Clients:
   stayed 40x48, so it looks larger relative to the picture (an upstream noVNC limitation).
   The composed default scales with the picture there.
 
-## Not supported, by design
+## Not in version 1
 
 - Audio as an RFB extension: noVNC and the other clients have none worth using (QEMU's audio
   pseudo-encoding is QEMU's own), so audio is the separate `--audio-local` socket above.
 - Use beside the GTK viewer: both front ends connect to QEMU's single-client chardevs (cursor,
-  video, IR, media, capture). The manager refuses `vnc` while a viewer is open, and
-  `viewer open` while beanjar-vnc runs.
+  video, IR, media, capture). The manager refuses `vnc` while a viewer is open, and `view` while
+  beanjar-vnc runs.
 - A second display client for screenshots is not needed: beanjar-vnc answers `beanjar screenshot`
   as `org.beanjar.Display1` on the VM's bus like the GTK viewer ([viewer](viewer.md#screenshots-from-a-script)), with
   LG's cursor in the picture even with `--native-cursor`, at the size asked, not `--size`.
 - TLS (VeNCrypt): no certificate is configured; RSA-AES already encrypts the session.
+- A persistent RSA key (`nvnc_set_rsa_creds`): the key is generated per start.
 - Authentication for the WebSocket listener (see above).
+- Rate limiting of failed passwords: each is logged (`authentication failed`), nothing more.
 
 ## Counters
 
@@ -935,7 +1105,7 @@ fence), during which it holds the guest's GL (`graphic_hw_gl_block`); QEMU does 
 composed; `unchanged`: of those, the ones dropped ([Unchanged frames](#unchanged-frames));
 `render_us`: the GBM renders' time from submission to their fence. `feeds`: frames fed to
 neatvnc. `video_units`: units sent on the video socket; `video_nv12`: frames converted to NV12 on
-the GPU for them ([RGB to YUV on the GPU](../../research/gpu-color-conversion.md)); `rgb_reads`: frames read back
+the GPU for them ([RGB to YUV on the GPU](#rgb-to-yuv-on-the-gpu)); `rgb_reads`: frames read back
 as RGB ([Read backs](#read-backs)), `rgb_rows` the rows they read. `thumbnails`: thumbnails made,
 `thumbnails_cached`: answered from the last one, `thumbnail_us`: making them
 ([Thumbnails](#thumbnails)).
@@ -959,13 +1129,130 @@ The host lane that packages must therefore have built it.
 
 ## Tests
 
-The tests are in `tests/integration/vnc/` (`check-*.py` against `tests/fakes/fake-qemu.py`, no VM; the
-`bench-*` files measure) and `tests/e2e/test_display.py` (`test_vnc_start_stop`,
-`test_vnc_password`). Each file's docstring says what it checks and what makes it skip.
+- `check-vnc-keysym`: the keysym map.
+- `check-vnc`: against `tests/fakes/fake-qemu.py`. The composed default runs twice, with the
+  default GL (D3D12 required where `/dev/dxg` is and the environment does not choose) and with
+  `--gl-adapter software` (llvmpipe), each frame matching the core's and its GL line checked. It renders the reference picture with
+  viewer-headless at 960x540, then reads a raw frame from beanjar-vnc and requires it to match.
+  It sends Super and "a" as keysyms, Volume Up as a QEMU extended key event, then a move, a click
+  and a wheel click, and finds each in fake-qemu's input log (IR Home and Volume Up, keyboard 30,
+  tablet 600,400, buttons 0 and 3). With vncdotool installed it also checks a vncdotool capture.
+  Over the `--websocket` listener, with a minimal WebSocket client that offers no subprotocol as
+  noVNC does, it checks a frame, a key, and the cursor with red and blue swapped.
+  By default the frame must match the core's picture with the cursor, and no VNC cursor is sent;
+  with `--native-cursor` the frames must match the picture without it.
+  A client that asks for the Cursor pseudo-encoding gets LG's cursor once, scaled like the picture,
+  and no further update over pointer moves, frame requests and the guest's unchanged heartbeats; a
+  padded cursor (fake-qemu's `padded`) arrives cropped with its hotspot moved, a hidden one as a
+  transparent 1x1, and `vnc_cursors=` counts exactly those. In a 2880x1620 desktop a 300x360
+  cursor (`large`) arrives shrunk to 128 high.
+  With `--password-file` and a small RSA-AES client of its own (pycryptodomex, the client side
+  of the handshake above), it checks that only RSA-AES is offered, that a wrong password is refused
+  over both types, and that the right one gets a matching frame and a key through.
+  `--local` beside them offers None alone, has mode 0600, and gets a matching frame and a key
+  through; both unix sockets are gone after exit. It checks the
+  refusals: `--websocket` with a password, `0.0.0.0` without one, and a port another socket holds.
+  Audio, against a second fake-qemu with `--audio` (a 1 kHz sine at -12 dBFS, 44.1 kHz, written on
+  QEMU's timing): viewer-headless's `--audio-wav` records it unchanged (the GTK viewer's path);
+  `--audio-local` has mode 0600; `pcm` brings the header and the tone at 48 kHz (frequency by
+  zero crossings, RMS within 1.5 dB) at 192000 bytes a second; `opus` brings about 50 packets a
+  second that libopus (through ctypes, `tests/lib/audiostream.py`) decodes to the tone; both at
+  once each get theirs beside a client that never reads, which is disconnected; `flac` is refused;
+  SIGTERM removes the socket.
+- `check-vnc-video` (`tests/integration/vnc/check-video.py`): `--video-local` with x264 against fake-qemu
+  `--animate` (a noise band redrawn every 33 ms while a file says so): mode 0600; the header; a
+  keyframe with SPS, PPS and an IDR first; a still picture at 2 to 10 units in 2.5 s; a busy one at
+  about the frame rate; every unit decoded by ffmpeg (`tests/lib/videostream.py`) to fake-qemu's
+  picture (the white box, the blue around it); a second client's keyframe within 0.5 s, the first
+  client getting it too; a client that stops reading for 1.5 s at 20 Mbit/s resuming at a keyframe
+  with a stream ffmpeg decodes without an error; a client that never reads disconnected while
+  another keeps its frame rate; bad requests (`jpeg` among them) refused; the encoder closed with
+  the last client; the counters. Then NVENC (`--video-encoder nvenc`) and VA-API (`--video-encoder vaapi`, with
+  `--vaapi-adapter $BEANJAR_TEST_VAAPI_ADAPTER` when that is set), each skipped where it does not
+  open: its header and a stream, the noise band moving for a second, decoded to the same picture.
+  Then the colours, at an odd size (643x361, coded 642x360, NV12 rows padded to 644 bytes):
+  fake-qemu `--bars` (ten flat colour bars) through x264 and VA-API (where it opens), each with the
+  GPU conversion (the opening line says so and frames are converted) and with swscale
+  (`BEANJAR_VNC_SWSCALE=1`); the decoded Y, U and V in the middle of each bar must be within 3 code
+  values of the bar's colour in BT.601 limited range, and the largest difference of each run is
+  printed. Skipped (77) without ffmpeg or without `--video-local`.
+- `check-vnc-thumbnail` (`tests/integration/vnc/check-thumbnail.py`): `Screenshot` calls at 384x216 against
+  fake-qemu `--animate` at 1280x720: with no client a P6 of the picture (the white box, the blue
+  around it), made once; asked again unchanged, the same bytes from the cache; with the top quarter
+  changing a new one, its noise averaged (the rows' standard deviation under 30, where one sample
+  a pixel gives 37 to 74); beside an RFB client, made from its frames; at the desktop's size the
+  core's own screenshot; with beanjar-vnc gone `org.beanjar.Display1` has no owner and the
+  headless viewer gives the picture. Then a GL guest (fake-qemu `--dmabuf`) that draws only after
+  beanjar-vnc's first render, with no client, with memory and with GBM frames: its updates are
+  acknowledged without a copy, yet `Screenshot` at 384x216 and 1280x720 gives the picture; and
+  after a client saw one frame and left, the frame the guest drew while idle, not the client's,
+  with QEMU's longest wait unchanged (skipped without a render node).
+- `check-vnc-damage` (`tests/integration/vnc/check-damage.py`): an RFB client on `--local` taking Raw
+  rectangles (`tests/lib/rfbclient.py`, which draws them into its own framebuffer) against
+  fake-qemu `--animate --bar` (a grey band of 20 rows moving down, only its rows updated): while
+  it moves, every picture the client holds is fake-qemu's picture with exactly one band, and the RGB
+  read backs take at most a third of the rows on average (`rgb_rows`); paused
+  (beanjar-web's marker) while an x264 video client streams, frames are composed but none is read
+  back as RGB (`rgb_reads`) nor sent to the paused client, and once resumed its pictures are again
+  the picture with one band; stopped, the client's framebuffer and a new client's first frame are
+  fake-qemu's picture, within 8 in each channel (V3D blends the box's edge pixels a little).
+- `check-vnc-rate` (`tests/integration/vnc/check-rate.py`): fake-qemu `--dmabuf` at 60 frames a second
+  (GBM buffers on the first render node, each update's answer awaited), beanjar-vnc and an RFB
+  client on `--local`; prints the rate of every stage as JSON (`--seconds`, `--rate`, `--size`,
+  `--out`, `--client none` for options) and passes when frames reached the client. Skipped (77)
+  without a render node or a libgbm that makes buffers (the WSL PC).
+- `check-vnc-idle` (`tests/integration/vnc/check-idle.py`): fake-qemu `--animate` (a noise band written into a
+  shared surface, `UpdateMap` every 33 ms) with no client: updates skipped, not copied; an RFB
+  client on the local socket gets the band within 0.5 s; idle again after it, a
+  `Display1.Screenshot` composed on demand is up to date; a video client's keyframe within 0.5 s
+  with the band; the counters (`skipped`, `frames`, `vnc_frames` not grown for video alone). All
+  of it twice: the band in a shared surface, then in 2D `Update` messages (fake-qemu `--2d`).
+  Then, with the media-helper and ffmpeg, a clip through `tests/fakes/fake-media.py` into a video
+  window: in 7 s idle about 150 pictures picked, none uploaded (`shown=0`), then drawn for an RFB
+  client, none dropped late. That step composes with llvmpipe (`--gl-adapter software`): on
+  d3d12 the first frame with a video window takes 20 to 30 ms, and now and then drops a picture.
+- `check-vnc-pipe` (`tests/integration/vnc/check-pipe.py`): the manager's pipes, `vnc audio-pipe` in both
+  formats and `vnc video-pipe` (a header and a keyframe first) included.
+  vncdotool must not offer the extended key event pseudo-encoding: neatvnc answers the first
+  update request with that pseudo-rectangle alone, and vncdotool discards such an update and waits
+  forever.
+- `test_manager.py`'s `test_vnc_start_stop`: the command line, the reported addresses and ports (also
+  given after the name), a held port named with its process, the refusal off loopback without a
+  password, no WebSocket listener with one, the exclusion with the viewer, `stop` ending it, and
+  the password kept across `vnc stop`, `stop` and a running beanjar-vnc's change. `test_vnc_password`:
+  made at first use, `show`, `set` from stdin and a file, the refusals, `reset`;
+  `test_new_identity` and `test_wipe`: a new password and the same one.
 
-One constraint for any VNC test client: vncdotool must not offer the extended key event
-pseudo-encoding. neatvnc answers the first update request with that pseudo-rectangle alone, and
-vncdotool discards such an update and waits forever.
+Measured on the x86 PC (2026-10-10, llvmpipe): the test clip through `tests/fakes/fake-media.py`
+and the real media-helper, captured with vncdotool two seconds apart with `--no-osd`, showed the
+clip's frames 161 and 212 in its video window.
 
-Dated checks of real VNC clients (TigerVNC, noVNC) are in
-[VNC client checks](../../research/vnc-client-checks.md).
+Measured 2026-10-12, TigerVNC 1.15 (Debian trixie) with `RA2_256`: on the PC against the stand-in
+display (neatvnc 0.9.1), and from the PC over the LAN to the Pi (neatvnc 1.0.3) serving a running
+W22O VM on `--listen 0.0.0.0 --port 5901`. In both, a wrong password was refused ("Invalid username
+or password" from 0.9.1, "wrong password" from 1.0.3), and the right one got the picture and keys
+(on the Pi a Shift press woke the TV's screen-off notice). `beanjar vnc start` with the default ports on
+the Pi named the desktop's wayvnc listener on `*:5900`. The VM's loopback listener without a
+password worked through an SSH tunnel with security type None.
+
+Measured 2026-10-14, TigerVNC 1.15 (Debian trixie) under Xvfb against the stand-in display (neatvnc
+0.9.1), the dialogs answered with xdotool: a 24-character random password got in typed into the
+Password field (with a user name) and with `VNC_USERNAME` (empty) and `VNC_PASSWORD`; typed into
+the Username field it was refused as "Invalid username or password", the log naming the password
+as the user; with `-passwd`, a plain file or a `vncpasswd`-obfuscated one, TigerVNC ignored the
+file and showed the Username and Password dialog. So a password that "does not work" in TigerVNC is
+most likely in the wrong field or given with `-passwd`; the old random passwords
+(`secrets.token_urlsafe`, with `-`, `_`, `l`, `I`, `0`, `O`) were also easy to mistype.
+
+Measured 2026-10-15, noVNC 1.6.0 through a temporary LAN websockify 0.12.0 frontend
+to the Pi's running US W22O queue VM: the browser connected at 1280x720 with
+`quality=3&compression=2` and displayed live video. A temporary counter around
+noVNC's Tight decoder `_jpegRect` counted 567 completed JPEG rectangles in a
+three-second observation; this counts rectangles, not frames. The user reported
+that playback worked well. The endpoint, staged tools and temporary processes
+were removed afterward; the restored normal VNC listener offered RSA-AES types
+129 and 5, with no unauthenticated type.
+
+When a temporary frontend is supervised by a systemd unit, restore normal VNC
+outside that unit after stopping it. A replacement started by the supervisor's
+exit handler remains in its cgroup and can be killed during the unit's shutdown.

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* Actual O22N2 33.20.23 gst-inspect contract; inherited GstBaseSink properties omitted. W21K
- * kisscurl (LX_REL kisscurl, E60N's) has an unsigned low-delay and low-latency-temp besides. W22O
- * ponytail (LX_REL ponytail) drops interleaving-type and the thumbnail pair and adds
+ * kisscurl (LX_REL 21, E60N's) has an unsigned low-delay and low-latency-temp besides. W22O
+ * ponytail (LX_REL 25) drops interleaving-type and the thumbnail pair and adds
  * variable-speed-playback; queue (26) adds transfer-until-pts and video-sink-offset. */
 enum {
     P_APP_TYPE = 1,
@@ -16,13 +16,13 @@ enum {
     P_DISPLAY_PREROLL,
     P_DISPLAYED_FRAMES,
     P_DROPPED_FRAMES,
-#if LX_REL < WEBOS_PONYTAIL
+#if LX_REL < 25
     P_INTERLEAVING_TYPE,
 #endif
     P_IS_SVP,
     P_LIPSYNC_OFFSET,
     P_LOW_DELAY,
-#if LX_REL == WEBOS_KISSCURL
+#if LX_REL == 21
     P_LOW_LATENCY_TEMP,
 #endif
     P_NON_FLUSHABLE_DISPLAYED_FRAMES,
@@ -30,17 +30,17 @@ enum {
     P_PREROLL_PTS,
     P_RESOURCE_INFO,
     P_SVP_VERSION,
-#if LX_REL < WEBOS_PONYTAIL
+#if LX_REL < 25
     P_THUMBNAIL_MODE,
     P_THUMBNAIL_STRETCH,
 #endif
-#if LX_REL >= WEBOS_QUEUE
+#if LX_REL >= 26
     P_TRANSFER_UNTIL_PTS,
 #endif
-#if LX_REL >= WEBOS_PONYTAIL
+#if LX_REL >= 25
     P_VARIABLE_SPEED_PLAYBACK,
 #endif
-#if LX_REL >= WEBOS_QUEUE
+#if LX_REL >= 26
     P_VIDEO_SINK_OFFSET,
 #endif
     P_VSINK_ASYNC_HANDLING,
@@ -68,14 +68,14 @@ static const struct prop_def props[N_PROPS] = {
      4294967295, TRUE},
     {"dropped-frames", "dropped-frames", G_TYPE_UINT, 0, NULL, G_PARAM_READABLE, NULL, 0,
      4294967295, TRUE},
-#if LX_REL < WEBOS_PONYTAIL
+#if LX_REL < 25
     {"interleaving-type", "interleaving-type", G_TYPE_INT, 0, NULL, G_PARAM_READWRITE, NULL, 0,
      2147483647, TRUE},
 #endif
     {"is-svp", "is-svp", G_TYPE_UINT, 0, NULL, G_PARAM_READWRITE, NULL, 0, 4294967295, TRUE},
     {"lipsync-offset", "lipsync-offset", G_TYPE_UINT, 400, NULL, G_PARAM_READWRITE, NULL, 0,
      4294967295, TRUE},
-#if LX_REL == WEBOS_KISSCURL
+#if LX_REL == 21
     {"low-delay", "low-delay", G_TYPE_UINT, 0, NULL, G_PARAM_READWRITE, NULL, 0, 4294967295, TRUE},
     {"low-latency-temp", "low-latency-temp", G_TYPE_INT, 0, NULL, G_PARAM_READWRITE, NULL, 0,
      2147483647, TRUE},
@@ -91,21 +91,21 @@ static const struct prop_def props[N_PROPS] = {
      FALSE},
     {"svp-version", "svp-version", G_TYPE_UINT, 0, NULL, G_PARAM_READWRITE, NULL, 0, 4294967295,
      TRUE},
-#if LX_REL < WEBOS_PONYTAIL
+#if LX_REL < 25
     {"thumbnail-mode", "thumbnail-mode", G_TYPE_BOOLEAN, 0, NULL, G_PARAM_READWRITE, NULL, 0, 0,
      FALSE},
     {"thumbnail-stretch", "thumbnail-stretch", G_TYPE_BOOLEAN, 0, NULL, G_PARAM_READWRITE, NULL, 0,
      0, FALSE},
 #endif
-#if LX_REL >= WEBOS_QUEUE
+#if LX_REL >= 26
     {"transfer-until-pts", "transfer-until-pts", G_TYPE_INT64, -1, NULL, G_PARAM_READWRITE, NULL, 0,
      0, FALSE},
 #endif
-#if LX_REL >= WEBOS_PONYTAIL
+#if LX_REL >= 25
     {"variable-speed-playback", "variable-speed-playback", G_TYPE_BOOLEAN, 0, NULL,
      G_PARAM_READWRITE, NULL, 0, 0, FALSE},
 #endif
-#if LX_REL >= WEBOS_QUEUE
+#if LX_REL >= 26
     {"video-sink-offset", "video-sink-offset", G_TYPE_UINT, 0, NULL, G_PARAM_READWRITE, NULL, 0,
      4294967295, TRUE},
 #endif

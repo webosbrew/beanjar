@@ -231,7 +231,7 @@ class PartmapTest(unittest.TestCase):
         self.assertEqual(targets.of_firmware("W22P", "mullet"), target)
         self.assertTrue(targets.in_bring_up(target))
         row = targets.release(target)
-        self.assertEqual((row.init_system, row.cap_last_cap), ("systemd", 37))
+        self.assertEqual((row.version, row.init_system, row.cap_last_cap), ("7", "systemd", 37))
         self.assertEqual(next(p.file for p in row.paks if p.serial == "fonts"), "fonts-global")
 
     def test_w22l_panel_coordinates(self):
@@ -263,18 +263,21 @@ class PartmapTest(unittest.TestCase):
 
     def test_w22h_upgrade_layout(self):
         # Own W22H ponytail/queue fstabs retain p56-p58; ponytail restores fonts-global.
-        for release, fonts in (
-            ("number1", "fonts"),
-            ("ombre", "fonts"),
-            ("ponytail", "fonts-global"),
-            ("queue", "fonts-global"),
+        for release, version, fonts in (
+            ("number1", "23", "fonts"),
+            ("ombre", "24", "fonts"),
+            ("ponytail", "25", "fonts-global"),
+            ("queue", "26", "fonts-global"),
         ):
             target = ("k8hp", release)
             with self.subTest(release=release):
                 self.assembled_layout(target, state_first=56)
                 self.assertEqual(targets.of_firmware("W22H", release), target)
                 self.assertTrue(targets.in_bring_up(target))
-                self.assertEqual(targets.release(target).init_system, "systemd")
+                self.assertEqual(
+                    (targets.release(target).version, targets.release(target).init_system),
+                    (version, "systemd"),
+                )
                 self.assertEqual(
                     next(p.file for p in targets.release(target).paks if p.serial == "fonts"), fonts
                 )

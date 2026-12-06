@@ -11,8 +11,7 @@
 # goldilocks' (the same PmLogDaemon, job and libPmLogLib).
 
 base = "goldilocks"
-marketing = "4.5"
-release = "4.5"
+version = "4.5"
 # webOS 4.5 on (W21A, N21D and W22A decoded configs; modules.builtin of the others): exFAT as well
 # webOS 4.5 to 26 (W21A, N21D, W22A decoded configs; modules.builtin and module files of W19P,
 # W20L and webOS 23 to 26): all of them, with hid-microsoft and input-leds (N21D's hid-multitouch,

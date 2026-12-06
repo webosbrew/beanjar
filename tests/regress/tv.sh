@@ -58,8 +58,8 @@
 #                                   stack's recent error lines (pipeline, uMediaServer, sinks), the
 #                                   crash reports
 #   tv.sh smp ID SECONDS            the SMP check app (tests/regress/smp, installed as ID): sam's launch,
-#                                   up to SECONDS for its summary line, its PmLog lines (smp=), sam's
-#                                   closeByAppId, the crash reports
+#                                   up to SECONDS for its summary line, its PmLog lines (smp=),
+#                                   sam's closeByAppId, the crash reports
 #   tv.sh ndl ID SECONDS PARAMS     the direct media check app (tests/regress/ndl, installed as ID): sam's
 #                                   launch with PARAMS (its "api", and a "run" token the app logs
 #                                   first), up to SECONDS for its summary line, its lines from that
@@ -175,7 +175,7 @@ luna_info() {
 	pq camera.getList luna://com.webos.service.camera/getList '{}'
 	pq blegatt.getState luna://com.webos.service.blegatt/getState '{}'
 	# nyx: every key its help lists, each queried on its own; a nyx-cmd whose help lists none
-	# (webOS 26's, options only: -f, --query, --item) names its keys in its query of them all
+	# (webOS 11's, options only: -f, --query, --item) names its keys in its query of them all
 	for d in OSInfo DeviceInfo; do
 		keys=$(nyx-cmd -h $d 2>&1 | sed -n '/^QUERY *$/,$p' | sed -n 's/^  \([a-z_0-9]*\)  .*/\1/p')
 		[ -n "$keys" ] || keys=$($T $((10 * scale)) nyx-cmd $d --query -f json </dev/null 2>/dev/null |
@@ -643,14 +643,12 @@ web_log() {
 # rotates /var/log/messages every few minutes, and a rotation inside the check's window would
 # otherwise drop its first lines (LOADCOMPLETED among them)
 smp_lines() {
-	{
-		old=$(ls -t "$1".* 2>/dev/null | head -n 1)
-		case $old in
-		*.gz) zcat "$old" 2>/dev/null ;;
-		?*) cat "$old" 2>/dev/null ;;
-		esac | grep 'SMPCHECK'
-		grep 'SMPCHECK' "$1" 2>/dev/null
-	}
+	old=$(ls -t "$1".* 2>/dev/null | head -n 1)
+	case $old in
+	*.gz) zcat "$old" 2>/dev/null ;;
+	?*) cat "$old" 2>/dev/null ;;
+	esac | grep 'SMPCHECK'
+	grep 'SMPCHECK' "$1" 2>/dev/null
 }
 # the SMP check app (tests/regress/smp/smpcheck.c) logs every line with "SMPCHECK" through PmLog and syslog
 # and ends with "SMPCHECK frames=..." (or "SMPCHECK no...": it could not run); PmLog's lines are in

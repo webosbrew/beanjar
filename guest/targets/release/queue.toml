@@ -5,8 +5,7 @@
 # Its kernel is 6.12 (W22H 43.22.40 and W22O 43.21.89): CAP_CHECKPOINT_RESTORE, 40.
 
 base = "ponytail"
-marketing = "26"
-release = "11"
+version = "26"
 cap_last_cap = 40
 # ponytail's paks, and the adaptive partition, appackage.pak: apps that W22O 43.21.89 and W22H
 # 43.22.73 moved out of the rootfs (profile.json's adaptivePartition.appList, mediadiscovery with

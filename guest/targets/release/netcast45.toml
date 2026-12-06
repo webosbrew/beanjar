@@ -16,8 +16,7 @@
 # emulator's 1920x1080 (the GOP's planes are placed in it).
 
 platform = "NetCast"
-marketing = "4.5"
-release = "4.5"
+version = "4.5"
 always_layers = ["netcast45"]
 init_system = "sysvinit"
 # the bring-up probe's: CAP_WAKE_ALARM

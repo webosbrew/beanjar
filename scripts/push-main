@@ -11,9 +11,6 @@
 # main, or with --guest). When it passes, a stamp build/act/passed/<sha> records the results and
 # the date, and `git push REMOTE <sha>:main` runs. When it fails, nothing is pushed.
 #
-# The check ends with scripts/doc-coverage-check on the range being pushed: a warning for each
-# architecture document whose covered code changed without it, and no change to the exit status.
-#
 # Why not a pre-push hook that runs the check: git opens the connection before the hook runs and
 # GitHub drops it during the minutes the check takes. The hook only looks for the stamp.
 set -eu
@@ -45,9 +42,5 @@ mkdir -p "$TOP/build/act/passed"
 	echo "date $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 	sed -n '/^act-check results:/,$p' "$out"
 } >"$TOP/build/act/passed/$sha"
-# a warning for the documents whose covered code changed in this push, never a block
-if [ -x "$TOP/scripts/doc-coverage-check" ] && [ -n "$base" ]; then
-	"$TOP/scripts/doc-coverage-check" "$base..$sha" || true
-fi
 echo "push-main: check passed for $sha; pushing to $remote main"
 exec git push "$remote" "$sha:refs/heads/main"

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* lgemu: interfaces of LG's webOS TV kernel that the stock firmware uses and the emulator's
  * mainline kernel does not have, as one out-of-tree module (guest/kernel/modules/lgemu,
- * docs/dev/architecture/build-and-boot.md "Kernel module lgemu"). guest/initramfs/rootfs/init loads
- * it before webOS starts.
+ * docs/dev/guides/build.md "Kernel module lgemu"). guest/initramfs/rootfs/init loads it before
+ * webOS starts.
  *
  * Each interface is a part in its own file with an init and an exit function; this file only
  * runs them: in order at load, and in reverse at unload or when a later part fails to start. */

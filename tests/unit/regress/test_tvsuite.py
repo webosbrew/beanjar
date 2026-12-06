@@ -38,7 +38,7 @@ def expect_table():
     return {t: tvsuite.load_expect(t) for t in tvsuite.expect_targets()}
 
 
-def ctx(checks=None, broadcast="dvb", wifi=False):
+def ctx(checks=None, broadcast="dvb"):
     """A W21P-like target: every check expected unless checks says otherwise."""
     present = {cid: dict(present=True, source="test") for cid in tvsuite.catalogue()}
     for m, keys in (("OSInfo", tvsuite.NYX_OS_INFO), ("DeviceInfo", tvsuite.NYX_DEVICE_INFO)):
@@ -55,7 +55,6 @@ def ctx(checks=None, broadcast="dvb", wifi=False):
         ram=1536,
         broadcast=broadcast,
         now=NOW,
-        wifi=wifi,
         expect=dict(
             release=dict(name="Rockhopper", version="6.6.0-6", codename="kisscurl-kolovesi"),
             online=dict(url="http://lgtvonline.lge.com/", dns_as_online=True),
@@ -351,16 +350,8 @@ class LunaTest(unittest.TestCase):
         self.assertEqual(r["nyx.DeviceInfo.output"][0], "FAIL")
 
     def test_wifi_bt_absent_by_design(self):
-        """No radio in the VM (qemu-user, or a release without one): Wi-Fi is absent like
-        Bluetooth, and an answer fails."""
         design = {
-            k: dict(
-                present=False,
-                design=True,
-                source=tvsuite.DESIGN_REASON_WIFI
-                if k == tvsuite.WIFI_ADDR
-                else tvsuite.DESIGN_REASON,
-            )
+            k: dict(present=False, design=True, source=tvsuite.DESIGN_REASON)
             for k in tvsuite.DESIGN_ABSENT
         }
         text = facts(
@@ -371,9 +362,8 @@ class LunaTest(unittest.TestCase):
         )
         r = items_of(tvsuite.judge_luna(text, ctx(design)))
         self.assertEqual(r["nyx.DeviceInfo.wifi_addr"][0], "PASS")
-        self.assertIn("no Wi-Fi radio in this mode", r["nyx.DeviceInfo.wifi_addr"][1])
+        self.assertIn("absent by design", r["nyx.DeviceInfo.wifi_addr"][1])
         self.assertEqual(r["nyx.DeviceInfo.bt_addr"][0], "PASS")
-        self.assertIn("no Bluetooth hardware", r["nyx.DeviceInfo.bt_addr"][1])
         self.assertEqual(r["nyx.DeviceInfo.output"][0], "PASS")  # hcitool's message is the design's
         r = items_of(
             tvsuite.judge_luna(
@@ -382,36 +372,9 @@ class LunaTest(unittest.TestCase):
             )
         )
         self.assertEqual(r["nyx.DeviceInfo.wifi_addr"][0], "FAIL")
-        self.assertEqual(r["nyx.DeviceInfo.bt_addr"][0], "FAIL")
-
-    def test_wifi_with_radio(self):
-        """The VM has the radio (mac80211_hwsim): wifi_addr answers a MAC and passes, whatever the
-        table's row says; not available fails; Bluetooth stays absent."""
-        design = {k: dict(present=False, design=True, source="row") for k in tvsuite.DESIGN_ABSENT}
-        base = [
-            "nyx.DeviceInfo.keys=wifi_addr bt_addr",
-            "nyx.DeviceInfo.bt_addr=rc=1 Error: Device or value not available",
-            "nyx.DeviceInfo.bt_addr.err=sh: hcitool: not found",
-        ]
-        bt_only = {k: v for k, v in design.items() if k != tvsuite.WIFI_ADDR}
-        for checks in (design, bt_only):
-            text = facts(*base, "nyx.DeviceInfo.wifi_addr=rc=0 02:00:00:00:00:00")
-            r = items_of(tvsuite.judge_luna(text, ctx(checks, wifi=True)))
-            self.assertEqual(
-                r["nyx.DeviceInfo.wifi_addr"][0], "PASS", r["nyx.DeviceInfo.wifi_addr"]
-            )
-            self.assertEqual(r["nyx.DeviceInfo.bt_addr"][0], "PASS")
-            self.assertEqual(r["nyx.DeviceInfo.output"][0], "PASS")
-        text = facts(*base, "nyx.DeviceInfo.wifi_addr=rc=1 Error: Device or value not available")
-        r = items_of(tvsuite.judge_luna(text, ctx(design, wifi=True)))
-        self.assertEqual(r["nyx.DeviceInfo.wifi_addr"][0], "FAIL")
-        self.assertIn("has a Wi-Fi radio", r["nyx.DeviceInfo.wifi_addr"][1])
-        text = facts(*base, "nyx.DeviceInfo.wifi_addr=rc=0 not-a-mac")
-        r = items_of(tvsuite.judge_luna(text, ctx(design, wifi=True)))
-        self.assertEqual(r["nyx.DeviceInfo.wifi_addr"][0], "FAIL")
 
     def test_webos11_nyx_cmd(self):
-        """webOS 26's nyx-cmd: its keys from its query of them all (tv.sh), Wi-Fi and BT not among
+        """webOS 11's nyx-cmd: its keys from its query of them all (tv.sh), Wi-Fi and BT not among
         them; a key it does not know answers "Unknown item" with status 0."""
         design = {
             k: dict(present=False, design=True, source=tvsuite.DESIGN_REASON)
@@ -2612,73 +2575,6 @@ class SmpTest(unittest.TestCase):
         ):
             status, why = tvsuite.judge_smp(head + cbs.replace("21", "22") + unit_text, media)[1:]
             self.assertEqual(status, "PASS", why)
-
-    PAUSE_RUN = (
-        "smp=abi new\n"
-        "smp=35 cb type=22 num=0 str=true\n"
-        "smp=2966 pause 1\n"
-        "smp=2967 seek 1\n"
-        "smp=2969 cb type=27 num=0 str=true\n"
-        "smp=2969 cb type=25 num=0 str=true\n"
-        "smp=6976 resume 1\n"
-        "smp=6977 cb type=26 num=0 str=true\n"
-        "smp=frames=240 fed_ms=13976 frameready=49 first=133333333 last=7933333333 backwards=1 "
-        "after_feed=3 abi=new feed_bad=0 gaveup=0\n"
-    )
-
-    def test_judge_smp_with_the_pause(self):
-        """The one run that pauses and seeks back: FRAMEREADY's one step back (the seek) and the
-        pause's seconds are no fault; the screen's frames are judged either side of the seek (the
-        picture held while paused is no freeze); a freeze outside the pause still fails."""
-        video = [dict(codec="h264", decoded=240, shown=240, mode="sw", errors=0)]
-        before = [[t, "smp", 20 + 30 * t] for t in range(3)]
-        after = [[7 + t, "smp", 40 + 40 * t] for t in range(5)] + [[13, "smp", 239]]
-        held = before + [[3, None, None]] + [[t, "smp", 30] for t in (4, 5, 6)] + after
-        check, status, why = tvsuite.judge_smp(self.PAUSE_RUN, dict(FULL, video=video, codes=held))
-        self.assertEqual((check, status), ("smp.frameready", "PASS"), why)
-        frozen = before + [[t, "smp", 30] for t in (4, 5, 6)] + [[7, "smp", 70], [8, "smp", 70]]
-        frozen += [[9, "smp", 70], [10, "smp", 100], [13, "smp", 239]]
-        status, why = tvsuite.judge_smp(self.PAUSE_RUN, dict(FULL, video=video, codes=frozen))[1:]
-        self.assertEqual(status, "FAIL")
-        self.assertIn("froze at frame 70", why)
-        # a second step back in FRAMEREADY is a fault
-        status, why = tvsuite.judge_smp(
-            self.PAUSE_RUN.replace("backwards=1", "backwards=2"),
-            dict(FULL, video=video, codes=held),
-        )[1:]
-        self.assertIn("FRAMEREADY went back 1 times", why)
-
-    def test_judge_pause(self):
-        """The pause in the one run (W18R's, 2026-12-08): PAUSED after Pause, PLAYING after Play, and the
-        seek's frame on screen through the pause; black while paused (the host's codec kept the
-        prerolled frame) fails, as does a missing PAUSED, and no Pause or Seek in the library is a
-        SKIP."""
-        before = [[t, "smp", 20 + 30 * t] for t in range(3)]
-        after = [[7 + t, "smp", 40 + 40 * t] for t in range(5)] + [[13, "smp", 239]]
-        held = before + [[3, None, None]] + [[t, "smp", 30] for t in (4, 5, 6)] + after
-        check, status, why = tvsuite.judge_smp_pause(self.PAUSE_RUN, dict(FULL, codes=held))
-        self.assertEqual((check, status), ("smp.pause", "PASS"), why)
-        self.assertIn("callbacks 27,25,26", why)
-        self.assertIn("frame 30 held in 3 captures", why)
-        black = before + [[t, None, None] for t in (3, 4, 5, 6)] + after
-        status, why = tvsuite.judge_smp_pause(self.PAUSE_RUN, dict(FULL, codes=black))[1:]
-        self.assertEqual(status, "FAIL")
-        self.assertIn("the seek's picture (frame 30) in 0 captures while paused", why)
-        status, why = tvsuite.judge_smp_pause(
-            self.PAUSE_RUN.replace("type=27", "type=9"), dict(FULL, codes=held)
-        )[1:]
-        self.assertEqual(status, "FAIL")
-        self.assertIn("no PAUSED callback", why)
-        status, why = tvsuite.judge_smp_pause(
-            self.PAUSE_RUN.replace("seek 1", "seek 0"), dict(FULL, codes=held)
-        )[1:]
-        self.assertIn("Seek answered false", why)
-        stopped = before + [[t, "smp", 30] for t in (4, 5, 6)]
-        why = tvsuite.judge_smp_pause(self.PAUSE_RUN, dict(FULL, codes=stopped))[2]
-        self.assertIn("showed up to frame 80 of 240", why)
-        self.assertEqual(
-            tvsuite.judge_smp_pause("smp=no Pause or Seek\n", {})[:2], ("smp.pause", "SKIP")
-        )
 
     def test_missing_symbol_fails_where_the_api_is(self):
         """Run (the row says present), the app's own "no symbol" is a FAIL."""

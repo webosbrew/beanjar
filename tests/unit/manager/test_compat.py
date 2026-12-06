@@ -309,11 +309,11 @@ def test_vm_info_beanjar_table(env):
     run = os.path.join(env.tmp, "run")
     os.makedirs(run)
     probe.write_vm_info(
-        run, {"platform": "webOS", "title": "webOS 1", "beanjar": compat.run_info(env.tree)}
+        run, {"platform": "webOS", "version": "1", "beanjar": compat.run_info(env.tree)}
     )
     with open(os.path.join(run, "vm-info.toml"), "rb") as f:
         info = tomllib.load(f)
-    assert info["title"] == "webOS 1"
+    assert info["version"] == "1", "version stays the webOS release"
     assert info["beanjar"] == {
         "host_version": compat.host_version(),
         "guest_version": "unknown",

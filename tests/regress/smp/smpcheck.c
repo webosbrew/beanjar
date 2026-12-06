@@ -13,13 +13,6 @@
  * advance, the first and last, and the other callbacks after the feeding stopped (the underrun's
  * report).
  *
- * On webOS 3+ the run pauses and seeks back while paused, as a player's controls do: at PAUSE_AT it
- * calls Pause, then Seek to SEEK_MS and feeds from that keyframe on as fast as Feed takes it, Play
- * PAUSE_S later and feeds on at 30 fps to the clip's end. A TV's video plane shows the seek's frame
- * all through the pause (the pipeline prerolls it); the judge (tvsuite.judge_smp_pause) reads its
- * QR code in the captures of that time, and the PAUSED callback. The old ABI plays straight
- * through.
- *
  * Two ABIs, chosen at run time by what libplayerAPIs exports: webOS 3+ (constructor with the name,
  * Load with a user pointer: the path above) and webOS 1 and 2 (afro's constructor takes nothing,
  * beehive's the name, Load has no user pointer, there is no FRAMEREADY event). The old path loads
@@ -69,8 +62,6 @@ static void (*ctor_old)(void *, const char *);
 static int (*load_old)(void *, const char *, ocb_t);
 static int old_abi;
 static int (*play)(void *);
-static int (*pause_)(void *);
-static int (*seek)(void *, const char *);
 static int (*foreground)(void *);
 static int (*eos)(void *);
 static int (*unload)(void *);
@@ -104,9 +95,6 @@ static void luna_call(const char *uri, const char *fmt, ...);
 #define VIDEO_INFO     4 /* STARFISH_EVENT_STR_VIDEO_INFO: to ACB's setMediaVideoData */
 
 #define FPS               30
-#define PAUSE_AT          (3 * FPS) /* webOS 3+: Pause before this frame is fed */
-#define PAUSE_S           4         /* paused this long */
-#define SEEK_MS           1000      /* then Seek here, a keyframe (pack.sh: -g 30) */
 #define FRAMEREADY        0
 #define LOADCOMPLETED     0x16
 #define LOADCOMPLETED_OLD 21 /* the old library's jump table; its hook special-cases 22 */
@@ -242,10 +230,8 @@ int main(int argc, char **argv)
         return 1;
     dir[n] = 0;
     snprintf(path, sizeof(path), "%s/clip.h264", dirname(dir));
-    const char *params = argc > 1 ? argv[1] : NULL; /* sam's launch parameters */
-    int pausing = 0;
-    if (params)
-        say("SMPCHECK params %.200s", params);
+    (void)argc;
+    (void)argv; /* sam's launch params */
     FILE *f = fopen(path, "rb");
     if (!f) {
         say("SMPCHECK no clip %s", path);
@@ -285,13 +271,6 @@ int main(int argc, char **argv)
     SYM(foreground, "_ZN17StarfishMediaAPIs16notifyForegroundEv");
     SYM(unload, "_ZN17StarfishMediaAPIs6UnloadEv");
     SYM(media_id, "_ZN17StarfishMediaAPIs10getMediaIDEv");
-    if (!old_abi) { /* looked up here alone (tvsuite.smp_needs reads SYM lines) */
-        *(void **)&pause_ = dlsym(h, "_ZN17StarfishMediaAPIs5PauseEv");
-        *(void **)&seek = dlsym(h, "_ZN17StarfishMediaAPIs4SeekEPKc");
-        pausing = pause_ && seek;
-        if (!pausing)
-            say("SMPCHECK no Pause or Seek");
-    }
     const char *appid = getenv("APPID") ? getenv("APPID") : "com.example.smpcheck";
     wlw_open(appid, "SMP Check", 1920, 1080, 1, say);
     sleep(1); /* sam and ACB learn the app is in front */
@@ -383,28 +362,9 @@ int main(int argc, char **argv)
     starts[count] = len;
     t0 = now_ms();
     feeding = 1;
-    /* webOS 3+: from the seek on, fed as fast as taken until Play, then at 30 fps again (due
-     * from base: frame at time) */
-    int64_t base = t0, resume_at = 0;
-    int at = 0, paused_seek = 0;
     for (int i = 0; i < count; i++) {
-        if (pausing && !paused_seek && i == PAUSE_AT) {
-            char ms[16];
-            paused_seek = 1;
-            say("%lld pause %d", (long long)(now_ms() - t0), pause_(api));
-            snprintf(ms, sizeof(ms), "%d", SEEK_MS);
-            say("%lld seek %d", (long long)(now_ms() - t0), seek(api, ms));
-            resume_at = now_ms() + PAUSE_S * 1000LL;
-            i = SEEK_MS * FPS / 1000;
-        }
-        if (resume_at && now_ms() >= resume_at) {
-            say("%lld resume %d", (long long)(now_ms() - t0), play(api));
-            resume_at = 0;
-            base = now_ms();
-            at = i;
-        }
-        int64_t due = base + (i - at) * 1000LL / FPS;
-        while (!resume_at && now_ms() < due)
+        int64_t due = t0 + i * 1000LL / FPS;
+        while (now_ms() < due)
             usleep(2000);
         unsigned long long pts = i * 1000000000ULL / FPS;
         snprintf(payload, sizeof(payload),
@@ -414,18 +374,12 @@ int main(int argc, char **argv)
             struct sstr r = feed(api, payload);
             if (r.p && strstr(r.p, "Ok"))
                 break;
-            if (resume_at && now_ms() >= resume_at) { /* full while paused: play on */
-                say("%lld resume %d", (long long)(now_ms() - t0), play(api));
-                resume_at = 0;
-                base = now_ms();
-                at = i;
-            }
             feed_bad++;
             if (old_abi && tries >= 300) { /* 3 s of BufferFull or error: the pipeline is stuck */
                 feed_gaveup = 1;
                 break;
             }
-            if (tries % 50 == 0 && !resume_at)
+            if (tries % 50 == 0)
                 say("%lld feed %d: %s", (long long)(now_ms() - t0), i, r.p ? r.p : "?");
             usleep(10000);
         }
@@ -435,12 +389,6 @@ int main(int argc, char **argv)
         }
         if (i % FPS == 0)
             say("%lld fed %d pts %llu ms", (long long)(now_ms() - t0), i, pts / 1000000);
-    }
-    if (resume_at) { /* all fed while paused */
-        while (now_ms() < resume_at)
-            usleep(10000);
-        say("%lld resume %d", (long long)(now_ms() - t0), play(api));
-        sleep((unsigned)((count - SEEK_MS * FPS / 1000) / FPS)); /* it plays what it has */
     }
     int64_t fed_ms = now_ms() - t0;
     feeding = 0;

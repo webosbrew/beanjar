@@ -1,12 +1,22 @@
 # Build and boot architecture
-<!-- covers: guest/initramfs/** guest/kernel/** meson/** guest/layers/**/meson.build guest/targets/meson.build -->
 
 This describes how the build produces the shared boot artifacts and per-target layers. For
 commands, packages and validation, see the [build guide](../guides/build.md).
 
 ## Layout
 
-The top-level directories (`host/`, `guest/`, `scripts/`, `tests/`) are grouped by role: `host/` is what runs on the host, `guest/` what runs in or builds the VM, `scripts/` the shared entry points, `tests/` the tests.
+Repository source is grouped by its role:
+
+| Directory | Contents |
+|---|---|
+| `host/core`, `host/ui`, `host/web`, `host/viewer` | The Python packages (`beanjar`, the core and CLI; `beanjar_ui`, the GTK windows and their UI resources; `beanjar_web`), and the native viewer code |
+| `host/helpers/` | Native host runtime support: media, networking, SSH key conversion, SquashFS inspection and firmware-derived tables |
+| `guest/helpers/` | Guest-architecture programs, including the ARM LLS EEPROM probe |
+| `guest/kernel`, `guest/initramfs`, `guest/layers` | Guest kernel, early userspace and firmware adaptation layers |
+| `guest/tools/` | Build utilities for guest SSH binaries |
+| `host/scripts/` | Host VM launcher and helper scripts |
+| `guest/scripts/` | Scripts executed inside the VM |
+| `scripts/` | Shared build and regression entry points |
 
 MStar mmap and Realtek RPC table readers belong to `host/helpers/`: launches use them
 to prepare firmware-derived inputs. Their analysis origins do not make them
@@ -18,13 +28,27 @@ boundary: native host executables install in `libexec`, guest executables in
 `share/beanjar/guest`. Installed runtime paths are independent of these checkout
 directories.
 
-The top-level `meson.build` sets up what the modules share and enters one directory per module with
-`subdir()`, differently for a webOS guest build (`meson.is_cross_build()`), SimpleSmart, NetCast and
-the host build; it is the source of truth for what is entered. `meson/meson.build` holds the
-helpers (the Python scripts share `meson/common.py`: stamps written only when they change,
-depfiles, locks, tree hashes), the source trees of the wraps and, in the host build, the prebuilt
-programs (`vendor`, `vendor_deps`). Layer directories without a `meson.build` (normal) are used as
-they are; a `guest/layers/<name>` with one is only the source of a generated layer, and the
+The top-level `meson.build` sets up what the modules share (options, the firmware target and its
+facts, the host build's firmware directory, the guest's glibc ceiling and staging command, the list of what is published) and enters one
+directory per module with `subdir()`. For a webOS guest build (`meson.is_cross_build()`), it enters
+`guest/tools/ssh`, `guest/layers/soc/<chip>` after its bases (the chip's table: `hal_stock`, `gst_plugin_dir`,
+`soc_phys_base`, `gl_vendor_stubs`; and its `rootfs/`), `guest/layers/webos/src/pmlogd`,
+`guest/layers/webos/<release>` after its bases (the release's table, its `rootfs/` and files),
+`guest/layers/webos` (the webos layer of those), `guest/layers/common` (entering `hal-common` and `tvservice`; before the soc layer, whose shims link its `hal_common`, compiled with the chip's
+`soc_phys_base`), `guest/layers/soc` (the soc layer: `guest/layers/soc/src`, one directory per library the
+chip's `hal_stock` names and `video`, shared by every chip), `guest/layers/{gl,headless,rootssh,devmode,hbchannel}` (`guest/layers/gl` enters
+`guest/layers/gl/mesa`, the Mesa stack),
+`kernel` (entering `guest/kernel/modules/{lgemu,mstar-utopia,lg115x,rtk,btmtk_usb,webos_tv}`),
+`initramfs` (entering `guest/initramfs/busybox` and `guest/initramfs/src`), and the test programs `tests/{tcg,devmode,virgl,gm}`
+and `guest/layers/gl/test`. SimpleSmart instead enters `guest/layers/simplesmart`, `kernel` and
+`initramfs`; NetCast enters `guest/layers/gl/mesa`, `guest/layers/netcast45`, `kernel` and `initramfs`.
+On the host build it enters `host/viewer`, `host/helpers/kvm`, `host/helpers/media-helper`,
+`host/ui` (the GTK windows' layouts),
+`host/scripts` (the firmware cache), `host/helpers/network` (the port relay and the LAN helper) and the unit tests
+`tests/{netstub,securestore,input,viewer,manager}`. `meson/meson.build` holds the helpers: the build's scripts
+(the Python ones share `meson/common.py`: stamps written only when they change, depfiles, locks, tree hashes),
+the source trees of the wraps and, in the host build, the prebuilt programs (`vendor`, `vendor_deps`). Layer directories without a `meson.build` (normal)
+are used as they are; a `guest/layers/<name>` with one is only the source of a generated layer, and the
 launcher never takes it for the layer itself.
 
 The webOS layers (see [firmware targets](firmware-targets.md)):
@@ -35,7 +59,7 @@ The webOS layers (see [firmware targets](firmware-targets.md)):
 | `guest/layers/soc/src` + `guest/layers/soc/<chip>` | `soc`, always | the HAL and DILE shims under the chip's stock sonames, the media elements under their stock names, the kernel-driver and GPU job overrides, `board.cmdline` |
 | `guest/layers/webos/<release>` | `webos`, always | the release's job overrides and fstabs (state formatter, mounts, `lginit_app`, jail nodes, securitymanager), the PmLog preload (`libpmlog-keep-all.so` from `guest/layers/webos/src/pmlogd`, afro and beehive) or devlog job (`emulator-pmlog-devlog.conf`, dreadlocks), tvservice's and tvwin's jobs and tvwin's LS2 service files |
 | `guest/layers/normal` | optional, source-only | as it is |
-| `guest/layers/{gl,headless,rootssh,devmode,hbchannel}`, `tests/regress/tcg` | optional, generated per target | `gl` takes the chip's GPU vendor names (`gl_vendor_stubs`, `gl_vendor_gl`) and whether the release needs the Wayland compat library (`wayland_server_compat`); a chip without vendor names gets no gl layer and no `build/tests/gl` programs; `hbchannel` is built once per HBC release of `hbchannel_versions` (`hbchannel@<version>`, published as `build/components/hbchannel/versions/<version>`), each with the release's capture of a real install of it, as `guest/layers/hbchannel/versions/<version>/releases` names it ([firmware targets](firmware-targets.md#homebrew-channel-hbchannel)) |
+| `guest/layers/{gl,headless,rootssh,devmode,hbchannel}`, `tests/regress/tcg` | optional, generated per target | `gl` takes the chip's GPU vendor names (`gl_vendor_stubs`, `gl_vendor_gl`) and whether the release needs the Wayland compat library (`wayland_server_compat`); a chip without vendor names gets no gl layer and no `tests/gl` programs; `hbchannel` is built once per HBC release of `hbchannel_versions` (`hbchannel@<version>`, published as `build/components/hbchannel/versions/<version>`), each with the release's capture of a real install of it, as `guest/layers/hbchannel/versions/<version>/releases` names it ([firmware targets](firmware-targets.md#homebrew-channel-hbchannel)) |
 
 guest/initramfs/rootfs/init stacks them webos over soc over common, under the optional ones.
 Legacy targets instead have their own always-used `simplesmart` or `netcast45` layer.
@@ -152,17 +176,24 @@ checkerboard (as with `--no-media`); the viewer cannot decode compressed QEMU so
 
 ## Downloads
 
-QEMU, FFmpeg and neatvnc (with aml) are not built here: they are beanjar-vendor's prebuilt tarballs,
-pinned by release tag and SHA-256 in `packaging/vendor.toml` and fetched by `meson/vendor.py`
-(packaging/debian/README.md, "The prebuilt programs"). The launcher runs `build/qemu/bin/qemu-system-aarch64`
+QEMU, FFmpeg and neatvnc (with aml) are not built here: they are beanjar-vendor's prebuilt
+tarballs, pinned by release tag and SHA-256 in `packaging/vendor.toml`. The host build's
+`meson/vendor.py` downloads the tarballs for its architecture into `build/vendor/download`,
+refuses one whose hash differs, unpacks each into `build/vendor` and publishes the trees as
+`build/qemu`, `build/ffmpeg`, `build/ffmpeg-helper` (the media helper's own FFmpeg) and
+`build/neatvnc` (packaging/debian/README.md, "The prebuilt programs"). The published executable is `build/qemu/bin/qemu-system-aarch64`; the launcher runs it
 whenever it is published, and the system QEMU otherwise (`paths.Tree.qemu`).
 
-Every source tarball is a `[wrap-file]` in `subprojects/` with its `source_hash`, fetched by Meson's
-own wrap handling (`meson subprojects download`) into one tree for every build directory. Patches
-are `diff_files` of the wraps; `subprojects/packagefiles/*` are links to `guest/kernel/patches` and
-`guest/layers/gl/patches/{mesa,wayland}`, so a new patch is a new file there plus a line in the
-wrap. The trees of packages that do not build with Meson get `patch_directory = source-only`, a
-`meson.build` that only marks them as unpacked (Meson refuses a subproject tree without one).
+Every source tarball is a `[wrap-file]` in `subprojects/` with its `source_hash` (sha256), and
+Meson's own wrap handling fetches it: `meson subprojects download` puts the tarball in Meson's
+package cache, `subprojects/packagecache` (or `$MESON_PACKAGE_CACHE_DIR`), checks it, unpacks it
+into `subprojects/<directory>` (one tree for every build directory), and applies the wrap's
+patches. Patches are `diff_files` of the wraps, listed in order; `subprojects/packagefiles/*` are
+links to `guest/kernel/patches` and `guest/layers/gl/patches/{mesa,wayland}`, so a new patch
+is a new file there plus a line in the wrap. The trees of packages that do not build with Meson
+(Linux, busybox, Dropbear, OpenSSH, libffi, GStreamer, usbipdcpp) get `patch_directory = source-only`, a
+`meson.build` that only marks them as unpacked for Meson (it is never configured; Meson refuses a
+subproject tree without one).
 
 `meson subprojects download` leaves a tree that exists alone, Meson only warns about a changed
 wrap for subprojects it configures, `meson subprojects update --reset` fails on a missing tree, and
@@ -211,11 +242,17 @@ and updated separately: the Pi builds its host and keeps the PC-built guest. Ver
 not trusted to say whether the two work together; the launcher checks what the payload actually
 has (`beanjar/guestside/compat.py`):
 
-- **Components.** At VM create and start, before any disk, key or helper work, the payload must
-  have every always-used component of the firmware's target (`compat.components`).
+- **Components.** At VM create and start, before LLS, disk creation, EEPROM or key
+  synchronisation, or any helper starts (`launch.py`, `create.py`), the payload must have every
+  always-used component (`soc`, `webos`, `common`, ...) of the firmware's target. An `.epk` import
+  checks once its target is known, before keys are made.
 - **Module parameters.** Before boot, every parameter the host passes to a guest module (boot.conf's
-  `MODULE_PARAMS_*`) must be declared in that module's `.ko` `.modinfo` (`compat.module_params`);
-  a missing one refuses the start, naming the module, the parameter and the payload's `.ko`.
+  `MODULE_PARAMS_*`, `targets.module_params`: `mic=`, `cec=`, the scaler and capture settings, the
+  firmware-derived ones, `tee_huk=`) must be declared in that module's `.ko` (`parm=` or
+  `parmtype=` in its `.modinfo`, read with pyelftools). A missing one refuses the start, naming the
+  module, the parameter and the payload's `.ko`. The declared names are cached by the `.ko`'s
+  path, size and mtime (`modinfo-params.json` in the host's cache: `build/` or
+  `~/.cache/beanjar/`). Init's own `nvm_disk=` and `partinfo_disk=` are the guest's business.
 - **Protocols.** The wire formats identify themselves (`WOSCUR1`, `WOSVID3`, the media helper's
   HELLO/ACK) and stay the guard between viewer and VM; the viewer has no version check.
 
@@ -254,7 +291,7 @@ cross file for two single-file programs.
 
 Linux 6.18.53 (`subprojects/linux.wrap`, patches in `guest/kernel/patches`), configured by
 `guest/kernel/configs/webos_virt_defconfig`: a `savedefconfig` file, so it lists only what differs from
-Kconfig's defaults. `meson/kbuild.sh` copies it
+Kconfig's defaults (68 options set, 135 default options turned off). `meson/kbuild.sh` copies it
 to `arch/arm64/configs/` of the object tree (`build/kernel/<key>/linux-obj`, shared by every target's
 build directory: [Incremental builds](../guides/build.md#incremental-builds)), where Kbuild's
 `%_defconfig` target finds it, and runs `make webos_virt_defconfig`, then `make Image`. The
@@ -282,7 +319,7 @@ copied back survives only until the defconfig changes.
 
 The patches (`guest/kernel/patches`, in the wrap's order): `0001` KEY_MAX 0x4ff (LG's input key range),
 `0002` virtio-snd's `pcm_device_base` (the PCM as hw:0,6), `0003` LG's `/sys/power/mode`, always
-"cold": every LG webOS kernel has it (LG's GPL trees, WT1H to W22H, `kernel/power/main.c`, the
+"cold": every LG webOS kernel has it (LG's GPL trees, WT1H to W22H, `guest/kernel/power/main.c`, the
 snapshot boot's "making"/"resume"/"cold"), and W19P's securitymanager checks its partitions'
 signatures at start unless it reads "cold" or "making", then powers the set off ("verificationFail")
 when bspfw, a partition the VM has not, fails. It is in the kernel because a module cannot add a
@@ -309,7 +346,10 @@ the guest layers (`share.kernel_args`); every other target sees no modifiers, as
 `0020` virtio-gpu's `tv_connector` parameter: with `virtio_gpu.tv_connector=1` the first
 scanout's connector is a TV connector (TV-1) instead of a Virtual one. Queue's stock Weston names its
 primary output and fb0 after it, and copies every connector into a second head named with index 2,
-so the copies need names of their own. The gl layers of queue and spacebuns carry it (below).
+so the copies need names of their own. The launcher sets it for queue's two outputs, and spacebuns'
+gl layer for its one (below). QEMU enables the second output only when a UI gives it a size: the
+dbus display's setup does (768x2160), egl-headless does not, so there the launcher also forces the
+second connector on in the guest, `video=Virtual-1:768x2160e`.
 `0021` starts gpiolib's dynamic bases at 1024 instead of 512 (below, `GPIOLIB`): the vendor
 module's chip at base 0 serves the firmware's own line numbers, K24's up to 733, and the PL061,
 the one chip with a dynamic base, must sit above them.
@@ -319,11 +359,11 @@ answer as before, and blocking commits wait for it ([The display's refresh](#the
 `0028` virtio-gpu's `overlay_plane` parameter: with `virtio_gpu.overlay_plane=1` each CRTC also has
 an overlay plane, with the primary's formats, that may be positioned and clipped. A set's lg1kdrm
 has one (primary, overlay, cursor on one CRTC), and spacebuns' Weston puts its second output, TV-2,
-on it, and queue's Weston 10 the same; without it LSMW's popup window gets no controllers and the compositor faults. A virtio
+on it; without it LSMW's popup window gets no controllers and the compositor faults. A virtio
 scanout composes nothing, so the overlay is scanned out only while the primary has no framebuffer
-(LG's exclusive output path), at its visible source size, its position not kept. The gl layers of
-spacebuns (`guest/layers/gl/native-tv-rootfs`) and of queue (`guest/layers/gl/queue-tv-rootfs`)
-carry the word with `tv_connector=1`; no other target has it.
+(LG's exclusive output path), at its visible source size, its position not kept. Spacebuns' gl
+layer carries the word with `tv_connector=1` (`guest/layers/gl/native-tv-rootfs`); no other target
+has it.
 `0029` exports `timekeeping_inject_sleeptime64`: lgemu.ko adds the time the host held the VM
 stopped in standby to `CLOCK_REALTIME` and `CLOCK_BOOTTIME` at the resume, as `rtc_resume` does on a
 set, which skips it under suspend-to-idle without a cpuidle driver (docs/dev/architecture/suspend.md).
@@ -408,7 +448,19 @@ D-Bus front end does). Now:
   waits for the host's answer to its flush first, so a slow host gives fewer. The UI is timed by
   this 60 Hz vblank of its own whatever the panel's refresh.
 
-The UI frame rate before and after the 60 Hz mode, on the Pi 5 and on the PC under TCG, with the vblank and flip-loop probes: [the measurements](../../research/design-doc-measurements.md#build-and-boot).
+Measured 2026-11-12 with a probe of our own (`DRM_IOCTL_WAIT_VBLANK`, and a dumb-buffer page
+flip loop as DRM master with the compositor stopped), and the UI's frames as beanjar-vnc's core
+counts them (QEMU's updates) while the home screen's app row was navigated with RIGHT and LEFT
+every 0.25 s, 15 s:
+
+| | preferred mode | vblanks a second | flip loop, flips a second | UI navigated, frames a second |
+|---|---|---|---|---|
+| Pi 5, KVM, W22O 04.40.93 (`o22-mullet`, vhost-user-gpu), before | 1920x1080 at 75 | none (`WAIT_VBLANK`: not supported) | 157.1 | 63.7 |
+| the same, after | 1920x1080 at 60 | 60.1 | (not run) | 57.6, 57.2 |
+| Pi 5, KVM, W22P 04.60.90 (`k8lp-mullet`), after | 1920x1080 at 60 | | | 57.6 |
+| x86 PC, TCG, W22P (virtio-gpu-gl), before | 1920x1080 at 75 | | | 29.5 |
+| the same, after | 1920x1080 at 60 | 59.7 | 60.0 | 28.4 |
+| x86 PC, TCG, W22O, after | 1920x1080 at 60 | 60.2 | 60.1 | |
 
 On TCG the UI's rate is the guest's CPU's, before and after; on the Pi it went above 60 before.
 
@@ -480,7 +532,7 @@ keeps `SB_RDONLY` on tntfs in `get_tree` and `reconfigure`, as it came up on ntf
 `ntfs`. The backend is looked up at the first mount and held until lgfs unloads; a mounted
 type holds lgfs. It is a module of its own rather than part of lgemu: it loads per release line
 with the peripheral modules, after vfat and ntfs3, through modprobe, where lgemu is the SoC
-emulation every target insmods. Verified on the PC (QMP hot-plug on `qemu-xhci`): N21D
+emulation every target insmods. Verified on the PC (2026-11-05, QMP hot-plug on `qemu-xhci`): N21D
 webOS 6 and W22A webOS 22 mount a FAT32 stick as `tfat` (`MOUNT_OK`, the "browse the file from the
 connected device" popup, a file written by the guest read back from the image after unplug), N21D
 an NTFS stick as read-only `tntfs`; W22A lists the USB keyboard (HID), USB audio (SOUND) and the
@@ -501,7 +553,11 @@ VM's host is `qemu-xhci`, so device paths differ: audiod's `86-audiod.rules` (we
 `usb-headset-inserted` and `usb-mic-inserted` only for a sound card under the stock controller's
 `/devices/platform/soc/3f980000.usb/usb*/1-1/1-1.*/...` path, which no card here has.
 
-Image and initramfs sizes, and the time `modprobe -a` took, are in [the measurements](../../research/design-doc-measurements.md#build-and-boot).
+Measured (2026-11-05): `Image` 10,219,528 to 10,285,064 bytes, the initramfs 4,413,311 to 5,543,932
+bytes (49 modules, 3.8 MB unpacked); `modprobe -a` of WT1H's 20 modules took 0.16 s of the boot
+on the PC's TCG (dmesg, from the last SoC module to the end of the modprobe).
+With USB serial and lgfs: `Image` unchanged (10,285,064 bytes), the initramfs 5,673,206
+bytes (59 modules, 4.5 MB unpacked).
 
 ## Kernel module lgemu
 
@@ -700,7 +756,7 @@ character device and not a file, because the jailer copies `/dev/gfx` into a nat
 
 ### lgib
 
-`lgib.c` is `/dev/lgib`, LG's instant-boot device (`CONFIG_LG_INSTANT_BOOT`, `kernel/power/user.c`
+`lgib.c` is `/dev/lgib`, LG's instant-boot device (`CONFIG_LG_INSTANT_BOOT`, `guest/kernel/power/user.c`
 in LG's GPL kernels for W16R to W22H): `LGIB_SUSPEND_TO_RAM` (`_IO('i',1)`, needs
 `CAP_SYS_ADMIN`) suspends to idle, LG's `pm_suspend(PM_SUSPEND_MEM)` on this kernel, and returns at
 the wake. One open at a time (`EBUSY` until it is closed), as LG's. tvpowerd's
@@ -776,7 +832,7 @@ guest RAM.
   `packaging/debian/build.py` builds the images of every shipped variant (each version of a
   versioned layer too) and of `normal` into
   beanjar-guest, so an installed host builds none; their variant trees are shipped too (the
-  launcher's checks and the layer versions `beanjar config show` prints read them). Images no VM uses any more are removed by
+  launcher's checks and `beanjar layers` read them). Images no VM uses any more are removed by
   `beanjar host prune-layer-images`: it keeps every image a VM of the library (and its development
   libraries) resolves to, a versioned layer's pinned version included, and prunes nothing while a VM
   runs or starts (`layerimage.prune`, under the cache's exclusive `.lock`; a start looks images up
@@ -794,11 +850,40 @@ guest RAM.
   `vm` into tmpfs at `/run/layers/vm`, root's, and the mode=mitm trust steps write the proxy's CA
   into that copy, as before. Nothing else writes into `/run/layers`: `binds.conf` binds files from
   `/host`, not from a layer, and every other layer was only ever read.
-- **Compression** is lzo. The guest kernel has zlib, lzo and zstd, not lz4 or xz. LZO decompresses fastest on the A53; its image is 25% of
+- **Compression**, measured on rk-1 (RK3399) for the lm21u-kisscurl gl layer (16.6 MB of
+  files), `unsquashfs -p 1` to tmpfs on one core, warm, best of five runs on an A53 and three on an A72 (2026-11-05). The guest kernel
+  has zlib, lzo and zstd, not lz4 or xz. LZO decompresses fastest on the A53; its image is 25% of
   the tree against zstd's 20%, which matters less: the images are small and shared, and the reads
-  come from the host's page cache on a warm boot. The times per compression, with their table, are in [the measurements](../../research/design-doc-measurements.md#build-and-boot).
+  come from the host's page cache on a warm boot.
 
-- **Boot time.** Images instead of copies cut the initramfs layer step from 17.6-19.5 s to 1.5 s on an RK3399 board (lm21u-kisscurl, warm boots), and the start to boot-done from 63.5-66.9 s to 44.0-44.1 s; the table is in [the measurements](../../research/design-doc-measurements.md#build-and-boot).
+  | compression | image | A53 time | of which decompression (minus none) | A72 time |
+  |---|---|---|---|---|
+  | none | 16.6 MB | 130 ms | - | 104 ms |
+  | lzo | 4.2 MB | 195 ms | 65 ms | 157 ms |
+  | zstd -3 | 4.0 MB | 224 ms | 94 ms | 145 ms |
+  | zstd -15 | 3.4 MB | 238 ms | 108 ms | 157 ms |
+  | zstd -19 | 3.3 MB | 245 ms | 115 ms | 157 ms |
+  | gzip -9 | 3.8 MB | 284 ms | 154 ms | 205 ms |
+
+- **Boot time**, lm21u-kisscurl (webOS 6 StanbyME N21D 04.44.16), `LAYERS=normal,gl`, warm boots
+  (the state disks from an earlier boot, the host's page cache warm), 2026-11-05. On rk-1
+  (RK3399, KVM, the checkout and firmware on NFS from the Pi), times from the start command, the
+  guest's clock against the host's to about 0.5 s; two to four boots each:
+
+  | | copies (before) | images (after) |
+  |---|---|---|
+  | initramfs layer step (guest time, `state:` to `layer vm`) | 17.6-19.5 s | 1.5 s |
+  | start to guest kernel (the host side) | 7.9-8.3 s | 5.2-5.5 s |
+  | start to core-boot-done | 39.1-43.5 s | 22.5-22.7 s |
+  | start to the Home app's process | 47.9-52.0 s | 30.8-30.9 s |
+  | start to boot-done | 63.5-66.9 s | 44.0-44.1 s |
+  | guest Shmem at boot-done | 101.8-102.1 MiB | 85.6 MiB |
+
+  The host side lost the share's link tree of every layer (about 2.8 s there); building the seven
+  images of a cold cache (the first start after a layer changed) takes 2.1-2.3 s on the board, the
+  gl layer's 1.4 s of it, and finding them in a warm one 0.06 s. On the x86 PC (TCG) the layer step
+  went from 3.3-3.9 s to 0.6 s (guest time; headless, without gl: 0.7-0.8 s to 0.4-0.5 s). What is
+  left of the step is mostly finding each disk by its serial and the per-VM copy.
 
 ### Guest memory channel
 

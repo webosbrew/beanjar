@@ -33,10 +33,7 @@
 #define DECODE_ONLY_RING   64
 #define REPLAY_PACKETS     64 /* kept for a hardware decoder's fallback to software */
 #define REPLAY_BYTES       (16u << 20)
-#define PREROLL_PACKETS    512 /* kept until a generation's first picture (frame.c, preroll) */
-#define PREROLL_BYTES      (32u << 20) /* from the keyframe before a seek's target on */
-#define PREROLL_IDLE_NS    100000000ll /* paused with no input: the codec's held pictures out */
-#define HW_TYPES           32          /* above enum AVHWDeviceType's values */
+#define HW_TYPES           32 /* above enum AVHWDeviceType's values */
 
 struct caps {
     char name[64];
@@ -152,15 +149,7 @@ struct stream {
     int swr_s16; /* the converter's output: S16 for a DECODE session's samples, else float */
     int64_t next_apts;
     int64_t decode_only[DECODE_ONLY_RING];
-    unsigned decode_only_n, decode_only_w;
-    /* a video generation's packets until its first picture to be shown, decoded again after a
-     * drain that gives the paused pipeline's prerolled picture (frame.c, preroll); the pictures
-     * since its start, shown and all, how many of the codec's next ones are such pictures again,
-     * and the packets the last drain had */
-    AVPacket *pre[PREROLL_PACKETS];
-    unsigned npre, pre_drained, gen_pictures, gen_outputs, redrained;
-    size_t pre_bytes;
-    int pre_off;
+    unsigned decode_only_n;
     int64_t decode_ns, wait_ns;
     AVFrame *current;
     uint64_t sent_epoch[FRAME_QUEUE], current_epoch, epoch, next_token;
@@ -235,8 +224,6 @@ void *decoder_thread(void *arg);
 /* one packet to the codec, its pictures queued; a hardware context that cannot take the stream
  * is replaced by a software one here, given again what the hardware took */
 void decode_packet(struct stream *s, AVPacket *pkt, AVFrame *f, unsigned gen);
-/* the packets kept for a paused generation's preroll, freed */
-void drop_pre(struct stream *s);
 /* 10-bit conversion for frames the viewer cannot take as they are. */
 AVFrame *to_8bit(AVFrame *f);
 AVFrame *p010_to_nv12(AVFrame *f);

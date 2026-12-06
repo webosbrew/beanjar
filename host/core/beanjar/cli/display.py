@@ -347,9 +347,7 @@ def register(cli):
         usage="beanjar vnc password set NAME [FILE] [--json]",
     )
     vm_name(s, "password-set")
-    s.add_argument(
-        "file", nargs="?", metavar="FILE", help="the file holding the password, or - for stdin"
-    )
+    s.add_argument("file", nargs="?", metavar="FILE")
     s = command(g, "reset", "give the VM a new random VNC password", cmd_vnc_password)
     vm_name(s)
     s.set_defaults(file=None)

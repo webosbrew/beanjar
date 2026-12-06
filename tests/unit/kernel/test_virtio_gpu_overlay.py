@@ -26,18 +26,15 @@ def body(text, name):
     return m.group(0)
 
 
-def test_patch_is_applied_by_the_wrap_and_only_queue_and_spacebuns_may_set_it():
+def test_patch_is_applied_by_the_wrap_and_only_spacebuns_may_set_it():
     assert (TOP / "guest/kernel/patches" / PATCH).is_file()
     assert "linux/" + PATCH in (TOP / "subprojects/linux.wrap").read_text()
     words = []
     for path in (TOP / "guest/layers").rglob("kernel.cmdline"):
         if "virtio_gpu.overlay_plane=1" in path.read_text():
             words.append(path.relative_to(TOP).as_posix())
-    # no layer but spacebuns' native gl tree and queue's tv tree ask for it
-    assert set(words) <= {
-        "guest/layers/gl/native-tv-rootfs/usr/share/beanjar/kernel.cmdline",
-        "guest/layers/gl/queue-tv-rootfs/usr/share/beanjar/kernel.cmdline",
-    }
+    # no layer but spacebuns' native gl tree asks for it
+    assert set(words) <= {"guest/layers/gl/native-tv-rootfs/usr/share/beanjar/kernel.cmdline"}
 
 
 @pytest.mark.skipif(not APPLIED, reason=f"no unpacked kernel source with {PATCH}: {VIRTIO}")

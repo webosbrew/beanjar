@@ -7,8 +7,7 @@
 # W15M's DDR_SIZE_TYPE_T adds 2_5G and 1G after 3G.
 
 base = "afro"
-marketing = "2"
-release = "2"
+version = "2"
 ddr_sizes = [768, 1280, 1536, 2048, 3072, 2560, 1024]
 peripherals = [
     "sit",

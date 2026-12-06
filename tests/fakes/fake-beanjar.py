@@ -97,7 +97,7 @@ try:
             vm("k8hp-ombre", "Off", fw="23.21.20.01-HE_DTV_W22H_AFABJAPU", platform="webOS 24"),
             vm("w22o-number1", "Off", fw="13.30.56.01-HE_DTV_W22O_AFABATPU", platform="webOS 23",
                mem=2560),
-            vm("w22o-ponytail", "Running", "pi", "33.10.40.01-HE_DTV_W22O_AFABATPU", "webOS 25",
+            vm("w22o-queue", "Running", "pi", "33.10.40.01-HE_DTV_W22O_AFABATPU", "webOS 25",
                uptime=8122, vnc=4321, gpu=12.4),
             vm("wt1h-afro", "Running", "pi", uptime=95000, viewer=999),
             vm("w19p", "Starting", "pi", "04.10.20.01-HE_DTV_W19P_AFADABAA", "webOS 4.5",

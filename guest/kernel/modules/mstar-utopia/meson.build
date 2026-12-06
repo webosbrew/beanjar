@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-# mstar-utopia.ko, MStar's kernel drivers for its Utopia userland (KADP): built as lgemu.ko is (docs/dev/architecture/build-and-boot.md, "Kernel module lgemu"),
+# mstar-utopia.ko, MStar's kernel drivers for its Utopia userland (KADP): built as lgemu.ko is (docs/dev/guides/build.md, "Kernel module lgemu"),
 # carried in the initramfs, and loaded by /init when boot.conf's SOC_MODULES names it (the chip
 # table, guest/targets/soc/). Published as build/mstar-utopia.ko too.
 mstar_utopia_dir = kernel_root / 'mstar-utopia'

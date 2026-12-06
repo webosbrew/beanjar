@@ -69,9 +69,7 @@ which never fails the run (verdict: FAIL, then GAP, then PASS), or for a present
   smp        graphics: the SMP check app (tests/regress/smp: a StarfishMediaAPIs client as ss4s's player,
              a developer-mode native app) feeds an 8 s H.264 clip at 30 fps; its FRAMEREADY
              callbacks (the shown frame's PTS) must come while it plays, advance and reach the
-             clip's end, and the clip's QR codes must be on screen, advancing (judge_smp); on webOS 3+ the same
-             run pauses at 3 s, seeks back while paused and plays on, and the PAUSED callback and the
-             seek's picture on screen while paused are judged too (judge_smp_pause); SKIP where the expected
+             clip's end, and the clip's QR codes must be on screen, advancing (judge_smp); SKIP where the expected
              table's smp row says the firmware's libplayerAPIs.so.1 exports none of the names of
              one of the app's lookups, or it has no such library; headless SKIP (no viewer of the step's own)
   ndl        graphics: the direct media check app (tests/regress/ndl: a native app as moonlight-tv's
@@ -248,25 +246,10 @@ NYX_OS_INFO = (
 )
 
 
-# Bluetooth is absent by design (no adapter; out of scope), and so is Wi-Fi where the VM has no
-# radio: these checks expect the guest to report them not available, and fail if they ever answer
-# a value. The guest has a Wi-Fi radio (mac80211_hwsim) where the release has one and the userland
-# is not qemu-user (context()'s "wifi"); there nyx's wifi_addr is expected to answer a MAC.
+# Wi-Fi and Bluetooth are absent by design (no adapter; out of scope): these checks expect the
+# guest to report them not available, and fail if they ever answer a value
 DESIGN_ABSENT = {"nyx.DeviceInfo.wifi_addr": "Wi-Fi", "nyx.DeviceInfo.bt_addr": "Bluetooth"}
-DESIGN_REASON = "absent by design: no Bluetooth hardware (out of scope)"
-DESIGN_REASON_WIFI = (
-    "absent by design: no Wi-Fi radio in this mode (qemu-user, or a release without one)"
-)
-WIFI_ADDR = "nyx.DeviceInfo.wifi_addr"
-MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$", re.I)
-
-
-def design_absent(cid, ctx):
-    """Whether check cid is expected not available in this run: Bluetooth always, nyx's wifi_addr
-    only where the VM has no radio (ctx["wifi"])."""
-    return cid in DESIGN_ABSENT and not (cid == WIFI_ADDR and ctx.get("wifi"))
-
-
+DESIGN_REASON = "absent by design: no Wi-Fi/BT hardware (out of scope)"
 # nyx queries whose value is many lines (the kernel's config)
 MULTILINE = ("core_os_kernel_config",)
 
@@ -332,7 +315,7 @@ def webos_major(release):
 
 def reference(api, major):
     """The developer site's word on api for webOS TV <major>.x, or None (not a public API, or a
-    release past the matrix's 1.x to 6.x columns: from webOS 22 on (release 7), the rows cite the firmware
+    release past the matrix's 1.x to 6.x columns: from webOS 7 on, the rows cite the firmware
     alone)."""
     if api is None or not 1 <= major <= len(REFERENCE[api]):
         return None
@@ -411,13 +394,10 @@ def load_expect(target):
     return row
 
 
-def context(target, fw, env, expect=None, tree=None, userland=None):
+def context(target, fw, env, expect=None, tree=None):
     """What the checks compare with: the target's board (its board.cmdline: model name, serial, MAC,
     chip, RAM), its firmware (the name: version; the OTA id is the guest's, tv.sh's ota_id), its broadcast standard, and its row of
-    the expected table (expect, else load_expect). wifi: whether the VM has a Wi-Fi radio, which the
-    launcher gives where the release has one (targets.Release.wifi) and the userland is not qemu-user
-    (targets.boot_conf); userland: the run's, else env's USERLAND, else qemu-user for GUEST_KERNEL
-    x86-64."""
+    the expected table (expect, else load_expect)."""
     import sys
 
     sys.path.insert(0, os.path.join(TOP, "host", "core"))
@@ -434,10 +414,6 @@ def context(target, fw, env, expect=None, tree=None, userland=None):
     board_model = targets.board_model(p, fw_dir)  # the firmware line's own board (C22L's)
     board_broadcast = targets.board_broadcast(p, fw_dir, model=board_model)
     board = nvm.board_params(p, broadcast=board_broadcast, model=board_model)
-    if userland is None:
-        userland = env.get("USERLAND") or "auto"
-        if userland == "auto" and env.get("GUEST_KERNEL") == "x86-64":
-            userland = "qemu-user"
     broadcast = checklist.broadcast_of_firmware(fw_dir, targets.pak_files(p, fw_dir)) or row.get(
         "broadcast"
     )
@@ -451,7 +427,6 @@ def context(target, fw, env, expect=None, tree=None, userland=None):
         ram=nvm.board_ram(p, broadcast=board_broadcast, model=board_model),
         broadcast=broadcast,
         expect=row,
-        wifi=bool(targets.release(p, fw_dir).wifi) and userland != "qemu-user",
     )
 
 
@@ -659,7 +634,7 @@ def _check_nyx(module, key, value, err, ctx):
     if rc != 0:
         return False, v.strip() or f"exit {rc}"
     if v.startswith("Unknown item:"):
-        return False, v  # webOS 26's nyx-cmd: no such key, exit 0 all the same
+        return False, v  # webOS 11's nyx-cmd: no such key, exit 0 all the same
     want = None
     if module == "OSInfo":
         version = rel.get("version", "")
@@ -720,24 +695,11 @@ def judge_luna(text, ctx):
 
     def skip_or(cid, judge):
         exp = checks.get(cid)
-        if cid == WIFI_ADDR and ctx.get("wifi"):
-            # the VM has the radio (mac80211_hwsim): a MAC answers, whatever the table's row says
-            rc, v = nyx(facts.get(cid))
-            ok = rc == 0 and bool(MAC_RE.match(v or ""))
-            out.append(
-                (
-                    cid,
-                    "PASS" if ok else "FAIL",
-                    f"{v}, the VM's Wi-Fi radio"
-                    if ok
-                    else f"the VM has a Wi-Fi radio, but it answered: rc={rc} {v!r}",
-                )
-            )
-        elif exp is not None and exp.get("design"):
+        if exp is not None and exp.get("design"):
             rc, v = nyx(facts.get(cid))
             v = " ".join(x for x in (v, facts.get(cid + ".err", "")) if x)
             ok = rc not in (None, 0) and "not available" in v
-            # webOS 26's nyx-cmd, whose help lists no keys: the key is not among those its query
+            # webOS 11's nyx-cmd, whose help lists no keys: the key is not among those its query
             # of them all answers (the tv.sh facts' nyx.MODULE.keys), which is how it says so
             module, _, key = cid[len("nyx.") :].partition(".")
             listed = (facts.get(f"nyx.{module}.keys") or "").split()
@@ -802,7 +764,7 @@ def judge_luna(text, ctx):
         noisy = [
             (k, " ".join(facts.get(f"nyx.{module}.{k}.{w}", "") for w in ("more", "err")).strip())
             for k in listed
-            if not design_absent(f"nyx.{module}.{k}", ctx)
+            if f"nyx.{module}.{k}" not in DESIGN_ABSENT
             and nyx(facts.get(f"nyx.{module}.{k}"))[0] == 0
             and k not in MULTILINE
         ]
@@ -970,7 +932,7 @@ APP_ROLES = (
 )
 LAUNCHER_QML = "usr/lib/qt5/qml/StarfishLauncher/LauncherView.qml"
 # the input apps, which show their no-signal screen in the suite (no broadcast, no HDMI source):
-# where that screen is webOS 26's photo screensaver without its photos, the expected table's
+# where that screen is webOS 11's photo screensaver without its photos, the expected table's
 # "blank" (tv-expect-gen.py, no_signal_blank) says the screenshot is black
 NO_SIGNAL_ROLES = ("livetv", "hdmi1")
 # LG's terms screen: sam opens it in place of an app whose appinfo.json has requiredEULA when the
@@ -3669,15 +3631,12 @@ def screen_place(media, window):
     return _mediacode().code_place([a[1:5] for a in at], capture, clip, shown, rect, SCREEN)
 
 
-def judge_screen(media, stream, fps, frames, shown, window=None, seek_back=False):
+def judge_screen(media, stream, fps, frames, shown, window=None):
     """(bad, good) of the clip's QR codes in the captures of the screen (media_facts' "codes": the
     composed picture, the page or app over the video): the clip's own stream on screen, its frames
     advancing at SCREEN_MIN_RATE of fps or more, never frozen, to the clip's end (frames of them),
     where the window puts it (window: screen_place's, None not judged); shown: the pictures the
-    viewer presented, the decoder's side, to tell decoded but not shown from not decoded at all.
-    seek_back: the clip seeks back once (smpcheck's pause), which the frames on screen show as one
-    step back; they are judged in the two runs of frames either side of it, and the picture held
-    while paused (the seek's, at the second run's start) is no freeze."""
+    viewer presented, the decoder's side, to tell decoded but not shown from not decoded at all."""
     if "codes_error" in media:
         return [f"the screen's codes not read: {media['codes_error']}"], []
     codes = media.get("codes") or []
@@ -3697,22 +3656,18 @@ def judge_screen(media, stream, fps, frames, shown, window=None, seek_back=False
     mine = [(t, f) for t, st, f in read if st == stream]
     # the first picture held before playing starts and the last held after the end are no freeze (below: a
     # hold in the clip's last second too)
-    cut = next((i for i in range(1, len(mine)) if mine[i][1] < mine[i - 1][1]), None)
-    runs = [mine[:cut], mine[cut:]] if seek_back and cut else [mine]
+    while len(mine) > 1 and mine[1][1] == mine[0][1]:
+        mine.pop(0)
+    while len(mine) > 1 and mine[-2][1] == mine[-1][1]:
+        mine.pop()
     rates, frozen = [], []
-    for run in runs:
-        while len(run) > 1 and run[1][1] == run[0][1]:
-            run.pop(0)
-        while len(run) > 1 and run[-2][1] == run[-1][1]:
-            run.pop()
-        for (t1, f1), (t2, f2) in zip(run, run[1:]):
-            if t2 > t1:
-                rates.append((f2 - f1) / (t2 - t1))
-                # a hold in the clip's last second is its end (the last pictures flush at the end of the
-                # stream, after the clip's own time), not a freeze
-                if f2 == f1 and f1 < frames - fps:
-                    frozen.append(f1)
-    mine = [x for run in runs for x in run]
+    for (t1, f1), (t2, f2) in zip(mine, mine[1:]):
+        if t2 > t1:
+            rates.append((f2 - f1) / (t2 - t1))
+            # a hold in the clip's last second is its end (the last pictures flush at the end of the
+            # stream, after the clip's own time), not a freeze
+            if f2 == f1 and f1 < frames - fps:
+                frozen.append(f1)
     rate = sorted(rates)[len(rates) // 2] if rates else None
     if frozen:
         bad.append(
@@ -3987,9 +3942,7 @@ def judge_smp(text, media, abi=None):
     going back, the last one at the clip's last frame (ns from libpf's CustomPipeline, ms from the
     base Pipeline's timer), the viewer showed DECODE_SHOWN of the clip's frames in a window, the
     captures of the screen show the clip's QR codes advancing to its end (judge_screen), and no
-    crash report came while it ran. On webOS 3+ the run pauses once and seeks back while paused
-    (smp_paused): the feed's seconds count without the pause, FRAMEREADY may go back once (the seek)
-    and the screen's frames are judged either side of the seek (judge_screen's seek_back)."""
+    crash report came while it ran."""
     f = parse(text)
     lines = [ln[len("smp=") :] for ln in text.splitlines() if ln.startswith("smp=")]
     told = [ln.split()[-1] for ln in lines if ln.startswith("abi ")]
@@ -4007,10 +3960,6 @@ def judge_smp(text, media, abi=None):
     sm = dict(kv.split("=", 1) for kv in summary.split() if "=" in kv)
     frames, fed, ready = int(sm["frames"]), int(sm["fed_ms"]) / 1000, int(sm["frameready"])
     first, last, back = int(sm["first"]), int(sm["last"]), int(sm["backwards"])
-    paused = abi != "old" and smp_paused(lines)
-    if paused:  # no FRAMEREADY while paused; the seek is the one step back
-        fed -= SMP_PAUSE_S
-        back = max(back - 1, 0)
     bad = []
     seen = {m.group(1) for ln in lines for m in [re.search(r"cb type=(\d+)", ln)] if m}
     end = (frames - 1) / SMP_FPS
@@ -4055,7 +4004,7 @@ def judge_smp(text, media, abi=None):
                 f"{v['shown']} of {frames} frames shown on the host ({v['decoded']} decoded)"
             )
         screen_bad, screen_good = judge_screen(media, SMP_STREAM, SMP_FPS, frames,
-                                               v["shown"] if v else 0, SMP_WINDOW, paused)  # fmt: skip
+                                               v["shown"] if v else 0, SMP_WINDOW)  # fmt: skip
         bad += screen_bad
     others = sorted(seen - {"0"}, key=int)
     before = set(f.get("crashes_before", "").split())
@@ -4072,94 +4021,6 @@ def judge_smp(text, media, abi=None):
         + "".join(f"; {g}" for g in screen_good)
     )
     return (check, "FAIL", "; ".join(bad) + " | " + facts) if bad else (check, "PASS", facts)
-
-
-# The SMP check app's pause, inside its one run on webOS 3+ (smpcheck.c): Pause, Seek back to a
-# keyframe while paused, Play SMP_PAUSE_S later. Its values are smpcheck.c's PAUSE_S and SEEK_MS.
-SMP_PAUSE_ITEM = "smp.pause"
-SMP_PAUSE_S = 4
-SMP_PAUSE_FRAME = 30  # SEEK_MS (1 s) of the clip's 30 fps: the picture prerolled by the seek
-SMP_PAUSE_HELD = SMP_PAUSE_S - 2  # captures (one a second) of it, at least, while paused
-SMP_PAUSED, SMP_SEEKDONE, SMP_PLAYING = 27, 25, 26  # STARFISH_EVENT_STR_STATE_UPDATE_*
-
-
-def smp_paused(lines):
-    """Whether the SMP check app's run (its smp= lines) paused: it called Pause."""
-    return any(re.match(r"-?\d+ pause -?\d+$", ln) for ln in lines)
-
-
-def judge_smp_pause(text, media):
-    """(smp.pause, PASS/FAIL/SKIP, why) of the SMP check app's run (tv.sh smp, the same as
-    judge_smp's, on webOS 3+): Pause and Seek answered true, the PAUSED callback after the Pause and the
-    PLAYING one after the Play, the seek's picture (SMP_PAUSE_FRAME's QR code) on screen in
-    SMP_PAUSE_HELD captures or more while paused, as a TV's video plane shows the frame the
-    pipeline prerolled, not black, and the clip played on to its end; no crash report."""
-    f = parse(text)
-    lines = [ln[len("smp=") :] for ln in text.splitlines() if ln.startswith("smp=")]
-    nosym = next((ln for ln in lines if ln.startswith("no Pause or Seek")), None)
-    if nosym:
-        return SMP_PAUSE_ITEM, "SKIP", f"the firmware's StarfishMediaAPIs: {nosym[:160]}"
-    summary = next((ln for ln in reversed(lines) if ln.startswith("frames=")), None)
-    if not summary:
-        why = next((ln for ln in lines if ln.startswith("no ")), None) or (
-            lines[-1] if lines else "nothing logged"
-        )
-        return SMP_PAUSE_ITEM, "FAIL", f"no summary after {f.get('wait', '?')} s: {why[:200]}"
-    frames = int(dict(kv.split("=", 1) for kv in summary.split() if "=" in kv)["frames"])
-    bad, events, call = [], [], {}
-    for ln in lines:
-        m = re.match(r"(-?\d+) (pause|seek|resume) (-?\d+)$", ln)
-        if m:
-            call[m.group(2)] = int(m.group(3))
-            events.append(m.group(2))
-        m = re.match(r"-?\d+ cb type=(\d+)", ln)
-        if m:
-            events.append(int(m.group(1)))
-    for name in ("pause", "seek", "resume"):
-        if call.get(name) != 1:
-            bad.append(
-                f"{name.capitalize()} {'not called' if name not in call else 'answered false'}"
-            )
-
-    def after(call_name, cb):
-        return call_name in events and cb in events[events.index(call_name) :]
-
-    if "pause" in call and not after("pause", SMP_PAUSED):
-        bad.append(f"no PAUSED callback (type {SMP_PAUSED}) after Pause")
-    if "resume" in call and not after("resume", SMP_PLAYING):
-        bad.append(f"no PLAYING callback (type {SMP_PLAYING}) after Play")
-    good = [
-        "paused, seeked, playing: callbacks "
-        + ",".join(str(e) for e in events if e in (SMP_PAUSED, SMP_SEEKDONE, SMP_PLAYING))
-    ]
-    if not media or "error" in media:
-        bad.append(f"no viewer facts ({(media or {}).get('error', 'none')})")
-    elif "codes_error" in media:
-        bad.append(f"the screen's codes not read: {media['codes_error']}")
-    else:
-        codes = media.get("codes") or []
-        mine = [fr for _t, st, fr in codes if st == SMP_STREAM]
-        held = mine.count(SMP_PAUSE_FRAME)
-        if held < SMP_PAUSE_HELD:
-            bad.append(
-                f"the seek's picture (frame {SMP_PAUSE_FRAME}) in {held} captures while paused, "
-                f"{SMP_PAUSE_HELD} wanted: {len(codes) - len(mine)} of {len(codes)} captures "
-                "without the clip's code (black)"
-            )
-        last = max(mine, default=-1)
-        if last < frames - 1 - (DECODE_SPAN + 1) * SMP_FPS:
-            bad.append(f"after the pause the screen showed up to frame {last} of {frames}")
-        good.append(f"frame {SMP_PAUSE_FRAME} held in {held} captures, then up to frame {last}")
-    before = set(f.get("crashes_before", "").split())
-    crashes = [c for c in f.get("crashes", "").split() if c not in before]
-    if crashes:
-        bad.append(f"crash reports: {' '.join(crashes)}")
-    facts = "; ".join(good)
-    return (
-        (SMP_PAUSE_ITEM, "FAIL", "; ".join(bad) + " | " + facts)
-        if bad
-        else (SMP_PAUSE_ITEM, "PASS", facts)
-    )
 
 
 NDL_APP = "com.example.ndlcheck"  # tests/regress/ndl (ndlcheck.c and an API's file each, app/), packed by its pack.sh

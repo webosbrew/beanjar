@@ -1,5 +1,4 @@
 # NetCast 4 (H13) on the emulator
-<!-- covers: guest/layers/netcast4/** guest/targets/h13-netcast4.toml guest/targets/release/netcast4.toml -->
 
 LG's NetCast 4 on its H13 SoC (LG1154), the 2013 line before webOS: LG's 3.4 kernel, glibc 2.14.1,
 LG's process manager (procmgr) and one large application, RELEASE. The firmware here is the
@@ -178,3 +177,13 @@ the firmware's output on the console and RELEASE's code (04.28.15):
 Measured on a new VM: the remote's keys reach RELEASE (lgemu's micom trace: HOME is read as
 `02 7c 83` then `0a 7c 83` from 0xC0, each followed by a power-state read), and HOME takes the
 no-signal OSD away, but the screen then stays black: FX HOME was not seen.
+
+## Open
+
+- **Home and navigation.** After HOME nothing is drawn (procmgr shows no window). Not studied yet:
+  which app HOME starts on NC4H and why its window is not shown; once, about 180 s after start, the
+  set restarted (SIGHUP, cause not found; the micom trace was off).
+- **The NetCast regress** (`tests/regress/netcast/run.py`) shares the "NetCast" platform entry with
+  NetCast 4.5; NC4H has no thresholds of its own yet (its home step waits for FX HOME).
+- **Other NC4 builds**: only the EU FHD build 04.28.15 (`HE_DTV_NC4H_AFAAABAA`) has run; UHD and OLED
+  variants of the line are not tried.
