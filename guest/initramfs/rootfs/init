@@ -38,6 +38,13 @@
 #   webos.locksample=S  sample the file locks for S s (debugging; below)
 #   <module>.<param>=V  a parameter of lgemu.ko or a SOC_MODULES module (- as _ in its name), after
 #                       boot.conf's: e.g. mstar_utopia.mbx_trace=1 (KERNEL_ARGS in the launcher)
+#   beanjar.netboot=SERVER:PATH   no QEMU: a bare-metal board (scripts/botw/stage), whose kernel has
+#                       configured the network (ip=dhcp). The disks are the files in PATH/disks of the
+#                       NFS server SERVER (an IP address), named by their serials and attached as
+#                       loop devices; the shares are PATH/host, PATH/out and PATH/vm; the webOS
+#                       console is the kernel's last console=. Without it, nothing of this runs.
+#                       beanjar.netboot=9p:TAG takes the directory from the 9p share TAG instead
+#                       (tests/botw: the same under QEMU, without an NFS server).
 
 /bin/busybox --install -s /bin
 export PATH=/bin:/sbin
@@ -94,14 +101,77 @@ disk() {
 	for s in /sys/block/vd*/serial; do
 		[ "$(cat "$s" 2>/dev/null)" = "$1" ] && { d=${s%/serial}; echo "/dev/${d##*/}"; return; }
 	done
+	# without QEMU (beanjar.netboot=): a loop device whose file is named by the serial
+	for s in /sys/block/loop*/loop/backing_file; do
+		f=$(cat "$s" 2>/dev/null)
+		[ "${f##*/}" = "$1" ] && { d=${s%/loop/backing_file}; echo "/dev/${d##*/}"; return; }
+	done
 }
+
+# --- without QEMU (beanjar.netboot=SERVER:PATH; scripts/botw/stage writes PATH): PATH over NFS v3
+# at /run/netboot, then a loop device for each file of PATH/disks, by the mode disks.conf gives its
+# serial ("SERIAL rw|ro|snapshot" per line; ro if not listed): rw writes into the file (the state
+# disks), snapshot (QEMU's snapshot=on) into a copy in RAM that is gone at the next boot (a copy of up
+# to 64 MiB; a larger one is attached read-only), ro is read-only. The kernel has configured the
+# network already (ip=dhcp). The clock, which a board without a battery starts at 1970, is set from
+# the server's: the time it gives a file touched there. ---
+NETBOOT=$(arg beanjar.netboot "")
+netboot() {
+	mkdir -p /run/netboot
+	n=0
+	# beanjar.netboot=9p:TAG: the same directory as a 9p share, for a test under QEMU
+	case $NETBOOT in
+	9p:*)
+		mount -t 9p -o trans=virtio,version=9p2000.L,msize=1048576 "${NETBOOT#9p:}" /run/netboot ||
+			fail "netboot: no 9p share ${NETBOOT#9p:}" ;;
+	*)
+		until mount -t nfs -o "vers=3,proto=tcp,nolock,addr=${NETBOOT%%:*}" "$NETBOOT" /run/netboot 2>/run/netboot.err; do
+			n=$((n + 1))
+			[ $n -lt 10 ] || fail "netboot: cannot mount $NETBOOT: $(cat /run/netboot.err)"
+			sleep 2
+		done ;;
+	esac
+	log "netboot: $NETBOOT mounted at /run/netboot"
+	if touch /run/netboot/out/.clock 2>/dev/null; then
+		date -s "@$(stat -c %Y /run/netboot/out/.clock)" >/dev/null && log "netboot: clock set from the server: $(date)"
+	fi
+	mkdir -p /run/netboot-snapshot
+	for f in /run/netboot/disks/*; do
+		[ -f "$f" ] || continue
+		serial=${f##*/}
+		mode=$(awk -v s="$serial" '$1 == s { print $2; exit }' /run/netboot/disks.conf 2>/dev/null)
+		ro=-r
+		case $mode in
+		rw) ro= ;;
+		snapshot)
+			if [ "$(stat -c %s "$f")" -le 67108864 ] && cp "$f" "/run/netboot-snapshot/$serial"; then
+				f=/run/netboot-snapshot/$serial ro=
+			else
+				log "netboot: disk $serial read-only (too large for a copy in RAM)"
+			fi ;;
+		esac
+		dev=$(losetup -f) && losetup $ro "$dev" "$f" || fail "netboot: no loop device for $serial"
+	done
+	log "netboot: disks $(ls /run/netboot/disks | tr '\n' ' ')"
+}
+[ -z "$NETBOOT" ] || netboot
 
 # --- the host's shares: the VM's runtime tree, never the checkout
 # (host/core/beanjar/guestside/share.py). "host", read-only at /host: boot.conf, the layers, binds.conf
 # and the guest-side scripts the launcher put there. "out", read-write at /host/out: what the guest writes
 # for the host (guest/scripts/save-logs.sh's logs, tests' results). Both are /mnt/host in webOS.
 HOSTSHARE= OUTSHARE=
-if mount -t 9p -o ro,trans=virtio,version=9p2000.L,msize=1048576 host /host 2>/dev/null; then
+if [ -n "$NETBOOT" ]; then
+	# without QEMU: the same shares, directories of the NFS directory
+	if mount --bind /run/netboot/host /host && mount -o remount,bind,ro /host; then
+		HOSTSHARE=1
+		log "host share: /run/netboot/host at /host (read-only)"
+		if [ -d /host/out ] && mount --bind /run/netboot/out /host/out; then
+			OUTSHARE=1
+			log "output share: /run/netboot/out at /host/out"
+		fi
+	fi
+elif mount -t 9p -o ro,trans=virtio,version=9p2000.L,msize=1048576 host /host 2>/dev/null; then
 	HOSTSHARE=1
 	log "host share mounted at /host (read-only)"
 	if [ -d /host/out ] && mount -t 9p -o trans=virtio,version=9p2000.L,msize=1048576 out /host/out 2>/dev/null; then
@@ -218,7 +288,9 @@ fi
 # --- the per-VM layer: the read-only share "vm", RUN_DIR/share/vm, which the launcher assembles
 # from the VM's identity directory at each start (host/core/beanjar/runtime/qemu.py guest_layer). boot.conf's LAYERS has it as "vm", on top of every other layer.
 mkdir -p /run/vm
-if mount -t 9p -o ro,trans=virtio,version=9p2000.L,msize=1048576 vm /run/vm 2>/dev/null; then
+if [ -n "$NETBOOT" ] && mount --bind /run/netboot/vm /run/vm && mount -o remount,bind,ro /run/vm; then
+	log "per-VM share: /run/netboot/vm at /run/vm"
+elif [ -z "$NETBOOT" ] && mount -t 9p -o ro,trans=virtio,version=9p2000.L,msize=1048576 vm /run/vm 2>/dev/null; then
 	log "per-VM share mounted at /run/vm"
 else
 	rmdir /run/vm
@@ -439,6 +511,16 @@ WEBOS_CONSOLE=/dev/console
 if [ -c /dev/hvc0 ]; then
 	WEBOS_CONSOLE=/dev/hvc0
 	mount --bind /dev/hvc0 /webos/dev/console
+elif [ -n "$NETBOOT" ]; then
+	# without QEMU there is one serial port: the kernel's last console= (ttyS2 on the ROCK Pi 4),
+	# which the debug shell shares
+	for w in $(cat /proc/cmdline); do
+		case $w in console=*) c=${w#console=}; c=${c%%,*} ;; esac
+	done
+	if [ -c "/dev/$c" ]; then
+		WEBOS_CONSOLE=/dev/$c
+		mount --bind "/dev/$c" /webos/dev/console
+	fi
 fi
 # The eMMC partitions, /dev/mmcblk0pN as LG's kernel names them (lgemmc.c registers the map's
 # entry N-1 as partition N of mmcblk0): block nodes of the disks that back them, boot.conf's

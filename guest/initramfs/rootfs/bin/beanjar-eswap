@@ -5,9 +5,14 @@
 # No compressed EFS target or application-hibernation mapping is provided.
 set -eu
 dev= sectors= numbers=
-for serial in /sys/block/vd*/serial; do
-    [ "$(cat "$serial")" = efs ] || continue
+# the virtio disk with serial efs, or without QEMU (init's beanjar.netboot=) the loop device of the file efs
+for serial in /sys/block/vd*/serial /sys/block/loop*/loop/backing_file; do
+    [ -f "$serial" ] || continue
+    name=$(cat "$serial")
+    case $serial in */backing_file) name=${name##*/} ;; esac
+    [ "$name" = efs ] || continue
     block=${serial%/serial}
+    block=${block%/loop/backing_file}
     dev=/dev/${block##*/}
     sectors=$(cat "$block/size")
     numbers=$(cat "$block/dev")

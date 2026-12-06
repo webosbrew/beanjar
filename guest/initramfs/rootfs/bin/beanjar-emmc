@@ -32,11 +32,18 @@ set -eu
 overlay=$1
 shift
 
-# "major:minor" of the virtio disk with serial $1 (-device virtio-blk-pci,serial=NAME).
+# "major:minor" of the virtio disk with serial $1 (-device virtio-blk-pci,serial=NAME), or without
+# QEMU (init's beanjar.netboot=) of the loop device whose file is named by the serial.
 devnum() {
 	for s in /sys/block/vd*/serial; do
 		[ "$(cat "$s" 2>/dev/null)" = "$1" ] || continue
 		cat "${s%/serial}/dev"
+		return 0
+	done
+	for s in /sys/block/loop*/loop/backing_file; do
+		f=$(cat "$s" 2>/dev/null) || continue
+		[ "${f##*/}" = "$1" ] || continue
+		cat "${s%/loop/backing_file}/dev"
 		return 0
 	done
 	return 1
