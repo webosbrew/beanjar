@@ -781,10 +781,13 @@ volume and puts it back.
   area of that line), `UHD` the model name's series letter (`U`), the serial and MAC the VM's,
   `ram_size` the board's RAM, the country, groups and service country of the line (as the
   bring-up checklist's region), nyx's release, codename and build id the firmware's release, and
-  `getSystemTime`'s `utc` within 15 minutes of the VM host's clock. Wi-Fi and Bluetooth are
-  absent by design (no adapter; out of scope): nyx's `wifi_addr` and `bt_addr` pass when the guest
-  reports them not available and fail if they ever answer a value (the table's `design` rows,
-  "absent by design: no Wi-Fi/BT hardware (out of scope)"). `nyx.OSInfo.output` and
+  `getSystemTime`'s `utc` within 15 minutes of the VM host's clock. Bluetooth is
+  absent by design (no adapter; out of scope): nyx's `bt_addr` passes when the guest reports it not
+  available and fails if it ever answers a value (the table's `design` row, "absent by design: no
+  Bluetooth hardware (out of scope)"). Wi-Fi is the VM's radio (mac80211_hwsim) where the release has
+  one and the userland is not qemu-user, as the launcher decides it (`targets.Release.wifi`,
+  `boot_conf`): there `wifi_addr` passes on a MAC answer and fails on not available; without the
+  radio it is absent like `bt_addr` ("absent by design: no Wi-Fi radio in this mode"). `nyx.OSInfo.output` and
   `nyx.DeviceInfo.output` fail when any query that answered printed more than its value, on stdout
   after it or on stderr (a library's messages, such as MStar KADP's on W16R and W18R; the
   design-absent queries and the kernel config, which is many lines, aside). The only lines it
