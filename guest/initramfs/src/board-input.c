@@ -373,11 +373,55 @@ static int bridge_event(const struct input_event *ev, int *held, struct webos_ir
 }
 /* ---- end of the step ---- */
 
+/* The nodes looked at and left alone (not keyboards to bridge), by node and device (its sysfs
+ * path, a new inputN for each device), so that a rescan does not open them again: closing an
+ * evdev node waits for an RCU grace period (8 to 28 ms on the board), and with the 20-odd devices
+ * of webOS a rescan that reopened them all held the keyboards' events back for 230 to 340 ms,
+ * long enough for a key's release to come late and webOS's copy to repeat it. */
+#define MAX_PASSED 64
+static struct {
+    char node[32];
+    char sys[512];
+} passed[MAX_PASSED];
+static int n_passed;
+
+static int was_passed(const char *node, const char *sys)
+{
+    for (int k = 0; k < n_passed; k++)
+        if (!strcmp(passed[k].node, node) && !strcmp(passed[k].sys, sys))
+            return 1;
+    return 0;
+}
+
+static void pass(const char *node, const char *sys)
+{
+    if (n_passed == MAX_PASSED)
+        return; /* looked at again next time */
+    snprintf(passed[n_passed].node, sizeof passed[n_passed].node, "%s", node);
+    snprintf(passed[n_passed].sys, sizeof passed[n_passed].sys, "%s", sys);
+    n_passed++;
+}
+
+/* Forget the passed nodes that are gone (paths: the nodes there are now). */
+static void forget_gone(const glob_t *paths)
+{
+    int kept = 0;
+    for (int k = 0; k < n_passed; k++) {
+        int there = 0;
+        for (size_t i = 0; i < paths->gl_pathc && !there; i++)
+            there = !strcmp(paths->gl_pathv[i], passed[k].node);
+        if (there)
+            passed[kept++] = passed[k];
+    }
+    n_passed = kept;
+}
+
 static void scan(struct keyboard *kb, int *count)
 {
     glob_t paths = {0};
     if (glob("/dev/input/event*", 0, NULL, &paths))
         return;
+    forget_gone(&paths);
     for (size_t i = 0; i < paths.gl_pathc && *count < MAX_KEYBOARDS; i++) {
         const char *node = paths.gl_pathv[i];
         int known = 0;
@@ -387,13 +431,14 @@ static void scan(struct keyboard *kb, int *count)
             continue;
         char link[128], sys[512];
         snprintf(link, sizeof link, "/sys/class/input/%s/device", strrchr(node, '/') + 1);
-        if (!realpath(link, sys))
+        if (!realpath(link, sys) || was_passed(node, sys))
             continue;
         int fd = open(node, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0)
             continue;
         if (!bridged(fd, sys)) {
             close(fd);
+            pass(node, sys);
             continue;
         }
         char name[256] = "?";
