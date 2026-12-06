@@ -47,7 +47,10 @@
  *   EGL_KMS_DEVICE   DRM device (default: the first /dev/dri/card* with a connected connector:
  *                    virtio-gpu's card0 in a VM; on a bare-metal board the display controller's
  *                    card, not the GPU's render-only one, and Mesa renders through kmsro)
- *   EGL_KMS_MODE     WxH to pick among the connector's modes (default: preferred mode)
+ *   EGL_KMS_MODE     WxH to pick among the connector's modes (default: on virtio-gpu the
+ *                    preferred mode, the VM's display already being the graphic plane's size;
+ *                    elsewhere a mode the size of the model's graphic plane (hwopt=) if the sink
+ *                    offers one, else the preferred mode)
  *   EGL_KMS_PBUFFER  1 = force the pbuffer fallback
  *   EGL_KMS_SIZE     WxH of the pbuffer fallback (default 1920x1080)
  *   EGL_KMS_DUMP     path prefix; every frame listed in EGL_KMS_DUMP_FRAMES (comma separated,
@@ -175,22 +178,84 @@ __attribute__((constructor)) static void init(void)
 
 /* ------------------------------------------------------------------------------------ KMS */
 
-static int pick_mode(drmModeConnector *c, drmModeModeInfo *out)
+/* ---- the mode's choice ---- */
+/* The graphic (OSD) plane's size of the model whose kernel command line is cmdline: hwopt='s digit
+ * 14 through LG's table, as libdile_boardinfo's DILE_BOARDINFO_GetGraphicResolution reads the
+ * bootloader's hwopt= (the board's board.cmdline; host: targets.graphic_resolution, which sizes a
+ * VM's display). 0 without a hwopt= or with a digit outside the table. */
+static int graphic_of_cmdline(const char *cmdline, int *w, int *h)
+{
+    static const int res[][2] = {{0, 0},       {1366, 768},  {1920, 1080}, {2560, 1080},
+                                 {3840, 2160}, {5120, 2160}, {1280, 720}};
+    for (const char *p = cmdline; p && (p = strstr(p, "hwopt=")); p += 6) {
+        if (p != cmdline && p[-1] != ' ' && p[-1] != '\t' && p[-1] != '\n')
+            continue;
+        const char *v = p + 6;
+        size_t n = strcspn(v, " \t\n");
+        if (n <= 14)
+            return 0;
+        int d = v[14] >= '0' && v[14] <= '9' ? v[14] - '0' : -1;
+        if (d < 1 || d > 6)
+            return 0;
+        *w = res[d][0];
+        *h = res[d][1];
+        return 1;
+    }
+    return 0;
+}
+
+/* Which of the connector's n modes to show: want_w x want_h when given (EGL_KMS_MODE) and offered;
+ * else, given a graphic plane's size (gw x gh, 0 for none), a progressive mode of that size, 60 Hz
+ * if the sink offers it there, else its highest refresh; else the sink's preferred mode, else its
+ * first. -1 without modes. */
+static int choose_mode(const drmModeModeInfo *m, int n, int want_w, int want_h, int gw, int gh)
+{
+    int best = -1;
+    for (int i = 0; want_w && i < n; i++)
+        if (m[i].hdisplay == want_w && m[i].vdisplay == want_h)
+            return i;
+    for (int i = 0; gw && i < n; i++) {
+        if (m[i].hdisplay != gw || m[i].vdisplay != gh ||
+            (m[i].flags & (DRM_MODE_FLAG_INTERLACE | DRM_MODE_FLAG_DBLSCAN)))
+            continue;
+        if (best < 0 ||
+            (m[best].vrefresh != 60 && (m[i].vrefresh == 60 || m[i].vrefresh > m[best].vrefresh)))
+            best = i;
+    }
+    if (best >= 0)
+        return best;
+    for (int i = 0; i < n; i++)
+        if (m[i].type & DRM_MODE_TYPE_PREFERRED)
+            return i;
+    return n > 0 ? 0 : -1;
+}
+/* ---- end of the mode's choice ---- */
+
+/* The connector c's mode on the device fd: EGL_KMS_MODE, else on a display that is not
+ * virtio-gpu's (a bare-metal board's HDMI) the model's graphic plane size when the sink offers it,
+ * else the sink's preferred mode. A VM's virtio-gpu display is already the graphic plane's size
+ * (its preferred mode, GPU_RES). */
+static int pick_mode(int fd, drmModeConnector *c, drmModeModeInfo *out)
 {
     const char *want = getenv("EGL_KMS_MODE");
-    int ww = 0, wh = 0, best = -1;
+    int ww = 0, wh = 0, gw = 0, gh = 0;
     if (want)
         sscanf(want, "%dx%d", &ww, &wh);
-    for (int i = 0; i < c->count_modes; i++) {
-        if (ww && c->modes[i].hdisplay == ww && c->modes[i].vdisplay == wh) {
-            best = i;
-            break;
+    drmVersionPtr v = drmGetVersion(fd);
+    int virtio = v && v->name && !strcmp(v->name, "virtio_gpu");
+    drmFreeVersion(v);
+    if (!virtio) {
+        char cmdline[4096] = "";
+        FILE *f = fopen("/proc/cmdline", "r");
+        if (f) {
+            size_t n = fread(cmdline, 1, sizeof cmdline - 1, f);
+            cmdline[n] = '\0';
+            fclose(f);
         }
-        if (best < 0 || (c->modes[i].type & DRM_MODE_TYPE_PREFERRED)) {
-            if (!(best >= 0 && (c->modes[best].type & DRM_MODE_TYPE_PREFERRED)))
-                best = i;
-        }
+        if (graphic_of_cmdline(cmdline, &gw, &gh))
+            LOG("graphic plane %dx%d (hwopt=)\n", gw, gh);
     }
+    int best = choose_mode(c->modes, c->count_modes, ww, wh, gw, gh);
     if (best < 0)
         return -1;
     *out = c->modes[best];
@@ -251,7 +316,7 @@ static int kms_open_dev(const char *dev)
         else
             drmModeFreeConnector(c);
     }
-    if (!conn || pick_mode(conn, &S.modeinfo)) {
+    if (!conn || pick_mode(fd, conn, &S.modeinfo)) {
         LOG("%s: no connected connector with a mode\n", dev);
         drmModeFreeConnector(conn);
         drmModeFreeResources(res);
