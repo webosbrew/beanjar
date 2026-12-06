@@ -111,8 +111,9 @@ mitmweb, slirp4netns or viewer runs on the VM host):
              every guest process's CPU (/proc utime+stime) and every thread's context switches;
              tests/regress/lib/idlecpu.py flags a process over its limit (25 % of a core, surface-
              manager 50; x4 under qemu-user or TCG) or with a thread over 500 wakeups/s (TCG 250) in
-             both windows: WARN, with its busiest threads (guest.sh idle-threads: wchan, syscall);
-             numbers in <target>/idle-cpu.json
+             both windows: WARN, with its busiest threads (guest.sh idle-threads: wchan, syscall); also
+             WARN: a flood of refused system UI events in the log, the stock boot logo race named
+             (docs/research/boot-logo-close-flood.md), any other one unexplained; numbers in <target>/idle-cpu.json
   standby    Quick Start+ (docs/dev/architecture/suspend.md), where the firmware and the model offer it
              (tvpowerd opens /dev/lgib, tvservice's instantBooting; SKIP elsewhere): guest.sh standby-prep turns it on;
              guest.sh screensaver: two rounds of tvpower's turnOnScreenSaver to Screen Saver and

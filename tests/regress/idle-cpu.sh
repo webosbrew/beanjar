@@ -25,6 +25,15 @@ idle_snap() { # N
 		sed -n -e 's|^\([0-9]*\)/task/\([0-9]*\)/status:voluntary_ctxt_switches:[[:space:]]*\([0-9]*\)$|V \1 \2 \3|p' \
 			-e 's|^\([0-9]*\)/task/\([0-9]*\)/status:nonvoluntary_ctxt_switches:[[:space:]]*\([0-9]*\)$|N \1 \2 \3|p'
 }
+# idle_flood: how often the compositor's system UI manager refused each event, from webOS's log
+# (LOGDIR: /var/log; the rotated files too, PmLog rotates within minutes under a flood), one line a
+# kind of event: LOGFLOOD TYPE APPID COUNT. tests/regress/lib/idlecpu.py names the ones it knows.
+idle_flood() {
+	in_webos "for f in ${LOGDIR:-/var/log}/messages*; do case \$f in *.gz) zcat \$f ;; *) cat \$f ;; esac; done 2>/dev/null |
+		grep -a 'dispatch, event is not accepted' |
+		sed -n 's/.*type=\([^,]*\), appId=\([^ ,]*\).*/\1 \2/p' | sort | uniq -c" |
+		awk 'NF == 3 { print "LOGFLOOD", $2, $3, $1 }'
+}
 idle_cpu() { # SECONDS WINDOWS
 	echo "IDLECPU $(uname -m) $1 $2"
 	i=0
@@ -34,6 +43,7 @@ idle_cpu() { # SECONDS WINDOWS
 		i=$((i + 1))
 		sleep $1
 	done
+	idle_flood
 	echo "IDLECPU END"
 }
 # idle_threads TIDS SAMPLES: threads TIDS (comma-joined: a flagged process's busiest, as idle-cpu

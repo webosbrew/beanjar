@@ -269,6 +269,59 @@ class Snapshots(unittest.TestCase):
         self.assertEqual(t["legacy-broadcas"]["syscall"], "running (3/3)")
 
 
+class Flood(unittest.TestCase):
+    """The system UI manager's refused events in webOS's log: counted by idle-cpu.sh, named by
+    idlecpu.py (the stock boot logo race, else unexplained)."""
+
+    LINE = "2026-01-01 [ 10.5] surface-manager dispatch, event is not accepted: type=%s, appId=%s\n"
+
+    def counted(self, lines):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "messages").write_text("".join(lines) + "unrelated line\n")
+            r = subprocess.run(
+                ["sh", "-c", '. "$0"; in_webos() { sh -c "$1"; }; idle_flood', str(LIB)],
+                capture_output=True,
+                text=True,
+                check=True,
+                env=dict(os.environ, LOGDIR=d),
+            )
+        return r.stdout
+
+    def judged(self, floods):
+        text = "IDLECPU aarch64 30 2\n" + floods + "IDLECPU END\n"
+        # no snapshots: judge the flood alone, with a window as a measured step has
+        r = idlecpu.measure(idlecpu.parse(text), "kvm")
+        r["windows"] = [30.0, 30.0]
+        return idlecpu.judge(r)
+
+    def test_count(self):
+        out = self.counted(
+            [self.LINE % ("close", "com.webos.app.bootlogo")] * 400
+            + [self.LINE % ("launch", "com.webos.app.x")] * 3
+        )
+        self.assertEqual(
+            sorted(out.splitlines()),
+            ["LOGFLOOD close com.webos.app.bootlogo 400", "LOGFLOOD launch com.webos.app.x 3"],
+        )
+
+    def test_bootlogo_named(self):
+        status, why = self.judged("LOGFLOOD close com.webos.app.bootlogo 4000\n")
+        self.assertEqual(status, "WARN")
+        self.assertIn("stock boot logo race", why)
+        self.assertIn("4000 refused close events for com.webos.app.bootlogo", why)
+        self.assertNotIn("unexplained", why)
+
+    def test_other_app_unexplained(self):
+        status, why = self.judged("LOGFLOOD close com.webos.app.sportsalarm 4000\n")
+        self.assertEqual(status, "WARN")
+        self.assertIn("unexplained", why)
+        self.assertNotIn("boot logo", why)
+
+    def test_burst_ignored(self):
+        status, _ = self.judged("LOGFLOOD close com.webos.app.bootlogo 12\n")
+        self.assertEqual(status, "PASS")
+
+
 class Names(unittest.TestCase):
     def test_syscall_names(self):
         self.assertEqual(idlecpu.syscall_name("54", "aarch64"), "ioctl")

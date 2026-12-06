@@ -62,6 +62,17 @@ THREAD_WAKEUP_ALLOWANCE = {
     ("tvservice", "AudioProcessThr"): 1100.0,
     ("universal-contr", "universal-contr"): 1100.0,
 }
+# The system UI manager's refused events (LOGFLOOD lines of idle-cpu): a short burst is normal (a
+# launch during a close's 1 s delay), a flood is an event retried every 16 ms. FLOOD_MIN lines of
+# one kind (5 s of retries) is a flood. Known floods by (type, appId): stock behaviour, named.
+FLOOD_MIN = 300
+KNOWN_FLOODS = {
+    ("close", "com.webos.app.bootlogo"): (
+        "the stock boot logo race (docs/research/boot-logo-close-flood.md): the system UI "
+        "manager launched the boot logo before configd answered its app info, so no view ever "
+        "took it and Home's close is retried every 16 ms"
+    ),
+}
 EMULATED_FACTOR = 4  # the limits under qemu-user or TCG (and a flag there only WARNs)
 FLAG = "WARN"  # what a flag makes the item under KVM
 SAMPLES = 10  # idle-threads' samples of a flagged process's threads
@@ -128,13 +139,15 @@ def parse(text):
     of idle-cpu's output; None when it is incomplete (no IDLECPU END)."""
     if "IDLECPU END" not in text:
         return None
-    arch, window, snaps = "", 0, []
+    arch, window, snaps, floods = "", 0, [], []
     for line in text.splitlines():
         f = line.split(" ")
         tag = f[0]
         try:
             if tag == "IDLECPU" and len(f) >= 4:
                 arch, window = f[1], int(f[2])
+            elif tag == "LOGFLOOD" and len(f) == 4:
+                floods.append((f[1], f[2], int(f[3])))
             elif tag == "SNAP":
                 snaps.append((float(f[2]), {}, {}))
             elif not snaps:
@@ -149,7 +162,18 @@ def parse(text):
                     t[3 if tag == "V" else 4] = int(f[3])
         except ValueError:
             continue
-    return {"arch": arch, "window": window, "snaps": snaps}
+    return {"arch": arch, "window": window, "snaps": snaps, "floods": floods}
+
+
+def floods(data):
+    """[{type, app, count, known}] of the refused system UI events that reach FLOOD_MIN, most
+    first; known is the KNOWN_FLOODS text of a stock flood, else None (unexplained)."""
+    out = [
+        {"type": t, "app": a, "count": n, "known": KNOWN_FLOODS.get((t, a))}
+        for t, a, n in data.get("floods", [])
+        if n >= FLOOD_MIN
+    ]
+    return sorted(out, key=lambda x: -x["count"])
 
 
 def emulated(arch, accel):
@@ -252,6 +276,7 @@ def measure(data, accel="kvm"):
         },
         "processes": procs,
         "flagged": flagged,
+        "floods": floods(data),
         "busiest_thread_wakeups": (
             {
                 "rate": round(wake[0], 1),
@@ -357,6 +382,18 @@ def judge(result):
         return "FAIL", "the guest's idle CPU snapshots are incomplete"
     if not result["windows"]:
         return "FAIL", "no idle CPU window measured"
+    status, why = _judge_cpu(result)
+    fl = result.get("floods") or []
+    if fl:
+        words = "; ".join(
+            f"{f['known'] or 'unexplained'}: {f['count']} refused {f['type']} events for {f['app']}"
+            for f in fl
+        )
+        return ("WARN" if status == "PASS" else status), f"{why}; log flood, {words}"
+    return status, why
+
+
+def _judge_cpu(result):
     span = "+".join(f"{w:.0f}" for w in result["windows"])
     emu = f" (emulated CPU: limits x{EMULATED_FACTOR})" if result["emulated"] else ""
     if result["flagged"]:
