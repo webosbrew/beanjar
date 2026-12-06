@@ -10,7 +10,8 @@
  * etc/systemd/system/surface-manager-daemon.service.d/emulator-gl.conf) and interposes:
  *
  *   eglGetDisplay(EGL_DEFAULT_DISPLAY)  -> eglGetPlatformDisplay(EGL_PLATFORM_GBM_KHR, gbm) on
- *                                          the KMS device (default /dev/dri/card0)
+ *                                          the KMS device (default: the first card with a
+ *                                          connected connector)
  *   eglChooseConfig                     -> same configs, ARGB8888 ones first
  *   eglCreateWindowSurface(win)         -> a gbm_surface the size of the KMS mode
  *   eglSwapBuffers                      -> then lock the front bo and show the OSD plane
@@ -43,7 +44,9 @@
  * display is Mesa's surfaceless platform and each window becomes a pbuffer.
  *
  * Environment:
- *   EGL_KMS_DEVICE   DRM device (default /dev/dri/card0)
+ *   EGL_KMS_DEVICE   DRM device (default: the first /dev/dri/card* with a connected connector:
+ *                    virtio-gpu's card0 in a VM; on a bare-metal board the display controller's
+ *                    card, not the GPU's render-only one, and Mesa renders through kmsro)
  *   EGL_KMS_MODE     WxH to pick among the connector's modes (default: preferred mode)
  *   EGL_KMS_PBUFFER  1 = force the pbuffer fallback
  *   EGL_KMS_SIZE     WxH of the pbuffer fallback (default 1920x1080)
@@ -225,11 +228,8 @@ static int plane_has_argb(int fd, uint32_t crtc_index)
     return ok;
 }
 
-static int kms_open(void)
+static int kms_open_dev(const char *dev)
 {
-    const char *dev = getenv("EGL_KMS_DEVICE");
-    if (!dev)
-        dev = "/dev/dri/card0";
     int fd = open(dev, O_RDWR | O_CLOEXEC);
     if (fd < 0) {
         LOG("%s: %s\n", dev, strerror(errno));
@@ -294,6 +294,20 @@ static int kms_open(void)
     drmModeFreeConnector(conn);
     drmModeFreeResources(res);
     return 0;
+}
+
+static int kms_open(void)
+{
+    const char *dev = getenv("EGL_KMS_DEVICE");
+    if (dev)
+        return kms_open_dev(dev);
+    char path[32];
+    for (int i = 0; i < 8; i++) {
+        snprintf(path, sizeof path, "/dev/dri/card%d", i);
+        if (access(path, F_OK) == 0 && kms_open_dev(path) == 0)
+            return 0;
+    }
+    return -1;
 }
 
 struct fb {

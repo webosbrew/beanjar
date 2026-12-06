@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Cross-build the gl layer's graphics stack for a webOS 1, 2 or 3 userland (ARMv7 softfp, glibc <= the
 # target's ceiling, loader /lib/ld-linux.so.3) with the webOS SDK: libffi 3.0.13, libdrm, Wayland
-# 1.26 (+ wayland-protocols) and Mesa (gallium virgl + softpipe; EGL surfaceless/drm/wayland,
+# 1.26 (+ wayland-protocols) and Mesa (gallium virgl + panfrost + softpipe; EGL surfaceless/drm/wayland,
 # GLES2, gbm). guest/layers/gl/mesa/meson.build runs it; docs/dev/guides/build.md says why these are separate
 # builds rather than Meson subprojects.
 #
@@ -221,7 +221,44 @@ cmp -s "$WORK/webos/libwayland-client.so.0" "$STAGE/usr/lib/webos/libwayland-cli
 	cp "$WORK/webos/libwayland-client.so.0" "$STAGE/usr/lib/webos/libwayland-client.so.0"
 fi
 
+# ---- Mesa's native CLC tools -----------------------------------------------------------------------
+# Panfrost (the Mali-T860 of a bare-metal ROCK Pi 4A, docs/research/boot-to-webos.md) compiles its
+# internal OpenCL C kernels at build time with Mesa's own mesa_clc, vtn_bindgen2 and panfrost_compile,
+# programs for the build machine, which need LLVM, Clang, libclc and the SPIR-V translator (Debian:
+# llvm-19-dev libclang-19-dev libclang-cpp19-dev libclc-19-dev libllvmspirvlib-19-dev spirv-tools).
+# They are built natively from the same Mesa tree, once per tree, beside the shared builds
+# (<shared_dir>/mesa/native-clc/<tree>), and the cross build takes them as system tools; the guest's
+# Mesa itself needs no LLVM.
+CLC=$(dirname "$(dirname "$WORK")")/native-clc/$(basename "$MESA_SRC")
+mkdir -p "$CLC"
+exec 8>"$CLC/.lock"
+flock 8
+CLC_TOOLS="src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2 src/panfrost/clc/panfrost_compile"
+CLC_KEY="$MESA_SRC $(cat "$MESA_SRC/.wrap-key" 2>/dev/null) $(sha256sum "$0" | cut -d' ' -f1)"
+if [ "$(cat "$CLC/.built" 2>/dev/null)" != "$CLC_KEY" ]; then
+	rm -rf "$CLC/build" "$CLC/bin"
+	printf "[binaries]\nllvm-config = 'llvm-config-19'\n" > "$CLC/native.ini"
+	"$MESON" setup "$CLC/build" "$MESA_SRC" --native-file "$CLC/native.ini" --buildtype=release \
+		-Dgallium-drivers=panfrost -Dvulkan-drivers= -Dplatforms= -Dglx=disabled -Degl=disabled \
+		-Dgbm=disabled -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Dllvm=enabled \
+		-Dshared-llvm=enabled -Dmesa-clc=enabled -Dprecomp-compiler=enabled -Dbuild-tests=false \
+		-Dvalgrind=disabled -Dlibunwind=disabled -Dzstd=disabled -Dxmlconfig=disabled -Dexpat=disabled \
+		-Dmicrosoft-clc=disabled -Dgallium-rusticl=false -Dgallium-va=disabled -Dlmsensors=disabled \
+		-Dandroid-libbacktrace=disabled -Dtools= >"$CLC/setup.log" 2>&1 ||
+		{ tail -n 30 "$CLC/setup.log" >&2; exit 1; }
+	# shellcheck disable=SC2086
+	ninja -C "$CLC/build" -j"$JOBS" $CLC_TOOLS >"$CLC/build.log" 2>&1 || { tail -n 30 "$CLC/build.log" >&2; exit 1; }
+	mkdir -p "$CLC/bin"
+	for t in $CLC_TOOLS; do cp "$CLC/build/$t" "$CLC/bin/"; done
+	printf '%s\n' "$CLC_KEY" > "$CLC/.built"
+fi
+exec 8>&-
+PATH=$CLC/bin:$PATH
+
 # ---- Mesa -----------------------------------------------------------------------------------------
+# Gallium drivers: virgl (the VM's virtio-gpu), Panfrost (a bare-metal board's Mali; its display
+# driver, rockchip, is KMS-only and goes through kmsro, which Mesa builds with Panfrost), softpipe
+# (no GPU). Mesa's loader picks one by the kernel driver of the device it is given.
 # Its configure tests the Wayland it builds against (HAVE_WL_*): a change of version reconfigures it.
 # No on-disk shader cache, as on a set: the firmware's own GL drivers (PowerVR's libGLESv2_PVR_MESA.so
 # and libsrv_um, Mali's libmali) keep none, so an app compiles its shaders at every launch unless it
@@ -230,14 +267,14 @@ fi
 # with it GL_NUM_PROGRAM_BINARY_FORMATS; this way the object stays and never touches the disk
 # (MESA_SHADER_CACHE_DISABLE=false still opts a process in).
 SETUP_KEY=$(cat "$STAGE/.wayland") setup mesa "$MESA_SRC" $CROSSARGS --prefix=/usr --libdir=lib --buildtype=release -Db_ndebug=true \
-	-Dgallium-drivers=virgl,softpipe -Dvulkan-drivers= -Dplatforms="${MESA_PLATFORMS-wayland}" \
+	-Dgallium-drivers=virgl,softpipe,panfrost -Dvulkan-drivers= -Dplatforms="${MESA_PLATFORMS-wayland}" \
 	-Degl=enabled -Dgles1=enabled -Dgles2=enabled -Dopengl=true -Dglx=disabled -Dglvnd=disabled \
 	-Dgbm=enabled -Dllvm=disabled -Dxmlconfig=disabled -Dexpat=disabled \
 	-Dzstd=disabled -Dvalgrind=disabled -Dlibunwind=disabled -Dlmsensors=disabled \
 	-Dbuild-tests=false -Dgallium-va=disabled \
 	-Dgallium-extra-hud=false -Dtools= -Dmicrosoft-clc=disabled -Dgallium-rusticl=false \
 	-Dandroid-libbacktrace=disabled -Dlegacy-wayland=bind-wayland-display \
-	-Dshader-cache=enabled -Dshader-cache-default=false \
+	-Dshader-cache=enabled -Dshader-cache-default=false -Dmesa-clc=system -Dprecomp-compiler=system \
 	-Dbuild.pkg_config_path="${FW_WL_SRC:+$WORK/native-fw/usr/lib/pkgconfig:$WORK/native-fw/usr/share/pkgconfig:}$NATIVE_PC" \
 	${MESA_EXTRA_ARGS-}
 build mesa

@@ -141,7 +141,10 @@ regression runner's Luna/bootd checks do not apply to these legacy targets.
 
 The build needs Meson 1.7 (`meson_version`; the newest feature it uses is from 1.6, Mesa 26.2
 needs 1.4), which is Debian 13's, and the system Python with Mesa's modules (`python3-mako`,
-`python3-yaml`, `python3-packaging`); the Mesa stack's inner builds run the same Meson. The
+`python3-yaml`, `python3-packaging`); the Mesa stack's inner builds run the same Meson. Mesa's
+Panfrost compiles its internal OpenCL C kernels with Mesa's own CLC tools, built natively once
+per Mesa tree against LLVM 19 (`llvm-19-dev`, `libclang-19-dev`, `libclang-cpp19-dev`,
+`libclc-19-dev`, `libllvmspirvlib-19-dev`, `spirv-tools`; `guest/layers/gl/mesa/mesa-stack.sh`). The
 initramfs's boot splash is rendered with `rsvg-convert` (`librsvg2-bin`) and DejaVu Sans
 (`fonts-dejavu-core`).
 `scripts/build.sh [guest|host]` does the steps in one go: `meson setup` of a build directory

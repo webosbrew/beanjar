@@ -185,6 +185,13 @@ board_shell() {
 	fi
 }
 case $NETBOOT in ''|9p:*) ;; *) board_shell ;; esac
+# A board's GPU driver, a module of its kernel (guest/kernel/configs/rk3399.config: Panfrost), loaded
+# before webOS: its render node is what Mesa renders with on the display controller's card (kmsro).
+if [ -n "$NETBOOT" ] && [ -d /sys/firmware/devicetree/base ]; then
+	for m in panfrost; do
+		modprobe -q "$m" 2>/dev/null && log "board GPU: $m loaded"
+	done
+fi
 
 # --- the host's shares: the VM's runtime tree, never the checkout
 # (host/core/beanjar/guestside/share.py). "host", read-only at /host: boot.conf, the layers, binds.conf
