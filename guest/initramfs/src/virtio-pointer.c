@@ -13,8 +13,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include "input-node.h"
 
 static volatile sig_atomic_t stopped;
 static int out, width = 1920, height = 1080;
@@ -132,34 +134,37 @@ static int scale(int axis, int value)
     int p = (int)((((int64_t)value - min) * size + range / 2) / range);
     return p < size ? p : size - 1;
 }
+/* QEMU's tablet, found by its name in sysfs (input-node.h: no other node is opened), grabbed. The
+ * search runs again only once /dev/input changed (its mtime: a node added or removed), so the
+ * rescan every second while there is none, as on a bare-metal board, costs a stat. */
 static int tablet(void)
 {
-    glob_t paths = {0};
-    int found = -1;
-    if (glob("/dev/input/event*", 0, NULL, &paths) == 0) {
-        for (size_t i = 0; i < paths.gl_pathc; i++) {
-            char name[256] = {0};
-            int fd = open(paths.gl_pathv[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-            if (fd < 0)
-                continue;
-            if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) >= 0 &&
-                !strcmp(name, "QEMU Virtio Tablet")) {
-                for (int a = 0; a < 2; a++)
-                    if (ioctl(fd, EVIOCGABS(a), &axes[a]) < 0 || axes[a].maximum <= axes[a].minimum)
-                        fail("tablet axis");
-                if (ioctl(fd, EVIOCGRAB, 1) < 0)
-                    fail("grab tablet");
-                for (int a = 0; a < 2; a++)
-                    pos[a] = scale(a, axes[a].value);
-                have_pos = 1;
-                found = fd;
-                break;
-            }
-            close(fd);
-        }
+    static struct timespec searched;
+    static int have_searched;
+    struct stat st;
+    char node[64];
+    if (stat("/dev/input", &st) == 0) {
+        if (have_searched && st.st_mtim.tv_sec == searched.tv_sec &&
+            st.st_mtim.tv_nsec == searched.tv_nsec)
+            return -1;
+        searched = st.st_mtim;
+        have_searched = 1;
     }
-    globfree(&paths);
-    return found;
+    if (input_node_named("QEMU Virtio Tablet", node, sizeof(node)))
+        return -1;
+    have_searched = 0; /* once it is lost, the next search runs whatever changed */
+    int fd = open(node, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    for (int a = 0; a < 2; a++)
+        if (ioctl(fd, EVIOCGABS(a), &axes[a]) < 0 || axes[a].maximum <= axes[a].minimum)
+            fail("tablet axis");
+    if (ioctl(fd, EVIOCGRAB, 1) < 0)
+        fail("grab tablet");
+    for (int a = 0; a < 2; a++)
+        pos[a] = scale(a, axes[a].value);
+    have_pos = 1;
+    return fd;
 }
 static void reconcile(int in)
 {

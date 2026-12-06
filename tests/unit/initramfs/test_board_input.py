@@ -7,6 +7,7 @@ check it: board-key writes the remote's records (include/webos-ir.h) for key nam
 (webos_ir_of_evdev) as IR edges and every other event to webOS's copy of the keyboard."""
 
 import os
+import struct
 import subprocess
 from pathlib import Path
 
@@ -24,6 +25,7 @@ def board_key(tmp_path_factory):
     subprocess.run(["cc", *CFLAGS, "-o", binary, SOURCE], check=True)
     link = d / "board-key"
     link.symlink_to(binary.name)
+    (d / "board-pointer").symlink_to(binary.name)
     return link
 
 
@@ -69,6 +71,55 @@ def test_refused_before_any_press(board_key, tmp_path, word, message):
 def test_usage(board_key, tmp_path):
     r, _ = press(board_key, tmp_path)
     assert r.returncode == 2 and "usage: board-key" in r.stderr
+
+
+def pointer(board_key, tmp_path, *args, names=None):
+    """board-pointer ARGS with a stand-in sysfs class and node directory: the devices called names
+    (eventN: name), each node a plain file that collects what is written to it."""
+    sys_dir, dev_dir = tmp_path / "class", tmp_path / "dev"
+    dev_dir.mkdir()
+    for node, name in (names or {}).items():
+        (sys_dir / node / "device").mkdir(parents=True)
+        (sys_dir / node / "device" / "name").write_text(name + "\n")
+        (dev_dir / node).write_bytes(b"")
+    env = dict(os.environ, BOARD_INPUT_SYS=str(sys_dir), BOARD_INPUT_DEV=str(dev_dir))
+    r = subprocess.run(
+        [board_key.with_name("board-pointer"), *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    return r, dev_dir
+
+
+def events(data):
+    """(type, code, value) of each struct input_event (the host's: two longs of time first)."""
+    size = struct.calcsize("llHHi")
+    return [struct.unpack("llHHi", data[i : i + size])[2:] for i in range(0, len(data), size)]
+
+
+def test_pointer_finds_the_mrcu_by_name(board_key, tmp_path):
+    # the M-RCU found by its sysfs name, not by opening nodes (closing one waits for an RCU grace
+    # period, about 20 ms on a board): the other nodes are not touched, nor openable here
+    r, dev = pointer(
+        board_key,
+        tmp_path,
+        "move",
+        "700",
+        "880",
+        names={"event0": "Logitech USB Receiver Mouse", "event6": "LGE M-RCU - Builtin [3]"},
+    )
+    assert r.returncode == 0, r.stderr
+    assert (dev / "event0").read_bytes() == b""
+    # both axes and the report, twice: the first brings back a hidden cursor at libim's reset
+    # column, the second puts it there
+    assert events((dev / "event6").read_bytes()) == [(3, 0, 700), (3, 1, 880), (0, 0, 0)] * 2
+
+
+def test_pointer_without_the_mrcu(board_key, tmp_path):
+    r, _ = pointer(board_key, tmp_path, "move", "1", "2", names={"event0": "LGE RCU"})
+    assert r.returncode == 1 and "no input device" in r.stderr
 
 
 def test_bridge_step(tmp_path):

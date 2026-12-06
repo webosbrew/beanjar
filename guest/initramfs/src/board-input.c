@@ -47,12 +47,17 @@
 #include <time.h>
 #include <unistd.h>
 #include "../../../include/webos-ir.h"
+#include "input-node.h"
 
 #define IR_DEV        "/dev/lgemu-ir"
 #define REMOTE_KEYS   "/run/netboot/board/remote-keys"
 #define MRCU_NAME     "LGE M-RCU - Builtin [3]" /* virtio-pointer.c */
 #define RESCAN_MS     2000
 #define MAX_KEYBOARDS 16
+
+/* board-pointer move: the second report of the position, after libim's 16 ms motion limit
+ * (virtio-pointer.c WAKE_GAP_US) */
+#define POINTER_AGAIN_S 0.02
 
 static void sleep_s(double s)
 {
@@ -177,25 +182,22 @@ static int board_key(int argc, char **argv)
 
 /* ---- the pointer ---- */
 
+/* The evdev node of the input device called name (input-node.h: by its name in sysfs; the sysfs
+ * class and the node directory from BOARD_INPUT_SYS and BOARD_INPUT_DEV in tests). 0 when found. */
+static int board_input_node(const char *name, char *node, size_t size)
+{
+    const char *sys = getenv("BOARD_INPUT_SYS"), *dev = getenv("BOARD_INPUT_DEV");
+    return input_node_named_in(sys ? sys : INPUT_NODE_SYS, dev ? dev : INPUT_NODE_DEV, name, node,
+                               size);
+}
+
 /* The evdev node of the input device called name, open for writing; -1 when there is none. */
 static int open_named(const char *name)
 {
-    glob_t paths = {0};
-    int fd = -1;
-    if (glob("/dev/input/event*", 0, NULL, &paths))
+    char node[300];
+    if (board_input_node(name, node, sizeof node))
         return -1;
-    for (size_t i = 0; i < paths.gl_pathc && fd < 0; i++) {
-        char have[256] = {0};
-        int f = open(paths.gl_pathv[i], O_RDWR | O_CLOEXEC);
-        if (f < 0)
-            continue;
-        if (ioctl(f, EVIOCGNAME(sizeof have - 1), have) >= 0 && !strcmp(have, name))
-            fd = f;
-        else
-            close(f);
-    }
-    globfree(&paths);
-    return fd;
+    return open(node, O_RDWR | O_CLOEXEC);
 }
 
 static int emit(int fd, unsigned short type, unsigned short code, int value)
@@ -251,13 +253,28 @@ static int board_pointer(int argc, char **argv)
     }
     int bad = 0;
     if (!strcmp(verb, "move")) {
-        for (int a = 0; a < 2; a++) {
-            struct input_absinfo info;
-            if (ioctl(fd, EVIOCGABS(a), &info) == 0 && xy[a] > info.maximum)
-                xy[a] = info.maximum;
-            bad |= emit(fd, EV_ABS, (unsigned short)a, xy[a]);
+        /* Both axes, even one that did not change: the input core drops an absolute value equal
+         * to the last one it passed, and libim puts the cursor back at a position of its own when
+         * it shows it again after hiding it, so a move to the same row (or column) would leave it
+         * there. The kernel's last value is set out of range first (EVIOCSABS: no event), as
+         * virtio-pointer.c's position() does. The position goes twice, POINTER_AGAIN_S apart: a
+         * hidden cursor (WT1H libim hides it on a key) comes back at libim's reset column with
+         * the first, a tablet's next motion would correct it, and the second does. */
+        for (int pass = 0; pass < 2 && !bad; pass++) {
+            if (pass)
+                sleep_s(POINTER_AGAIN_S);
+            for (int a = 0; a < 2; a++) {
+                struct input_absinfo info;
+                if (ioctl(fd, EVIOCGABS(a), &info) == 0) {
+                    if (xy[a] > info.maximum)
+                        xy[a] = info.maximum;
+                    info.value = -1;
+                    ioctl(fd, EVIOCSABS(a), &info);
+                }
+                bad |= emit(fd, EV_ABS, (unsigned short)a, xy[a]);
+            }
+            bad |= emit(fd, EV_SYN, SYN_REPORT, 0);
         }
-        bad |= emit(fd, EV_SYN, SYN_REPORT, 0);
     } else if (!strcmp(verb, "click")) {
         bad |= emit(fd, EV_KEY, (unsigned short)button, 1) | emit(fd, EV_SYN, SYN_REPORT, 0);
         sleep_s(0.1); /* host/core/beanjar/display/pipe.py POINTER_HOLD */
@@ -359,37 +376,10 @@ fail:
 #define CHECK_INPUT_NAME "CHECK INPUT"
 #define CHECK_INPUT_KEY  0x4f2
 
-/* The /dev/input/eventN of the input device called name, by the names in sysfs: no node is opened
- * to find it (closing one waits for an RCU grace period, see passed below). 0 when found. */
-static int node_named(const char *name, char *node, size_t size)
-{
-    glob_t paths = {0};
-    int found = -1;
-    if (glob("/sys/class/input/event*/device/name", 0, NULL, &paths))
-        return -1;
-    for (size_t i = 0; i < paths.gl_pathc && found < 0; i++) {
-        char have[256] = {0};
-        FILE *f = fopen(paths.gl_pathv[i], "r");
-        if (!f)
-            continue;
-        if (fgets(have, sizeof have, f)) {
-            have[strcspn(have, "\n")] = 0;
-            if (!strcmp(have, name)) {
-                const char *ev = paths.gl_pathv[i] + strlen("/sys/class/input/");
-                snprintf(node, size, "/dev/input/%.*s", (int)strcspn(ev, "/"), ev);
-                found = 0;
-            }
-        }
-        fclose(f);
-    }
-    globfree(&paths);
-    return found;
-}
-
 static void request_check(void)
 {
     char node[64];
-    if (node_named(CHECK_INPUT_NAME, node, sizeof node))
+    if (board_input_node(CHECK_INPUT_NAME, node, sizeof node))
         return;
     int fd = open(node, O_WRONLY | O_CLOEXEC);
     if (fd < 0) {
