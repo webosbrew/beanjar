@@ -942,6 +942,7 @@ static struct {
     uint8_t *map; /* what is written to it */
     struct webos_gfx_cursor last;
     int shown, warned;
+    int off; /* looked for and not to be shown: not looked for again */
 } C;
 
 static int cursor_wanted(void)
@@ -1052,21 +1053,41 @@ static void *cursor_thread(void *unused)
     return NULL;
 }
 
-/* Under D.lock, once the display engine is found (gal: libdile_gal's handle). */
+/* Under D.lock, with libdile_gal loaded (gal: its handle) and D.mem set. */
 static void cursor_start(void *gal)
 {
     pthread_t t;
-    if (C.get || !cursor_wanted())
+    if (C.get || C.off)
         return;
-    C.get = (webos_gfx_cursor_fn *)dlsym(gal, "webos_gfx_cursor");
-    if (!C.get || !D.mem)
+    C.off = 1;
+    webos_gfx_cursor_fn *get = (webos_gfx_cursor_fn *)dlsym(gal, "webos_gfx_cursor");
+    if (!cursor_wanted() || !get || !D.mem)
         return;
     if (cursor_buffer()) {
         OSDLOG("cursor: no %dx%d buffer: %s\n", CURSOR_SIZE, CURSOR_SIZE, strerror(errno));
         return;
     }
+    C.get = get;
     if (pthread_create(&t, NULL, cursor_thread, NULL) == 0)
         pthread_detach(t);
+}
+
+/* Under D.lock, from the compositor's frames: the cursor needs libdile_gal (libim's cursor plane)
+ * and not gm. webOS 1 and 2 find both together (display_register); from webOS 5 on the compositor
+ * has no gm and draws into native window 0, no window of gm's, so display_register never gets as
+ * far, and libdile_gal is looked for here. */
+static void cursor_find(void)
+{
+    if (C.get || C.off)
+        return;
+    void *gal = dlopen("libdile_gal.so.1", RTLD_NOW | RTLD_NOLOAD);
+    if (!gal)
+        return; /* not loaded yet (libim loads it) */
+    if (!D.mem) {
+        webos_gfx_memory_fn *memory = (webos_gfx_memory_fn *)dlsym(gal, "webos_gfx_memory");
+        D.mem = memory ? memory() : NULL;
+    }
+    cursor_start(gal);
 }
 
 /* gm changing the plane between the compositor's frames */
@@ -1219,8 +1240,10 @@ static void kms_present(struct win *w)
     __atomic_add_fetch(&D.presenting, 1, __ATOMIC_ACQ_REL);
     pthread_mutex_lock(&D.lock);
     __atomic_sub_fetch(&D.presenting, 1, __ATOMIC_ACQ_REL);
-    if (!w->registered && (w->frames < 3 || w->frames % 64 == 0))
+    if (!w->registered && (w->frames < 3 || w->frames % 64 == 0)) {
         display_register(w);
+        cursor_find();
+    }
     struct gbm_bo *old = w->front;
     w->front = bo;
     uint32_t id = bo_fb(bo);
