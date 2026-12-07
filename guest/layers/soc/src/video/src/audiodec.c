@@ -19,8 +19,8 @@
  * its own type with GstADec's properties, which W18H's gstcool.conf ranks 290 and audio_dec 0;
  * W19H's, W19O's and W19K's (LX_AUDIO_LX with LX_AUDIO_NEW: libgstlxaudiodec.so, plugin
  * lxaudiodec) the same under the LX names; and the modern LX plugin (lgaudiodec; W21K kisscurl's,
- * LX_REL 21, lxaudiodec), whose properties and signals follow LX_REL (gst-inspect of each) and keep
- * dts-seamless where the audio build keeps DTS (LX_DTS). */
+ * LX_REL kisscurl, lxaudiodec), whose properties and signals follow LX_REL (gst-inspect of each)
+ * and keep dts-seamless where the audio build keeps DTS (LX_DTS). */
 #include <gst/gst.h>
 #include <string.h>
 #include <syslog.h>
@@ -150,7 +150,7 @@ static void gst_adec_class_init(GstADecBaseClass *klass)
     gobject->get_property = gst_adec_get_property;
     gobject->finalize = gst_adec_finalize;
     props_install(gobject, props, N_PROPS);
-#if defined(O22N2_MEDIA) && LX_REL >= 22
+#if defined(O22N2_MEDIA) && LX_REL >= WEBOS_MULLET
     g_signal_new("dialog-enhancement-limit-change", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0,
                  NULL, NULL, g_cclosure_marshal_VOID__VOID, G_TYPE_NONE, 0);
 #endif
@@ -186,7 +186,7 @@ static gboolean plugin_init(GstPlugin *plugin)
 #define AUDIO_PLUGIN lxaudiodec
 #elif defined(LX_AUDIO_NEW)
 #define AUDIO_PLUGIN lg_audio_dec_new
-#elif defined(O22N2_MEDIA) && LX_REL == 21
+#elif defined(O22N2_MEDIA) && LX_REL == WEBOS_KISSCURL
 #define AUDIO_PLUGIN lxaudiodec
 #elif defined(O22N2_MEDIA)
 #define AUDIO_PLUGIN lgaudiodec

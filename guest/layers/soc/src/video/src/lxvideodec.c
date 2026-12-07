@@ -28,7 +28,7 @@ GST_DEBUG_CATEGORY_STATIC(lxvideodec_debug);
 #define GST_CAT_DEFAULT lxvideodec_debug
 
 /* W24G's svp-handle action takes a pointer, the earlier ones a guint. */
-#if defined(O22N2_MEDIA) && LX_REL >= 24
+#if defined(O22N2_MEDIA) && LX_REL >= WEBOS_OMBRE
 #define SVP_HANDLE_POINTER
 #endif
 

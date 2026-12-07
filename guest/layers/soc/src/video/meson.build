@@ -154,7 +154,7 @@ gst_set += {
 #     <gst_plugin_dir>/libgstlxvideosink.so      "omx_lxvideosink", "lxvideosink" src/lxvideosink.c
 #     <gst_plugin_dir>/libgstlgaudiodec.so       "aac_audiodec"                   src/audiodec.c
 #     <gst_plugin_dir>/libgstlgaudiosink.so      "audiosink"                      src/audiosink.c
-# The modern LX names are the same on all; LX_REL (22, 23, 24, 25, 26) carries what each
+# The modern LX names are the same on all; LX_REL (WEBOS_MULLET to WEBOS_QUEUE, props.h) carries what each
 # firmware's own elements add (gst-inspect of each). Compiled
 # against the 1.16 baseline, linked to the firmware's 1.18. Their media stack reads a frozen
 # registry (81-ums.conf: GST_REGISTRY_UPDATE=no), so the layer lets GStreamer rescan it.
@@ -166,31 +166,31 @@ modern_lx = {
 modern_lx_stock = ['gstlxvideodec', 'gstlxvideosink', 'gstlgaudiodec', 'gstlgaudiosink']
 modern_lx_files = [['90-emulator-media.conf', 'etc/systemd/system.conf.d/90-emulator-media.conf']]
 gst_set += {
-  'lx-o22': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=22'],
+  'lx-o22': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=WEBOS_MULLET'],
              'plugins': modern_lx, 'stock': modern_lx_stock, 'files': modern_lx_files},
-  'lx-o22n': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=23'],
+  'lx-o22n': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=WEBOS_NUMBER1'],
               'plugins': modern_lx, 'stock': modern_lx_stock, 'files': modern_lx_files},
-  'lx-o22n2': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=24'],
+  'lx-o22n2': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=WEBOS_OMBRE'],
                'plugins': modern_lx, 'stock': modern_lx_stock, 'files': modern_lx_files},
-  'lx-o22-ponytail': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=25'],
+  'lx-o22-ponytail': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=WEBOS_PONYTAIL'],
                       'plugins': modern_lx, 'stock': modern_lx_stock, 'files': modern_lx_files},
-  'lx-o22-queue': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=26'],
+  'lx-o22-queue': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=WEBOS_QUEUE'],
                    'plugins': modern_lx, 'stock': modern_lx_stock, 'files': modern_lx_files},
   # W22O's ponytail and queue audio builds with DTS kept (LX_DTS: dts-seamless, dts_audiodec), as
   # W23O's, W24G's and W24O's of those releases are (gst-inspect of W24G 33.31 and 43.21, W23O 44.00)
   'lx-o22-ponytail-dts': {'wrap': 'gstreamer1162', 'glib': '2_58',
-                          'args': ['-DO22N2_MEDIA', '-DLX_REL=25', '-DLX_DTS'],
+                          'args': ['-DO22N2_MEDIA', '-DLX_REL=WEBOS_PONYTAIL', '-DLX_DTS'],
                           'plugins': modern_lx, 'stock': modern_lx_stock, 'files': modern_lx_files},
   'lx-o22-queue-dts': {'wrap': 'gstreamer1162', 'glib': '2_58',
-                       'args': ['-DO22N2_MEDIA', '-DLX_REL=26', '-DLX_DTS'],
+                       'args': ['-DO22N2_MEDIA', '-DLX_REL=WEBOS_QUEUE', '-DLX_DTS'],
                        'plugins': modern_lx, 'stock': modern_lx_stock, 'files': modern_lx_files},
 }
 #   lx-o20 (W21O and W21K kisscurl, O20N and E60N: GStreamer 1.16.2, GLib 2.58): the modern LX
-#   elements under the older LX names, LX_REL 21 (gst-inspect of W21K 03.70.25 under qemu-arm)
+#   elements under the older LX names, LX_REL kisscurl (gst-inspect of W21K 03.70.25 under qemu-arm)
 #     <gst_plugin_dir>/libgstlxaudiodec.so       "aac_audiodec", ...              src/audiodec.c
 #     <gst_plugin_dir>/libgstlxaudiosink.so      "audiosink"                      src/audiosink.c
 gst_set += {
-  'lx-o20': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=21'],
+  'lx-o20': {'wrap': 'gstreamer1162', 'glib': '2_58', 'args': ['-DO22N2_MEDIA', '-DLX_REL=WEBOS_KISSCURL'],
              'plugins': {'gstlxvideodec': modern_lx['gstlxvideodec'],
                          'gstlxvideosink': modern_lx['gstlxvideosink'],
                          'gstlxaudiodec': modern_lx['gstlgaudiodec'],
