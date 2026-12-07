@@ -223,9 +223,17 @@ class KernelConfigTest(unittest.TestCase):
                     "FRAMEBUFFER_CONSOLE"):  # fmt: skip
             self.assertEqual(c.get("CONFIG_" + opt), "y", opt)
 
-    def test_no_mmc(self):
-        # lgemu.ko's eMMC stand-in is mmcblk0 (179:0)
-        self.assertEqual(self.config().get("CONFIG_MMC"), "n")
+    def test_sd_host_only(self):
+        # lgemu.ko's eMMC stand-in is mmcblk0 (179:0): the eMMC socket's host (SDHCI, mmc0) stays
+        # off; the SD card's (mmc1) is a module that /init loads for a card boot only
+        c = self.config()
+        self.assertEqual(c.get("CONFIG_MMC_SDHCI"), "n")
+        self.assertEqual(c.get("CONFIG_MMC_DW_ROCKCHIP"), "m")
+        self.assertEqual(c.get("CONFIG_MMC_BLOCK"), "y")
+        self.assertEqual(c.get("CONFIG_FUSE_FS"), "y")
+        self.assertEqual(c.get("CONFIG_DW_WATCHDOG"), "y")
+        patch = (TOP / "guest/kernel/patches/0031-mmc-block-minors-from-host-index.patch").name
+        self.assertIn("linux/" + patch, (TOP / "subprojects/linux.wrap").read_text())
 
 
 class InitDiskTest(unittest.TestCase):

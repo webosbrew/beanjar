@@ -1,0 +1,23 @@
+mmc: block: a card's minors start at its host's index
+
+A bare-metal board kernel (guest/kernel/configs/rk3399.config) has the board's SD card host as
+mmc1 (the device tree's alias). The card's disk is named after the host, mmcblk1, but its minors
+came from the first free device number, 0, so it took 179:0 to 179:7. 179:0 is the TV's eMMC:
+lgemu.ko's stand-in (guest/kernel/modules/lgemu/emmc.c) registers mmcblk0 there, as the firmware
+expects, and could no longer add its disk. Taking the first free number from the host's index on
+gives mmcblkN the minors N * perdev_minors on, so 179:0 stays free for the stand-in as long as no
+host is mmc0. The virt kernel has no MMC host; nothing changes there.
+
+--- a/drivers/mmc/core/block.c
++++ b/drivers/mmc/core/block.c
+@@ -2557,7 +2557,9 @@
+ 	char cap_str[10];
+ 	unsigned int features = 0;
+ 
+-	devidx = ida_alloc_max(&mmc_blk_ida, max_devices - 1, GFP_KERNEL);
++	/* the host's index (its mmcN alias) is the lowest device number: minors follow the name */
++	devidx = ida_alloc_range(&mmc_blk_ida, min_t(int, card->host->index, max_devices - 1),
++				 max_devices - 1, GFP_KERNEL);
+ 	if (devidx < 0) {
+ 		/*
+ 		 * We get -ENOSPC because there are no more any available
