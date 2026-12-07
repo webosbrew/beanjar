@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """epkfs for the bare-metal board's initramfs (option rk3399_epkfs): a cpio segment appended to
-build/rk3399/initramfs.cpio.gz, never to a VM's initramfs.
+build/rk3399/initramfs.cpio.xz, never to a VM's initramfs.
 
     epkfs-cpio.py --deb DEB --cache DIR --out FILE --depfile FILE
                   --gen-init-cpio PROG --gzip PROG [--arch arm64] [--prefix /opt/epkfs]

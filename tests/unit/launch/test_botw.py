@@ -183,8 +183,8 @@ class StageTest(unittest.TestCase):
         self.assertEqual(path, str(theirs) + ".botw")
         self.assertEqual(theirs.read_text(), "default debian\n")
         text = Path(path).read_text()
-        self.assertIn("\tlinux /botw/vm/Image\n", text)
-        self.assertIn("\tinitrd /botw/vm/initramfs.cpio.gz\n", text)
+        self.assertIn("\tlinux /botw/vm/Image.gz\n", text)
+        self.assertIn("\tinitrd /botw/vm/initramfs.cpio.xz\n", text)
         self.assertIn("\tfdt /botw/vm/rk3399-rock-pi-4a.dtb\n", text)
         self.assertIn("\tappend a=1\n", text)
         for f in botw.KERNEL_FILES:
@@ -469,7 +469,7 @@ class CardTest(unittest.TestCase):
         sized = botw.board_line("card:mmcblk1", size="1280x720").split()
         self.assertIn("video=HDMI-A-1:1280x720@60", sized)
         conf = botw.extlinux(" ".join(card))
-        self.assertIn("\tlinux /beanjar/Image\n", conf)
+        self.assertIn("\tlinux /beanjar/Image.gz\n", conf)
         self.assertIn("default beanjar\n", conf)
         self.assertNotIn("menu", conf)  # U-Boot's menu would wait for a key
 
@@ -537,14 +537,15 @@ class CardTest(unittest.TestCase):
         )
 
     def test_initramfs_has(self):
-        import gzip
+        import lzma
 
-        p = self.d / "i.cpio.gz"
-        p.write_bytes(
-            gzip.compress(b"070701...bin/sh\0") + gzip.compress(b"070701...opt/epkfs/bin/epkfs\0")
-        )
+        def xz(b):
+            return lzma.compress(b, check=lzma.CHECK_CRC32)
+
+        p = self.d / "i.cpio.xz"
+        p.write_bytes(xz(b"070701...bin/sh\0" + b"070701...opt/epkfs/bin/epkfs\0"))
         self.assertTrue(botw.initramfs_has(str(p), botw.INITRAMFS_EPKFS))
-        p.write_bytes(gzip.compress(b"070701...bin/sh\0"))
+        p.write_bytes(xz(b"070701...bin/sh\0"))
         self.assertFalse(botw.initramfs_has(str(p), botw.INITRAMFS_EPKFS))
 
 

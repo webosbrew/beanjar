@@ -92,7 +92,7 @@ if x86_64_kernel
   publish_depends += initramfs_x86_64
 endif
 
-# The bare-metal ROCK Pi 4A kernel's initramfs, build/rk3399/initramfs.cpio.gz (guest/kernel/meson.build,
+# The bare-metal ROCK Pi 4A kernel's initramfs, build/rk3399/initramfs.cpio.xz (guest/kernel/meson.build,
 # rk3399_kernel): the same list, rootfs/, busybox and programs as the guest's (the same arm64), with the
 # kernel modules built against that kernel, and the board's own segments after it.
 if rk3399_kernel
@@ -179,14 +179,16 @@ if rk3399_kernel
                 '--depfile', '@DEPFILE@', '--gen-init-cpio', gen_init_cpio, '--gzip', gzip],
       build_by_default: true)
   endif
-  # one gzip stream of the archives one after the other, which the kernel unpacks in order (the
-  # compressed segments merely concatenated, it unpacked the first only)
+  # one xz stream of the archives one after the other, which the kernel unpacks in order (the
+  # compressed segments merely concatenated, it unpacked the first only); xz with a CRC32 check, the
+  # one the kernel's decompressor takes
+  xz = find_program('xz', native: true)
   initramfs_rk3399_board = custom_target('initramfs-rk3399-board',
     input: board_segments,
-    output: 'initramfs-rk3399-board.cpio.gz',
-    command: ['sh', '-c', 'gz=$1 out=$2; shift 2; "$gz" -dc "$@" | "$gz" -9n > "$out"', 'sh', gzip,
-              '@OUTPUT@', '@INPUT@'],
+    output: 'initramfs-rk3399-board.cpio.xz',
+    command: ['sh', '-c', 'gz=$1 xz=$2 out=$3; shift 3; "$gz" -dc "$@" | "$xz" -6 --check=crc32 > "$out"',
+              'sh', gzip, xz, '@OUTPUT@', '@INPUT@'],
     build_by_default: true)
-  published += [['file', initramfs_rk3399_board.full_path(), 'rk3399/initramfs.cpio.gz']]
+  published += [['file', initramfs_rk3399_board.full_path(), 'rk3399/initramfs.cpio.xz']]
   publish_depends += initramfs_rk3399_board
 endif

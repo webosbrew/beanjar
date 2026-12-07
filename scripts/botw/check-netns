@@ -22,7 +22,7 @@ echo R-END'
 (sleep "$wait"; while IFS= read -r l; do echo "$l"; sleep 0.5; done <<<"$cmds"; sleep 10) |
 	timeout $((wait + 120)) "$top/build/qemu/bin/qemu-system-aarch64" -M virt -cpu cortex-a72 -accel tcg,thread=multi \
 		-smp 4 -m 3072 -display none -serial mon:stdio -monitor none \
-		-kernel "$top/build/rk3399/Image" -initrd "$top/build/rk3399/initramfs.cpio.gz" \
+		-kernel "$top/build/rk3399/Image" -initrd "$top/build/rk3399/initramfs.cpio.xz" \
 		-append "console=ttyAMA0 rdinit=/init loglevel=3 webos.net=direct webos.ethaddr=$mac webos.serial=383FSOL13795 webos.time_scale=4 ip=dhcp beanjar.netboot=9p:nb beanjar.netns=1" \
 		-netdev user,id=n0 -device virtio-net-pci,netdev=n0,mac=52:54:00:12:34:56 \
 		-fsdev local,id=nb,path="$dir",security_model=none -device virtio-9p-pci,fsdev=nb,mount_tag=nb \

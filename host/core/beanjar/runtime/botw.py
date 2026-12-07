@@ -8,8 +8,9 @@ which: each -drive is a disk (its serial, its file, read-only, snapshot or read-
 share (host, vm, out), -append the kernel command line. These are laid out as two trees:
 
   TFTP/                        what U-Boot fetches (tftpd's root)
-    botw/<vm>/Image            the board kernel (build/rk3399/, option rk3399_kernel)
-    botw/<vm>/initramfs.cpio.gz
+    botw/<vm>/Image.gz         the board kernel (build/rk3399/, option rk3399_kernel), gzip'd: U-Boot
+                               unpacks it itself (booti), so less goes over TFTP
+    botw/<vm>/initramfs.cpio.xz   the initramfs, one xz stream (the kernel's RD_XZ)
     botw/<vm>/rk3399-rock-pi-4a.dtb
     pxelinux.cfg/01-<mac>      the entry U-Boot's `pxe get` finds by the board's MAC; an existing
                                file this did not write is kept, and the entry goes to 01-<mac>.botw
@@ -43,7 +44,7 @@ import os
 import shlex
 import shutil
 
-KERNEL_FILES = ("Image", "initramfs.cpio.gz", "rk3399-rock-pi-4a.dtb")
+KERNEL_FILES = ("Image.gz", "initramfs.cpio.xz", "rk3399-rock-pi-4a.dtb")
 BOARD_SSHD = "dropbear"  # in the kernel directory, beside KERNEL_FILES
 CONSOLE = "console=ttyS2,1500000"
 EARLYCON = "earlycon=uart8250,mmio32,0xff1a0000"
@@ -162,8 +163,8 @@ def pxelinux(label, append):
         f"{MARK}\n"
         f"default {label}\nprompt 0\ntimeout 10\n"
         f"label {label}\n"
-        f"\tlinux /botw/{label}/Image\n"
-        f"\tinitrd /botw/{label}/initramfs.cpio.gz\n"
+        f"\tlinux /botw/{label}/Image.gz\n"
+        f"\tinitrd /botw/{label}/initramfs.cpio.xz\n"
         f"\tfdt /botw/{label}/rk3399-rock-pi-4a.dtb\n"
         f"\tappend {append}\n"
     )
@@ -465,7 +466,7 @@ def stage_tftp(kernel_dir, tftp_dir, label, mac, append, say=print):
 # --- the card: a tree that boots raw EPKs from a menu (scripts/botw/card) ---
 #
 #   CARD/extlinux/extlinux.conf    U-Boot's standard boot finds it on the card's first partition
-#   CARD/beanjar/Image, initramfs.cpio.gz, rk3399-rock-pi-4a.dtb    the board kernel (KERNEL_FILES)
+#   CARD/beanjar/Image.gz, initramfs.cpio.xz, rk3399-rock-pi-4a.dtb    the board kernel (KERNEL_FILES)
 #   CARD/beanjar/board/            dropbear, authorized_keys, hostkeys/ (the board's SSH server)
 #   CARD/beanjar/last              the entry the board booted last (written by the board)
 #   CARD/beanjar/fw/<stem>/        an entry, for the EPK CARD/epk/<stem>.epk: what stage_nfs writes,
@@ -526,8 +527,8 @@ def extlinux(append):
         f"# beanjar: botw card (scripts/botw/card)\n"
         f"default {CARD_LABEL}\nprompt 0\ntimeout 10\n"
         f"label {CARD_LABEL}\n"
-        f"\tlinux /beanjar/Image\n"
-        f"\tinitrd /beanjar/initramfs.cpio.gz\n"
+        f"\tlinux /beanjar/Image.gz\n"
+        f"\tinitrd /beanjar/initramfs.cpio.xz\n"
         f"\tfdt /beanjar/rk3399-rock-pi-4a.dtb\n"
         f"\tappend {append}\n"
     )
@@ -725,10 +726,10 @@ def card_tv(card_dir):
 
 
 def initramfs_has(path, name):
-    """Whether the (gzip-compressed, possibly concatenated) cpio at path has the file name."""
-    import gzip
+    """Whether the (xz-compressed) cpio at path has the file name."""
+    import lzma
 
-    with gzip.open(path, "rb") as f:
+    with lzma.open(path, "rb") as f:
         data = f.read()
     # a newc header is followed by the name and a NUL
     return (name + "\0").encode() in data
@@ -747,7 +748,7 @@ def card_board(kernel_dir, card_dir, pubkeys, append, say=print):
         tmp = os.path.join(bdir, f + ".tmp")
         shutil.copyfile(src, tmp)
         os.replace(tmp, os.path.join(bdir, f))
-    if not initramfs_has(os.path.join(kernel_dir, "initramfs.cpio.gz"), INITRAMFS_EPKFS):
+    if not initramfs_has(os.path.join(kernel_dir, "initramfs.cpio.xz"), INITRAMFS_EPKFS):
         raise Error(
             "the board's initramfs has no epkfs: configure the guest build with "
             "-Drk3399_epkfs=<epkfs arm64 .deb> and build it again"

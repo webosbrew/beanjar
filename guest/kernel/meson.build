@@ -195,9 +195,18 @@ if rk3399_kernel
               rk3399_root / 'board.dtb'],
     console: true,
     build_by_default: true)
+  # the netboot's kernel, gzip'd: U-Boot's booti unpacks it (kernel_comp_addr_r), so less goes over TFTP
+  rk3399_image_gz = custom_target('Image-rk3399-gz',
+    input: rk3399_outputs[0],
+    output: 'Image-rk3399.gz',
+    command: ['sh', '-c', '"$1" -9n < "$2" > "$3"', 'sh', find_program('gzip', native: true),
+              '@INPUT@', '@OUTPUT@'],
+    build_by_default: true)
   published += [['file', rk3399_outputs[0].full_path(), 'rk3399/Image'],
+                ['file', rk3399_image_gz.full_path(), 'rk3399/Image.gz'],
                 ['file', rk3399_outputs[3].full_path(), 'rk3399/rk3399-rock-pi-4a.dtb']]
   publish_depends += rk3399_outputs
+  publish_depends += rk3399_image_gz
   rk3399_ko = {}
   # portpair.ko (modules/portpair): the guest's virtio-serial ports without QEMU, the board's alone
   portpair_inputs = kbuild + [files('modules/portpair/Kbuild', 'modules/portpair/portpair.c')]
