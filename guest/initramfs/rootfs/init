@@ -637,6 +637,25 @@ if [ -n "$BOARD_I2C_MAP" ]; then
 			log "board: no /dev/i2c-$n for lgemu's i2c-$((n + BOARD_I2C_SHIFT))"
 	done
 fi
+# a board's CEC: its HDMI output's adapter (the RK3399's dw-hdmi, cec0, probed before lgemu) is not
+# the TV's; webOS's /dev/cec0, which LG's libcecp opens, is lgemu's adapter (lgemu-cec)
+case $NETBOOT in ''|9p:*) ;; *)
+	lgcec=
+	for c in /sys/class/cec/cec*; do
+		[ -e "$c" ] || continue
+		case $(readlink -f "$c") in */lgemu-cec/*) lgcec=$c; continue ;; esac
+		rm -f "/webos/dev/${c##*/}"
+	done
+	if [ -n "$lgcec" ] && [ "${lgcec##*/}" != cec0 ]; then
+		rm -f "/webos/dev/${lgcec##*/}" /webos/dev/cec0
+		d=$(cat "$lgcec/dev")
+		mknod -m 600 /webos/dev/cec0 c "${d%%:*}" "${d#*:}" && log "board: /dev/cec0 is lgemu's ${lgcec##*/}"
+	fi
+	# the board's watchdog is the initial namespace's (board-card watchdog holds it open); a VM has
+	# none, and webOS must not stop or feed it
+	rm -f /webos/dev/watchdog /webos/dev/watchdog[0-9]*
+	;;
+esac
 if [ -n "$packed_lg" ]; then
 	mkdir -p /webos/dev/lg
 	n=0
