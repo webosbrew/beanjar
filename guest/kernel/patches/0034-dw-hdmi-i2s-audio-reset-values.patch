@@ -1,0 +1,55 @@
+drm/bridge: dw-hdmi-i2s-audio: set AUD_CONF2 and AUD_INT1
+
+The I2S path never writes AUD_CONF2 or AUD_INT1 and relies on their reset
+values: AUD_CONF2 0x04 (insert_pcuv, the sampler adds the parity, channel
+status, user and validity bits) and AUD_INT1 0x10. U-Boot's dw_hdmi, when it
+drives the HDMI output, writes both to 0. A kernel whose dw-hdmi is a module
+probes after the unused power domains are turned off, so the controller's
+domain (RK3399 PD_HDCP) was reset and the values are back; with dw-hdmi built
+in (guest/kernel/configs/rk3399.config) the probe comes first and U-Boot's
+zeros stay. With insert_pcuv clear the samplers take the PCUV bits from the
+I2S words: the sink mutes, or reads the sample shifted. Write the reset
+values in hw_params, after the I2S soft reset.
+
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h
+@@ -395,6 +395,7 @@
+ #define HDMI_AUD_CONF1                          0x3101
+ #define HDMI_AUD_INT                            0x3102
+ #define HDMI_AUD_CONF2                          0x3103
++#define HDMI_AUD_INT1                           0x3104
+ #define HDMI_AUD_N1                             0x3200
+ #define HDMI_AUD_N2                             0x3201
+ #define HDMI_AUD_N3                             0x3202
+@@ -931,6 +932,12 @@
+ 	HDMI_AUD_CONF1_WIDTH_16 = 0x10,
+ 	HDMI_AUD_CONF1_WIDTH_24 = 0x18,
+ 
++/* AUD_CONF2 field values */
++	HDMI_AUD_CONF2_INSERT_PCUV = 0x04,
++
++/* AUD_INT1 field values */
++	HDMI_AUD_INT1_FIFO_OVERRUN_MASK = 0x10,
++
+ /* AUD_CTS3 field values */
+ 	HDMI_AUD_CTS3_N_SHIFT_OFFSET = 5,
+ 	HDMI_AUD_CTS3_N_SHIFT_MASK = 0xe0,
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-i2s-audio.c
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-i2s-audio.c
+@@ -54,6 +54,16 @@
+ 	hdmi_write(audio, HDMI_AUD_CONF0_SW_RESET, HDMI_AUD_CONF0);
+ 	hdmi_write(audio, (u8)~HDMI_MC_SWRSTZ_I2SSWRST_REQ, HDMI_MC_SWRSTZ);
+ 
++	/*
++	 * The sampler inserts the parity, channel status, user and validity
++	 * bits itself, and the FIFO overrun interrupt is masked: their reset
++	 * values, set here as a boot loader that drove the HDMI output (U-Boot
++	 * clears both) may have left them otherwise when the power domain was
++	 * never cycled.
++	 */
++	hdmi_write(audio, HDMI_AUD_CONF2_INSERT_PCUV, HDMI_AUD_CONF2);
++	hdmi_write(audio, HDMI_AUD_INT1_FIFO_OVERRUN_MASK, HDMI_AUD_INT1);
++
+ 	inputclkfs	= HDMI_AUD_INPUTCLKFS_64FS;
+ 	conf0		= (HDMI_AUD_CONF0_I2S_SELECT | HDMI_AUD_CONF0_I2S_EN0);
+ 
