@@ -8,8 +8,12 @@ EPK's paks. The board reads the paks from the EPK itself (epkfs), which goes int
 be off; nothing of QEMU is started. Nothing is partitioned or formatted: OUT is a directory (the
 card's mounted partition, or one the board netboots).
 
-  scripts/botw/card OUT NAME=EPK... [--copy-epk] [--authorized-keys FILE...]
+  scripts/botw/card OUT NAME=EPK... [--copy-epk] [--sestore] [--authorized-keys FILE...]
                     [--tftp DIR --server ADDRESS --mac MAC [--export PATH]]
+
+The board reads each entry's identity/sestore.toml, the secure store's items as in a VM's
+identity/, at every boot; with --sestore it is the VM's own, copied, else an entry keeps the one it
+has, and one without gets a new one with its own keys, as a fresh VM does.
 
 With --tftp, also a netboot entry for OUT (pxelinux.cfg/01-<mac>, the kernel under botw/card/):
 the board boots the tree over NFS from ADDRESS:PATH, as it would from the card."""
@@ -55,7 +59,9 @@ def entry(a, name, epk, out):
         title = f"{os.path.basename(fw_dir.rstrip('/')) or stem} ({name})"
         botw.card_entry(edir, os.path.basename(epk), title, disks, shares, append, paks,
                         fw_dir, fw_cache, pipe.vm_layout(library.Library(a.library).vm(name)),
-                        say=launch.say, display=botw.display_size(plan.argv))  # fmt: skip
+                        say=launch.say, display=botw.display_size(plan.argv),
+                        sestore_from=base.identity_dir(vm_dir) if a.sestore else None,
+                        target=getattr(plan, "target", None))  # fmt: skip
     dst = os.path.join(out, "epk", os.path.basename(epk))
     if a.copy_epk:
         if not (os.path.isfile(dst) and os.path.getsize(dst) == os.path.getsize(epk)):
@@ -77,6 +83,12 @@ def main():
     )
     p.add_argument("--library", help="the library (default: the user's)")
     p.add_argument("--copy-epk", action="store_true", help="copy each EPK into OUT/epk/")
+    p.add_argument(
+        "--sestore",
+        action="store_true",
+        help="copy each VM's identity/sestore.toml into its entry's identity/ (without it, an "
+        "entry keeps the one it has, or gets a new one with its own keys, as a fresh VM)",
+    )
     p.add_argument(
         "--kernel-dir",
         default=os.path.join(TOP, "build", "rk3399"),

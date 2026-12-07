@@ -17,14 +17,16 @@
 #     state.conf                 "SERIAL SIZE": a state disk, made on the first boot of the entry
 #     seed/SERIAL                its first bytes (the EEPROM, the partition map)
 #     state/SERIAL               the state disks, kept across boots
+#     identity/sestore.toml      the secure store's items, a VM's identity/sestore.toml as it is,
+#                                read at each boot by /init (board-sestore); none is the fallback
 #     disks/, disks.conf, host/, vm/, out/, board/remote-keys   as in the NFS directory
 #
 #   board-boot list TREE         "STEM ok|missing TITLE" for each entry, in the menu's order
 #   board-boot boot TREE DIR     the menu; then DIR (empty) as /init expects an NFS directory:
 #                                disks/<serial> for every disk (bind mounts of the entry's disks,
 #                                the EPK's paks read in place by epkfs, and the state disks),
-#                                disks.conf, host/, vm/, out/ and board/; /run/board-cmdline is
-#                                /proc/cmdline with the entry's words
+#                                disks.conf, host/, vm/, out/, identity/ (read-only) and board/;
+#                                /run/board-cmdline is /proc/cmdline with the entry's words
 #
 # The menu (board-card menu) is shown on every console= of the kernel's command line and boots the
 # last entry after beanjar.menu_timeout= seconds (default 5).
@@ -132,6 +134,8 @@ boot() {
 	for d in host vm out; do
 		mkdir -p "$out/$d" && mount --bind "$e/$d" "$out/$d" || return 1
 	done
+	mkdir -p "$e/identity" "$out/identity" && mount --bind "$e/identity" "$out/identity" &&
+		mount -o remount,bind,ro "$out/identity" || return 1
 	# the board's SSH server is the tree's (one for every entry), the remote's keys the entry's
 	b=$tree/beanjar/board
 	for f in dropbear authorized_keys; do

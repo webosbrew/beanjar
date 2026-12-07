@@ -118,6 +118,11 @@ if rk3399_kernel
     output: 'board-card',
     depfile: 'board-card.d',
     command: [arm64_cc] + arm64_cflags + ['-MD', '-MF', '@DEPFILE@', '-o', '@OUTPUT@', '@INPUT@'])
+  board_sestore = custom_target('board-sestore',
+    input: 'src/board-sestore.c',
+    output: 'board-sestore',
+    depfile: 'board-sestore.d',
+    command: [arm64_cc] + arm64_cflags + ['-MD', '-MF', '@DEPFILE@', '-o', '@OUTPUT@', '@INPUT@'])
   initramfs_board = custom_target('initramfs-board',
     input: 'board.list',
     output: ['initramfs-board.list', 'initramfs-board.cpio.gz'],
@@ -125,6 +130,7 @@ if rk3399_kernel
     command: [python, initramfs_py, '--list', '@INPUT@', '--src', meson.current_source_dir() / 'board',
               '--out-list', '@OUTPUT0@', '--cpio', '@OUTPUT1@', '--depfile', '@DEPFILE@',
               '--gen-init-cpio', gen_init_cpio, '--gzip', gzip, '--var', 'BOARD_CARD', board_card,
+              '--var', 'BOARD_SESTORE', board_sestore,
               '--var', 'PORTPAIR_KO', rk3399_ko['portpair']],
     build_by_default: true)
   # The media helper (host/helpers/media-helper) for the board: the VM host's program, built for

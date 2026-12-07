@@ -76,7 +76,9 @@ def main():
         plan = launch.materialize([], env)
         disks, shares, append = botw.parse_argv(plan.argv)
         os.makedirs(nfs, exist_ok=True)
-        botw.stage_nfs(disks, shares, nfs, a.reset_state, say=launch.say)
+        botw.stage_nfs(
+            disks, shares, nfs, a.reset_state, say=launch.say, identity=base.identity_dir(vm_dir)
+        )
         pubkeys = a.authorized_keys or sorted(glob.glob(os.path.expanduser("~/.ssh/*.pub")))
         botw.stage_board(a.kernel_dir, nfs, pubkeys, say=launch.say)
         botw.stage_remote_keys(

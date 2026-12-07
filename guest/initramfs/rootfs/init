@@ -559,21 +559,33 @@ mkdir -p /run/upper/data /run/upper/work
 mount -t overlay -o "lowerdir=${LOWER}/lower/rootfs,upperdir=/run/upper/data,workdir=/run/upper/work" \
 	webos /webos || fail "overlay mount failed"
 
-# Provision the immutable kernel store before any firmware consumer starts. The host helper
-# compiled the TOML; this transport never logs values or copies keys into app jails.
-if [ "$INIT_SYSTEM" != sysvinit ] && [ ! -f /webos/etc/emulator/sestore.bin ]; then
-	fail "secure-store snapshot missing from the VM layer"
-fi
-if [ -f /webos/etc/emulator/sestore.bin ]; then
-	/bin/sestore-load /webos/etc/emulator/sestore.bin || fail "secure-store provisioning failed"
-	log "secure-store snapshot provisioned (values omitted)"
+# Provision the immutable kernel store before any firmware consumer starts. A VM's: the host helper
+# compiled its identity/sestore.toml into the per-VM layer's sestore.bin. A board's (beanjar.netboot=):
+# board-sestore reads the netboot directory's identity/sestore.toml itself at every boot (a card
+# entry's, or the staged VM's), and no file is the fallback a fresh VM gets
+# (guest/initramfs/src/board-sestore.c). Neither transport logs values or copies keys into app jails.
+SESTORE=
+if [ -n "$NETBOOT" ] && [ "$INIT_SYSTEM" != sysvinit ]; then
+	[ -x /bin/board-sestore ] || fail "secure store: a netboot needs the board's initramfs (board-sestore)"
+	out=$(board-sestore load /run/netboot/identity) || fail "secure-store provisioning failed"
+	log "secure store: $out (values omitted)"
+	SESTORE=/run/netboot/identity
+else
+	if [ "$INIT_SYSTEM" != sysvinit ] && [ ! -f /webos/etc/emulator/sestore.bin ]; then
+		fail "secure-store snapshot missing from the VM layer"
+	fi
+	if [ -f /webos/etc/emulator/sestore.bin ]; then
+		/bin/sestore-load /webos/etc/emulator/sestore.bin || fail "secure-store provisioning failed"
+		log "secure-store snapshot provisioned (values omitted)"
+		SESTORE=/webos/etc/emulator/sestore.bin
+	fi
 fi
 
-# The shared kernel store supplies model identity to HAL/DILE/nyx. Its host helper resolved any
+# The shared kernel store supplies model identity to HAL/DILE/nyx. Its compiler resolved any
 # synthetic fallback, and strict missing policy is part of the same snapshot.
 if [ "$INIT_SYSTEM" = sysvinit ]; then
 	:
-elif [ -f /webos/etc/emulator/sestore.bin ]; then
+elif [ -n "$SESTORE" ]; then
 	log "SDP: model-key reads use the provisioned kernel store"
 else
 	log "SDP: no secure-store snapshot provisioned"

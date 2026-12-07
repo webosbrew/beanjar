@@ -6,6 +6,8 @@ dir /bin 0755 0 0
 # a card tree's boot menu and entry (scripts/botw/card; board/bin/board-boot, src/board-card.c)
 file /bin/board-boot ${SRC}/bin/board-boot 0755 0 0
 file /bin/board-card ${BOARD_CARD} 0755 0 0
+# the secure store from the entry's identity/sestore.toml (src/board-sestore.c), loaded by /init
+file /bin/board-sestore ${BOARD_SESTORE} 0755 0 0
 # video and sound, started by /init before webOS (board/bin/board-media): the port pairs that the
 # media helper (a segment of its own, meson/media-helper-cpio.py) serves
 file /bin/board-media ${SRC}/bin/board-media 0755 0 0

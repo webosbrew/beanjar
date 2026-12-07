@@ -249,6 +249,121 @@ class StageTest(unittest.TestCase):
         self.assertIn("BS 0xdb00\n", botw.remote_keys(remote_layouts.JAPAN))
 
 
+class IdentityTest(unittest.TestCase):
+    """identity/ of a staged VM and a card entry: the VM's sestore.toml as it is, which the board
+    reads itself; the per-VM layer copy without the launcher's snapshot, with the gateway's
+    certificate of that file's SSG item. The keys are fake (made here)."""
+
+    def setUp(self):
+        from beanjar.runtime import qemu
+        from beanjar.vm import sestore
+
+        self.sestore, self.qemu = sestore, qemu
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+        self.vm_identity = self.d / "vm" / "identity"
+        self.vm_identity.mkdir(parents=True, mode=0o700)
+        sestore.ensure_ssg(self.vm_identity)
+        sestore.ensure_dvr_key(self.vm_identity)
+        self.layer = self.d / "layer"
+        (self.layer / "etc/emulator").mkdir(parents=True)
+        (self.layer / botw.SESTORE_BIN).write_bytes(b"snapshot")
+        (self.layer / "etc/emulator/country").write_text("USA\n")
+        self.cert = Path(qemu.SSG_CERT_DIR) / "ssg.server.cert.pem"
+        (self.layer / self.cert).parent.mkdir(parents=True)
+        (self.layer / self.cert).write_text("a certificate of another key")
+        self.toml = (self.vm_identity / sestore.CONFIG).read_bytes()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def check_identity(self, top, with_store):
+        from beanjar.vm import keys
+
+        idir = top / "identity"
+        self.assertEqual(idir.stat().st_mode & 0o777, 0o700)
+        self.assertFalse((top / "vm" / botw.SESTORE_BIN).exists())
+        self.assertEqual((top / "vm/etc/emulator/country").read_text(), "USA\n")
+        if with_store:
+            f = idir / self.sestore.CONFIG
+            self.assertEqual(f.read_bytes(), self.toml)
+            self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+            ssg = self.sestore.load(self.vm_identity)[1][self.sestore.SSG]
+            self.assertEqual((top / "vm" / self.cert).read_bytes(), keys.ssg_cert_data(ssg))
+        else:
+            self.assertEqual(os.listdir(idir), [])
+            self.assertFalse((top / "vm" / self.cert).exists())
+
+    def stage(self, identity):
+        src = self.d / "share"
+        for share in ("host", "out"):
+            (src / share).mkdir(parents=True, exist_ok=True)
+        nfs = self.d / "nfs"
+        botw.stage_nfs([], {"host": str(src / "host"), "vm": str(self.layer), "out": str(src / "out")},
+                       str(nfs), say=lambda *a: None, identity=identity)  # fmt: skip
+        return nfs
+
+    def test_staged_vm(self):
+        self.check_identity(self.stage(str(self.vm_identity)), True)
+        (self.vm_identity / self.sestore.CONFIG).unlink()
+        self.check_identity(self.stage(str(self.vm_identity)), False)
+
+    def test_card_entry(self):
+        e = self.d / "entry"
+        e.mkdir()
+        (e / "vm").mkdir()
+        idir = e / "identity"
+        say = lambda *a: None  # noqa: E731
+
+        def write(sestore_from=None):
+            botw._copy_tree(str(self.layer), str(e / "vm"))
+            idir.mkdir(mode=0o700, exist_ok=True)
+            if sestore_from:
+                botw.copy_sestore(sestore_from, str(idir), say=say)
+            botw.board_identity(str(e / "vm"), str(idir), say=say)
+
+        write()  # no store asked for: the fallback, and no certificate
+        self.check_identity(e, False)
+        write(str(self.vm_identity))
+        self.check_identity(e, True)
+        write()  # written again without --sestore: the entry's store is kept
+        self.check_identity(e, True)
+
+    def test_fresh_store(self):
+        """An entry without a store gets one as a fresh VM of its target: the gateway's key where
+        the release reads one, the DVR key; kept when the entry is written again."""
+        names = lambda d: sorted(self.sestore.load(d)[1])  # noqa: E731
+        for target, want in (
+            (("o22", "ponytail"), [self.sestore.SSG, self.sestore.DVR_KEY]),
+            (("h13", "afro"), [self.sestore.DVR_KEY]),
+            (("lm14", "netcast45"), []),
+        ):
+            d = self.d / ("fresh-" + target[1])
+            d.mkdir(mode=0o700)
+            botw.fresh_sestore(str(d), target, say=lambda *a: None)
+            self.assertEqual(names(d), sorted(want))
+        d = self.d / "fresh-ponytail"
+        before = (d / self.sestore.CONFIG).read_bytes()
+        botw.fresh_sestore(str(d), ("o22", "ponytail"), say=lambda *a: None)
+        self.assertEqual((d / self.sestore.CONFIG).read_bytes(), before)
+
+    def test_item_files(self):
+        sestore = self.sestore
+        (self.vm_identity / "blob").write_bytes(b"\0\1")
+        (self.vm_identity / "blob").chmod(0o600)
+        data = sestore.document(self.vm_identity)
+        data["items"]["blob"] = {"file": "blob"}
+        sestore._write(self.vm_identity, data)
+        out = self.d / "copy"
+        self.assertTrue(botw.copy_sestore(str(self.vm_identity), str(out), say=lambda *a: None))
+        self.assertEqual(sestore.load(out), sestore.load(self.vm_identity))
+        data["items"]["blob"] = {"file": str(self.vm_identity / "blob")}
+        sestore._write(self.vm_identity, data)
+        with self.assertRaisesRegex(botw.Error, "only a file beside it"):
+            botw.copy_sestore(str(self.vm_identity), str(out), say=lambda *a: None)
+        self.assertFalse(botw.copy_sestore(str(self.d), str(out), say=lambda *a: None))
+
+
 class KernelConfigTest(unittest.TestCase):
     def config(self):
         out = {}
@@ -407,6 +522,7 @@ class CardTest(unittest.TestCase):
         botw.card_entry(str(e), "x.epk", "X (vm)", disks, shares, "", self.paks, self.fw,
                         self.cache, say=say)  # fmt: skip
         self.assertEqual((e / "state" / "db8").read_bytes(), b"kept")
+        self.assertEqual(os.listdir(e / "identity"), [])  # no store: the board's fallback
 
     def test_epk_paks(self):
         fake = self.d / "epkfs"

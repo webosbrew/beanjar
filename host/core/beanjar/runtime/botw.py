@@ -18,7 +18,10 @@ share (host, vm, out), -append the kernel command line. These are laid out as tw
                                where they can be, else copied; a state disk is copied once and
                                kept on the next staging, unless reset_state)
     disks.conf                 "<serial> rw|ro|snapshot" per disk
-    host/, vm/                 the shares as the launcher made them (copies, symbolic links kept)
+    host/, vm/                 the shares as the launcher made them (copies, symbolic links kept),
+                               vm/ without the secure-store snapshot (board_identity)
+    identity/sestore.toml      the VM's identity/sestore.toml as it is, which the board's /init
+                               reads at each boot (guest/initramfs/src/board-sestore.c)
     out/                       the guest's output share, kept
     board/                     the board's own SSH server, which /init starts in the initial
                                namespace: dropbear (build/rk3399/, static), authorized_keys (the
@@ -229,8 +232,107 @@ def _copy_tree(src, dst):
     shutil.copytree(src, dst, symlinks=True)
 
 
-def stage_nfs(disks, shares, nfs_dir, reset_state=False, say=print):
-    """NFS/<vm>/ (the module's doc) from parse_argv's disks and shares."""
+SESTORE_BIN = "etc/emulator/sestore.bin"  # the per-VM layer's snapshot (qemu.guest_layer)
+
+
+def copy_sestore(src_identity, identity_dir, say=print):
+    """identity_dir/sestore.toml (0700 directory, 0600 files) as src_identity's, unchanged, with
+    the files its items name beside it (a relative `file` source); False if src_identity has none.
+    An item file outside src_identity (an absolute path, ..) is refused."""
+    from ..vm import sestore
+
+    src = os.path.join(src_identity, sestore.CONFIG)
+    if not os.path.lexists(src):
+        return False
+    try:
+        data = sestore.document(src_identity)
+        sestore.load(src_identity)
+    except sestore.Error as e:
+        raise Error(f"{src}: {e}") from None
+    files = []
+    for name, entry in data.get("items", {}).items():
+        f = entry.get("file")
+        if f is None:
+            continue
+        if os.path.isabs(f) or ".." in f.split("/"):
+            raise Error(
+                f"{src}: item {name}: only a file beside it (no absolute path, no ..) is copied"
+            )
+        files.append(f)
+    os.makedirs(identity_dir, exist_ok=True)
+    os.chmod(identity_dir, 0o700)
+    for rel in [sestore.CONFIG] + files:
+        dst = os.path.join(identity_dir, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        fd = os.open(dst + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with open(os.path.join(src_identity, rel), "rb") as f, os.fdopen(fd, "wb") as g:
+            shutil.copyfileobj(f, g)
+        os.chmod(dst + ".tmp", 0o600)
+        os.replace(dst + ".tmp", dst)
+    say(
+        f"secure store: {sestore.CONFIG} from {src_identity}"
+        + (f" with {len(files)} item file(s)" if files else "")
+    )
+    return True
+
+
+def fresh_sestore(identity_dir, target, say=print):
+    """identity_dir/sestore.toml as a fresh VM of target gets it at its first launch
+    (qemu.guest_layer): the second screen gateway's key where the release reads one, and the DVR
+    key, newly made; nothing for a firmware that is not webOS. The board cannot make an RSA key,
+    so the card's writer makes the file, and the board keeps it."""
+    from ..firmware import targets
+    from ..vm import keys, sestore
+
+    if not target or targets.platform(target) != "webOS":
+        return
+    try:
+        if targets.release(target).ssg_key:
+            sestore.ensure_ssg(identity_dir)
+        sestore.ensure_dvr_key(identity_dir)
+    except (sestore.Error, keys.Error) as e:
+        raise Error(f"{os.path.join(identity_dir, sestore.CONFIG)}: {e}") from None
+    say(f"secure store: a new {sestore.CONFIG}, as a fresh VM's (its own keys)")
+
+
+def board_identity(layer_dir, identity_dir, say=print):
+    """The board reads identity_dir/sestore.toml itself at each boot (guest/initramfs/src/
+    board-sestore.c; none is the fallback a fresh VM gets), so the per-VM layer copy layer_dir
+    loses the launcher's snapshot (SESTORE_BIN). The second screen gateway's certificate in it
+    (qemu.SSG_CERT_DIR), which only the host can make, is made again from identity_dir's SSG
+    item, or removed without one: a sestore.toml changed later by hand keeps the certificate of
+    this one until the entry is written again."""
+    from ..vm import keys, sestore
+    from . import qemu
+
+    snapshot = os.path.join(layer_dir, SESTORE_BIN)
+    if os.path.lexists(snapshot):
+        os.unlink(snapshot)
+    cert = os.path.join(layer_dir, qemu.SSG_CERT_DIR, "ssg.server.cert.pem")
+    if os.path.lexists(cert):
+        os.unlink(cert)
+    try:
+        _missing, items = sestore.load(identity_dir)
+    except sestore.Error as e:
+        raise Error(f"{os.path.join(identity_dir, sestore.CONFIG)}: {e}") from None
+    if sestore.SSG in items:
+        try:
+            data = keys.ssg_cert_data(items[sestore.SSG])
+        except keys.Error as e:
+            raise Error(f"the second screen gateway's certificate: {e}") from None
+        os.makedirs(os.path.dirname(cert), exist_ok=True)
+        with open(cert, "wb") as f:
+            f.write(data)
+        os.chmod(cert, 0o644)
+    if not os.path.lexists(os.path.join(identity_dir, sestore.CONFIG)):
+        say(
+            f"secure store: no {sestore.CONFIG}, the board's fallback (the synthetic model key only)"
+        )
+
+
+def stage_nfs(disks, shares, nfs_dir, reset_state=False, say=print, identity=None):
+    """NFS/<vm>/ (the module's doc) from parse_argv's disks and shares; identity, the VM's
+    identity directory, whose sestore.toml the board reads."""
     for need in ("host", "vm", "out"):
         if need not in shares:
             raise Error(f"the launcher's command has no share {need}")
@@ -267,6 +369,13 @@ def stage_nfs(disks, shares, nfs_dir, reset_state=False, say=print):
     _copy_tree(shares["vm"], os.path.join(nfs_dir, "vm"))
     os.makedirs(os.path.join(nfs_dir, "out"), exist_ok=True)
     os.makedirs(os.path.join(nfs_dir, "host", "out"), exist_ok=True)
+    idir = os.path.join(nfs_dir, "identity")
+    if os.path.lexists(idir):
+        shutil.rmtree(idir)
+    os.makedirs(idir, mode=0o700)
+    if identity:
+        copy_sestore(identity, idir, say=say)
+    board_identity(os.path.join(nfs_dir, "vm"), idir, say=say)
 
 
 def stage_board(kernel_dir, nfs_dir, pubkeys, say=print):
@@ -363,6 +472,11 @@ def stage_tftp(kernel_dir, tftp_dir, label, mac, append, say=print):
 #                                  but the firmware's paks (read from the EPK on the board) and
 #                                  the state disks (made on its first boot); the files are read by
 #                                  guest/initramfs/board/bin/board-boot
+#   CARD/beanjar/fw/<stem>/state/     the state disks, as a VM's state/ (kept)
+#   CARD/beanjar/fw/<stem>/identity/  as a VM's identity/: sestore.toml, the secure store's items,
+#                                  a VM's copied (card --sestore), else the entry's own, made as
+#                                  a fresh VM's when the entry has none, and kept; the board reads
+#                                  it at each boot, and without it uses the fallback store
 #   CARD/epk/<stem>.epk            LG's EPK, as it is (the user's copy, or card --copy-epk)
 #
 # The same tree boots over NFS: beanjar.netboot=SERVER:PATH naming the tree.
@@ -515,10 +629,14 @@ def card_entry(
     layout=None,
     say=print,
     display=None,
+    sestore_from=None,
+    target=None,
 ):
     """CARD/beanjar/fw/<stem>/ (the card's doc above): disks and shares of a launch whose state is
     fresh (the state disks' sizes and first bytes are taken from it), append its command line.
-    An existing entry's state/ is kept."""
+    An existing entry's state/ and identity/ are kept; sestore_from, a VM's identity directory,
+    replaces identity/sestore.toml with its own; an entry without one gets a new one, as a fresh
+    VM of target (fresh_sestore)."""
     for need in ("host", "vm", "out"):
         if need not in shares:
             raise Error(f"the launcher's command has no share {need}")
@@ -562,6 +680,13 @@ def card_entry(
     os.makedirs(os.path.join(entry_dir, "host", "out"), exist_ok=True)
     for d in ("out", "state", "board"):
         os.makedirs(os.path.join(entry_dir, d), exist_ok=True)
+    idir = os.path.join(entry_dir, "identity")
+    os.makedirs(idir, mode=0o700, exist_ok=True)
+    if sestore_from and not copy_sestore(sestore_from, idir, say=say):
+        raise Error(f"{sestore_from} has no sestore.toml to copy")
+    if not os.path.lexists(os.path.join(idir, "sestore.toml")):
+        fresh_sestore(idir, target, say=say)
+    board_identity(os.path.join(entry_dir, "vm"), idir, say=say)
     if layout is not None:
         _write(os.path.join(entry_dir, "board", "remote-keys"), remote_keys(layout))
 
