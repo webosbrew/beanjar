@@ -250,8 +250,18 @@ class TestGlIntegrationBoundaryTest:
         shutil.copytree(integration.ROOTFS, self.layer, dirs_exist_ok=True)
         for name in ("libegl-kms.so", "libkms-cursor-compat.so", "libstarfishsurface.so.0"):
             (self.layer / "usr/lib" / name).touch()
-        for target in ("k8hp-queue", "o22n2-ombre"):
-            integration.check(self.layer, "adapted", target=target)
+        words = self.layer / integration.KERNEL_CMDLINE
+        # queue's Weston has the TV head's kernel words, as spacebuns', and no other adapted target
+        integration.check(self.layer, "adapted", target="o22n2-ombre")
+        words.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(integration.QUEUE_TV_ROOTFS / integration.KERNEL_CMDLINE, words)
+        integration.check(self.layer, "adapted", target="k8hp-queue")
+        with pytest.raises(ValueError, match="other adapted target"):
+            integration.check(self.layer, "adapted", target="o22n2-ombre")
+        words.write_text("changed\n")
+        with pytest.raises(ValueError, match="changed queue TV head"):
+            integration.check(self.layer, "adapted", target="k8hp-queue")
+        shutil.copy2(integration.QUEUE_TV_ROOTFS / integration.KERNEL_CMDLINE, words)
         profile = self.layer / "usr/share/beanjar/native-weston-target"
         profile.parent.mkdir(parents=True, exist_ok=True)
         profile.write_text("o22n2-spacebuns\n")

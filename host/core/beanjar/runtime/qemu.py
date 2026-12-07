@@ -1504,10 +1504,6 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
         p.env.setdefault("VIRGL_USE_INTEGER", "1")
     machine = "q35" if guest_kernel == "x86-64" else "virt"
     memory = []
-    # queue's Weston (the gl layer's weston-setup: TV-1 and TV-2 on two virtual heads, K8HP and O22
-    # alike) needs a second output. Spacebuns' native one has one, as a set: its TV-2 output takes
-    # the overlay plane of the one CRTC (the gl layer's kernel words, guest kernel patch 0028).
-    two_outputs = p.target[1] == "queue" and "gl" in p.layers and display_backend != "none"
     if gpu and gpu_process(env, node, qemu, tree, say):
         # virgl in QEMU's vhost-user-gpu backend, its own process (docs/dev/architecture/gpu-process.md):
         # the same device to the guest, at the same resolution and id. The backend maps the guest's
@@ -1521,20 +1517,6 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
         memory = ["-object", f"memory-backend-memfd,id=ram,size={mem}M,share=on"]
         machine += ",memory-backend=ram"
         say(f"GPU: vhost-user-gpu on {node}, its own process")
-    if two_outputs:
-        gpu[-1] += ",max_outputs=2"
-        # queue's Weston: the primary is the set's TV connector, TV-1, and its heads' copies get names of
-        # their own (kernel patch 0020, weston-setup)
-        append += " virtio_gpu.tv_connector=1"
-        if display_backend == "dbus":
-            p.display_setup = (dbus_addr, socks["QMP_SOCK"])
-            if "-S" in env.get("QEMU_EXTRA", "").split():
-                p.display_setup += ("--keep-paused",)
-        else:
-            # QEMU enables a head past the first only when a UI gives it a size (the dbus display
-            # setup's 768x2160, dbus.set_ui_info); egl-headless gives none, so the second head's
-            # connector (Virtual-1 beside TV-1) is forced on in the guest with that mode.
-            append += " video=Virtual-1:768x2160e"
     audio_default = "dbus" if display_backend == "dbus" else "none"
 
     # Audio. The mixing engine with fixed settings gives the D-Bus
@@ -1800,8 +1782,8 @@ def gpu_backend(env, qemu, tree=paths.TREE):
 def gpu_process(env, node, qemu, tree=paths.TREE, say=print):
     """Whether the VM's virgl GPU runs in its own process (GPU_DEVICE): vhost-user-gpu; auto,
     on an aarch64 host whose render node is a GPU's (the Pi, the ROCK Pi 4s; the PC under WSL keeps virtio-gpu-gl, whose read-back it needs). A guest
-    with two outputs too: QEMU 10.0's backend aborts when one resource is on both, which a
-    two-output guest (queue) does only at its last DRM close, on the way down, and every restart is a new QEMU with a new
+    with two outputs on one scanout too: QEMU 10.0's backend aborts when one resource is on both,
+    which spacebuns and queue do only at their last DRM close, on the way down, and every restart is a new QEMU with a new
     backend (lifecycle.py; docs/dev/architecture/gpu-process.md). Error if vhost-user-gpu is asked for
     and cannot be run."""
     mode = env.get("GPU_DEVICE") or "auto"

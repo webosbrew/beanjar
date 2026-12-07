@@ -518,7 +518,6 @@ if [ "$INIT_SYSTEM" = systemd ] && \
 	[ -f /webos/usr/share/weston/weston.ini ]; then
 	mkdir -p /webos/etc/systemd/system/surface-manager-daemon.service.d
 	printf '%s\n' '[Service]' 'Environment=LD_PRELOAD=/usr/lib/libkms-cursor-compat.so' \
-		'Environment=WESTON_DISABLE_ATOMIC=1' \
 		'ExecStartPre=/usr/libexec/beanjar/weston-setup' \
 		> /webos/etc/systemd/system/surface-manager-daemon.service.d/zz-beanjar-weston.conf
 	# Stock QtWayland selects its primary screen by DISPLAY_ID. Without it,
