@@ -110,7 +110,7 @@ step=$1
 # checklist's webOS half (checklist-webos, run through webos-enter, where /host is /mnt/host)
 [ "$step" = checklist-webos ] || mkdir -p $out
 # wt SECS PROG ARGS...: PROG inside webOS under the firmware's busybox timeout, which takes -t SECS
-# before busybox 1.30 (webOS 6 and older) and a plain SECS from webOS 7 (busybox 1.31) on. The
+# before busybox 1.30 (webOS 6 and older) and a plain SECS from webOS 22 (busybox 1.31) on. The
 # timeout stays inside webos-enter: nsenter -p forks, so one outside would orphan PROG. The
 # syntax is found once webOS is up and kept in the initramfs's /run for the steps after.
 wt() {
@@ -333,7 +333,7 @@ tvservice() {
 	fi
 }
 # Quick Start+ (docs/dev/architecture/suspend.md): the firmware offers it where tvpowerd opens /dev/lgib
-# (W15M on; WT1H's has no such string) and the model where tvservice's instantBooting says so (webOS 11
+# (W15M on; WT1H's has no such string) and the model where tvservice's instantBooting says so (webOS 26
 # and later: the config service's tv.model.instantBoot, tv.systemproperty being tvservicemock). The
 # setting is on, and the set out of factory state (systemproperty checkFactoryState: tvpowerd
 # refuses the suspend in it).
@@ -344,7 +344,7 @@ standby_prep() {
 	# the model's (ToolOpt7's instant boot, as tvservice gives it to tvpowerd): "quickStartPlus"
 	# (webOS 3 on) or "true" (webOS 2); W15M's 42LF652V-ZA says "false"
 	ib=$(in_webos "luna-send -n 1 luna://com.webos.service.tv.systemproperty/getProperties '{\"keys\":[\"instantBooting\"]}'")
-	# webOS 11 and later: tv.systemproperty is tvservicemock, which knows neither instantBooting nor
+	# webOS 26 (release 11) and later: tv.systemproperty is tvservicemock, which knows neither instantBooting nor
 	# checkFactoryState (ERROR_06). The same ToolOpt7 value is the config service's
 	# tv.model.instantBoot, and the factory state is factorymanager's (where tvpowerd asks for it).
 	case $(echo "$ib" | tr -d ' ') in *'"errorCode":"ERROR_06"'*)
@@ -426,7 +426,7 @@ log_since() {
 	in_webos "{ zcat /var/log/messages.0.gz 2>/dev/null; cat /var/log/messages.0 /var/log/messages 2>/dev/null; } | grep -a -E '$1'" |
 		awk -v t="$2" '{ if (match($0, /\[ *[0-9.]+\]/) && substr($0, RSTART + 1, RLENGTH - 2) + 0 >= t + 0) print }'
 }
-# Two screen-saver rounds as a set idling at Home has them (the second request of webOS 12's
+# Two screen-saver rounds as a set idling at Home has them (the second request of webOS 27's
 # built-in saver once stayed in Screen Saver Ready, and tvpower then refused every power call as
 # busy); the standby that follows is the power-off after them. $2 is 1 where the firmware's input
 # app ends a saver of its own accord (tv-expect's screensaver gate): a client's NACK in tvpowerd's

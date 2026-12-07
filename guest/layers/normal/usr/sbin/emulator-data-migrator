@@ -9,7 +9,7 @@
 # state without the record is that first boot, and data-migrator writes it here as FirstUse does;
 # with the record, the stock script runs, as on a set. Without this, data-migrator took a blank
 # state for an upgrade into the firmware's release (no_file for both versions, case 4-3) and ran its
-# migrations; webOS 11's familycare one resets the locks and raises the Parental Controls alert.
+# migrations; webOS 26's familycare one resets the locks and raises the Parental Controls alert.
 #
 # Either way, it first waits for surface-manager. data-migrator subscribes to the hub's list of
 # surfacemanager's methods, counts it ready once showSpinner is listed and never cancels that

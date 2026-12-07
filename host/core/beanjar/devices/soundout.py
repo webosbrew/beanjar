@@ -21,10 +21,10 @@ decode() turns the table into one model per line of firmware (docs/research/tv-s
   HAL keeps the connections in user space; the webOS 5 and 6 controls, whose output numbers were
   not checked on a running set);
 - `mode`: pcm, auto, forced-ac3, forced-eac3 or passthrough, as far as the hardware's values tell
-  (None when they do not: on webOS 7 and later pcm, auto and passThrough write the same values
+  (None when they do not: on webOS 22 (release 7) and later pcm, auto and passThrough write the same values
   while no compressed stream plays);
 - `arc`: whether ARC is on (None where the line has no such value);
-- `earc`: whether eARC is on (webOS 7 and later's Sndout EARC OnOff, which audiod writes while
+- `earc`: whether eARC is on (webOS 22 (release 7) and later's Sndout EARC OnOff, which audiod writes while
   arccontroller has an eARC connection; None elsewhere).
 A codec is never guessed: auto's result is reported only where the firmware itself writes it
 (the Outputtype controls, a forced mode); a bypass takes the open audio stream's codec, marked
@@ -42,7 +42,7 @@ SETTINGS = (
 )
 SEPARATOR = "--- beanjar settings ---"
 
-# webOS 7 and later (libumi's UMI_SNDOUT_OUTPUT_CODEC_T in the Outputtype controls)
+# webOS 22 (release 7) and later (libumi's UMI_SNDOUT_OUTPUT_CODEC_T in the Outputtype controls)
 UMI_CODECS = {
     1: "pcm",
     2: "ac3",
@@ -277,7 +277,7 @@ def decode(table, streams=()):
 
 
 def decode_umi(table, model):
-    """webOS 7 and later: the outputs open (libumi's numbers) and each digital output's
+    """webOS 22 (release 7) and later: the outputs open (libumi's numbers) and each digital output's
     Outputtype {2, codec, channels, 0, mix}, mix 0 the bit-exact bypass."""
     values = table["values"]
     model["path"] = "outputtype"

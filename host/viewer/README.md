@@ -187,7 +187,7 @@ separate LED by the title or in the status bar. The launcher decodes the
 model's `tv.model.localKeyType` from the board's `ToolOpt=` as the firmware itself does
 (`lls.local_key`) and writes it to `vm-info.toml` as `local_key`:
 
-- webOS 7 on: with the firmware's `etc/factorymanager/db/optionTable.json` (the item's word,
+- webOS 22 on (release 7): with the firmware's `etc/factorymanager/db/optionTable.json` (the item's word,
   offset, width and value names);
 - webOS 5 and 6 (jhericurl, kisscurl): with factorymanager's tool option layout
   (`factorymanager.db.tooloption.json`, `toolOpt4.localKey`) and the names of its

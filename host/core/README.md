@@ -1336,16 +1336,16 @@ numbers).
 | `outputs` | the outputs the hardware has open, each `{"name", "id", "codec", "channels", "bypass", "derived"}`; `null` where the hardware does not say (W18R, whose HAL keeps the connections to itself; webOS 5 and 6) |
 | `mode` | `pcm`, `auto`, `forced-ac3`, `forced-eac3` or `passthrough`, as far as the hardware's values tell, else `null` |
 | `arc` | whether ARC is on, `null` where the line has no such value |
-| `earc` | whether eARC is on (webOS 7 and later: `Sndout EARC OnOff`, written while the TV has an eARC connection; the output then shows as `earc`), else `null` |
-| `path` | which kind of table it was: `outputtype` (webOS 7 and later), `spdif-outputtype` (webOS 5 and 6), `realtek`, `mstar` or `lx` |
+| `earc` | whether eARC is on (webOS 22 (release 7) and later: `Sndout EARC OnOff`, written while the TV has an eARC connection; the output then shows as `earc`), else `null` |
+| `path` | which kind of table it was: `outputtype` (webOS 22 (release 7) and later), `spdif-outputtype` (webOS 5 and 6), `realtek`, `mstar` or `lx` |
 | `streams` | the audio streams the TV's player sends to the host: `{"port", "kind", "element", "caps", "codec", "channels", "rate"}` |
 | `generation`, `writes`, `values` | the table's change and write counts and its raw values |
 | `error` | why the guest did not answer (still starting, no shell relay), else `null` |
 
-An output's `codec` is the one the firmware writes for it on webOS 7 and later (`derived` false).
+An output's `codec` is the one the firmware writes for it on webOS 22 (release 7) and later (`derived` false).
 On the older lines it is `derived` from the mode: `pcm` for PCM, the forced codec, or for a
 passthrough the codec and channels of the one open audio stream. In `auto` it stays `null` there,
-since what auto sends for each input codec is the sound processor's choice. On webOS 7 and later
+since what auto sends for each input codec is the sound processor's choice. On webOS 22 (release 7) and later
 PCM, auto and passthrough write the same values until a compressed stream plays, so `mode` is
 `null` until then; `selected` still shows the setting. The channel count is `null` where the
 firmware writes none.
@@ -1471,12 +1471,12 @@ Every command follows the same rules:
 through the initramfs root console; they need neither a viewer nor root SSH. `HOST/NAME`
 uses the existing host dispatch. The timeout defaults to 60s (range 5s to 300s, e.g. `--timeout 2m`).
 The default leaves margin for cold Flutter fallback startup: a controlled failed-ad recovery
-on webOS 10.3.1 took 31.48 seconds including host SSH, returning Active with no saver windows.
+on webOS 25 (10.3.1) took 31.48 seconds including host SSH, returning Active with no saver windows.
 Completion requires both the native power state and SAM's actual screensaver window types;
 an accepted launch alone is insufficient. JSON reports `action`, `changed`, `fallback`,
 the native `power` reply, and `screensaver_windows` (app IDs).
 
-This path is verified on webOS 10.3.1 only. If native Ready persists for five seconds with
+This path is verified on webOS 25 (10.3.1) only. If native Ready persists for five seconds with
 no screensaver window and the video-ad app has exited, the helper launches the real builtin
 `com.webos.app.screensaver` once. Stop can recover that Ready state, request native screen-on,
 then close only the builtin screensaver normally and wait for its actual window to disappear.

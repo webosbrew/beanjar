@@ -11,7 +11,7 @@
 # the firmware's defaults, as nothing in the firmware ties them to this model.
 # Bendable: lxboot (13.30.56, 33.31.68) appends the bare word for a panel strap combination (a GPIO
 # strap at 1 and the model-option ADC digits 1,1 or 1,2), not for ToolOpt; INFERRED the Flex's board
-# has them, since only this tool type's configd layer says the screen is bendable. webOS 7 and 8's
+# has them, since only this tool type's configd layer says the screen is bendable. webOS 22 and 23's
 # lightingcontroller.sh starts the service on it, and rollingscreen runs in its real mode (its
 # MICOM_ROLL_MTR reads fail and are only logged). No WirelessAV (libdile_gpio's other GPIO map)
 # and no transparentOLED (lightingcontroller's ambient LED path).

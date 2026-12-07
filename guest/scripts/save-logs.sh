@@ -58,7 +58,7 @@ cp -a /var/log/. "$d/var-log/" 2>/dev/null
 for f in /tmp/*.log; do [ -f "$f" ] && cp "$f" "$d/tmp-logs/"; done
 cat /proc/cmdline > "$d/cmdline.txt"
 if [ -x /usr/bin/luna-send ]; then
-	# busybox's timeout: -t on the older firmwares, the plain number from webOS 7
+	# busybox's timeout: -t on the older firmwares, the plain number from webOS 22 (release 7)
 	if timeout -t 1 true 2>/dev/null; then T="timeout -t"; else T=timeout; fi
 	$T 10 luna-send -n 1 luna://com.webos.bootManager/getBootStatus '{}' > "$d/bootstatus.json" 2>&1
 else
