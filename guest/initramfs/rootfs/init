@@ -641,9 +641,9 @@ fi
 # the TV's; webOS's /dev/cec0, which LG's libcecp opens, is lgemu's adapter (lgemu-cec)
 case $NETBOOT in ''|9p:*) ;; *)
 	lgcec=
-	for c in /sys/class/cec/cec*; do
+	for c in /sys/bus/cec/devices/cec*; do
 		[ -e "$c" ] || continue
-		case $(readlink -f "$c") in */lgemu-cec/*) lgcec=$c; continue ;; esac
+		case $(cd -P "$c" && pwd) in */lgemu-cec/*) lgcec=$c; continue ;; esac
 		rm -f "/webos/dev/${c##*/}"
 	done
 	if [ -n "$lgcec" ] && [ "${lgcec##*/}" != cec0 ]; then
