@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Boot to webOS on a bare-metal board (beanjar/runtime/botw.py, scripts/botw/stage): the launcher's
 QEMU command read as disks, shares and a kernel command line; the staged NFS and TFTP trees; the
-board kernel's config fragment; init's disk lookup by a loop device's file."""
+board kernel's config fragment; init's disk lookup by a loop device's file; the card tree
+(scripts/botw/card)."""
 
 import os
 import re
@@ -234,6 +235,155 @@ class KernelConfigTest(unittest.TestCase):
         self.assertEqual(c.get("CONFIG_DW_WATCHDOG"), "y")
         patch = (TOP / "guest/kernel/patches/0031-mmc-block-minors-from-host-index.patch").name
         self.assertIn("linux/" + patch, (TOP / "subprojects/linux.wrap").read_text())
+
+
+DISKS = [
+    ("rootfs", "/fw/rootfs.pak", "ro"),
+    ("tvservice", "/fw/tvservice-dvb.pak", "ro"),
+    ("layer-gl", "/r/layer-gl.img", "ro"),
+    ("macadr", "/p/macadr.img", "snapshot"),
+    ("db8", "/s/db8.img", "rw"),
+]
+
+
+class CardTest(unittest.TestCase):
+    """The card tree (botw.py's card functions, scripts/botw/card): which disks come from the EPK,
+    the entry's files, the board's lines."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+        fw, cache = self.d / "fw", self.d / "cache"
+        fw.mkdir()
+        cache.mkdir()
+        (fw / "rootfs.pak").write_bytes(b"r" * 100)
+        (fw / "tvservice-dvb.pak").write_bytes(b"t" * 10)
+        (cache / "lgap-0123.sqfs").write_bytes(b"s")
+        self.fw, self.cache = str(fw), str(cache)
+        self.paks = {"rootfs.pak": 100, "tvservice-dvb.pak": 10, "kernel.pak": 5}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def disks(self, extra=()):
+        return (
+            [(s, f.replace("/fw", self.fw), m) for s, f, m in DISKS[:2]]
+            + list(DISKS[2:])
+            + list(extra)
+        )
+
+    def test_split(self):
+        from_epk, own, state = botw.split_disks(self.disks(), self.paks, self.fw, self.cache)
+        self.assertEqual(
+            from_epk, [("rootfs", "rootfs.pak", 100), ("tvservice", "tvservice-dvb.pak", 10)]
+        )
+        self.assertEqual([s for s, _, _ in own], ["layer-gl", "macadr"])
+        self.assertEqual(state, [("db8", "/s/db8.img")])
+
+    def test_pak_not_in_epk(self):
+        # a firmware whose import made its paks (super.pak), or another EPK
+        with self.assertRaisesRegex(botw.Error, "not a pak of the EPK"):
+            botw.split_disks(self.disks(), {"rootfs.pak": 100}, self.fw, self.cache)
+        with self.assertRaisesRegex(botw.Error, "not a pak of the EPK"):
+            botw.split_disks(
+                self.disks(), dict(self.paks, **{"rootfs.pak": 99}), self.fw, self.cache
+            )
+
+    def test_converted_refused(self):
+        lgap = [("lgapp", os.path.join(self.cache, "lgap-0123.sqfs"), "ro")]
+        with self.assertRaisesRegex(botw.Error, "made from the firmware"):
+            botw.split_disks(self.disks(lgap), self.paks, self.fw, self.cache)
+
+    def test_entry_words_and_lines(self):
+        append = "console=ttyAMA0 rdinit=/init mem_sleep_default=s2idle loglevel=3 webos.time_scale=4 webos.serial=X1 virtio_snd.pcm_device_base=6"
+        self.assertEqual(
+            botw.entry_words(append), ["webos.serial=X1", "virtio_snd.pcm_device_base=6"]
+        )
+        card = botw.board_line("card:mmcblk1").split()
+        self.assertNotIn("ip=dhcp", card)
+        self.assertIn("panic=10", card)
+        self.assertEqual(card[-1], "beanjar.netboot=card:mmcblk1")
+        self.assertEqual([w for w in card if w.startswith("console=")][-1], botw.CONSOLE)
+        net = botw.board_line("192.0.2.1:/srv/card", loglevel=7).split()
+        self.assertIn("ip=dhcp", net)
+        self.assertIn("loglevel=7", net)
+        conf = botw.extlinux(" ".join(card))
+        self.assertIn("\tlinux /beanjar/Image\n", conf)
+        self.assertIn("default beanjar\n", conf)
+        self.assertNotIn("menu", conf)  # U-Boot's menu would wait for a key
+
+    def test_entry(self):
+        src = self.d / "src"
+        for share in ("host", "vm", "out"):
+            (src / share).mkdir(parents=True)
+        (src / "host" / "boot.conf").write_text("TARGET=x\n")
+        (src / "layer-gl.img").write_bytes(b"L" * 7)
+        (src / "macadr.img").write_bytes(b"m")
+        with open(src / "eeprom.img", "wb") as f:  # a programmed EEPROM: data, then zeros
+            f.write(b"\0" * 100 + b"E" + b"\0" * 50)
+        with open(src / "db8.img", "wb") as f:  # a blank state disk: all hole
+            f.truncate(8 << 20)
+        disks = [(s, f.replace("/fw", self.fw), m) for s, f, m in DISKS[:2]] + [
+            ("layer-gl", str(src / "layer-gl.img"), "ro"),
+            ("macadr", str(src / "macadr.img"), "snapshot"),
+            ("eeprom", str(src / "eeprom.img"), "rw"),
+            ("db8", str(src / "db8.img"), "rw"),
+        ]
+        shares = {k: str(src / k) for k in ("host", "vm", "out")}
+        e = self.d / "card" / "beanjar" / "fw" / "x"
+        say = lambda *a: None  # noqa: E731
+        botw.card_entry(str(e), "x.epk", "X (vm)", disks, shares, "webos.serial=S rdinit=/init",
+                        self.paks, self.fw, self.cache, say=say)  # fmt: skip
+        self.assertEqual(
+            (e / "paks.conf").read_text(), "rootfs rootfs.pak 100\ntvservice tvservice-dvb.pak 10\n"
+        )
+        self.assertEqual((e / "state.conf").read_text(), f"eeprom 151\ndb8 {8 << 20}\n")
+        self.assertEqual((e / "seed" / "eeprom").read_bytes(), b"\0" * 100 + b"E")
+        self.assertFalse((e / "seed" / "db8").exists())
+        self.assertEqual(sorted(os.listdir(e / "disks")), ["layer-gl", "macadr"])
+        self.assertEqual(
+            (e / "disks.conf").read_text().split("\n"),
+            [
+                "rootfs ro",
+                "tvservice ro",
+                "layer-gl ro",
+                "macadr snapshot",
+                "eeprom rw",
+                "db8 rw",
+                "",
+            ],
+        )
+        self.assertEqual((e / "epk").read_text(), "x.epk\n")
+        self.assertEqual((e / "cmdline").read_text(), "webos.serial=S\n")
+        self.assertTrue((e / "host" / "boot.conf").is_file() and (e / "out").is_dir())
+        # the board's state is kept when the entry is written again
+        (e / "state" / "db8").write_bytes(b"kept")
+        botw.card_entry(str(e), "x.epk", "X (vm)", disks, shares, "", self.paks, self.fw,
+                        self.cache, say=say)  # fmt: skip
+        self.assertEqual((e / "state" / "db8").read_bytes(), b"kept")
+
+    def test_epk_paks(self):
+        fake = self.d / "epkfs"
+        fake.write_text(
+            "#!/bin/sh\nprintf 'format\\tEPK3-RSA1024\\npak\\ttzfw.pak\\t254160\\t1\\n"
+            "extent\\t0\\t254160\\t36680\\t36680\\t290840\\npak\\trootfs.pak\\t415482128\\t67\\n"
+            "expand\\trootfs\\tsquashfs 4.0 lzo\\n'\n"
+        )
+        fake.chmod(0o755)
+        self.assertEqual(
+            botw.epk_paks("x.epk", str(fake)), {"tzfw.pak": 254160, "rootfs.pak": 415482128}
+        )
+
+    def test_initramfs_has(self):
+        import gzip
+
+        p = self.d / "i.cpio.gz"
+        p.write_bytes(
+            gzip.compress(b"070701...bin/sh\0") + gzip.compress(b"070701...opt/epkfs/bin/epkfs\0")
+        )
+        self.assertTrue(botw.initramfs_has(str(p), botw.INITRAMFS_EPKFS))
+        p.write_bytes(gzip.compress(b"070701...bin/sh\0"))
+        self.assertFalse(botw.initramfs_has(str(p), botw.INITRAMFS_EPKFS))
 
 
 class InitDiskTest(unittest.TestCase):

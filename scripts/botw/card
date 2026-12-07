@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Write a card tree for a bare-metal ROCK Pi 4A (host/core/beanjar/runtime/botw.py, "the card"):
+the board kernel, U-Boot's extlinux.conf and, for each library VM given with the LG EPK its
+firmware came from, a menu entry beanjar/fw/<epk stem>/ of what the VM's boot needs besides the
+EPK's paks. The board reads the paks from the EPK itself (epkfs), which goes into epk/. The VMs must
+be off; nothing of QEMU is started. Nothing is partitioned or formatted: OUT is a directory (the
+card's mounted partition, or one the board netboots).
+
+  scripts/botw/card OUT NAME=EPK... [--copy-epk] [--authorized-keys FILE...]
+                    [--tftp DIR --server ADDRESS --mac MAC [--export PATH]]
+
+With --tftp, also a netboot entry for OUT (pxelinux.cfg/01-<mac>, the kernel under botw/card/):
+the board boots the tree over NFS from ADDRESS:PATH, as it would from the card."""
+
+import argparse
+import glob
+import os
+import shutil
+import sys
+import tempfile
+
+TOP = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+sys.path.insert(0, os.path.join(TOP, "host", "core"))
+
+from beanjar import base  # noqa: E402
+from beanjar.display import pipe  # noqa: E402
+from beanjar.guestside import compat, share  # noqa: E402
+from beanjar.runtime import botw, launch, qemu  # noqa: E402
+from beanjar.vm import keys, library  # noqa: E402
+
+
+def entry(a, name, epk, out):
+    """The menu entry of the library VM name for the EPK epk."""
+    vm_dir = base.vm_dir(base.library_root(a.library), name)
+    if launch.vm_alive(vm_dir):
+        raise botw.Error(f"{name} is running; stop it first")
+    if not os.path.isfile(epk):
+        raise botw.Error(f"{epk}: no such EPK")
+    stem = os.path.basename(epk)
+    if stem.endswith(".epk"):
+        stem = stem[:-4]
+    paks = botw.epk_paks(epk)
+    edir = os.path.join(out, "beanjar", "fw", stem)
+    env = launch.vm_boot_env(vm_dir, dict(os.environ))
+    env.update(botw.PLAN_ENV)
+    fw_dir, fw_cache = env.get("FW", ""), env.get("FW_CACHE", "")
+    # a fresh state, as the board makes it on the entry's first boot: the sizes and first bytes
+    # (the programmed EEPROM, the partition map) of the launcher's new state disks
+    with tempfile.TemporaryDirectory(prefix=".state-", dir=out) as state:
+        env["STATE"] = state
+        plan = launch.materialize([], env)
+        disks, shares, append = botw.parse_argv(plan.argv)
+        title = f"{os.path.basename(fw_dir.rstrip('/')) or stem} ({name})"
+        botw.card_entry(edir, os.path.basename(epk), title, disks, shares, append, paks,
+                        fw_dir, fw_cache, pipe.vm_layout(library.Library(a.library).vm(name)),
+                        say=launch.say)  # fmt: skip
+    dst = os.path.join(out, "epk", os.path.basename(epk))
+    if a.copy_epk:
+        if not (os.path.isfile(dst) and os.path.getsize(dst) == os.path.getsize(epk)):
+            launch.say(f"copying {epk} into {os.path.dirname(dst)}")
+            shutil.copyfile(epk, dst + ".tmp")
+            os.replace(dst + ".tmp", dst)
+    elif not os.path.isfile(dst):
+        launch.say(
+            f"entry {stem}: copy {epk} into {os.path.dirname(dst)}/ (the menu shows it as missing until then)"
+        )
+    return stem
+
+
+def main():
+    p = argparse.ArgumentParser(prog="scripts/botw/card", description=__doc__.split("\n\n")[0])
+    p.add_argument("out", help="the card tree's directory (the card's partition, mounted)")
+    p.add_argument(
+        "entries", nargs="+", metavar="NAME=EPK", help="a library VM and its firmware's EPK"
+    )
+    p.add_argument("--library", help="the library (default: the user's)")
+    p.add_argument("--copy-epk", action="store_true", help="copy each EPK into OUT/epk/")
+    p.add_argument(
+        "--kernel-dir",
+        default=os.path.join(TOP, "build", "rk3399"),
+        help="the board kernel, initramfs, device tree and SSH server (default: build/rk3399)",
+    )
+    p.add_argument(
+        "--authorized-keys",
+        action="append",
+        metavar="FILE",
+        help="a public key file the board's SSH server accepts for root (repeatable; default: ~/.ssh/*.pub)",
+    )
+    p.add_argument("--tftp", help="also a netboot entry for OUT: the TFTP root")
+    p.add_argument(
+        "--server", help="with --tftp: the NFS server's IP address, as the board reaches it"
+    )
+    p.add_argument("--mac", help="with --tftp: the board's MAC (its pxelinux.cfg/01-<mac>)")
+    p.add_argument(
+        "--export", help="with --tftp: OUT as the server exports it (default: its absolute path)"
+    )
+    a = p.parse_args()
+    if a.tftp and not (a.server and a.mac):
+        p.error("--tftp needs --server and --mac")
+    try:
+        out = os.path.abspath(a.out)
+        os.makedirs(out, exist_ok=True)
+        pubkeys = a.authorized_keys or sorted(glob.glob(os.path.expanduser("~/.ssh/*.pub")))
+        botw.card_board(a.kernel_dir, out, pubkeys, botw.board_line(f"card:{botw.CARD_DISK}"),
+                        say=launch.say)  # fmt: skip
+        stems = []
+        for e in a.entries:
+            name, sep, epk = e.partition("=")
+            if not sep or not name or not epk:
+                raise botw.Error(f"{e}: give NAME=EPK")
+            stems.append(entry(a, name, os.path.abspath(epk), out))
+        pxe = None
+        if a.tftp:
+            line = botw.board_line(f"{a.server}:{a.export or out}", loglevel=7)
+            pxe = botw.stage_tftp(a.kernel_dir, os.path.abspath(a.tftp), "card", a.mac, line,
+                                  say=launch.say)  # fmt: skip
+    except (
+        base.Error,
+        launch.Error,
+        botw.Error,
+        compat.Error,
+        keys.Error,
+        qemu.Error,
+        share.Error,
+        OSError,
+    ) as e:
+        print(f"card: {e}", file=sys.stderr)
+        return 1
+    print(f"card tree: {out}\nentries: {', '.join(stems)}")
+    if pxe:
+        print(f"pxelinux: {pxe}")
+    return 0
+
+
+sys.exit(main())

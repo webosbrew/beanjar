@@ -304,3 +304,241 @@ def stage_tftp(kernel_dir, tftp_dir, label, mac, append, say=print):
             path += ".botw"
     _write(path, pxelinux(label, append))
     return path
+
+
+# --- the card: a tree that boots raw EPKs from a menu (scripts/botw/card) ---
+#
+#   CARD/extlinux/extlinux.conf    U-Boot's standard boot finds it on the card's first partition
+#   CARD/beanjar/Image, initramfs.cpio.gz, rk3399-rock-pi-4a.dtb    the board kernel (KERNEL_FILES)
+#   CARD/beanjar/board/            dropbear, authorized_keys, hostkeys/ (the board's SSH server)
+#   CARD/beanjar/last              the entry the board booted last (written by the board)
+#   CARD/beanjar/fw/<stem>/        an entry, for the EPK CARD/epk/<stem>.epk: what stage_nfs writes,
+#                                  but the firmware's paks (read from the EPK on the board) and
+#                                  the state disks (made on its first boot); the files are read by
+#                                  guest/initramfs/board/bin/board-boot
+#   CARD/epk/<stem>.epk            LG's EPK, as it is (the user's copy, or card --copy-epk)
+#
+# The same tree boots over NFS: beanjar.netboot=SERVER:PATH naming the tree.
+
+CARD_LABEL = "beanjar"
+CARD_DISK = "mmcblk1"  # the SD card: the device tree's mmc1 (guest/kernel/configs/rk3399.config)
+# the kernel's own words, on the card's line (extlinux.conf) rather than an entry's
+KERNEL_WORDS = ("rdinit=", "mem_sleep_default=", "panic=")
+
+
+def entry_words(append):
+    """An entry's words: the launcher's command line without what the board's line has."""
+    return [
+        w
+        for w in shlex.split(append or "")
+        if not w.startswith(
+            ("console=", "webos.time_scale=", "earlycon", "loglevel=", "ip=", "beanjar.netboot=")
+            + KERNEL_WORDS
+        )
+    ]
+
+
+def board_line(netboot, words=(), loglevel=4):
+    """The board's kernel command line for a card tree: beanjar.netboot= names where it is
+    (card:DISK, or SERVER:PATH with ip=dhcp); the entries' words come later (board-boot). A
+    kernel panic (/init ending among them) restarts the board after 10 s: nobody may be there
+    to."""
+    net = [] if netboot.startswith("card:") else ["ip=dhcp"]
+    return " ".join(
+        ["rdinit=/init", "mem_sleep_default=s2idle", "panic=10", "console=tty1", CONSOLE, EARLYCON,
+         f"loglevel={loglevel}", *net, f"beanjar.netboot={netboot}", *words]
+    )  # fmt: skip
+
+
+def extlinux(append):
+    """CARD/extlinux/extlinux.conf: one entry, booted at once (no menu: U-Boot's own would wait)."""
+    return (
+        f"# beanjar: botw card (scripts/botw/card)\n"
+        f"default {CARD_LABEL}\nprompt 0\ntimeout 10\n"
+        f"label {CARD_LABEL}\n"
+        f"\tlinux /beanjar/Image\n"
+        f"\tinitrd /beanjar/initramfs.cpio.gz\n"
+        f"\tfdt /beanjar/rk3399-rock-pi-4a.dtb\n"
+        f"\tappend {append}\n"
+    )
+
+
+def epk_paks(epk, epkfs="epkfs"):
+    """{pak file name: size} of an EPK, as epkfs lists its pak table (nothing is mounted)."""
+    import subprocess
+
+    try:
+        r = subprocess.run([epkfs, "--list", epk], capture_output=True, text=True)
+    except FileNotFoundError:
+        raise Error(
+            "no epkfs (webosbrew/epkfs) on the PATH: it reads the EPK's pak table"
+        ) from None
+    if r.returncode:
+        raise Error(f"{epk}: epkfs --list: {r.stderr.strip() or r.returncode}")
+    paks = {}
+    for line in r.stdout.splitlines():
+        f = line.split("\t")
+        if len(f) >= 3 and f[0] == "pak":
+            paks[f[1]] = int(f[2])
+    if not paks:
+        raise Error(f"{epk}: no paks in its table")
+    return paks
+
+
+def _inside(path, top):
+    if not top:
+        return False
+    top = os.path.realpath(top)
+    return os.path.realpath(path).startswith(top.rstrip("/") + "/")
+
+
+def split_disks(disks, paks, fw_dir, fw_cache):
+    """The disks of parse_argv as (from_epk [(serial, pak, size)], own [(serial, file, mode)],
+    state [(serial, file)]): a read-only disk of the firmware directory must be a pak of the EPK
+    as it is (same name and size); one the launcher made from the firmware (its firmware cache:
+    LZ4P's SquashFS image, an uncompressed copy) is not in the EPK, and refused."""
+    from_epk, own, state = [], [], []
+    for serial, img, mode in disks:
+        if mode == "rw":
+            state.append((serial, img))
+            continue
+        if _inside(img, fw_dir):
+            pak = os.path.basename(img)
+            size = os.path.getsize(img)
+            if paks.get(pak) != size:
+                found = f"{paks[pak]} bytes" if pak in paks else "no such pak"
+                raise Error(
+                    f"disk {serial}: {img} ({size} bytes) is not a pak of the EPK as it is "
+                    f"({found}); a firmware whose paks import changed (super.pak) cannot boot from its EPK"
+                )
+            from_epk.append((serial, pak, size))
+        elif _inside(img, fw_cache):
+            raise Error(
+                f"disk {serial}: {img} is made from the firmware (the firmware cache), not in the EPK as it is"
+            )
+        else:
+            own.append((serial, img, mode))
+    return from_epk, own, state
+
+
+def _seed(img):
+    """(size, the bytes up to the end of the last block that is not a hole or zeros)."""
+    size = os.path.getsize(img)
+    end = 0
+    with open(img, "rb") as f:
+        fd = f.fileno()
+        pos = 0
+        while pos < size:
+            try:
+                pos = os.lseek(fd, pos, os.SEEK_DATA)
+            except OSError:  # ENXIO: holes to the end
+                break
+            hole = os.lseek(fd, pos, os.SEEK_HOLE)
+            f.seek(pos)
+            while pos < hole:
+                block = f.read(min(1 << 20, hole - pos))
+                if not block:
+                    break
+                if block.count(0) != len(block):
+                    end = pos + len(block.rstrip(b"\0"))
+                pos += len(block)
+        f.seek(0)
+        return size, f.read(end)
+
+
+def card_entry(
+    entry_dir,
+    epk_name,
+    title,
+    disks,
+    shares,
+    append,
+    paks,
+    fw_dir,
+    fw_cache,
+    layout=None,
+    say=print,
+):
+    """CARD/beanjar/fw/<stem>/ (the card's doc above): disks and shares of a launch whose state is
+    fresh (the state disks' sizes and first bytes are taken from it), append its command line.
+    An existing entry's state/ is kept."""
+    for need in ("host", "vm", "out"):
+        if need not in shares:
+            raise Error(f"the launcher's command has no share {need}")
+    from_epk, own, state = split_disks(disks, paks, fw_dir, fw_cache)
+    os.makedirs(entry_dir, exist_ok=True)
+    ddir, sdir = os.path.join(entry_dir, "disks"), os.path.join(entry_dir, "seed")
+    for d in (ddir, sdir):
+        if os.path.lexists(d):
+            shutil.rmtree(d)
+        os.makedirs(d)
+    conf = []
+    for serial, pak, size in from_epk:
+        conf.append(f"{serial} ro")
+        say(f"disk {serial} (ro): {pak} of the EPK")
+    for serial, img, mode in own:
+        if not img or not os.path.isfile(img):
+            say(f"disk {serial}: {img or 'no file'} is not a file; left out")
+            continue
+        _copy_sparse(img, os.path.join(ddir, serial))
+        conf.append(f"{serial} {mode}")
+        say(f"disk {serial} ({mode}): copied")
+    sizes = []
+    for serial, img in state:
+        size, seed = _seed(img)
+        sizes.append(f"{serial} {size}")
+        if seed:
+            with open(os.path.join(sdir, serial), "wb") as f:
+                f.write(seed)
+        conf.append(f"{serial} rw")
+        say(f"disk {serial} (rw): state, {size} bytes" + (f", {len(seed)} seeded" if seed else ""))
+    _write(os.path.join(entry_dir, "paks.conf"), "".join(f"{s} {p} {n}\n" for s, p, n in from_epk))
+    _write(os.path.join(entry_dir, "state.conf"), "".join(x + "\n" for x in sizes))
+    _write(os.path.join(entry_dir, "disks.conf"), "\n".join(conf) + "\n")
+    _write(os.path.join(entry_dir, "epk"), epk_name + "\n")
+    _write(os.path.join(entry_dir, "title"), title + "\n")
+    _write(os.path.join(entry_dir, "cmdline"), " ".join(entry_words(append)) + "\n")
+    _copy_tree(shares["host"], os.path.join(entry_dir, "host"))
+    _copy_tree(shares["vm"], os.path.join(entry_dir, "vm"))
+    os.makedirs(os.path.join(entry_dir, "host", "out"), exist_ok=True)
+    for d in ("out", "state", "board"):
+        os.makedirs(os.path.join(entry_dir, d), exist_ok=True)
+    if layout is not None:
+        _write(os.path.join(entry_dir, "board", "remote-keys"), remote_keys(layout))
+
+
+INITRAMFS_EPKFS = "opt/epkfs/bin/epkfs"  # meson/epkfs-cpio.py
+
+
+def initramfs_has(path, name):
+    """Whether the (gzip-compressed, possibly concatenated) cpio at path has the file name."""
+    import gzip
+
+    with gzip.open(path, "rb") as f:
+        data = f.read()
+    # a newc header is followed by the name and a NUL
+    return (name + "\0").encode() in data
+
+
+def card_board(kernel_dir, card_dir, pubkeys, append, say=print):
+    """CARD/beanjar/ (kernel, board shell) and CARD/extlinux/extlinux.conf."""
+    bdir = os.path.join(card_dir, "beanjar")
+    os.makedirs(bdir, exist_ok=True)
+    for f in KERNEL_FILES:
+        src = os.path.join(kernel_dir, f)
+        if not os.path.isfile(src):
+            raise Error(
+                f"no {src}: build the board kernel (meson configure -Drk3399_kernel=enabled)"
+            )
+        tmp = os.path.join(bdir, f + ".tmp")
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, os.path.join(bdir, f))
+    if not initramfs_has(os.path.join(kernel_dir, "initramfs.cpio.gz"), INITRAMFS_EPKFS):
+        raise Error(
+            "the board's initramfs has no epkfs: configure the guest build with "
+            "-Drk3399_epkfs=<epkfs arm64 .deb> and build it again"
+        )
+    stage_board(kernel_dir, bdir, pubkeys, say=say)
+    os.makedirs(os.path.join(card_dir, "epk"), exist_ok=True)
+    os.makedirs(os.path.join(card_dir, "extlinux"), exist_ok=True)
+    _write(os.path.join(card_dir, "extlinux", "extlinux.conf"), extlinux(append))
