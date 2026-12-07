@@ -15,6 +15,7 @@
  *   eglChooseConfig                     -> same configs, ARGB8888 ones first
  *   eglCreateWindowSurface(win)         -> a gbm_surface the size of the KMS mode
  *   eglSwapBuffers                      -> then lock the front bo and show the OSD plane
+ *   eglGetProcAddress                   -> eglQueryDmaBufModifiersEXT lists linear only (below)
  *
  * The OSD plane (frame buffer controller 0 of LG's display engine, libdile_gal in
  * guest/layers/soc/src) shows gm's WEBOS window, which on the TV PVR's EGL renders the compositor
@@ -72,6 +73,7 @@
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
 #include <dlfcn.h>
+#include <drm_fourcc.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <gbm.h>
@@ -1527,4 +1529,53 @@ EXPORT EGLBoolean eglDestroySurface(EGLDisplay dpy, EGLSurface surf)
         pthread_mutex_unlock(&D.lock);
     }
     return ok;
+}
+
+/* The compositor's linux-dmabuf server plugin (webOS 7's Qt 5, QT_WAYLAND_HARDWARE_INTEGRATION=
+ * linux-dmabuf-unstable-v1) advertises the modifiers eglQueryDmaBufModifiersEXT lists, but imports
+ * the clients' buffers with no modifier attribute: as linear. A client's Mesa allocates with a
+ * tiled or compressed (AFBC) one of those Panfrost lists, and the compositor samples it as linear,
+ * so the screen shows scrambled tiles (mullet on the board). Where the driver lists linear, only
+ * linear is listed, what the import assumes; the earlier releases' wl_drm buffers are linear too.
+ */
+static EGLBoolean query_dmabuf_modifiers(EGLDisplay dpy, EGLint format, EGLint max,
+                                         EGLuint64KHR *mods, EGLBoolean *external, EGLint *num)
+{
+    static PFNEGLQUERYDMABUFMODIFIERSEXTPROC real;
+    if (!real) {
+        REAL(eglGetProcAddress);
+        real =
+            (PFNEGLQUERYDMABUFMODIFIERSEXTPROC)real_eglGetProcAddress("eglQueryDmaBufModifiersEXT");
+    }
+    EGLint n = 0;
+    if (!real || !real(dpy, format, 0, NULL, NULL, &n))
+        return EGL_FALSE;
+    EGLuint64KHR *all = n > 0 ? calloc(n, sizeof *all) : NULL;
+    EGLBoolean *ext = n > 0 ? calloc(n, sizeof *ext) : NULL;
+    int linear = -1;
+    if (all && ext && real(dpy, format, n, all, ext, &n))
+        for (int i = 0; i < n && linear < 0; i++)
+            if (all[i] == DRM_FORMAT_MOD_LINEAR)
+                linear = i;
+    EGLBoolean ok = EGL_TRUE;
+    if (linear < 0) {
+        ok = real(dpy, format, max, mods, external, num);
+    } else {
+        *num = 1;
+        if (max > 0 && mods)
+            mods[0] = DRM_FORMAT_MOD_LINEAR;
+        if (max > 0 && external)
+            external[0] = ext[linear];
+    }
+    free(all);
+    free(ext);
+    return ok;
+}
+
+EXPORT __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char *name)
+{
+    REAL(eglGetProcAddress);
+    if (name && !strcmp(name, "eglQueryDmaBufModifiersEXT"))
+        return (__eglMustCastToProperFunctionPointerType)query_dmabuf_modifiers;
+    return real_eglGetProcAddress(name);
 }
