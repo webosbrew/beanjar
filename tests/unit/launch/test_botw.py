@@ -56,7 +56,10 @@ class ParseTest(unittest.TestCase):
             self.assertIn(w, line)
         # the serial console last: /dev/console, and init's webOS console
         self.assertEqual([w for w in line if w.startswith("console=")][-1], botw.CONSOLE)
-        self.assertEqual(line[-2:], ["beanjar.netboot=192.0.2.1:/srv/x/vm", "extra=1"])
+        self.assertEqual(
+            line[-3:],
+            ["beanjar.netboot=192.0.2.1:/srv/x/vm", "beanjar.ctrl_alt_del=reboot", "extra=1"],
+        )
 
     def test_pxe_name(self):
         self.assertEqual(botw.pxe_name("22:DA:F7:AF:C4:EF"), "01-22-da-f7-af-c4-ef")
@@ -302,11 +305,12 @@ class CardTest(unittest.TestCase):
         card = botw.board_line("card:mmcblk1").split()
         self.assertNotIn("ip=dhcp", card)
         self.assertIn("panic=10", card)
-        self.assertEqual(card[-1], "beanjar.netboot=card:mmcblk1")
+        self.assertEqual(card[-2:], ["beanjar.netboot=card:mmcblk1", "beanjar.ctrl_alt_del=reboot"])
         self.assertEqual([w for w in card if w.startswith("console=")][-1], botw.CONSOLE)
         net = botw.board_line("192.0.2.1:/srv/card", loglevel=7).split()
         self.assertIn("ip=dhcp", net)
         self.assertIn("loglevel=7", net)
+        self.assertIn(botw.CTRL_ALT_DEL, net)
         conf = botw.extlinux(" ".join(card))
         self.assertIn("\tlinux /beanjar/Image\n", conf)
         self.assertIn("default beanjar\n", conf)
@@ -384,6 +388,32 @@ class CardTest(unittest.TestCase):
         self.assertTrue(botw.initramfs_has(str(p), botw.INITRAMFS_EPKFS))
         p.write_bytes(gzip.compress(b"070701...bin/sh\0"))
         self.assertFalse(botw.initramfs_has(str(p), botw.INITRAMFS_EPKFS))
+
+
+class InitCtrlAltDelTest(unittest.TestCase):
+    """init's ctrl_alt_del(): the watcher starts only for beanjar.ctrl_alt_del=reboot."""
+
+    def run_init_fn(self, words):
+        """True if init's ctrl_alt_del() started cad-watch (a stand-in that leaves a file)."""
+        init = (TOP / "guest/initramfs/rootfs/init").read_text()
+        arg = re.search(r"^arg\(\) \{.*?^\}\n", init, re.S | re.M).group(0)
+        fn = re.search(r"^ctrl_alt_del\(\) \{\n.*?^\}\n", init, re.S | re.M).group(0)
+        with tempfile.TemporaryDirectory() as d:
+            Path(f"{d}/cmdline").write_text(words + "\n")
+            Path(f"{d}/cad-watch").write_text(f"#!/bin/sh\ntouch {d}/started\n")
+            os.chmod(f"{d}/cad-watch", 0o755)
+            script = f"PATH={d}:$PATH\nCMDLINE={d}/cmdline\n{arg}{fn}ctrl_alt_del\nsleep 0.5\n"
+            subprocess.run(["sh", "-c", script], check=True, timeout=10)
+            return os.path.exists(f"{d}/started")
+
+    def test_opt_in_only(self):
+        self.assertTrue(self.run_init_fn("a=1 beanjar.ctrl_alt_del=reboot b=2"))
+        self.assertFalse(self.run_init_fn("a=1 b=2"))
+        self.assertFalse(self.run_init_fn("beanjar.ctrl_alt_del=ignore"))
+
+    def test_default_turns_the_hard_reset_off(self):
+        init = (TOP / "guest/initramfs/rootfs/init").read_text()
+        self.assertIn("echo 0 > /proc/sys/kernel/ctrl-alt-del", init)
 
 
 class InitDiskTest(unittest.TestCase):

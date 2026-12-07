@@ -1,0 +1,29 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The clean reboot Ctrl+Alt+Del asks for with beanjar.ctrl_alt_del=reboot (guest/initramfs/rootfs/init):
+# webOS's namespaces are stopped (every process outside this PID namespace: TERM, then KILL after
+# 3 s), then board-reboot ends it as webos-start does when webOS restarts the set: the file systems
+# synced and read-only, then the restart.
+me=$(readlink /proc/self/ns/pid)
+sig() {
+	for d in /proc/[0-9]*; do
+		p=${d#/proc/}
+		[ "$p" != 1 ] && [ "$(readlink $d/ns/pid 2>/dev/null)" != "$me" ] || continue
+		kill -$1 $p 2>/dev/null
+	done
+}
+echo "[init] Ctrl+Alt+Del: stopping webOS, then a clean reboot" > /dev/kmsg
+sig TERM
+n=0
+while [ $n -lt 30 ]; do
+	left=
+	for d in /proc/[0-9]*; do
+		[ "$(readlink $d/ns/pid 2>/dev/null)" != "$me" ] && left=1
+	done
+	[ -n "$left" ] || break
+	sleep 0.1; n=$((n + 1))
+done
+sig KILL
+sleep 0.3
+exec board-reboot

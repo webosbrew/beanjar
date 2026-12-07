@@ -733,7 +733,7 @@ device, which `/init` gives it (the state disk boot.conf's `NVM_EEPROM` names); 
 programmed a new one (`host/core/beanjar/board/nvm.py`). The remote's IR reaches the micom through
 `/dev/lgemu-ir`, which the initramfs's pump `virtio-ir` (`guest/initramfs/src/virtio-ir.c`) feeds from the
 `webos.ir` port. The micom's power commands end webOS's PID namespace as `reboot(2)` in it does,
-which `guest/initramfs/rootfs/bin/webos-start` turns into the VM's power-off or reset. Quick Start+'s side (docs/dev/architecture/suspend.md):
+which `guest/initramfs/rootfs/bin/webos-start` turns into the VM's power-off or reset. Ctrl+Alt+Del on a keyboard of the guest does nothing (`/init` turns the kernel's immediate restart off); `beanjar.ctrl_alt_del=reboot`, a word of the command line (`beanjar start NAME WORD`), makes it a clean reboot (`guest/initramfs/src/cad-watch.c`, `bin/ctrl-alt-del-reboot`). Quick Start+'s side (docs/dev/architecture/suspend.md):
 the micom's warm standby (`26 07`, `25 02`; active again on `25 03` or the wake), its wake line
 (QEMU virt's PL061 power button, a wakeup interrupt that ends suspend-to-idle; QMP
 `system_powerdown` presses it) and the standby state the pump reads back from `/dev/lgemu-ir` and

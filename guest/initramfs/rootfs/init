@@ -35,6 +35,9 @@
 #                       debugMode= (host/core/beanjar/runtime/qemu.py DEBUG_MODE)
 #   webos.time_scale=N  bootd's timeouts of 5 s and more times N (the launcher's TCG factor; 1,
 #                       the default, under KVM): see "bootd's fallback timers" below
+#   beanjar.ctrl_alt_del=reboot   Ctrl+Alt+Del on a keyboard of the guest reboots it cleanly (webOS
+#                       stopped, file systems synced and read-only: bin/ctrl-alt-del-reboot). Without
+#                       it the key combination does nothing (below).
 #   webos.locksample=S  sample the file locks for S s (debugging; below)
 #   <module>.<param>=V  a parameter of lgemu.ko or a SOC_MODULES module (- as _ in its name), after
 #                       boot.conf's: e.g. mstar_utopia.mbx_trace=1 (KERNEL_ARGS in the launcher)
@@ -103,6 +106,17 @@ arg() { # arg NAME DEFAULT -> value of NAME= on the kernel cmdline
 		case $w in "$1="*) echo "${w#*=}"; return;; esac
 	done
 	echo "$2"
+}
+
+# Ctrl+Alt+Del: the kernel's default is an immediate restart with nothing synced, which can damage
+# the state disks. Turned off here, the kernel signals cad_pid (PID 1, init: SIGINT) instead, and
+# PID 1 has no handler for it, so the signal is dropped: the key combination does nothing.
+echo 0 > /proc/sys/kernel/ctrl-alt-del 2>/dev/null
+# beanjar.ctrl_alt_del=reboot: src/cad-watch.c takes over as cad_pid and runs the clean reboot
+# (bin/ctrl-alt-del-reboot) when the signal comes.
+ctrl_alt_del() {
+	[ "$(arg beanjar.ctrl_alt_del "")" = reboot ] || return 0
+	cad-watch </dev/null >/dev/null 2>&1 &
 }
 
 # Find a virtio disk by the serial QEMU gave it (-device virtio-blk-pci,serial=NAME).
@@ -1086,6 +1100,7 @@ locksample() {
 	done > /run/locksample.txt 2>&1
 }
 [ -z "$(arg webos.locksample)" ] || locksample "$(arg webos.locksample)" &
+ctrl_alt_del
 if [ "$(arg webos.init 1)" = 1 ]; then
 	log "starting $INIT_SYSTEM (hostname $(cat /webos/etc/hostname 2>/dev/null))"
 	webos-start

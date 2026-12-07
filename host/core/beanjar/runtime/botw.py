@@ -43,6 +43,9 @@ KERNEL_FILES = ("Image", "initramfs.cpio.gz", "rk3399-rock-pi-4a.dtb")
 BOARD_SSHD = "dropbear"  # in the kernel directory, beside KERNEL_FILES
 CONSOLE = "console=ttyS2,1500000"
 EARLYCON = "earlycon=uart8250,mmio32,0xff1a0000"
+# Ctrl+Alt+Del on the board's keyboard: a clean reboot (guest/initramfs/rootfs/init; a guest does
+# nothing for the key combination without this word)
+CTRL_ALT_DEL = "beanjar.ctrl_alt_del=reboot"
 # what the board's plan differs in from the VM's own start (qemu.py's variables)
 PLAN_ENV = {"GUEST_KERNEL": "arm64", "USERLAND": "native", "ACCEL": "tcg", "NET_MODE": "direct"}
 MARK = "# beanjar: botw stage"
@@ -101,6 +104,7 @@ def cmdline(append, server, path, words=()):
             "loglevel=7",
             "ip=dhcp",
             f"beanjar.netboot={server}:{path}",
+            CTRL_ALT_DEL,
             *words,
         ]
     )
@@ -346,7 +350,7 @@ def board_line(netboot, words=(), loglevel=4):
     net = [] if netboot.startswith("card:") else ["ip=dhcp"]
     return " ".join(
         ["rdinit=/init", "mem_sleep_default=s2idle", "panic=10", "console=tty1", CONSOLE, EARLYCON,
-         f"loglevel={loglevel}", *net, f"beanjar.netboot={netboot}", *words]
+         f"loglevel={loglevel}", *net, f"beanjar.netboot={netboot}", CTRL_ALT_DEL, *words]
     )  # fmt: skip
 
 

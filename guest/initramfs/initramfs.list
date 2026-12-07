@@ -23,6 +23,8 @@ file /bin/webos-start ${SRC}/bin/webos-start 0755 0 0
 file /bin/webos-uevent ${SRC}/bin/webos-uevent 0755 0 0
 # the bare-metal board's restart, from its shell (init's board_shell)
 file /bin/board-reboot ${SRC}/bin/board-reboot 0755 0 0
+file /bin/ctrl-alt-del-reboot ${SRC}/bin/ctrl-alt-del-reboot 0755 0 0
+file /bin/cad-watch ${CAD_WATCH} 0755 0 0
 file /bin/beanjar-eswap ${SRC}/bin/beanjar-eswap 0755 0 0
 file /bin/firmware-prepare ${SRC}/bin/firmware-prepare 0755 0 0
 file /bin/beanjar-rotation ${SRC}/bin/beanjar-rotation 0755 0 0
