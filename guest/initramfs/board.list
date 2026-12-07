@@ -1,0 +1,8 @@
+# The bare-metal board's own part of its initramfs (rk3399_kernel; meson.build): a cpio appended to
+# the board's copy of the guest's initramfs, never in a VM's. Its files are in board/, packed as
+# initramfs.list is (meson/initramfs.py). epkfs, with rk3399_epkfs, is a segment of its own
+# (meson/epkfs-cpio.py).
+dir /bin 0755 0 0
+# a card tree's boot menu and entry (scripts/botw/card; board/bin/board-boot, src/board-card.c)
+file /bin/board-boot ${SRC}/bin/board-boot 0755 0 0
+file /bin/board-card ${BOARD_CARD} 0755 0 0

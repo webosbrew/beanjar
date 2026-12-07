@@ -31,3 +31,5 @@ option('x86_64_kernel', type: 'feature', value: 'auto',
   description: 'The experimental x86-64 guest kernel, its modules and initramfs (build/x86_64/; hardware.guest_kernel = "x86-64"), built with the build machine\'s own compiler; auto: on an x86-64 build machine, without kernel_debug')
 option('rk3399_kernel', type: 'feature', value: 'disabled',
   description: 'The bare-metal ROCK Pi 4A (RK3399) kernel: the arm64 guest kernel with guest/kernel/configs/rk3399.config over its defconfig, its device tree, its modules and initramfs (build/rk3399/), for booting the guest without QEMU (scripts/botw/stage); off by default, never with kernel_debug')
+option('rk3399_epkfs', type: 'string', value: '',
+  description: 'An epkfs Debian package for arm64 (webosbrew/epkfs\'s packaging): with rk3399_kernel, epkfs and its libraries from Debian\'s arm64 packages (apt-get download) go into the board\'s initramfs, so that a card tree boots raw EPKs (scripts/botw/card); empty: no epkfs')

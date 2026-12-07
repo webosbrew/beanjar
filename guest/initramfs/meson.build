@@ -93,7 +93,7 @@ endif
 
 # The bare-metal ROCK Pi 4A kernel's initramfs, build/rk3399/initramfs.cpio.gz (guest/kernel/meson.build,
 # rk3399_kernel): the same list, rootfs/, busybox and programs as the guest's (the same arm64), with the
-# kernel modules built against that kernel.
+# kernel modules built against that kernel, and the board's own segments after it.
 if rk3399_kernel
   initramfs_rk3399_args = initramfs_args
   foreach name, ko : rk3399_ko
@@ -110,6 +110,39 @@ if rk3399_kernel
               '--out-list', '@OUTPUT0@', '--cpio', '@OUTPUT1@', '--depfile', '@DEPFILE@',
               '--gen-init-cpio', gen_init_cpio, '--gzip', gzip] + initramfs_rk3399_args,
     build_by_default: true)
-  published += [['file', initramfs_rk3399[1].full_path(), 'rk3399/initramfs.cpio.gz']]
-  publish_depends += initramfs_rk3399
+  # the board's own programs (board.list), and epkfs with rk3399_epkfs (meson/epkfs-cpio.py): cpio
+  # segments appended to it, so the guest's own list and its initramfs stay as they are
+  board_card = custom_target('board-card',
+    input: 'src/board-card.c',
+    output: 'board-card',
+    depfile: 'board-card.d',
+    command: [arm64_cc] + arm64_cflags + ['-MD', '-MF', '@DEPFILE@', '-o', '@OUTPUT@', '@INPUT@'])
+  initramfs_board = custom_target('initramfs-board',
+    input: 'board.list',
+    output: ['initramfs-board.list', 'initramfs-board.cpio.gz'],
+    depfile: 'initramfs-board.d',
+    command: [python, initramfs_py, '--list', '@INPUT@', '--src', meson.current_source_dir() / 'board',
+              '--out-list', '@OUTPUT0@', '--cpio', '@OUTPUT1@', '--depfile', '@DEPFILE@',
+              '--gen-init-cpio', gen_init_cpio, '--gzip', gzip, '--var', 'BOARD_CARD', board_card],
+    build_by_default: true)
+  board_segments = [initramfs_rk3399[1], initramfs_board[1]]
+  if get_option('rk3399_epkfs') != ''
+    board_segments += custom_target('initramfs-epkfs',
+      output: 'initramfs-epkfs.cpio.gz',
+      depfile: 'initramfs-epkfs.d',
+      command: [python, top / 'meson' / 'epkfs-cpio.py', '--deb', get_option('rk3399_epkfs'),
+                '--cache', meson.current_build_dir() / 'epkfs-debs', '--out', '@OUTPUT@',
+                '--depfile', '@DEPFILE@', '--gen-init-cpio', gen_init_cpio, '--gzip', gzip],
+      build_by_default: true)
+  endif
+  # one gzip stream of the archives one after the other, which the kernel unpacks in order (the
+  # compressed segments merely concatenated, it unpacked the first only)
+  initramfs_rk3399_board = custom_target('initramfs-rk3399-board',
+    input: board_segments,
+    output: 'initramfs-rk3399-board.cpio.gz',
+    command: ['sh', '-c', 'gz=$1 out=$2; shift 2; "$gz" -dc "$@" | "$gz" -9n > "$out"', 'sh', gzip,
+              '@OUTPUT@', '@INPUT@'],
+    build_by_default: true)
+  published += [['file', initramfs_rk3399_board.full_path(), 'rk3399/initramfs.cpio.gz']]
+  publish_depends += initramfs_rk3399_board
 endif

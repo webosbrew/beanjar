@@ -1,0 +1,151 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+# A card tree's boot menu and the entry it boots (docs/research/boot-to-webos.md, "The card"); only
+# in the bare-metal board's initramfs. /init runs it when the directory of beanjar.netboot= (an
+# NFS directory, or the card's partition) is a card tree, as scripts/botw/card writes it:
+#
+#   TREE/epk/<name>.epk          the firmware, LG's EPK as it is
+#   TREE/beanjar/board/          dropbear, authorized_keys, hostkeys/ (the board's SSH server)
+#   TREE/beanjar/last            the entry booted last (its stem)
+#   TREE/beanjar/fw/<stem>/      an entry: what scripts/botw/stage puts into an NFS directory,
+#                                but the EPK's paks and the state disks
+#     epk                        the name of its EPK in TREE/epk
+#     title                      its line in the menu
+#     cmdline                    its kernel command line words (webos.serial=, webos.ethaddr=, ...)
+#     paks.conf                  "SERIAL PAK SIZE": a disk that is the EPK's pak PAK, of SIZE bytes
+#     state.conf                 "SERIAL SIZE": a state disk, made on the first boot of the entry
+#     seed/SERIAL                its first bytes (the EEPROM, the partition map)
+#     state/SERIAL               the state disks, kept across boots
+#     disks/, disks.conf, host/, vm/, out/, board/remote-keys   as in the NFS directory
+#
+#   board-boot list TREE         "STEM ok|missing TITLE" for each entry, in the menu's order
+#   board-boot boot TREE DIR     the menu; then DIR (empty) as /init expects an NFS directory:
+#                                disks/<serial> for every disk (bind mounts of the entry's disks,
+#                                the EPK's paks read in place by epkfs, and the state disks),
+#                                disks.conf, host/, vm/, out/ and board/; /run/board-cmdline is
+#                                /proc/cmdline with the entry's words
+#
+# The menu (board-card menu) is shown on every console= of the kernel's command line and boots the
+# last entry after beanjar.menu_timeout= seconds (default 5).
+set -u
+EPKFS_ROOT=${BOARD_EPKFS_ROOT:-/opt/epkfs}  # (another only for a test on a PC)
+
+log() { echo "[board-boot] $*" > /dev/kmsg 2>/dev/null; echo "[board-boot] $*"; }
+
+entries() { # entries TREE: the entry directories, sorted
+	for d in "$1"/beanjar/fw/*/; do
+		[ -f "$d/epk" ] && echo "${d%/}"
+	done
+}
+
+list() {
+	for d in $(entries "$1"); do
+		stem=${d##*/}
+		epk=$(head -n 1 "$d/epk")
+		t=$(head -n 1 "$d/title" 2>/dev/null)
+		[ -n "$t" ] || t=$stem
+		if [ -n "$epk" ] && [ -f "$1/epk/$epk" ]; then s=ok; else s=missing; fi
+		echo "$stem $s $t"
+	done
+}
+
+arg() { # arg NAME DEFAULT
+	for w in $(cat /proc/cmdline); do
+		case $w in "$1="*) echo "${w#*=}"; return;; esac
+	done
+	echo "$2"
+}
+
+bind_file() { # bind_file SRC DST: an empty file DST with SRC bound onto it
+	: > "$2" && mount --bind "$1" "$2"
+}
+
+boot() {
+	tree=$1 out=$2
+	# a board without a battery starts at 1970: never earlier than the last boot's choice
+	if [ -f "$tree/beanjar/last" ]; then
+		t=$(stat -c %Y "$tree/beanjar/last")
+		[ "$t" -le "$(date +%s)" ] || date -s "@$t" >/dev/null
+	fi
+	set --
+	n=0 def=1 last=$(cat "$tree/beanjar/last" 2>/dev/null)
+	list "$tree" > /run/board-entries
+	while read -r stem s t; do
+		n=$((n + 1))
+		[ "$stem" != "$last" ] || def=$n
+		if [ "$s" = ok ]; then set -- "$@" "$t"; else set -- "$@" "!$t"; fi
+	done < /run/board-entries
+	[ $n -gt 0 ] || { log "no entry in $tree/beanjar/fw"; return 1; }
+	ttys=
+	for w in $(cat /proc/cmdline); do
+		case $w in console=*) c=${w#console=}; c=${c%%,*}; [ -c "/dev/$c" ] && ttys="$ttys --tty /dev/$c" ;; esac
+	done
+	# the kernel's messages would scroll the menu away: quiet while it shows
+	level=$(cut -f1 /proc/sys/kernel/printk)
+	dmesg -n 1
+	choice=$(board-card menu --timeout "$(arg beanjar.menu_timeout 5)" --default $def $ttys -- "$@")
+	rc=$?
+	dmesg -n "$level"
+	[ $rc -eq 0 ] || { log "no entry to boot"; return 1; }
+	stem=$(sed -n "${choice}p" /run/board-entries | cut -d' ' -f1)
+	e=$tree/beanjar/fw/$stem
+	log "booting $stem"
+	echo "$stem" > "$tree/beanjar/last.tmp" && mv "$tree/beanjar/last.tmp" "$tree/beanjar/last"
+
+	# the EPK, its paks as files (epkfs: decrypted as they are read, nothing extracted)
+	epk=$tree/epk/$(head -n 1 "$e/epk")
+	mkdir -p /run/epk
+	[ -x $EPKFS_ROOT/bin/epkfs ] || { log "no epkfs in this initramfs (rk3399_epkfs)"; return 1; }
+	$EPKFS_ROOT/lib/ld-linux-aarch64.so.1 --library-path $EPKFS_ROOT/lib $EPKFS_ROOT/bin/epkfs \
+		--keys $EPKFS_ROOT/AES.key --no-expand "$epk" /run/epk -o ro ||
+		{ log "epkfs: cannot mount $epk"; return 1; }
+	log "epkfs: $epk at /run/epk"
+
+	mount -t tmpfs -o mode=755 board-entry "$out" || return 1
+	mkdir -p "$out/disks" "$out/board" "$e/state" "$e/out"
+	while read -r serial pak size; do
+		[ -n "$serial" ] || continue
+		f=/run/epk/$pak
+		[ -f "$f" ] || { log "$epk has no $pak"; return 1; }
+		[ "$(stat -c %s "$f")" = "$size" ] ||
+			{ log "$pak is $(stat -c %s "$f") bytes, the entry's is $size: not the EPK it was made for"; return 1; }
+		bind_file "$f" "$out/disks/$serial" || return 1
+	done < "$e/paks.conf"
+	for f in "$e"/disks/*; do
+		[ -f "$f" ] || continue
+		bind_file "$f" "$out/disks/${f##*/}" || return 1
+	done
+	made=
+	while read -r serial size; do
+		[ -n "$serial" ] || continue
+		if [ ! -f "$e/state/$serial" ]; then
+			seed=
+			[ ! -f "$e/seed/$serial" ] || seed=$e/seed/$serial
+			board-card state "$size" "$e/state/$serial" $seed || return 1
+			made="$made $serial"
+		fi
+		bind_file "$e/state/$serial" "$out/disks/$serial" || return 1
+	done < "$e/state.conf"
+	[ -z "$made" ] || log "state: made$made"
+	cp "$e/disks.conf" "$out/disks.conf"
+	for d in host vm out; do
+		mkdir -p "$out/$d" && mount --bind "$e/$d" "$out/$d" || return 1
+	done
+	# the board's SSH server is the tree's (one for every entry), the remote's keys the entry's
+	b=$tree/beanjar/board
+	for f in dropbear authorized_keys; do
+		[ ! -f "$b/$f" ] || cp "$b/$f" "$out/board/$f"
+	done
+	[ ! -f "$e/board/remote-keys" ] || cp "$e/board/remote-keys" "$out/board/remote-keys"
+	if [ -d "$b" ]; then
+		mkdir -p "$b/hostkeys" "$out/board/hostkeys" && mount --bind "$b/hostkeys" "$out/board/hostkeys"
+	fi
+	echo "$(cat /proc/cmdline) $(cat "$e/cmdline" 2>/dev/null)" | tr -s ' ' > /run/board-cmdline
+}
+
+case ${1:-} in
+list) [ $# -eq 2 ] && list "$2" ;;
+boot) [ $# -eq 3 ] && boot "$2" "$3" ;;
+*) echo "usage: board-boot list TREE | board-boot boot TREE DIR" >&2; exit 2 ;;
+esac

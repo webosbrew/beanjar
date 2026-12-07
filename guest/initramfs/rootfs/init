@@ -45,6 +45,11 @@
 #                       console is the kernel's last console=. Without it, nothing of this runs.
 #                       beanjar.netboot=9p:TAG takes the directory from the 9p share TAG instead
 #                       (tests/botw: the same under QEMU, without an NFS server).
+#                       beanjar.netboot=card:DISK takes it from the first partition of the board's
+#                       DISK (mmcblk1, the SD card) that holds a card tree, with no network.
+#                       A card tree (scripts/botw/card; the directory has beanjar/fw/) is not
+#                       booted as it is: the board's menu (board-boot, only in the board's
+#                       initramfs) picks one of its entries and makes the directory from it.
 
 /bin/busybox --install -s /bin
 export PATH=/bin:/sbin
@@ -72,6 +77,17 @@ done
 log() { echo "[init] $*" > /dev/kmsg; echo "[init] $*"; }
 fail() { # fail MESSAGE: stop here with the debug shell on the console, forever
 	log "$*"
+	# a board (beanjar.netboot=, not the 9p test) may have nobody at its console: its SSH server
+	# where it can start (board_shell, below), else a restart in 2 minutes
+	case ${NETBOOT:-} in ''|9p:*) ;; *)
+		board_shell 2>/dev/null
+		n=0
+		until [ -s /run/board-sshd.pid ] || [ $n -ge 20 ]; do sleep 0.1; n=$((n + 1)); done
+		if [ ! -s /run/board-sshd.pid ]; then
+			log "stopped on a board without its SSH server: restarting in 120 s"
+			(sleep 120; board-reboot) </dev/null >/dev/null 2>&1 &
+		fi ;;
+	esac
 	log "stopped: the debug shell follows"
 	while true; do
 		setsid cttyhack sh -l
@@ -79,8 +95,11 @@ fail() { # fail MESSAGE: stop here with the debug shell on the console, forever
 	done
 }
 
+# The kernel command line as init reads it: /proc/cmdline, but on a card tree's entry
+# (beanjar.netboot=, board-boot) that and the entry's own words, /run/board-cmdline.
+CMDLINE=/proc/cmdline
 arg() { # arg NAME DEFAULT -> value of NAME= on the kernel cmdline
-	for w in $(cat /proc/cmdline); do
+	for w in $(cat $CMDLINE); do
 		case $w in "$1="*) echo "${w#*=}"; return;; esac
 	done
 	echo "$2"
@@ -118,6 +137,14 @@ disk() {
 # network already (ip=dhcp). The clock, which a board without a battery starts at 1970, is set from
 # the server's: the time it gives a file touched there. ---
 NETBOOT=$(arg beanjar.netboot "")
+# A board (not the 9p test under QEMU) arms its hardware watchdog first and feeds it from here on
+# (board-card, only in the board's initramfs): a kernel that hangs resets the board.
+case $NETBOOT in ''|9p:*) ;; *)
+	if [ -c /dev/watchdog ] && [ -x /bin/board-card ]; then
+		board-card watchdog /dev/watchdog 60 >/dev/null 2>/run/watchdog.log &
+		log "board: watchdog armed (log /run/watchdog.log)"
+	fi ;;
+esac
 netboot() {
 	mkdir -p /run/netboot
 	n=0
@@ -126,6 +153,20 @@ netboot() {
 	9p:*)
 		mount -t 9p -o trans=virtio,version=9p2000.L,msize=1048576 "${NETBOOT#9p:}" /run/netboot ||
 			fail "netboot: no 9p share ${NETBOOT#9p:}" ;;
+	card:*)
+		# the card's partitions, once the card has been probed; the first that holds a card tree
+		d=${NETBOOT#card:}
+		modprobe -q dw_mmc-rockchip || log "netboot: no SD card host driver (dw_mmc-rockchip)"
+		until [ -e "/sys/block/$d" ] || [ $n -ge 50 ]; do sleep 0.2; n=$((n + 1)); done
+		for p in /sys/block/"$d"/"$d"*; do
+			[ -e "$p/partition" ] || continue
+			mount -t ext4 -o noatime "/dev/${p##*/}" /run/netboot 2>/dev/null || continue
+			[ -d /run/netboot/beanjar/fw ] && { log "netboot: /dev/${p##*/} at /run/netboot"; break; }
+			umount /run/netboot
+		done
+		[ -d /run/netboot/beanjar/fw ] || fail "netboot: no card tree on $d (scripts/botw/card)"
+		# no ip= on a card's line: the NIC is up, without an address, for webOS's macvlan
+		board-card up eth0 2>/dev/null ;;
 	*)
 		until mount -t nfs -o "vers=3,proto=tcp,nolock,addr=${NETBOOT%%:*}" "$NETBOOT" /run/netboot 2>/run/netboot.err; do
 			n=$((n + 1))
@@ -134,6 +175,16 @@ netboot() {
 		done ;;
 	esac
 	log "netboot: $NETBOOT mounted at /run/netboot"
+	# a card tree: the menu's entry, made into the directory this reads (board-boot)
+	if [ -d /run/netboot/beanjar/fw ]; then
+		mkdir -p /run/tree
+		mount --move /run/netboot /run/tree || fail "netboot: cannot move the card tree"
+		# the board's SSH server from the tree's, before anything of the entry can stop the boot
+		case $NETBOOT in 9p:*) ;; *) board_shell /run/tree/beanjar/board ;; esac
+		[ -x /bin/board-boot ] || fail "netboot: a card tree needs the board's initramfs (board-boot)"
+		board-boot boot /run/tree /run/netboot || fail "netboot: no entry of the card tree booted"
+		CMDLINE=/run/board-cmdline
+	fi
 	if touch /run/netboot/out/.clock 2>/dev/null; then
 		date -s "@$(stat -c %Y /run/netboot/out/.clock)" >/dev/null && log "netboot: clock set from the server: $(date)"
 	fi
@@ -156,16 +207,18 @@ netboot() {
 	done
 	log "netboot: disks $(ls /run/netboot/disks | tr '\n' ' ')"
 }
-[ -z "$NETBOOT" ] || netboot
 
 # --- the board shell, on a netboot from an NFS server only (never under QEMU, nor in the 9p test
 # form, where the initial namespace is webOS's network too): PATH/board/dropbear (static, key-only;
 # scripts/botw/stage puts it there) as root's SSH server in the initial namespaces, on port 22 of
 # the board's own address (webOS has its own network namespace, bin/webos-start), accepting the keys
 # of PATH/board/authorized_keys. Its host keys are made at the first login into PATH/board/hostkeys
-# and kept. From it: `webos-enter` (webOS's namespaces, its network included), `board-reboot`. ---
+# and kept. From it: `webos-enter` (webOS's namespaces, its network included), `board-reboot`.
+# board_shell DIR takes them from DIR instead (a card tree's, before its entry is booted); once
+# started, it is not started again. ---
 board_shell() {
-	b=/run/netboot/board
+	b=${1:-/run/netboot/board}
+	[ ! -s /run/board-sshd.pid ] || return 0
 	if [ ! -f "$b/dropbear" ] || [ ! -s "$b/authorized_keys" ]; then
 		log "board shell: no $b/dropbear or authorized_keys"
 		return
@@ -184,6 +237,7 @@ board_shell() {
 		log "board shell: dropbear failed: $(cat /run/board-sshd.log)"
 	fi
 }
+[ -z "$NETBOOT" ] || netboot
 case $NETBOOT in ''|9p:*) ;; *) board_shell ;; esac
 # A board's GPU driver, a module of its kernel (guest/kernel/configs/rk3399.config: Panfrost), loaded
 # before webOS: its render node is what Mesa renders with on the display controller's card (kmsro).
@@ -276,7 +330,7 @@ MODULE_PARAMS_lgemu="${MODULE_PARAMS_lgemu:-} emmc_seed=$(arg webos.serial "")$(
 for m in lgemu media-pool $SOC_MODULES; do
 	eval "params=\${MODULE_PARAMS_$(echo "$m" | tr - _):-}"
 	# and the cmdline's <module>.<param>=<value> words (- as _), as modprobe passes them
-	for w in $(cat /proc/cmdline); do
+	for w in $(cat $CMDLINE); do
 		case $w in "$(echo "$m" | tr - _)."*=*) params="$params ${w#*.}";; esac
 	done
 	if insmod "/lib/modules/$m.ko" $params 2>/run/insmod.err; then
@@ -525,6 +579,11 @@ if [ ! -e /webos/etc/device_table ] && [ -d /webos/dev/lg ]; then
 	mkdir -p $packed_lg && cp -a /webos/dev/lg $packed_lg/
 fi
 mount -t devtmpfs devtmpfs /webos/dev
+# the board's card (beanjar.netboot=card:DISK) is not a disk of the TV's: its nodes go (from the one
+# devtmpfs; the card stays mounted where init needs it)
+case $NETBOOT in card:*)
+	rm -f "/webos/dev/${NETBOOT#card:}" "/webos/dev/${NETBOOT#card:}"p* ;;
+esac
 if [ -n "$packed_lg" ]; then
 	mkdir -p /webos/dev/lg
 	n=0
@@ -551,7 +610,7 @@ if [ -c /dev/hvc0 ]; then
 elif [ -n "$NETBOOT" ]; then
 	# without QEMU there is one serial port: the kernel's last console= (ttyS2 on the ROCK Pi 4),
 	# which the debug shell shares
-	for w in $(cat /proc/cmdline); do
+	for w in $(cat $CMDLINE); do
 		case $w in console=*) c=${w#console=}; c=${c%%,*} ;; esac
 	done
 	if [ -c "/dev/$c" ]; then
@@ -896,7 +955,7 @@ serial=$(arg webos.serial "")
 # The VM's debug_mode (the launcher validated it) replaces board.cmdline's debugMode=; one stays.
 debugmode=$(arg webos.debugmode "")
 [ -z "$debugmode" ] || board=$(echo " $board" | sed -E "s/ debugMode=[^ ]*/ debugMode=$debugmode/")
-echo "$(cat /proc/cmdline) $board" | tr -s ' ' > /run/cmdline
+echo "$(cat $CMDLINE) $board" | tr -s ' ' > /run/cmdline
 log "board: $(grep -o ' ethaddr=[^ ]*' /run/cmdline | tail -n 1) $(grep -o 'serialNum=[^ ]*' /run/cmdline)"
 
 # --- start the firmware's init in its own namespaces (see /bin/webos-start) ---
