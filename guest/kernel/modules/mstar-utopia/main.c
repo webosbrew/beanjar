@@ -196,6 +196,17 @@ static int __init mstar_utopia_init(void)
             continue;
         /* one that cannot have its number is left out, not the whole part */
         err = lgemu_cdev_add(&c->cdev, c->major, 0, 1, c->name, c->fops);
+        /* a major a bare-metal board's own driver took (the RK3399's watchdog has 247): a dynamic
+         * one with the node made here, which the firmware's makedevs then finds in place */
+        if (err == -EBUSY && c->major) {
+            err = lgemu_cdev_add(&c->cdev, 0, 0, 1, c->name, c->fops);
+            if (!err) {
+                pr_warn("%s: major %u is taken: %u, node made\n", c->name, c->major,
+                        MAJOR(c->cdev.dev));
+                device_create(mstar_class, NULL, c->cdev.dev, NULL, "%s", c->name);
+                continue;
+            }
+        }
         if (err) {
             if (err == -EBUSY)
                 pr_warn("%s: major %u is taken\n", c->name, c->major);

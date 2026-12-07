@@ -1,0 +1,32 @@
+gpio: rockchip: the banks take dynamic bases
+
+LG's firmwares drive their SoC's GPIO lines through /sys/class/gpio by the
+numbers of their own pin tables, which the vendor module serves with a chip at
+base 0 (patch 0021). On a bare-metal RK3399 board (guest/kernel/configs/rk3399.config)
+the SoC's five banks took bases 0 to 159 from their pin numbers, so MStar's chip
+(0 to 178) overlapped them and could not register. The banks now take dynamic
+bases (1024 on); their pin ranges keep the pin numbers, and the board's own
+users reach the lines through the device tree, never by number. The virt
+kernels have no Rockchip GPIO; nothing changes there.
+
+--- a/drivers/gpio/gpio-rockchip.c
++++ b/drivers/gpio/gpio-rockchip.c
+@@ -582,7 +582,8 @@
+ 	bank->gpio_chip = rockchip_gpiolib_chip;
+ 
+ 	gc = &bank->gpio_chip;
+-	gc->base = bank->pin_base;
++	/* a dynamic base: the low numbers are LG's pin tables' (patch 0021) */
++	gc->base = -1;
+ 	gc->ngpio = bank->nr_pins;
+ 	gc->label = bank->name;
+ 	gc->parent = bank->dev;
+@@ -617,7 +618,7 @@
+ 			return -ENODEV;
+ 
+ 		ret = gpiochip_add_pin_range(gc, dev_name(pctldev->dev), 0,
+-					     gc->base, gc->ngpio);
++					     bank->pin_base, gc->ngpio);
+ 		if (ret) {
+ 			dev_err(bank->dev, "Failed to add pin range\n");
+ 			goto fail;
