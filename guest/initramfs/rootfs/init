@@ -368,6 +368,10 @@ case $NETBOOT in ''|9p:*) ;; *)
 	[ -z "$BOARD_I2C_MAP" ] || log "board: lgemu's I2C buses$BOARD_I2C_MAP as i2c-N+$BOARD_I2C_SHIFT"
 	;;
 esac
+# a board's HDMI sound card before lgemu.ko, as card 0 (board/bin/board-media)
+case $NETBOOT in ''|9p:*) ;; *)
+	[ ! -x /bin/board-media ] || board-media hdmi-sound >> /run/board-media.log 2>&1 || : ;;
+esac
 for m in lgemu media-pool $SOC_MODULES; do
 	eval "params=\${MODULE_PARAMS_$(echo "$m" | tr - _):-}"
 	# and the cmdline's <module>.<param>=<value> words (- as _), as modprobe passes them
@@ -1101,7 +1105,7 @@ case $NETBOOT in ''|9p:*) ;; *)
 	# video and sound: the decoders, the sound cards, the media ports and the media helper
 	# (board/bin/board-media, only in the board's initramfs)
 	if [ -x /bin/board-media ]; then
-		board-media start > /run/board-media.log 2>&1 || log "board media failed: see /run/board-media.log"
+		board-media start >> /run/board-media.log 2>&1 || log "board media failed: see /run/board-media.log"
 	fi ;;
 esac
 # the master volume and speaker mute the firmware sets, lgemu.ko to the webos.sound port, which the

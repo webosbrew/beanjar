@@ -6,7 +6,9 @@
 #
 #   - the stateless video decoders (rkvdec: H.264, VP9; Hantro: MPEG-2, VP8), which FFmpeg's V4L2
 #     request hwaccels drive in the media helper;
-#   - the sound cards, HDMI's first so that it is card 0 (the ES8316's on the 3.5 mm jack after it);
+#   - the sound cards: HDMI's (board-media hdmi-sound, run by /init before it loads lgemu.ko) is
+#     card 0, as a VM's virtio-sound card is, so that lgemu's microphone (LGSIC, where the model has
+#     one) is card 1, where LG's libaec-fe opens it; the ES8316's on the 3.5 mm jack after them;
 #   - portpair.ko: /dev/lg/webos.media.<n> and /dev/lg/webos.video, the ports webOS's media sinks
 #     and scaler HAL write, as a VM's virtio ports are, with the helper's ends in /dev/portpair;
 #   - the media helper (/opt/media-helper, the VM host's program built for arm64), on those ends,
@@ -16,24 +18,30 @@
 #     kernel has neither seccomp nor Landlock, which its sandbox needs, and is kept so (webOS on
 #     it runs as in a VM). Logs: /run/media-helper.log, /run/media-decode.log.
 #
+#   board-media hdmi-sound
 #   board-media start
 log() { echo "[board-media] $*" > /dev/kmsg; echo "[board-media] $*"; }
 case ${1:-} in
+hdmi-sound)
+	# HDMI's card (simple-audio-card on I2S2 and dw-hdmi's hdmi-codec). Nothing loads modules by
+	# their aliases here (no udev): the codec of each is named.
+	for m in snd-soc-rockchip-i2s dw-hdmi-i2s-audio snd-soc-hdmi-codec snd-soc-simple-card; do
+		modprobe -q "$m" 2>/dev/null || log "sound: $m not loaded"
+	done
+	n=0
+	until [ -e /proc/asound/card0 ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
+	hdmi=$(cat /proc/asound/card0/id 2>/dev/null)
+	[ "$hdmi" = hdmisound ] && log "sound: HDMI is card 0" || log "sound: card 0 is \"$hdmi\", not HDMI's"
+	exit 0 ;;
 start) ;;
-*) echo "usage: board-media start" >&2; exit 2 ;;
+*) echo "usage: board-media hdmi-sound | start" >&2; exit 2 ;;
 esac
 for m in rockchip-vdec hantro-vpu; do
 	modprobe -q "$m" 2>/dev/null && log "decoder $m loaded" || log "decoder $m: not loaded"
 done
-# HDMI's card (simple-audio-card on I2S2 and dw-hdmi's hdmi-codec) first, as card 0, then the
-# jack's. Nothing loads modules by their aliases here (no udev): the codec of each is named.
-for m in snd-soc-rockchip-i2s dw-hdmi-i2s-audio snd-soc-hdmi-codec snd-soc-simple-card; do
-	modprobe -q "$m" 2>/dev/null || log "sound: $m not loaded"
-done
-n=0
-until [ -e /proc/asound/card0 ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
+# HDMI's card is card 0 since /init's board-media hdmi-sound; the jack's after lgemu's
 hdmi=$(cat /proc/asound/card0/id 2>/dev/null)
-[ "$hdmi" = hdmisound ] && log "sound: HDMI is card 0" || log "sound: card 0 is \"$hdmi\", not HDMI's"
+[ "$hdmi" = hdmisound ] || log "sound: card 0 is \"$hdmi\", not HDMI's"
 for m in snd-soc-es8316 snd-soc-audio-graph-card; do
 	modprobe -q "$m" 2>/dev/null || log "sound: $m not loaded"
 done
