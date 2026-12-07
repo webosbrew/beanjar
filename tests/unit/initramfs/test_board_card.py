@@ -85,6 +85,16 @@ def test_number_boots_at_once(board_card):
     assert "Booting 2: B" in screen
 
 
+def test_more_than_nine_entries(board_card):
+    # the tenth and later have no digit but are listed, the default among them, and boot
+    names = [f"E{i}" for i in range(1, 15)]
+    rc, out, screen = menu(board_card, *names, timeout=1, default=12)
+    assert (rc, out) == (0, "12")
+    assert "E14" in screen and ">    E12" in screen and "Booting 12 in" in screen
+    rc, out, _ = menu(board_card, *names, keys=b"\033[A\033[A\r", timeout=30)
+    assert (rc, out) == (0, "13")
+
+
 def test_missing_is_not_chosen(board_card):
     # its number does nothing (and stops the countdown); Enter boots the entry marked
     rc, out, screen = menu(board_card, "!A", "B", keys=b"1\r", timeout=30, default=1)

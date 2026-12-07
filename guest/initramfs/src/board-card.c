@@ -8,7 +8,8 @@
  *       shows the numbered ENTRYs on every DEV (the consoles: HDMI's tty1 and the serial port) and
  *       prints the number of the one chosen (1-based) on stdout. An ENTRY starting with '!' is
  *       shown as missing and cannot be chosen. Up and Down (or k and j) move, Enter boots the
- *       entry marked, a digit boots that entry at once; entry N (default 1, else the first that can
+ *       entry marked, a digit boots that entry at once (entries 1 to 9; those after the ninth
+ *       are reached with Up and Down only); entry N (default 1, else the first that can
  *       be chosen) boots after S seconds (default 5) unless a key was pressed. Exit 1 when no entry
  *       can be chosen.
  *   board-card state SIZE FILE [SEED]
@@ -43,7 +44,7 @@
 #include <linux/watchdog.h>
 
 #define MAX_TTYS    4
-#define MAX_ENTRIES 9 /* one digit each */
+#define MAX_ENTRIES 32 /* a digit each for the first nine */
 
 struct tty {
     int fd;
@@ -91,12 +92,15 @@ static void draw(int fd, int mark, int left)
 {
     say(fd, "\033[0m\033[H\033[2J\r\n  Beanjar: choose a firmware\r\n\r\n");
     for (int i = 0; i < nentries; i++) {
+        char num[4] = "  ";
+        if (i < 9)
+            snprintf(num, sizeof num, " %d", i + 1);
         if (missing(i))
-            say(fd, "     %d  %s  (missing)\r\n", i + 1, title(i));
+            say(fd, "    %s  %s  (missing)\r\n", num, title(i));
         else if (i == mark)
-            say(fd, "  \033[7m > %d  %s \033[0m\r\n", i + 1, title(i));
+            say(fd, "  \033[7m >%s  %s \033[0m\r\n", num, title(i));
         else
-            say(fd, "     %d  %s\r\n", i + 1, title(i));
+            say(fd, "    %s  %s\r\n", num, title(i));
     }
     say(fd, "\r\n  Up and Down, then Enter, or the entry's number.\r\n");
     if (left >= 0)
