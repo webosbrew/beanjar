@@ -1104,9 +1104,6 @@ fi
 virtio-ir > /run/virtio-ir.log 2>&1 || log "IR pump failed: see /run/virtio-ir.log"
 # the antenna, the webos.tuner port <-> dtv_soc.ko where the board has it (guest/initramfs/src/virtio-tuner.c)
 virtio-tuner > /run/virtio-tuner.log 2>&1 || log "tuner pump failed: see /run/virtio-tuner.log"
-# the scaler's video windows where a driver of ours has them (mstar-utopia.ko's XC), lgemu.ko to
-# the webos.video port (guest/initramfs/src/virtio-video.c)
-virtio-video > /run/virtio-video.log 2>&1 || log "video window pump failed: see /run/virtio-video.log"
 fi
 # a bare-metal board (beanjar.netboot=SERVER:PATH), which has no webos.ir port: the remote's keys of
 # its USB keyboards (Super, Home, Escape, the volume) to the micom model as the viewer sends a PC
@@ -1120,6 +1117,11 @@ case $NETBOOT in ''|9p:*) ;; *)
 		board-media start >> /run/board-media.log 2>&1 || log "board media failed: see /run/board-media.log"
 	fi ;;
 esac
+# the scaler's video windows where a driver of ours has them (mstar-utopia.ko's XC), lgemu.ko to
+# the webos.video port (guest/initramfs/src/virtio-video.c); after board-media, which makes a
+# board's port (portpair.ko)
+[ "$INIT_SYSTEM" = sysvinit ] || \
+	virtio-video > /run/virtio-video.log 2>&1 || log "video window pump failed: see /run/virtio-video.log"
 # the master volume and speaker mute the firmware sets, lgemu.ko to the webos.sound port, which the
 # player applies to the guest's sound and the media audio (guest/initramfs/src/virtio-sound.c)
 virtio-sound > /run/virtio-sound.log 2>&1 || log "sound pump failed: see /run/virtio-sound.log"
