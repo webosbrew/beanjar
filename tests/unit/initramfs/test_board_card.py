@@ -17,6 +17,7 @@ import pytest
 TOP = Path(__file__).resolve().parents[3]
 SOURCE = TOP / "guest/initramfs/src/board-card.c"
 BOARD_BOOT = TOP / "guest/initramfs/board/bin/board-boot"
+BOARD_MEDIA = TOP / "guest/initramfs/board/bin/board-media"
 CFLAGS = ["-std=gnu11", "-Wall", "-Wextra", "-Werror"]
 
 
@@ -151,7 +152,12 @@ def test_board_boot_list(tmp_path):
 
 @pytest.mark.parametrize(
     "script",
-    ["guest/initramfs/rootfs/init", "guest/initramfs/rootfs/bin/webos-start", str(BOARD_BOOT)],
+    [
+        "guest/initramfs/rootfs/init",
+        "guest/initramfs/rootfs/bin/webos-start",
+        str(BOARD_BOOT),
+        str(BOARD_MEDIA),
+    ],
 )
 def test_scripts_parse(script):
     # a syntax error in /init ends PID 1: the kernel panics, on a board with nobody to restart it
@@ -161,7 +167,12 @@ def test_scripts_parse(script):
 
 @pytest.mark.parametrize(
     "script",
-    ["guest/initramfs/rootfs/init", "guest/initramfs/rootfs/bin/webos-start", str(BOARD_BOOT)],
+    [
+        "guest/initramfs/rootfs/init",
+        "guest/initramfs/rootfs/bin/webos-start",
+        str(BOARD_BOOT),
+        str(BOARD_MEDIA),
+    ],
 )
 def test_no_command_builtin(script):
     # the initramfs busybox's ash has no `command` (guest/initramfs/busybox/configs)

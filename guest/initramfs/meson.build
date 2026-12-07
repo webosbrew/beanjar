@@ -98,7 +98,7 @@ endif
 if rk3399_kernel
   initramfs_rk3399_args = initramfs_args
   foreach name, ko : rk3399_ko
-    if name != 'lgfs'   # in KERNEL_MODULES' extra/
+    if name not in ['lgfs', 'portpair']   # in KERNEL_MODULES' extra/; the board's list's
       initramfs_rk3399_args += ['--var', name.to_upper().replace('-', '_') + '_KO', ko]
     endif
   endforeach
@@ -124,9 +124,39 @@ if rk3399_kernel
     depfile: 'initramfs-board.d',
     command: [python, initramfs_py, '--list', '@INPUT@', '--src', meson.current_source_dir() / 'board',
               '--out-list', '@OUTPUT0@', '--cpio', '@OUTPUT1@', '--depfile', '@DEPFILE@',
-              '--gen-init-cpio', gen_init_cpio, '--gzip', gzip, '--var', 'BOARD_CARD', board_card],
+              '--gen-init-cpio', gen_init_cpio, '--gzip', gzip, '--var', 'BOARD_CARD', board_card,
+              '--var', 'PORTPAIR_KO', rk3399_ko['portpair']],
     build_by_default: true)
-  board_segments = [initramfs_rk3399[1], initramfs_board[1]]
+  # The media helper (host/helpers/media-helper) for the board: the VM host's program, built for
+  # arm64 against beanjar-vendor's arm64 ffmpeg-helper (packaging/vendor.toml), the FFmpeg the arm64
+  # hosts' helper loads, with its library closure in a segment of its own (meson/media-helper-cpio.py)
+  helper_ffmpeg = run_command(python, top / 'meson' / 'vendor.py', 'tree', 'arm64', 'ffmpeg-helper',
+                              check: true).stdout().strip()
+  helper_sources = [top / 'host/helpers/media-helper/media-helper.c', top / 'host/media/ipc.c',
+                    top / 'host/media/ivserver.c', top / 'host/media/sandbox.c']
+  foreach s : fs.read(top / 'host/media/decode/sources.txt').split(' ')
+    if s.strip() != ''
+      helper_sources += top / 'host/media/decode' / s.strip()
+    endif
+  endforeach
+  board_media_helper = custom_target('media-helper-rk3399',
+    output: 'media-helper-rk3399',
+    depfile: 'media-helper-rk3399.d',
+    command: [arm64_cc, '-std=gnu11', '-O2', '-g0', '-Wall', '-Wextra', '-Werror', '-pthread',
+              '-I' + helper_ffmpeg / 'include', '-MD', '-MF', '@DEPFILE@', '-o', '@OUTPUT@'] +
+             helper_sources +
+             ['-L' + helper_ffmpeg / 'lib', '-lavcodec', '-lavutil', '-lswresample', '-lm'])
+  board_segments_media = [custom_target('initramfs-media-helper',
+    output: 'initramfs-media-helper.cpio.gz',
+    depfile: 'initramfs-media-helper.d',
+    command: [python, top / 'meson' / 'media-helper-cpio.py', '--program', board_media_helper,
+              '--ffmpeg', helper_ffmpeg, '--cache', meson.current_build_dir() / 'media-helper-debs',
+              '--package', 'libdav1d7', '--package', 'libva2', '--package', 'libva-drm2',
+              '--package', 'libudev1', '--package', 'libdrm2',
+              '--out', '@OUTPUT@', '--depfile', '@DEPFILE@', '--gen-init-cpio', gen_init_cpio,
+              '--gzip', gzip],
+    build_by_default: true)]
+  board_segments = [initramfs_rk3399[1], initramfs_board[1]] + board_segments_media
   if get_option('rk3399_epkfs') != ''
     board_segments += custom_target('initramfs-epkfs',
       output: 'initramfs-epkfs.cpio.gz',

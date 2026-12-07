@@ -5,10 +5,14 @@
 # card). Without a playback device (AUDIO=off, the x86 TCG launcher) that sink cannot load and
 # pulseaudio would exit and respawn, so the pre-start stops the job instead. The firmware's
 # device_table creates /dev/snd/pcmC0D6p even without a card; sysfs reflects the kernel PCM.
+# A bare-metal board's card has its PCM at hw:0,0, and the board's /etc/asound.conf (the stock one
+# with guest/initramfs/board/etc/asound-board.conf after it, marked beanjar-board-sound) opens
+# that for hw:0,6.
 start on init-boot-done
 
 pre-start script
-	if [ ! -e /sys/class/sound/pcmC0D6p ]; then
+	if [ ! -e /sys/class/sound/pcmC0D6p ] &&
+	   ! { [ -e /sys/class/sound/pcmC0D0p ] && grep -qs beanjar-board-sound /etc/asound.conf; }; then
 		echo "pulseaudio: no kernel PCM hw:0,6, not started"
 		stop; exit 0
 	fi

@@ -234,6 +234,10 @@ static int open_port(void)
         }
     }
     globfree(&paths);
+    /* no virtio port: a bare-metal board's (guest/kernel/modules/portpair), where the port is
+     * /dev/lg/webos.video */
+    if (fd < 0)
+        fd = open("/dev/lg/webos.video", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
     return fd;
 }
 

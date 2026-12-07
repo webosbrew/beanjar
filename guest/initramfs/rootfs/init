@@ -1097,7 +1097,12 @@ fi
 # keyboard's; the rest of a keyboard webOS reads itself. board-key and board-pointer in the board
 # shell press the remote's buttons and move the pointer (src/board-input.c).
 case $NETBOOT in ''|9p:*) ;; *)
-	board-input > /run/board-input.log 2>&1 || log "keyboard bridge failed: see /run/board-input.log" ;;
+	board-input > /run/board-input.log 2>&1 || log "keyboard bridge failed: see /run/board-input.log"
+	# video and sound: the decoders, the sound cards, the media ports and the media helper
+	# (board/bin/board-media, only in the board's initramfs)
+	if [ -x /bin/board-media ]; then
+		board-media start > /run/board-media.log 2>&1 || log "board media failed: see /run/board-media.log"
+	fi ;;
 esac
 # the master volume and speaker mute the firmware sets, lgemu.ko to the webos.sound port, which the
 # player applies to the guest's sound and the media audio (guest/initramfs/src/virtio-sound.c)

@@ -91,6 +91,7 @@
 #include <xf86drmMode.h>
 
 #include "../../../../include/webos-gfx.h"
+#include "egl-video.h"
 
 #define EXPORT   __attribute__((visibility("default")))
 #define LOG(...) fprintf(stderr, "[egl-kms] " __VA_ARGS__)
@@ -507,7 +508,26 @@ static struct {
     image_target_fn image_target;
     int broken; /* the composite failed to set up: show the compositor instead */
     int thread;
-} D = {.lock = PTHREAD_MUTEX_INITIALIZER};
+    /* a bare-metal board's video under the OSD (egl-video.h): a window shown, a new picture */
+    int video, video_dirty;
+    /* While a video plays, the video thread draws every frame, the compositor's windows' with the
+     * video's: each composite takes a vblank, so a compositor frame and a picture drawn apart
+     * would halve both. kms_present marks its window (win_dirty, its number win_gen) and, out of
+     * the lock, waits until a composite has taken it (taken_gen, under take_lock): the window
+     * draws its next frame while that one is flipped, one frame a vblank at most. */
+    int win_dirty;
+    int presenting; /* compositor swaps waiting for the lock, which the video thread lets in */
+    unsigned long win_gen;
+    pthread_cond_t wake;
+    pthread_mutex_t take_lock;
+    pthread_cond_t taken;
+    unsigned long taken_gen;
+    GLuint cprog; /* a compositor window's buffer over the video */
+    GLint u_cscreen;
+} D = {.lock = PTHREAD_MUTEX_INITIALIZER,
+       .wake = PTHREAD_COND_INITIALIZER,
+       .take_lock = PTHREAD_MUTEX_INITIALIZER,
+       .taken = PTHREAD_COND_INITIALIZER};
 
 static struct win *win_by_slot(int slot)
 {
@@ -725,6 +745,9 @@ static void composite(const struct webos_gfx_osd *o, struct win *cw, struct gbm_
     glViewport(0, 0, S.w, S.h);
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
+    int video = D.video && ev_active();
+    if (video)
+        ev_draw(S.w, S.h);
     if (top) {
         glUseProgram(D.prog);
         upload(0, o->offset, o->pitch, o->height, o->updates);
@@ -752,9 +775,16 @@ static void composite(const struct webos_gfx_osd *o, struct win *cw, struct gbm_
         glBindBuffer(GL_ARRAY_BUFFER, 0);
         glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, quad);
         glEnableVertexAttribArray(0);
-        glDisable(GL_BLEND);
+        if (video) {
+            /* the plane is premultiplied: over the video where its alpha is less than 1 */
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        } else
+            glDisable(GL_BLEND);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glDisable(GL_BLEND);
     }
+    D.video_dirty = 0;
     REAL(eglSwapBuffers);
     real_eglSwapBuffers(S.dpy, D.surf);
     if (pc != EGL_NO_CONTEXT)
@@ -772,6 +802,75 @@ static void composite(const struct webos_gfx_osd *o, struct win *cw, struct gbm_
     D.layered = 1;
     D.shown = *o;
     D.shown_comp = ctex ? cbo : NULL;
+}
+
+/* ---- a compositor window over the video (a bare-metal board, egl-video.h) ---- */
+static const char *cfs_src = "precision mediump float;\n"
+                             "uniform sampler2D comp;\n"
+                             "uniform vec2 screen;\n"
+                             "void main() {\n"
+                             "   gl_FragColor = texture2D(comp, vec2(gl_FragCoord.x, screen.y - "
+                             "gl_FragCoord.y) / screen);\n"
+                             "}\n";
+
+/* The video and the window w's buffer cbo (premultiplied, alpha 0 where the video shows) over it
+ * into our surface, and show it. Under D.lock. */
+static void composite_direct(struct win *w, struct gbm_bo *cbo)
+{
+    EGLDisplay pd = eglGetCurrentDisplay();
+    EGLContext pc = eglGetCurrentContext();
+    EGLSurface pdraw = eglGetCurrentSurface(EGL_DRAW), pread = eglGetCurrentSurface(EGL_READ);
+    if (composite_begin()) {
+        if (pc != EGL_NO_CONTEXT)
+            eglMakeCurrent(pd, pdraw, pread, pc);
+        return;
+    }
+    if (!D.cprog) {
+        D.cprog = glCreateProgram();
+        glAttachShader(D.cprog, shader(GL_VERTEX_SHADER, vs_src));
+        glAttachShader(D.cprog, shader(GL_FRAGMENT_SHADER, cfs_src));
+        glBindAttribLocation(D.cprog, 0, "pos");
+        glLinkProgram(D.cprog);
+        glUseProgram(D.cprog);
+        glUniform1i(glGetUniformLocation(D.cprog, "comp"), 2);
+        D.u_cscreen = glGetUniformLocation(D.cprog, "screen");
+    }
+    GLuint ctex = cbo ? image_texture(w, cbo) : 0;
+    glViewport(0, 0, S.w, S.h);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    ev_draw(S.w, S.h);
+    if (ctex) {
+        static const GLfloat quad[] = {-1, -1, 1, -1, -1, 1, 1, 1};
+        glUseProgram(D.cprog);
+        glUniform2f(D.u_cscreen, (float)S.w, (float)S.h);
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, ctex);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, quad);
+        glEnableVertexAttribArray(0);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glDisable(GL_BLEND);
+    }
+    D.video_dirty = 0;
+    REAL(eglSwapBuffers);
+    real_eglSwapBuffers(S.dpy, D.surf);
+    if (pc != EGL_NO_CONTEXT)
+        eglMakeCurrent(pd, pdraw, pread, pc);
+    else
+        eglMakeCurrent(S.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    struct gbm_bo *bo = gbm_surface_lock_front_buffer(D.gs);
+    if (!bo)
+        return;
+    kms_show(bo_fb(bo));
+    if (D.front)
+        gbm_surface_release_buffer(D.gs, D.front);
+    D.front = bo;
+    /* the window is not on the CRTC as it is: the next frame without video flips it again */
+    D.shown_bo = NULL;
+    D.layered = 0;
 }
 
 /* Show the OSD plane as it is now. trigger: the window that has just swapped, if any. Under D.lock.
@@ -804,6 +903,10 @@ static void display_update(struct win *trigger)
         if (!direct)
             direct = win_by_native(S.scanout);
     }
+    if (direct && D.video && ev_active()) {
+        composite_direct(direct, direct->front);
+        return;
+    }
     if (direct) {
         if (direct->front && direct->front != D.shown_bo) {
             kms_show(bo_fb(direct->front));
@@ -815,7 +918,7 @@ static void display_update(struct win *trigger)
     struct win *cw = o->comp_window >= 0 ? win_by_slot(o->comp_window) : NULL;
     struct gbm_bo *cbo = cw ? cw->front : NULL;
     if (D.layered && !memcmp(o, &D.shown, sizeof *o) && cbo == D.shown_comp &&
-        !(trigger && trigger == cw))
+        !(trigger && trigger == cw) && !D.video_dirty)
         return;
     composite(o, cw, cbo);
 }
@@ -1038,6 +1141,72 @@ static void display_register(struct win *w)
     }
 }
 
+/* ---- a bare-metal board's video (egl-video.h): the window table and the pictures as they come
+ * due, redrawn under the compositor's latest buffer between its frames, paced by the page flips;
+ * idle (a poll each 20 ms) while no window is shown ---- */
+static void *video_thread(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        int drew = 0;
+        /* a mutex is not fair: a swap waiting through a flip would wait through the next one too */
+        for (int n = 0; __atomic_load_n(&D.presenting, __ATOMIC_ACQUIRE) && n < 50; n++)
+            usleep(200);
+        pthread_mutex_lock(&D.lock);
+        if (!D.broken && composite_begin() == 0) {
+            if (!D.video && ev_gl_init() == 0)
+                D.video = 1;
+            int was = ev_active();
+            int changed = D.video && ev_update();
+            eglMakeCurrent(S.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            if ((changed && (was || ev_active())) || D.win_dirty) {
+                D.video_dirty = 1;
+                if (D.win_dirty) {
+                    D.win_dirty = 0;
+                    pthread_mutex_lock(&D.take_lock);
+                    D.taken_gen = D.win_gen;
+                    pthread_cond_broadcast(&D.taken);
+                    pthread_mutex_unlock(&D.take_lock);
+                }
+                display_update(NULL);
+                drew = 1;
+            }
+        }
+        int active = D.video && ev_active();
+        if (!drew && !(!D.video && D.broken)) {
+            /* the next picture's time, or a compositor frame */
+            struct timespec t;
+            clock_gettime(CLOCK_REALTIME, &t);
+            t.tv_nsec += active ? 2000000 : 20000000;
+            if (t.tv_nsec >= 1000000000) {
+                t.tv_sec++;
+                t.tv_nsec -= 1000000000;
+            }
+            if (!D.win_dirty)
+                pthread_cond_timedwait(&D.wake, &D.lock, &t);
+        }
+        pthread_mutex_unlock(&D.lock);
+        if (!D.video && D.broken)
+            break;
+    }
+    OSDLOG("video: no composite, no video\n");
+    return NULL;
+}
+
+static void video_start(void)
+{
+    static int started;
+    pthread_t t;
+    if (started)
+        return;
+    started = 1;
+    drmVersionPtr v = drmGetVersion(S.fd);
+    int wanted = ev_wanted(v && v->name ? v->name : NULL);
+    drmFreeVersion(v);
+    if (wanted && pthread_create(&t, NULL, video_thread, NULL) == 0)
+        pthread_detach(t);
+}
+
 static void kms_present(struct win *w)
 {
     struct gbm_bo *bo = gbm_surface_lock_front_buffer(w->gs);
@@ -1045,7 +1214,9 @@ static void kms_present(struct win *w)
         OSDLOG("gbm_surface_lock_front_buffer failed\n");
         return;
     }
+    __atomic_add_fetch(&D.presenting, 1, __ATOMIC_ACQ_REL);
     pthread_mutex_lock(&D.lock);
+    __atomic_sub_fetch(&D.presenting, 1, __ATOMIC_ACQ_REL);
     if (!w->registered && (w->frames < 3 || w->frames % 64 == 0))
         display_register(w);
     struct gbm_bo *old = w->front;
@@ -1053,7 +1224,33 @@ static void kms_present(struct win *w)
     uint32_t id = bo_fb(bo);
     if (D.on && w->registered == 1)
         D.frame(w->slot, id);
+    if (D.video && ev_active() && !(old && old == D.shown_bo)) {
+        /* the video thread draws it with the next picture, in the same vblank; the previous
+         * frame is in no composite now (each finishes under the lock), nor on the CRTC */
+        unsigned long gen = ++D.win_gen;
+        D.win_dirty = 1;
+        pthread_cond_signal(&D.wake);
+        if (old && old != bo)
+            gbm_surface_release_buffer(w->gs, old);
+        pthread_mutex_unlock(&D.lock);
+        struct timespec t;
+        clock_gettime(CLOCK_REALTIME, &t);
+        t.tv_nsec += 100000000;
+        if (t.tv_nsec >= 1000000000) {
+            t.tv_sec++;
+            t.tv_nsec -= 1000000000;
+        }
+        pthread_mutex_lock(&D.take_lock);
+        while (D.taken_gen < gen)
+            if (pthread_cond_timedwait(&D.taken, &D.take_lock, &t))
+                break;
+        pthread_mutex_unlock(&D.take_lock);
+        return;
+    }
+    D.win_dirty = 0;
     display_update(w);
+    if (S.last_cfg)
+        video_start();
     /* the previous frame is off screen now, and out of the composite */
     if (old && old != bo)
         gbm_surface_release_buffer(w->gs, old);

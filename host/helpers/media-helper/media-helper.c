@@ -78,6 +78,12 @@ struct chan {
     unsigned long long gsent, gdropped;
 };
 
+/* --guest-devices DIR (a bare-metal board, guest/kernel/modules/portpair): the guest's ports are
+ * the character devices DIR/webos.video and DIR/webos.media.<n>, opened as QEMU's chardev sockets
+ * are dialled, rather than sockets */
+static const char *guest_dir;
+static const char *guest_peer = "QEMU's socket";
+
 /* PICTURE answers from the decoder threads, per port, until the poll loop takes them */
 static struct {
     pthread_mutex_t lock;
@@ -164,7 +170,8 @@ static void guest_write(struct chan *c)
 {
     while (c->ghead && c->gfd >= 0) {
         struct gmsg *m = c->ghead;
-        ssize_t w = send(c->gfd, m->data + m->off, m->len - m->off, MSG_NOSIGNAL);
+        ssize_t w = guest_dir ? write(c->gfd, m->data + m->off, m->len - m->off)
+                              : send(c->gfd, m->data + m->off, m->len - m->off, MSG_NOSIGNAL);
         if (w < 0)
             return; /* EAGAIN; a closed socket shows as a read error */
         m->off += (size_t)w;
@@ -266,6 +273,8 @@ static void ffmpeg_log(void *avcl, int level, const char *fmt, va_list ap)
 
 static int unix_connect(const char *path)
 {
+    if (guest_dir)
+        return open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
     struct sockaddr_un a = {.sun_family = AF_UNIX};
     snprintf(a.sun_path, sizeof a.sun_path, "%s", path);
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
@@ -501,8 +510,8 @@ static void guest_read(struct chan *c)
         }
         if (r < 0 && (errno == EAGAIN || errno == EINTR))
             break;
-        say(c->media ? c->index : -1, "%s %d: QEMU's socket closed", c->media ? "media" : "video",
-            c->index);
+        say(c->media ? c->index : -1, "%s %d: %s closed", c->media ? "media" : "video", c->index,
+            guest_peer);
         if (c->media)
             decoder_disconnect(decode, c->index);
         close(c->gfd);
@@ -659,6 +668,8 @@ int main(int argc, char **argv)
             decode_log = argv[i + 1];
         else if (!strcmp(argv[i], "--streams"))
             streams_path = argv[i + 1];
+        else if (!strcmp(argv[i], "--guest-devices"))
+            guest_dir = argv[i + 1];
         else if (!strcmp(argv[i], "--hwdec"))
             hwdec = argv[i + 1];
         else if (!strcmp(argv[i], "--ports"))
@@ -676,12 +687,15 @@ int main(int argc, char **argv)
                     "usage: media-helper --pid PID|--pid-fd FD [--log FILE] [--decode-log FILE] "
                     "[--streams FILE] --video Q:V --media QPREFIX:VPREFIX [--ports N] "
                     "[--viewer-fds FD,...] [--pool FILE --pool-fd FD] [--hwdec auto|none|TYPE] "
-                    "[--software-only] [--no-sandbox]\n");
+                    "[--software-only] [--no-sandbox] [--guest-devices DIR (Q parts empty)]\n");
             return 2;
         }
     }
-    if ((!pid && pid_fd < 0) || !*vq || !*mq || strlen(mq) > 99 || strlen(mv) > 99 || ports < 1 ||
-        ports > MAX_PORTS || (nviewer_fds && nviewer_fds != ports + 1)) {
+    if (guest_dir)
+        guest_peer = "the guest's port";
+    if ((!pid && pid_fd < 0) || ((!*vq || !*mq) && !guest_dir) || strlen(mq) > 99 ||
+        strlen(mv) > 99 || ports < 1 || ports > MAX_PORTS ||
+        (nviewer_fds && nviewer_fds != ports + 1)) {
         fprintf(stderr, "media-helper: --pid or --pid-fd, --video and --media are needed "
                         "(--viewer-fds: one per port and the video's)\n");
         return 2;
@@ -739,6 +753,11 @@ int main(int argc, char **argv)
             snprintf(c->qemu, sizeof c->qemu, "%s", vq);
             snprintf(c->viewer, sizeof c->viewer, "%s", vv);
         }
+        if (guest_dir && c->media)
+            snprintf(c->qemu, sizeof c->qemu, "%.80s/" WEBOS_MEDIA_PORT_NAME "%c", guest_dir,
+                     '0' + c->index);
+        else if (guest_dir)
+            snprintf(c->qemu, sizeof c->qemu, "%.80s/webos.video", guest_dir);
         c->gfd = c->vfd = -1;
         if (nviewer_fds) {
             /* the launcher's, listening at c->viewer (outside a sandbox's view) */
@@ -781,6 +800,8 @@ int main(int argc, char **argv)
             box.rw[nd] = dirs[nd];
             nd++;
         }
+        if (guest_dir && nd < 7)
+            box.rw[nd++] = guest_dir; /* the guest's ports, opened again whenever they close */
         char what[256];
         if (hm_sandbox(&box, what, sizeof what) < 0) {
             fprintf(stderr, "media-helper: sandbox: %s\n", what);
@@ -823,8 +844,8 @@ int main(int argc, char **argv)
             }
             for (int i = 0; i < n; i++)
                 if (ch[i].gfd < 0 && (ch[i].gfd = unix_connect(ch[i].qemu)) >= 0)
-                    say(ch[i].media ? ch[i].index : -1, "%s %d: QEMU's socket connected",
-                        ch[i].media ? "media" : "video", ch[i].index);
+                    say(ch[i].media ? ch[i].index : -1, "%s %d: %s connected",
+                        ch[i].media ? "media" : "video", ch[i].index, guest_peer);
         }
         struct pollfd pf[3 * (MAX_PORTS + 1) + 5];
         int map[3 * (MAX_PORTS + 1) + 5][2], k = 0;

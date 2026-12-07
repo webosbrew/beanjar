@@ -4,7 +4,7 @@
 #define VIEWER_VIDEO_H
 #include "../../../include/webos-video.h"
 #include <GLES2/gl2.h>
-#include "input.h"
+#include "rect.h"
 #include <stddef.h>
 /* The guest's video windows from the webos.video port (tvservice's scaler windows, through
  * guest/layers/soc/h13's libhal_lg115x). Every shown context is drawn at its window, under the OSD:

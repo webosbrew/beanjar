@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+# portpair.ko (portpair.c): the guest's virtio-serial ports as pairs of character devices, for the
+# bare-metal board's kernel only (guest/kernel/meson.build, rk3399_kernel)
+obj-m := portpair.o

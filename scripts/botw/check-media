@@ -1,0 +1,72 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Check the board's media transport under QEMU, headless, without webOS: the board kernel with
+# portpair.ko (guest/kernel/modules/portpair) and the media helper's segment of the board's
+# initramfs (meson/media-helper-cpio.py), in a small initramfs of its own. portpair-check
+# (guest/kernel/modules/portpair/tests) runs as arm64 and as 32-bit ARM against a free port, then
+# against the helper started as board/bin/board-media starts it. Passes when every TAP line is ok.
+#
+#   scripts/botw/check-media BUILD_DIR       (a guest build with rk3399_kernel, e.g. build/guest-h13-afro)
+#
+# QEMU: $QEMU, else qemu-system-aarch64 on the PATH. Scratch goes to scratch/check-media/ and is
+# removed after a pass.
+set -eu
+top=$(cd "$(dirname "$0")/../.." && pwd)
+b=$(cd "$1" && pwd)
+qemu=${QEMU:-qemu-system-aarch64}
+sdk=/opt/arm-webos-linux-gnueabi_sdk-buildroot/bin/arm-webos-linux-gnueabi-gcc
+w=$top/scratch/check-media
+rm -rf "$w" && mkdir -p "$w"
+src=$top/guest/kernel/modules/portpair/tests/portpair-check.c
+aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -Werror -o "$w/check64" "$src"
+"$sdk" -static -O2 -Wall -Wextra -Werror -march=armv7-a -mfloat-abi=softfp -o "$w/check32" "$src"
+cat > "$w/init" <<'EOS'
+#!/bin/busybox sh
+/bin/busybox --install -s /bin
+mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs devtmpfs /dev
+insmod /portpair.ko && echo "R-MODULE loaded"
+/check64 ports webos.media.7 | sed 's/^/R64 /'
+/check32 ports webos.media.6 | sed 's/^/R32 /'
+mkdir -p /dev/beanjar-media
+h=/opt/media-helper
+$h/lib/ld-linux-aarch64.so.1 --library-path $h/lib $h/bin/media-helper --pid 1 --no-sandbox \
+	--guest-devices /dev/portpair --video :/dev/beanjar-media/video.sock \
+	--media :/dev/beanjar-media/media --log /helper.log --decode-log /decode.log &
+/check32 helper /dev/beanjar-media | sed 's/^/RH /'
+sed 's/^/R-LOG /' /helper.log
+echo R-END
+poweroff -f
+EOS
+cat > "$w/list" <<EOF
+dir /dev 0755 0 0
+dir /proc 0755 0 0
+dir /sys 0755 0 0
+dir /bin 0755 0 0
+file /bin/busybox $b/guest/initramfs/busybox/busybox 0755 0 0
+file /init $w/init 0755 0 0
+file /portpair.ko $b/guest/kernel/portpair-rk3399.ko 0644 0 0
+file /check64 $w/check64 0755 0 0
+file /check32 $w/check32 0755 0 0
+EOF
+"$b/guest/kernel/gen_init_cpio-rk3399" -t 0 "$w/list" > "$w/base.cpio"
+{ cat "$w/base.cpio"; gzip -dc "$b/guest/initramfs/initramfs-media-helper.cpio.gz"; } | gzip -1 > "$w/initramfs.gz"
+timeout 600 "$qemu" -M virt -cpu cortex-a72 -accel tcg,thread=multi -smp 2 -m 1024 -display none \
+	-serial stdio -monitor none -no-reboot -kernel "$b/guest/kernel/Image-rk3399" \
+	-initrd "$w/initramfs.gz" -append "console=ttyAMA0 rdinit=/init loglevel=3" > "$w/log" 2>&1 || true
+tr -d '\r' < "$w/log" > "$w/log.txt"
+rc=0
+grep -q '^R-MODULE loaded' "$w/log.txt" || { echo "FAIL: portpair.ko did not load"; rc=1; }
+grep -q '^R-END' "$w/log.txt" || { echo "FAIL: the run did not finish"; rc=1; }
+for t in R64 R32 RH; do
+	grep -q "^$t 1\.\." "$w/log.txt" || { echo "FAIL: $t did not finish"; rc=1; }
+	grep "^$t not ok" "$w/log.txt" && rc=1
+done
+grep -E '^(R64|R32|RH) (ok|not ok|#)' "$w/log.txt" | sed 's/^/  /'
+if [ $rc = 0 ]; then
+	echo "PASS: $(grep -cE '^(R64|R32|RH) ok' "$w/log.txt") checks"
+	rm -rf "$w"
+else
+	echo "log: $w/log.txt"
+fi
+exit $rc

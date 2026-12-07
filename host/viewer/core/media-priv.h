@@ -14,7 +14,11 @@
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
+/* MEDIA_NO_SDL: built without SDL (a bare-metal board's egl-kms, guest/layers/gl/src/egl-video.c),
+ * where the caller consumes the mix (media_config.external_clock) and cfg.sdl_audio is 0 */
+#ifndef MEDIA_NO_SDL
 #include <SDL.h>
+#endif
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -109,7 +113,11 @@ struct media {
     volatile int no_decoder; /* the helper's latest ACK reported HM_DECODER_UNAVAILABLE */
     struct stream streams[WEBOS_MEDIA_PORTS];
     /* audio out */
+#ifndef MEDIA_NO_SDL
     SDL_AudioDeviceID dev;
+#else
+    unsigned dev;
+#endif
     int sdl_inited, audio_started;
     int64_t latency_ns;
     pthread_t clock_thread;

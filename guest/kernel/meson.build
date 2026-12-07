@@ -199,6 +199,8 @@ if rk3399_kernel
                 ['file', rk3399_outputs[3].full_path(), 'rk3399/rk3399-rock-pi-4a.dtb']]
   publish_depends += rk3399_outputs
   rk3399_ko = {}
+  # portpair.ko (modules/portpair): the guest's virtio-serial ports without QEMU, the board's alone
+  portpair_inputs = kbuild + [files('modules/portpair/Kbuild', 'modules/portpair/portpair.c')]
   foreach m : [['lgemu', lgemu_inputs, []],
                ['media-pool', media_pool_inputs, []],
                ['mstar-utopia', mstar_utopia_inputs, ['lgemu']],
@@ -208,7 +210,8 @@ if rk3399_kernel
                ['btmtk_usb', btmtk_usb_inputs, []],
                ['webos_tv', webos_tv_inputs, ['lgemu']],
                ['dtv_soc', dtv_soc_inputs, ['webos_tv']],
-               ['lgfs', lgfs_inputs, []]]
+               ['lgfs', lgfs_inputs, []],
+               ['portpair', portpair_inputs, []]]
     name = m[0]
     after = ['--after', rk3399_root]
     symvers = []

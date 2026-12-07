@@ -5,7 +5,9 @@
  * per-VM helper. No codec or resampler lives here. Transport and session
  * state are media-ipc.c's; received frame objects are media-frame.c's. */
 #include "media-priv.h"
+#ifndef MEDIA_NO_SDL
 #include "sdl-audio.h"
+#endif
 
 #include <EGL/eglext.h>
 #include <GLES2/gl2ext.h>
@@ -173,11 +175,13 @@ static void fill(struct media *m, float *out, int frames, int64_t when)
     pthread_mutex_unlock(&m->audio_lock);
 }
 
+#ifndef MEDIA_NO_SDL
 static void callback(void *data, Uint8 *stream, int len)
 {
     struct media *m = data;
     fill(m, (float *)stream, len / 8, mono_ns() + m->latency_ns);
 }
+#endif
 
 void media_fill(struct media *m, float *out, int frames, long long when)
 {
@@ -249,6 +253,7 @@ void start_audio(struct media *m)
                 m->wav ? ", recorded to " : "", m->wav ? m->cfg.wav : "");
         return;
     }
+#ifndef MEDIA_NO_SDL
     if (m->cfg.sdl_audio) {
         if (sdl_audio_init() == 0) {
             m->sdl_inited = 1;
@@ -274,6 +279,7 @@ void start_audio(struct media *m)
         } else
             fprintf(stderr, "media: SDL audio unavailable: %s\n", SDL_GetError());
     }
+#endif
     m->latency_ns = m->cfg.audio_latency_ms > 0 ? m->cfg.audio_latency_ms * 1000000ll : 0;
     fprintf(stderr, "media: audio consumed by a clock thread (no SDL device)%s%s\n",
             m->wav ? ", recorded to " : "", m->wav ? m->cfg.wav : "");
@@ -704,12 +710,14 @@ void media_close(struct media *m)
         pthread_cond_broadcast(&s->cond);
         pthread_mutex_unlock(&s->lock);
     }
+#ifndef MEDIA_NO_SDL
     if (m->dev) {
         sdl_audio_close(m->dev);
         m->dev = 0;
     }
     if (m->sdl_inited)
         sdl_audio_quit();
+#endif
     if (m->clock_running)
         pthread_join(m->clock_thread, NULL);
     for (int n = 0; n < WEBOS_MEDIA_PORTS; n++) {

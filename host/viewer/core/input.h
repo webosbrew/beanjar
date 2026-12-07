@@ -3,10 +3,7 @@
 #ifndef VIEWER_INPUT_H
 #define VIEWER_INPUT_H
 #include <gio/gio.h>
-/* A rectangle in pixels, top-left origin unless a caller says otherwise. */
-struct rect {
-    int x, y, w, h;
-};
+#include "rect.h"
 /* Keyboard and absolute pointer input to QEMU's Console_0 (org.qemu.Display1.Keyboard/Mouse),
  * independent of the toolkit: the GTK front end (beanjar_ui.viewer) and the headless SDL one
  * translate their events into these calls. Calls are asynchronous; completion errors are

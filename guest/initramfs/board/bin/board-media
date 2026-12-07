@@ -1,0 +1,63 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The board's video and sound (docs/research/boot-to-webos.md, "Video and sound"), started by /init
+# on a board boot before webOS: what a VM has from its host.
+#
+#   - the stateless video decoders (rkvdec: H.264, VP9; Hantro: MPEG-2, VP8), which FFmpeg's V4L2
+#     request hwaccels drive in the media helper;
+#   - the sound cards, HDMI's first so that it is card 0 (the ES8316's on the 3.5 mm jack after it);
+#   - portpair.ko: /dev/lg/webos.media.<n> and /dev/lg/webos.video, the ports webOS's media sinks
+#     and scaler HAL write, as a VM's virtio ports are, with the helper's ends in /dev/portpair;
+#   - the media helper (/opt/media-helper, the VM host's program built for arm64), on those ends,
+#     with its viewer sockets in /dev/beanjar-media (devtmpfs: webOS's /dev is the same, so the
+#     compositor's egl-kms, the board's viewer, finds them there). It lives as long as the board
+#     (--pid 1) and runs as root in the initial namespaces, unconfined (--no-sandbox): the board's
+#     kernel has neither seccomp nor Landlock, which its sandbox needs, and is kept so (webOS on
+#     it runs as in a VM). Logs: /run/media-helper.log, /run/media-decode.log.
+#
+#   board-media start
+log() { echo "[board-media] $*" > /dev/kmsg; echo "[board-media] $*"; }
+case ${1:-} in
+start) ;;
+*) echo "usage: board-media start" >&2; exit 2 ;;
+esac
+for m in rockchip-vdec hantro-vpu; do
+	modprobe -q "$m" 2>/dev/null && log "decoder $m loaded" || log "decoder $m: not loaded"
+done
+# HDMI's card (simple-audio-card on I2S2 and dw-hdmi's hdmi-codec) first, as card 0, then the
+# jack's. Nothing loads modules by their aliases here (no udev): the codec of each is named.
+for m in snd-soc-rockchip-i2s dw-hdmi-i2s-audio snd-soc-hdmi-codec snd-soc-simple-card; do
+	modprobe -q "$m" 2>/dev/null || log "sound: $m not loaded"
+done
+n=0
+until [ -e /proc/asound/card0 ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
+hdmi=$(cat /proc/asound/card0/id 2>/dev/null)
+[ "$hdmi" = hdmisound ] && log "sound: HDMI is card 0" || log "sound: card 0 is \"$hdmi\", not HDMI's"
+for m in snd-soc-es8316 snd-soc-audio-graph-card; do
+	modprobe -q "$m" 2>/dev/null || log "sound: $m not loaded"
+done
+# webOS's ALSA: its own /etc/asound.conf with /etc/asound-board.conf after it (PulseAudio's hw:0,6
+# is the HDMI card's PCM 0), bound over it in webOS's tree
+if [ -f /webos/etc/asound.conf ] && [ "$hdmi" = hdmisound ]; then
+	cat /webos/etc/asound.conf /etc/asound-board.conf > /run/board-asound.conf &&
+		mount --bind /run/board-asound.conf /webos/etc/asound.conf &&
+		log "sound: webOS's hw:0,6 is card 0's PCM 0 (/etc/asound.conf)"
+fi
+if ! insmod /lib/modules/portpair.ko 2>/run/insmod.err; then
+	log "portpair.ko not loaded: $(cat /run/insmod.err)"
+	exit 1
+fi
+mkdir -p /dev/beanjar-media
+h=/opt/media-helper
+if [ ! -x $h/bin/media-helper ]; then
+	log "no media helper in this initramfs"
+	exit 1
+fi
+setsid $h/lib/ld-linux-aarch64.so.1 --library-path $h/lib $h/bin/media-helper --pid 1 --no-sandbox \
+	--guest-devices /dev/portpair --video :/dev/beanjar-media/video.sock \
+	--media :/dev/beanjar-media/media --log /run/media-helper.log \
+	--decode-log /run/media-decode.log --streams /run/media-streams \
+	</dev/null >/run/media-helper.err 2>&1 &
+echo $! > /run/media-helper.pid
+log "media helper started (pid $!, log /run/media-helper.log)"

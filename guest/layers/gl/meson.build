@@ -114,10 +114,17 @@ if gl_adapt_compositor or gl_native_cursor_bridge
     link_depends: mesa)
 endif
 if gl_adapt_compositor
-  egl_kms = shared_library('egl-kms', 'src/egl-kms.c',
+  # with a bare-metal board's video (src/egl-video.c): the host viewer's media and window modules,
+  # built without SDL, inert in a VM (virtio-gpu)
+  egl_kms = shared_library('egl-kms', 'src/egl-kms.c', 'src/egl-video.c',
+    top / 'host/viewer/core/media.c', top / 'host/viewer/core/media-ipc.c',
+    top / 'host/viewer/core/media-frame.c', top / 'host/viewer/core/video.c',
+    top / 'host/media/ipc.c',
     dependencies: mesa_dep,
-    c_args: ['-fvisibility=hidden'],
-    link_args: ['-Wl,--hash-style=both', '-lEGL', '-lGLESv2', '-lgbm', '-ldrm', '-ldl'],
+    c_args: ['-fvisibility=hidden', '-DMEDIA_NO_SDL', '-include',
+             meson.current_source_dir() / 'src/egl-video-compat.h'],
+    link_args: ['-Wl,--hash-style=both', '-Wl,--gc-sections', '-lEGL', '-lGLESv2', '-lgbm', '-ldrm',
+                '-ldl', '-lpthread', '-lrt', '-lm'],
     link_depends: mesa)
   kms_native_scanout = shared_library('kms-native-scanout', 'src/kms-native-scanout.c',
     dependencies: mesa_dep,

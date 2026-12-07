@@ -6,3 +6,11 @@ dir /bin 0755 0 0
 # a card tree's boot menu and entry (scripts/botw/card; board/bin/board-boot, src/board-card.c)
 file /bin/board-boot ${SRC}/bin/board-boot 0755 0 0
 file /bin/board-card ${BOARD_CARD} 0755 0 0
+# video and sound, started by /init before webOS (board/bin/board-media): the port pairs that the
+# media helper (a segment of its own, meson/media-helper-cpio.py) serves
+file /bin/board-media ${SRC}/bin/board-media 0755 0 0
+dir /lib 0755 0 0
+dir /lib/modules 0755 0 0
+file /lib/modules/portpair.ko ${PORTPAIR_KO} 0644 0 0
+dir /etc 0755 0 0
+file /etc/asound-board.conf ${SRC}/etc/asound-board.conf 0644 0 0
