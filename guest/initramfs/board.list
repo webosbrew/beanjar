@@ -11,6 +11,9 @@ file /bin/board-sestore ${BOARD_SESTORE} 0755 0 0
 # video and sound, started by /init before webOS (board/bin/board-media): the port pairs that the
 # media helper (a segment of its own, meson/media-helper-cpio.py) serves
 file /bin/board-media ${SRC}/bin/board-media 0755 0 0
+# the master volume and mute that board-media starts (src/board-volume.c), into the softvol of
+# webOS's hw:0,6 (etc/asound-board.conf)
+file /bin/board-volume ${BOARD_VOLUME} 0755 0 0
 dir /lib 0755 0 0
 dir /lib/modules 0755 0 0
 file /lib/modules/portpair.ko ${PORTPAIR_KO} 0644 0 0

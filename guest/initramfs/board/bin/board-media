@@ -11,6 +11,11 @@
 #     one) is card 1, where LG's libaec-fe opens it; the ES8316's on the 3.5 mm jack after them;
 #   - portpair.ko: /dev/lg/webos.media.<n> and /dev/lg/webos.video, the ports webOS's media sinks
 #     and scaler HAL write, as a VM's virtio ports are, with the helper's ends in /dev/portpair;
+#     and /dev/lg/webos.sound, where /init's virtio-sound writes the master volume and speaker
+#     mute the firmware sets, as in a VM;
+#   - board-volume (src/board-volume.c) on its other end: the volume into the softvol control
+#     "TV Volume" of webOS's hw:0,6 (etc/asound-board.conf), which all of webOS's sound passes
+#     through, as a VM's player applies it. It lives as long as the board; log /run/board-volume.log;
 #   - the media helper (/opt/media-helper, the VM host's program built for arm64), on those ends,
 #     with its viewer sockets in /dev/beanjar-media (devtmpfs: webOS's /dev is the same, so the
 #     compositor's egl-kms, the board's viewer, finds them there). It lives as long as the board
@@ -52,9 +57,16 @@ if [ -f /webos/etc/asound.conf ] && [ "$hdmi" = hdmisound ]; then
 		mount --bind /run/board-asound.conf /webos/etc/asound.conf &&
 		log "sound: webOS's hw:0,6 is card 0's PCM 0 (/etc/asound.conf)"
 fi
-if ! insmod /lib/modules/portpair.ko 2>/run/insmod.err; then
+ports=webos.video,webos.media.0,webos.media.1,webos.media.2,webos.media.3,webos.media.4
+ports=$ports,webos.media.5,webos.media.6,webos.media.7,webos.sound
+if ! insmod /lib/modules/portpair.ko ports=$ports 2>/run/insmod.err; then
 	log "portpair.ko not loaded: $(cat /run/insmod.err)"
 	exit 1
+fi
+# the volume, before webOS opens its sound (and before /init's virtio-sound writes the port)
+if [ "$hdmi" = hdmisound ] && [ -x /bin/board-volume ]; then
+	setsid board-volume run </dev/null >/run/board-volume.log 2>&1 &
+	log "volume follower started (pid $!, log /run/board-volume.log)"
 fi
 mkdir -p /dev/beanjar-media
 h=/opt/media-helper

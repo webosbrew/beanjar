@@ -26,7 +26,9 @@ static void sleep_ms(unsigned ms)
         ;
 }
 
-/* The device of the virtio port called name, or "" when there is none. */
+/* The device of the virtio port called name, or "" when there is none; without virtio ports (a
+ * bare-metal board, guest/kernel/modules/portpair, whose board-volume reads the other end)
+ * /dev/lg/<name> if there is one. */
 static void find_port(const char *name, char *dev, size_t size)
 {
     glob_t paths;
@@ -34,8 +36,12 @@ static void find_port(const char *name, char *dev, size_t size)
     dev[0] = 0;
     snprintf(want, sizeof want, "%s\n", name);
     memset(&paths, 0, sizeof paths);
-    if (glob("/sys/class/virtio-ports/*/name", 0, NULL, &paths))
+    if (glob("/sys/class/virtio-ports/*/name", 0, NULL, &paths)) {
+        snprintf(dev, size, "/dev/lg/%s", name);
+        if (access(dev, F_OK))
+            dev[0] = 0;
         return;
+    }
     for (size_t i = 0; i < paths.gl_pathc && !dev[0]; i++) {
         char line[64], leaf[64];
         FILE *f = fopen(paths.gl_pathv[i], "r");
