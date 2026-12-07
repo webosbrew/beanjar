@@ -35,6 +35,7 @@ ip=dhcp and beanjar.netboot=. The guest's /init (guest/initramfs/rootfs/init) do
 is planned with the arm64 kernel and the native userland, which the board has (AArch32 EL0), and a
 direct network: the board is on the LAN, with no proxy of the launcher's in front of it."""
 
+import glob
 import os
 import shlex
 import shutil
@@ -43,6 +44,12 @@ KERNEL_FILES = ("Image", "initramfs.cpio.gz", "rk3399-rock-pi-4a.dtb")
 BOARD_SSHD = "dropbear"  # in the kernel directory, beside KERNEL_FILES
 CONSOLE = "console=ttyS2,1500000"
 EARLYCON = "earlycon=uart8250,mmio32,0xff1a0000"
+# HDMI's mode from the start (video=HDMI-A-1:WxH@60, video_word): the kernel's framebuffer (fb0,
+# rockchipdrmfb) takes it, and webOS 5 and later size their compositor's screen from fb0
+# (QT_QPA_EGLFS_FB); the sink's preferred mode (a capture card's 1280x720) drew their 1920x1080 OSD
+# into a corner. The size is the VM's display's, which the launcher sizes from the model
+# (targets.screen_resolution: the graphic plane, hwopt=), as egl-kms picks its mode later.
+HDMI = "HDMI-A-1"
 # Ctrl+Alt+Del on the board's keyboard: a clean reboot (guest/initramfs/rootfs/init; a guest does
 # nothing for the key combination without this word)
 CTRL_ALT_DEL = "beanjar.ctrl_alt_del=reboot"
@@ -88,7 +95,23 @@ def parse_argv(argv):
     return disks, shares, append
 
 
-def cmdline(append, server, path, words=()):
+def display_size(argv):
+    """ "WxH" of the launcher's virtio-gpu display (its xres and yres: the model's screen,
+    targets.screen_resolution), or None without one."""
+    for k, v in zip(argv, argv[1:]):
+        if k == "-device" and v.startswith("virtio-gpu"):
+            o = _opts(v)
+            if o.get("xres") and o.get("yres"):
+                return f"{o['xres']}x{o['yres']}"
+    return None
+
+
+def video_word(size):
+    """The kernel's video= for HDMI at size ("WxH", 60 Hz); () without a size."""
+    return (f"video={HDMI}:{size}@60",) if size else ()
+
+
+def cmdline(append, server, path, words=(), size=None):
     """The board's kernel command line from the launcher's append."""
     keep = [
         w
@@ -101,6 +124,7 @@ def cmdline(append, server, path, words=()):
             "console=tty1",
             CONSOLE,
             EARLYCON,
+            *video_word(size),
             "loglevel=7",
             "ip=dhcp",
             f"beanjar.netboot={server}:{path}",
@@ -336,13 +360,21 @@ def entry_words(append):
         w
         for w in shlex.split(append or "")
         if not w.startswith(
-            ("console=", "webos.time_scale=", "earlycon", "loglevel=", "ip=", "beanjar.netboot=")
+            (
+                "console=",
+                "webos.time_scale=",
+                "earlycon",
+                "loglevel=",
+                "ip=",
+                "beanjar.netboot=",
+                "video=",
+            )
             + KERNEL_WORDS
         )
     ]
 
 
-def board_line(netboot, words=(), loglevel=4):
+def board_line(netboot, words=(), loglevel=4, size=None):
     """The board's kernel command line for a card tree: beanjar.netboot= names where it is
     (card:DISK, or SERVER:PATH with ip=dhcp); the entries' words come later (board-boot). A
     kernel panic (/init ending among them) restarts the board after 10 s: nobody may be there
@@ -350,7 +382,7 @@ def board_line(netboot, words=(), loglevel=4):
     net = [] if netboot.startswith("card:") else ["ip=dhcp"]
     return " ".join(
         ["rdinit=/init", "mem_sleep_default=s2idle", "panic=10", "console=tty1", CONSOLE, EARLYCON,
-         f"loglevel={loglevel}", *net, f"beanjar.netboot={netboot}", CTRL_ALT_DEL, *words]
+         *video_word(size), f"loglevel={loglevel}", *net, f"beanjar.netboot={netboot}", CTRL_ALT_DEL, *words]
     )  # fmt: skip
 
 
@@ -462,6 +494,7 @@ def card_entry(
     fw_cache,
     layout=None,
     say=print,
+    display=None,
 ):
     """CARD/beanjar/fw/<stem>/ (the card's doc above): disks and shares of a launch whose state is
     fresh (the state disks' sizes and first bytes are taken from it), append its command line.
@@ -501,6 +534,8 @@ def card_entry(
     _write(os.path.join(entry_dir, "disks.conf"), "\n".join(conf) + "\n")
     _write(os.path.join(entry_dir, "epk"), epk_name + "\n")
     _write(os.path.join(entry_dir, "title"), title + "\n")
+    if display:
+        _write(os.path.join(entry_dir, "display"), display + "\n")
     _write(os.path.join(entry_dir, "cmdline"), " ".join(entry_words(append)) + "\n")
     _copy_tree(shares["host"], os.path.join(entry_dir, "host"))
     _copy_tree(shares["vm"], os.path.join(entry_dir, "vm"))
@@ -512,6 +547,25 @@ def card_entry(
 
 
 INITRAMFS_EPKFS = "opt/epkfs/bin/epkfs"  # meson/epkfs-cpio.py
+
+
+def card_display(card_dir):
+    """ "WxH" for a card tree's one kernel line (video_word): its entries' display sizes (each
+    entry's display file), the one most of them have, the larger of a tie; None without any. The
+    framebuffer is made before the menu, so an entry of another size keeps the sink's mode for fb0
+    until egl-kms sets its own (only webOS 5 and later size their screen from fb0)."""
+    count = {}
+    for e in sorted(glob.glob(os.path.join(card_dir, "beanjar", "fw", "*", "display"))):
+        with open(e) as f:
+            size = f.read().strip()
+        if size:
+            count[size] = count.get(size, 0) + 1
+
+    def area(size):
+        w, _, h = size.partition("x")
+        return int(w) * int(h)
+
+    return max(count, key=lambda k: (count[k], area(k))) if count else None
 
 
 def initramfs_has(path, name):

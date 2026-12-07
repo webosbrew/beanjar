@@ -25,11 +25,32 @@ ARGV = [
     "-fsdev", "local,id=host,path=/r/share/host,security_model=none,readonly=on",
     "-fsdev", "local,id=vm,path=/r/share/vm,security_model=none,readonly=on",
     "-fsdev", "local,id=out,path=/r/share/out,security_model=none",
+    "-device", "virtio-gpu-gl-pci,xres=1920,yres=1080,edid=off",
     "-append", "console=ttyAMA0 rdinit=/init loglevel=3 webos.time_scale=4 webos.serial=X1 virtio_gpu.modifiers=1",
 ]  # fmt: skip
 
 
 class ParseTest(unittest.TestCase):
+    def test_display_size(self):
+        self.assertEqual(botw.display_size(ARGV), "1920x1080")
+        self.assertIsNone(botw.display_size(["qemu", "-append", "x"]))
+        line = botw.cmdline("", "192.0.2.1", "/p", size="1366x768").split()
+        self.assertIn("video=HDMI-A-1:1366x768@60", line)
+
+    def test_card_display(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(botw.card_display(d))
+            for name, size in (("a", "1280x720"), ("b", "1920x1080"), ("c", "1280x720")):
+                os.makedirs(os.path.join(d, "beanjar", "fw", name))
+                with open(os.path.join(d, "beanjar", "fw", name, "display"), "w") as f:
+                    f.write(size + "\n")
+            self.assertEqual(botw.card_display(d), "1280x720")
+            os.makedirs(os.path.join(d, "beanjar", "fw", "e"))
+            with open(os.path.join(d, "beanjar", "fw", "e", "display"), "w") as f:
+                f.write("1920x1080\n")
+            # a tie: the larger
+            self.assertEqual(botw.card_display(d), "1920x1080")
+
     def test_disks_shares_append(self):
         disks, shares, append = botw.parse_argv(ARGV)
         self.assertEqual(
@@ -311,6 +332,9 @@ class CardTest(unittest.TestCase):
         self.assertIn("ip=dhcp", net)
         self.assertIn("loglevel=7", net)
         self.assertIn(botw.CTRL_ALT_DEL, net)
+        self.assertFalse([w for w in card if w.startswith("video=")])
+        sized = botw.board_line("card:mmcblk1", size="1280x720").split()
+        self.assertIn("video=HDMI-A-1:1280x720@60", sized)
         conf = botw.extlinux(" ".join(card))
         self.assertIn("\tlinux /beanjar/Image\n", conf)
         self.assertIn("default beanjar\n", conf)

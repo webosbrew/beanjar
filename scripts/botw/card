@@ -55,7 +55,7 @@ def entry(a, name, epk, out):
         title = f"{os.path.basename(fw_dir.rstrip('/')) or stem} ({name})"
         botw.card_entry(edir, os.path.basename(epk), title, disks, shares, append, paks,
                         fw_dir, fw_cache, pipe.vm_layout(library.Library(a.library).vm(name)),
-                        say=launch.say)  # fmt: skip
+                        say=launch.say, display=botw.display_size(plan.argv))  # fmt: skip
     dst = os.path.join(out, "epk", os.path.basename(epk))
     if a.copy_epk:
         if not (os.path.isfile(dst) and os.path.getsize(dst) == os.path.getsize(epk)):
@@ -103,17 +103,20 @@ def main():
         out = os.path.abspath(a.out)
         os.makedirs(out, exist_ok=True)
         pubkeys = a.authorized_keys or sorted(glob.glob(os.path.expanduser("~/.ssh/*.pub")))
-        botw.card_board(a.kernel_dir, out, pubkeys, botw.board_line(f"card:{botw.CARD_DISK}"),
-                        say=launch.say)  # fmt: skip
         stems = []
         for e in a.entries:
             name, sep, epk = e.partition("=")
             if not sep or not name or not epk:
                 raise botw.Error(f"{e}: give NAME=EPK")
             stems.append(entry(a, name, os.path.abspath(epk), out))
+        # the HDMI mode of the one kernel line: the display size most of the tree's entries have
+        size = botw.card_display(out)
+        botw.card_board(a.kernel_dir, out, pubkeys,
+                        botw.board_line(f"card:{botw.CARD_DISK}", size=size),
+                        say=launch.say)  # fmt: skip
         pxe = None
         if a.tftp:
-            line = botw.board_line(f"{a.server}:{a.export or out}", loglevel=7)
+            line = botw.board_line(f"{a.server}:{a.export or out}", loglevel=7, size=size)
             pxe = botw.stage_tftp(a.kernel_dir, os.path.abspath(a.tftp), "card", a.mac, line,
                                   say=launch.say)  # fmt: skip
     except (

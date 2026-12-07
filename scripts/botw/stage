@@ -82,7 +82,7 @@ def main():
         botw.stage_remote_keys(
             nfs, pipe.vm_layout(library.Library(a.library).vm(a.name)), say=launch.say
         )
-        line = botw.cmdline(append, a.server, export, a.words)
+        line = botw.cmdline(append, a.server, export, a.words, botw.display_size(plan.argv))
         pxe = botw.stage_tftp(a.kernel_dir, tftp, a.name, a.mac, line, say=launch.say)
     except (
         base.Error,
