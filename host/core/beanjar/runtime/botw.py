@@ -50,6 +50,12 @@ EARLYCON = "earlycon=uart8250,mmio32,0xff1a0000"
 # into a corner. The size is the VM's display's, which the launcher sizes from the model
 # (targets.screen_resolution: the graphic plane, hwopt=), as egl-kms picks its mode later.
 HDMI = "HDMI-A-1"
+# A VM whose Weston needs the set's TV connector (queue, spacebuns: virtio_gpu.tv_connector=1,
+# kernel patch 0020) gets the same on the board: dw-hdmi's connector becomes TV-1 (patch 0033),
+# and video= names it so.
+VM_TV_CONNECTOR = "virtio_gpu.tv_connector=1"
+BOARD_TV_CONNECTOR = "dw_hdmi.tv_connector=1"
+TV = "TV-1"
 # Ctrl+Alt+Del on the board's keyboard: a clean reboot (guest/initramfs/rootfs/init; a guest does
 # nothing for the key combination without this word)
 CTRL_ALT_DEL = "beanjar.ctrl_alt_del=reboot"
@@ -106,13 +112,25 @@ def display_size(argv):
     return None
 
 
-def video_word(size):
-    """The kernel's video= for HDMI at size ("WxH", 60 Hz); () without a size."""
-    return (f"video={HDMI}:{size}@60",) if size else ()
+def video_word(size, tv=False):
+    """The kernel's video= for HDMI at size ("WxH", 60 Hz), by the connector's name (TV-1 with
+    the TV connector); () without a size."""
+    return (f"video={TV if tv else HDMI}:{size}@60",) if size else ()
+
+
+def tv_words(tv):
+    """The board's word for the TV connector, when the VM has one."""
+    return (BOARD_TV_CONNECTOR,) if tv else ()
+
+
+def wants_tv(append):
+    """Whether the launcher's command line gives the VM's display a TV connector."""
+    return VM_TV_CONNECTOR in shlex.split(append or "")
 
 
 def cmdline(append, server, path, words=(), size=None):
     """The board's kernel command line from the launcher's append."""
+    tv = wants_tv(append)
     keep = [
         w
         for w in shlex.split(append or "")
@@ -124,7 +142,8 @@ def cmdline(append, server, path, words=(), size=None):
             "console=tty1",
             CONSOLE,
             EARLYCON,
-            *video_word(size),
+            *tv_words(tv),
+            *video_word(size, tv),
             "loglevel=7",
             "ip=dhcp",
             f"beanjar.netboot={server}:{path}",
@@ -374,7 +393,7 @@ def entry_words(append):
     ]
 
 
-def board_line(netboot, words=(), loglevel=4, size=None):
+def board_line(netboot, words=(), loglevel=4, size=None, tv=False):
     """The board's kernel command line for a card tree: beanjar.netboot= names where it is
     (card:DISK, or SERVER:PATH with ip=dhcp); the entries' words come later (board-boot). A
     kernel panic (/init ending among them) restarts the board after 10 s: nobody may be there
@@ -382,7 +401,8 @@ def board_line(netboot, words=(), loglevel=4, size=None):
     net = [] if netboot.startswith("card:") else ["ip=dhcp"]
     return " ".join(
         ["rdinit=/init", "mem_sleep_default=s2idle", "panic=10", "console=tty1", CONSOLE, EARLYCON,
-         *video_word(size), f"loglevel={loglevel}", *net, f"beanjar.netboot={netboot}", CTRL_ALT_DEL, *words]
+         *tv_words(tv), *video_word(size, tv), f"loglevel={loglevel}", *net, f"beanjar.netboot={netboot}",
+         CTRL_ALT_DEL, *words]
     )  # fmt: skip
 
 
@@ -566,6 +586,17 @@ def card_display(card_dir):
         return int(w) * int(h)
 
     return max(count, key=lambda k: (count[k], area(k))) if count else None
+
+
+def card_tv(card_dir):
+    """Whether a card tree's one kernel line gives HDMI the TV connector: when any entry's VM has
+    one (its cmdline file), as the connector is made before the menu. The other releases do not
+    look at the connector's type (egl-kms takes the first connected one)."""
+    for e in sorted(glob.glob(os.path.join(card_dir, "beanjar", "fw", "*", "cmdline"))):
+        with open(e) as f:
+            if wants_tv(f.read()):
+                return True
+    return False
 
 
 def initramfs_has(path, name):

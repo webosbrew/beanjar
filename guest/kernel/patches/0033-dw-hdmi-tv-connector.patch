@@ -1,0 +1,31 @@
+drm/bridge: dw-hdmi: a TV connector when dw_hdmi.tv_connector=1
+
+LG's queue and spacebuns Weston name the set's primary output after its TV
+connector, TV-1, which their libweston maps to fb0 (patch 0020 gives a VM's
+first virtio-gpu scanout that type). On a bare-metal board
+(guest/kernel/configs/rk3399.config) the display is dw-hdmi's HDMI-A-1, so no
+output was fb0 and the shell crashed in its punch-through controller. With
+the new parameter set the connector dw-hdmi makes is a TV connector, TV-1; the
+encoder and the VOP still drive HDMI. Unset, nothing changes.
+
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
+@@ -41,6 +41,10 @@
+ #include "dw-hdmi-cec.h"
+ #include "dw-hdmi.h"
+ 
++static bool dw_hdmi_tv_connector;
++MODULE_PARM_DESC(tv_connector, "Make the HDMI connector a TV connector (TV-1)");
++module_param_named(tv_connector, dw_hdmi_tv_connector, bool, 0400);
++
+ #define DDC_CI_ADDR		0x37
+ #define DDC_SEGMENT_ADDR	0x30
+ 
+@@ -2583,6 +2587,7 @@
+ 
+ 	drm_connector_init_with_ddc(hdmi->bridge.dev, connector,
+ 				    &dw_hdmi_connector_funcs,
++				    dw_hdmi_tv_connector ? DRM_MODE_CONNECTOR_TV :
+ 				    DRM_MODE_CONNECTOR_HDMIA,
+ 				    hdmi->ddc);
+ 

@@ -37,6 +37,24 @@ class ParseTest(unittest.TestCase):
         line = botw.cmdline("", "192.0.2.1", "/p", size="1366x768").split()
         self.assertIn("video=HDMI-A-1:1366x768@60", line)
 
+    def test_tv_connector(self):
+        line = botw.cmdline(
+            "virtio_gpu.tv_connector=1", "192.0.2.1", "/p", size="1920x1080"
+        ).split()
+        self.assertIn("dw_hdmi.tv_connector=1", line)
+        self.assertIn("video=TV-1:1920x1080@60", line)
+        self.assertNotIn("dw_hdmi.tv_connector=1", botw.cmdline("", "192.0.2.1", "/p").split())
+        card = botw.board_line("card:mmcblk1", size="1920x1080", tv=True).split()
+        self.assertIn("dw_hdmi.tv_connector=1", card)
+        self.assertIn("video=TV-1:1920x1080@60", card)
+        with tempfile.TemporaryDirectory() as d:
+            self.assertFalse(botw.card_tv(d))
+            for name, words in (("a", "quiet"), ("b", "virtio_gpu.tv_connector=1 quiet")):
+                os.makedirs(os.path.join(d, "beanjar", "fw", name))
+                with open(os.path.join(d, "beanjar", "fw", name, "cmdline"), "w") as f:
+                    f.write(words + "\n")
+            self.assertTrue(botw.card_tv(d))
+
     def test_card_display(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertIsNone(botw.card_display(d))

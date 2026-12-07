@@ -111,12 +111,13 @@ def main():
             stems.append(entry(a, name, os.path.abspath(epk), out))
         # the HDMI mode of the one kernel line: the display size most of the tree's entries have
         size = botw.card_display(out)
+        tv = botw.card_tv(out)
         botw.card_board(a.kernel_dir, out, pubkeys,
-                        botw.board_line(f"card:{botw.CARD_DISK}", size=size),
+                        botw.board_line(f"card:{botw.CARD_DISK}", size=size, tv=tv),
                         say=launch.say)  # fmt: skip
         pxe = None
         if a.tftp:
-            line = botw.board_line(f"{a.server}:{a.export or out}", loglevel=7, size=size)
+            line = botw.board_line(f"{a.server}:{a.export or out}", loglevel=7, size=size, tv=tv)
             pxe = botw.stage_tftp(a.kernel_dir, os.path.abspath(a.tftp), "card", a.mac, line,
                                   say=launch.say)  # fmt: skip
     except (
