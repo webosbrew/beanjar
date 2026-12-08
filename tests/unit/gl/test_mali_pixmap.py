@@ -36,7 +36,15 @@ def test_mali_pixmap():
             ],
             check=True,
         )
+        # The guest runs this on Mesa (virgl), so test Mesa: with another vendor's EGL first in
+        # the glvnd order (NVIDIA's driver), an image of a texture that was only uploaded reads
+        # back blank, which says nothing about the shim.
         env = dict(os.environ, LIBGL_ALWAYS_SOFTWARE="1")
+        mesa = sorted(pathlib.Path("/usr/share/glvnd/egl_vendor.d").glob("*mesa*.json"))
+        if mesa:
+            env["__EGL_VENDOR_LIBRARY_FILENAMES"] = str(mesa[0])
+        elif sorted(pathlib.Path("/usr/share/glvnd/egl_vendor.d").glob("*.json")):
+            pytest.skip("no Mesa EGL vendor file: the check needs Mesa, not another vendor's EGL")
         result = subprocess.run([str(test)], capture_output=True, text=True, timeout=60, env=env)
         if result.returncode == 2:
             pytest.skip(result.stdout.strip() or "no surfaceless GLES on this host")
