@@ -12,7 +12,7 @@ re-checked when its step is implemented.
     panel and audio off.
   - tvpowerd's `PowerStatesMgr::stateSuspendReady` then calls `ioctl(/dev/lgib, 0x6901)`
     (`LGIB_SUSPEND_TO_RAM`). LG's kernel answers that with `pm_suspend(PM_SUSPEND_MEM)`; the driver
-    lives in `guest/kernel/power/user.c` under `CONFIG_LG_INSTANT_BOOT`.
+    lives in `kernel/power/user.c` of LG's kernel under `CONFIG_LG_INSTANT_BOOT`.
   - The micom stays powered. Its power key, or a timer, wakes the SoC, and tvservice reads the wake
     reason from the micom.
 - **Snapshot boot is a separate mechanism.** It is hibernation to a raw `hib` partition through

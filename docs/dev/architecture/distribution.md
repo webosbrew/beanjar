@@ -138,8 +138,8 @@ without it, so an arm64 host carries nothing it cannot use. Nothing pulls it in;
 Host Python helpers are executable code and belong under `/usr/lib/beanjar/helpers`,
 including networking addons, firmware inspection and preparation, and SSH key
 support.
-The installed guest payload uses `guest/layers`, `guest/scripts` and
-`guest/boards`, without repeating the `guest` directory. Assembling a VM's 9p share
+The installed guest payload has `layers/`, `scripts/` and `boards/` at its top,
+without repeating the `guest` directory. Assembling a VM's 9p share
 keeps the guest-visible script paths it already uses (`guest/scripts/...`).
 
 ## Separate guest components and runtime composition

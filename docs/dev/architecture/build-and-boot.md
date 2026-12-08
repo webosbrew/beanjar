@@ -59,7 +59,7 @@ The webOS layers (see [firmware targets](firmware-targets.md)):
 | `guest/layers/soc/src` + `guest/layers/soc/<chip>` | `soc`, always | the HAL and DILE shims under the chip's stock sonames, the media elements under their stock names, the kernel-driver and GPU job overrides, `board.cmdline` |
 | `guest/layers/webos/<release>` | `webos`, always | the release's job overrides and fstabs (state formatter, mounts, `lginit_app`, jail nodes, securitymanager), the PmLog preload (`libpmlog-keep-all.so` from `guest/layers/webos/src/pmlogd`, afro and beehive) or devlog job (`emulator-pmlog-devlog.conf`, dreadlocks), tvservice's and tvwin's jobs and tvwin's LS2 service files |
 | `guest/layers/normal` | optional, source-only | as it is |
-| `guest/layers/{gl,headless,rootssh,devmode,hbchannel}`, `tests/regress/tcg` | optional, generated per target | `gl` takes the chip's GPU vendor names (`gl_vendor_stubs`, `gl_vendor_gl`) and whether the release needs the Wayland compat library (`wayland_server_compat`); a chip without vendor names gets no gl layer and no `tests/gl` programs; `hbchannel` is built once per HBC release of `hbchannel_versions` (`hbchannel@<version>`, published as `build/components/hbchannel/versions/<version>`), each with the release's capture of a real install of it, as `guest/layers/hbchannel/versions/<version>/releases` names it ([firmware targets](firmware-targets.md#homebrew-channel-hbchannel)) |
+| `guest/layers/{gl,headless,rootssh,devmode,hbchannel}`, `tests/regress/tcg` | optional, generated per target | `gl` takes the chip's GPU vendor names (`gl_vendor_stubs`, `gl_vendor_gl`) and whether the release needs the Wayland compat library (`wayland_server_compat`); a chip without vendor names gets no gl layer and no `build/tests/gl` programs; `hbchannel` is built once per HBC release of `hbchannel_versions` (`hbchannel@<version>`, published as `build/components/hbchannel/versions/<version>`), each with the release's capture of a real install of it, as `guest/layers/hbchannel/versions/<version>/releases` names it ([firmware targets](firmware-targets.md#homebrew-channel-hbchannel)) |
 
 guest/initramfs/rootfs/init stacks them webos over soc over common, under the optional ones.
 Legacy targets instead have their own always-used `simplesmart` or `netcast45` layer.
@@ -319,7 +319,7 @@ copied back survives only until the defconfig changes.
 
 The patches (`guest/kernel/patches`, in the wrap's order): `0001` KEY_MAX 0x4ff (LG's input key range),
 `0002` virtio-snd's `pcm_device_base` (the PCM as hw:0,6), `0003` LG's `/sys/power/mode`, always
-"cold": every LG webOS kernel has it (LG's GPL trees, WT1H to W22H, `guest/kernel/power/main.c`, the
+"cold": every LG webOS kernel has it (LG's GPL trees, WT1H to W22H, `kernel/power/main.c`, the
 snapshot boot's "making"/"resume"/"cold"), and W19P's securitymanager checks its partitions'
 signatures at start unless it reads "cold" or "making", then powers the set off ("verificationFail")
 when bspfw, a partition the VM has not, fails. It is in the kernel because a module cannot add a
@@ -753,7 +753,7 @@ character device and not a file, because the jailer copies `/dev/gfx` into a nat
 
 ### lgib
 
-`lgib.c` is `/dev/lgib`, LG's instant-boot device (`CONFIG_LG_INSTANT_BOOT`, `guest/kernel/power/user.c`
+`lgib.c` is `/dev/lgib`, LG's instant-boot device (`CONFIG_LG_INSTANT_BOOT`, `kernel/power/user.c`
 in LG's GPL kernels for W16R to W22H): `LGIB_SUSPEND_TO_RAM` (`_IO('i',1)`, needs
 `CAP_SYS_ADMIN`) suspends to idle, LG's `pm_suspend(PM_SUSPEND_MEM)` on this kernel, and returns at
 the wake. One open at a time (`EBUSY` until it is closed), as LG's. tvpowerd's

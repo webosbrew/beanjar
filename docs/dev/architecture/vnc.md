@@ -212,9 +212,9 @@ takes the first that opens, in this order, and keeps it):
 | Encoder | Input | Settings |
 |---|---|---|
 | `h264_nvenc` | the RGBX frame as it is (`rgb0`), converted on the GPU | preset p1, tune ll, VBR at `cq` 23, Main, `zerolatency`, `delay` 0, `forced-idr` |
-| `h264_vaapi` (the first `/dev/dri/renderD*`) | NV12 [converted on the GPU](#rgb-to-yuv-on-the-gpu) (libswscale where it cannot), uploaded to a VA surface | VBR at half the bitrate, Main, `async_depth` 1 |
+| `h264_vaapi` (the first `/dev/dri/renderD*`) | NV12 [converted on the GPU](../../research/gpu-color-conversion.md) (libswscale where it cannot), uploaded to a VA surface | VBR at half the bitrate, Main, `async_depth` 1 |
 | `v4l2` (`host/vnc/h264v4l2.c`: the first `/dev/video*` that is a stateful mem2mem H.264 encoder taking 32-bit RGB; RK3399's VEPU2 with the hantro-vpu DKMS module) | the RGB as it is: a GBM frame's dma-buf imported (`XBGR32`), or RGBX copied into its buffer (`RGBX32`); the encoder converts (full-range BT.709, signalled in the VUI) | CBR at the bitrate (the encoder writes no filler, so a still picture costs little), GOP of ten seconds, keyframes forced on demand (`V4L2_CID_MPEG_VIDEO_FORCE_KEY_FRAME`), SPS and PPS before each keyframe (the driver's), one frame at a time |
-| `libx264` | NV12 [converted on the GPU](#rgb-to-yuv-on-the-gpu) (libswscale's yuv420p where it cannot) | ultrafast, zerolatency (sliced threads), Constrained Baseline, CRF 23, QP at least 10 |
+| `libx264` | NV12 [converted on the GPU](../../research/gpu-color-conversion.md) (libswscale's yuv420p where it cannot) | ultrafast, zerolatency (sliced threads), Constrained Baseline, CRF 23, QP at least 10 |
 
 All of them: the requested bitrate as the maximum rate with a VBV of half a second, constant
 quality below it (VA-API: VBR), no B-frames, a GOP of ten seconds' worth of frames with keyframes forced on demand, BT.601 limited
@@ -319,7 +319,7 @@ a timeout).
 opened for the first client and closed after the last (`video encoder closed: no clients`). A video client counts as a client
 for rendering, so frames are composed for it with no RFB client connected; each composed frame is
 copied (`video_server_frame`), or converted on the GPU and read back
-([above](#rgb-to-yuv-on-the-gpu)), to a thread of its own, which encodes the latest one, so a slow
+([above](../../research/gpu-color-conversion.md)), to a thread of its own, which encodes the latest one, so a slow
 encoder skips frames rather than hold up the main loop. That copy is the only one
 before the encoder: the frames' buffers come from an `AVBufferPool`, and NVENC gets its frame as
 a reference to the thread's buffer (`buf[0]` set), so `avcodec_send_frame` takes it without the
@@ -451,7 +451,7 @@ frame handed on. A frame is read back only for the consumers that take it:
 - With no RGB consumer nothing is read back for the comparison: it runs on the GPU between the
   two textures ([Unchanged frames](#unchanged-frames)).
 - NV12, for a changed frame, while the video socket's encoder takes NV12 from the GPU (x264,
-  VA-API: [RGB to YUV on the GPU](#rgb-to-yuv-on-the-gpu)).
+  VA-API: [RGB to YUV on the GPU](../../research/gpu-color-conversion.md)).
 
 So a video client alone (beanjar-web's H.264 picture, its RFB client paused) costs the GPU
 comparison and one NV12 read back a changed frame, no RGB one; with no consumer nothing is composed
@@ -1105,7 +1105,7 @@ fence), during which it holds the guest's GL (`graphic_hw_gl_block`); QEMU does 
 composed; `unchanged`: of those, the ones dropped ([Unchanged frames](#unchanged-frames));
 `render_us`: the GBM renders' time from submission to their fence. `feeds`: frames fed to
 neatvnc. `video_units`: units sent on the video socket; `video_nv12`: frames converted to NV12 on
-the GPU for them ([RGB to YUV on the GPU](#rgb-to-yuv-on-the-gpu)); `rgb_reads`: frames read back
+the GPU for them ([RGB to YUV on the GPU](../../research/gpu-color-conversion.md)); `rgb_reads`: frames read back
 as RGB ([Read backs](#read-backs)), `rgb_rows` the rows they read. `thumbnails`: thumbnails made,
 `thumbnails_cached`: answered from the last one, `thumbnail_us`: making them
 ([Thumbnails](#thumbnails)).

@@ -349,8 +349,8 @@ column, and the slots per host on its `wall` line when there are several; `summa
 `--viewer` (graphics only) opens `build/viewer/beanjar-viewer` on the VM's D-Bus display on the VM
 host's desktop (its Wayland socket in `XDG_RUNTIME_DIR`, else X `:0`) once the VM has started, with
 `--no-audio --no-media` and the remote on the VM's `ir.sock` (the IR relay takes the run's `ir-key.py`
-beside it), and closes it before the VM stops (output in the target's
-`host/viewer.log`). The screenshots, grabs and QEMU's audio recording are taken as without it.
+beside it), and closes it before the VM stops (output in
+`<target>/host/viewer.log`). The screenshots, grabs and QEMU's audio recording are taken as without it.
 
 The targets are `targets.MODELS`' (`host/scripts/vm-launcher config TARGETS`), each with the firmware that resolves to
 it (its model code and the release its rootfs names) found in the host's firmware collections
@@ -508,8 +508,8 @@ hold the host's `free -m` and `/proc/meminfo` at the start, at ready and before 
 
 Every lane, headless and graphics on every host, records what its QEMU held: just before the VM stops
 the run reads `VmHWM` (the peak resident set: the guest RAM it has touched, its shared memfd included,
-and QEMU's own) and `VmRSS` from `/proc/<pid>/status` of `$RUN_DIR/qemu.pid`, into the target's
-`host/qemu-status.txt`. With the host's swap in use at the lane's start and end (from its
+and QEMU's own) and `VmRSS` from `/proc/<pid>/status` of `$RUN_DIR/qemu.pid`, into
+`<target>/host/qemu-status.txt`. With the host's swap in use at the lane's start and end (from its
 `meminfo-{start,end}.txt`) they are the target's `memory` in `summary.json` (`peak_mb`, `rss_mb`,
 `swap_start_mb`, `swap_end_mb`, and `ram_mb`, `booked_mb`, `rule`, `stored_peak_mb` below), and a line
 each under "memory (MB)" in the summary.
@@ -570,7 +570,7 @@ Pi runs the growth was at most 252 MB, over a swap that sat at 1–2 GB from bef
 a host short of memory and not noise.
 
 An OOM kill on the host during a lane (`/proc/vmstat`'s `oom_kill` went up) fails it, with the kernel's
-`Killed process` lines in `host/oom.txt` and the victims and their RSS in `summary.json`'s `oom`
+`Killed process` lines in `<target>/host/oom.txt` and the victims and their RSS in `summary.json`'s `oom`
 where the user may read the kernel log (`journalctl -k`: the `adm` or `systemd-journal` group; the ROCK Pi
 boards' user may not, and there the victim is unknown). A lane whose own QEMU was killed, or that cannot
 tell whose was, has its target's stored peak raised to its full RAM (the entry's `oom` names the run),
@@ -966,7 +966,7 @@ checklist's `media` item checks the same in the booted guest.
   it unsupported. No caller gate applies to frame capture (`vt_devmode` is the histogram calls'
   only): the library's permission flag starts true unless `capturepermission` says otherwise.
 - `gles` (graphics): the OpenGL ES version an app gets on this host. `tv.sh gles` runs the gl
-  layer's `tests/gl/gles-version` (each client version 2.0 to 3.2, then the highest context's
+  layer's `build/tests/gl/gles-version` (each client version 2.0 to 3.2, then the highest context's
   `GL_RENDERER`, which names the host's renderer, and its extensions) and reads the TV's own
   version (`/usr/share/beanjar/gles-version`). `tvsuite.judge_gles`: the launcher's
   `gl renderer:` line names the host's renderer (`qemu.out`); no context above the TV's version;
