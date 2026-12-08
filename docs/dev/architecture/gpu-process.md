@@ -158,7 +158,7 @@ fixes the first two, the display socket after a stop or a reset; the third stays
   queue is stopped, since the frontend sets the queue's base again before it starts it and a
   command taken in between would be taken twice; the queue is served once when it starts. QEMU's
   frontend is unchanged. Measured below ("Reproducing them"). The `cont` after `-S` at start
-  (display_setup, the link-down of `link = "off"`) comes before the guest's driver starts the
+  (the link-down of `link = "off"`) comes before the guest's driver starts the
   device and was always safe, and Quick Start+'s standby and resume do not reset the device
   (guest kernel patch 0004, docs/dev/architecture/suspend.md).
 - **A device reset kills the display until QEMU ends, without patch 0005.** webOS's restart
@@ -183,8 +183,7 @@ fixes the first two, the display socket after a stop or a reset; the third stays
   relay's in standby (2026-11-26) and the media pool's guest test (`guest/kernel/modules/media-pool/tests/run-tests.py`,
   step 3, "the doorbell across a pause"; `--skip-pause` leaves it out). Both stopped only VMs with
   virtio-gpu-gl until the backend took a new display socket (patch 0005, above). The other `cont`s resume a VM started with `-S` before its
-  guest runs: `secondary.py` (the second output; `--keep-paused` with `QEMU_EXTRA=-S` leaves
-  the `cont` to the user, still before the guest), `netns.off` (`link = "off"`'s link-down) and
+  guest runs: `netns.off` (`link = "off"`'s link-down) and
   `tests/integration/viewer/check-qemu-listener-close.py`. The viewer,
   beanjar-vnc, `beanjar screenshot`, the web UI and `tests/regress/audio/capture.py` (HMP `wavcapture`)
   do not pause. Beanjar takes no snapshots and migrates nothing. QEMU itself pauses a VM when a

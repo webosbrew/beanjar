@@ -8,8 +8,6 @@ PyGObject until it touches a VM's bus (tests/unit/manager/test_core_no_gtk.py).
                                call() and close()
   display_size(bus)            QEMU's console 0: the guest display's (width, height)
   screenshot(path, ...)        org.beanjar.Display1.Screenshot of the front end that owns the display
-  set_ui_info(address, ...)    SetUIInfo on QEMU's console 1, the stock secondary display
-                               (secondary.py)
 
 Errors are base.Error with the remote error's name stripped from the message (CallError for a
 call, which also carries that name), worded by the caller."""
@@ -145,40 +143,3 @@ def screenshot(path, ppm, width, height, timeout):
     finally:
         bus.close()
     return True
-
-
-def set_ui_info(address, timeout):
-    """SetUIInfo on QEMU's console 1 (the stock secondary display) at the D-Bus address, within
-    timeout seconds: 200x500 mm and 768x2160. Errors are Gio's own (GLib.Error), and
-    ImportError without python3-gi (display_setup.prepare words both)."""
-    import threading
-
-    Gio, GLib = gio()
-    cancel = Gio.Cancellable()
-    timer = threading.Timer(timeout, cancel.cancel)
-    timer.start()
-    connection = None
-    try:
-        connection = Gio.DBusConnection.new_for_address_sync(
-            address,
-            Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
-            | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
-            None,
-            cancel,
-        )
-        connection.call_sync(
-            "org.qemu",
-            "/org/qemu/Display1/Console_1",
-            "org.qemu.Display1.Console",
-            "SetUIInfo",
-            GLib.Variant("(qqiiuu)", (200, 500, 0, 0, 768, 2160)),
-            None,
-            Gio.DBusCallFlags.NONE,
-            max(1, int(timeout * 1000)),
-            cancel,
-        )
-    finally:
-        timer.cancel()
-        timer.join()
-        if connection is not None:
-            connection.close_sync(None)

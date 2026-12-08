@@ -792,7 +792,7 @@ class ArgvTest(unittest.TestCase):
     def check_secondary_display_plan(self, accel):
         """One virtio scanout for every target, queue and spacebuns included: both show two outputs
         on it as a set does, from the guest kernel words their gl layers carry (the connector and
-        the overlay plane), so the plan has no second output, no display setup and no kernel word
+        the overlay plane), so the plan has no second output and no kernel word
         of its own for the display."""
         for target, layers, backend in (
             (("k8hp", "queue"), "normal,gl", "dbus"),
@@ -840,9 +840,7 @@ class ArgvTest(unittest.TestCase):
                 self.assertNotIn("virtio_gpu.modifiers=1", append)
                 self.assertNotIn("virtio_gpu.tv_connector=1", append)
                 self.assertFalse(any(w.startswith("video=") for w in append))
-                self.assertFalse(p.display_setup)
                 self.assertNotIn("-S", p.argv)
-                self.assertNotIn("max_outputs=2", " ".join(p.argv))
 
     def qemu_plan(self, accel, tree=None, **env):
         env = dict(dict(FW=self.fw, STATE="none", **net("direct"), SLOT="1"), **env)

@@ -377,7 +377,7 @@ The launcher is part of this package (stdlib only), with `host/scripts/vm-launch
 | `unit.py` | a VM's processes as one transient systemd user service (`python3 -m beanjar.runtime.unit run`), or a setsid session without one; its private D-Bus for `display = "dbus"`; the guest sync at stop |
 | `netns.py` | `link = "nat"` and `"lan"`, both modes (a rootless namespace: `unshare -rn`, slirp4netns, ip, mitmweb for `mitm`, beanjar-relay (`host/helpers/network/relay.c`) for the port bridges, and the policy rules that keep the guest off the host's loopback and, without `lan_access`, the LAN) and `link = "off"` (the NIC's link set down over QMP) |
 | `console.py` | the serial console bridge |
-| `dbus.py` | the VM's private D-Bus through Gio, the core's only use of gi: QEMU's display size, the front end's `Screenshot`, `SetUIInfo` of the secondary display, and the connection the remote, pointer and touch pipes call through |
+| `dbus.py` | the VM's private D-Bus through Gio, the core's only use of gi: QEMU's display size, the front end's `Screenshot`, and the connection the remote, pointer and touch pipes call through |
 | `screensaver.py` | native screensaver state and real-window verification over the console |
 | `cache.py` | the checkout VM's `ROOTFS=uncompressed` images (`host/scripts/vm-launcher firmware-cache`); the paks' digests that the partition map's cache is keyed by |
 | `keys.py` | a VM's SSH keys in its identity directory: made at create, again at a start that misses one, all anew for `identity reset` (`renew`); known_hosts; the VNC password (`ensure_vnc_password`, `set_vnc_password`); root's authorized_keys for the guest; the proxy's CA (`ensure_ca`) |

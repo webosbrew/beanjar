@@ -378,9 +378,6 @@ class Plan:
         self.guest_layers = []  # share.resolve_layers': each a read-only disk, layerimage.py
         self.service_host = None
         self.address = None  # the VM's host address (SLOT: keys.address), its ports' own
-        self.display_setup = (
-            None  # D-Bus address, QMP socket and options for secondary console before boot
-        )
         self.hub_argv = None  # the media hub's command (its --pid filled in by the launcher)
         # the hub's own directories (MEDIA_DIR: created by the launcher, its sandbox's only
         # writable ones) and the viewers' sockets it serves, as (path, "stream" or "seqpacket"),
@@ -1628,8 +1625,6 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
             *audio,
             *extra,
         ]
-    if p.display_setup:
-        p.argv.append("-S")
     return p
 
 
