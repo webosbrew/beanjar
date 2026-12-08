@@ -65,17 +65,12 @@ process enter it.
 userland = "qemu-user"   # auto (default, not written), native or qemu-user
 ```
 
-`beanjar config set NAME userland=qemu-user`; the launcher's variable is `USERLAND`. `auto` is
+`beanjar config set NAME userland=qemu-user`. `auto` is
 resolved at each start by `vm.settings.resolve_userland`, and the launcher logs the result and the
 reason in one line (`userland: qemu-user (KVM on a CPU without AArch32 at EL0)`):
 
-| Guest kernel and accelerator | userland |
-|---|---|
-| arm64 under TCG | native: TCG emulates AArch32 itself |
-| arm64 under KVM, the CPU has AArch32 at EL0 (Raspberry Pi 5, RK3399) | native |
-| arm64 under KVM, the CPU has no AArch32 at EL0 | qemu-user |
-| arm64 under HVF (Apple silicon; not in the launcher yet) | qemu-user |
-| x86-64 (`guest_kernel`, below) | qemu-user |
+The rule per guest kernel and accelerator is in `resolve_userland`'s docstring
+(`host/core/beanjar/vm/settings.py`); qemu-user is chosen where the guest has no AArch32 at EL0.
 
 Whether the CPU has AArch32 at EL0 is the host kernel's own answer (`qemu.host_aarch32_el0`): on
 arm64, `personality(PER_LINUX32)` fails with EINVAL unless `system_supports_32bit_el0()`, the
@@ -221,13 +216,9 @@ through qemu. What follows from that:
 
 ## Tests
 
-`tests/integration/bridge` boots `build/Image` in qemu-system-aarch64 under full TCG, with a small
-initramfs holding busybox, qemu-arm and `bridgetest.c` built static for 32-bit ARM. It runs
-bridgetest natively, under qemu-arm with `QEMU_BRIDGE=0`, and through binfmt_misc `POFE`.
-bridgetest checks uinput and evdev with 16-byte events, DRM and virtio-gpu ioctls, a robust mutex
-whose owner died, signal restart and EINTR, a real-time signal, fork, exec and wait, and
-`/proc/<pid>/exe`. It skips without qemu-arm (`QEMU_ARM`) or a static 32-bit ARM compiler
-(`BRIDGE_CC`, the webOS SDK's or Debian's).
+`tests/integration/bridge/test_bridge_tcg.py` boots the guest kernel under full TCG with
+`bridgetest.c` (the 32-bit ABI check) run natively, under qemu-arm without the bridge and through
+binfmt_misc `POFE`; its docstring says what it needs and when it skips.
 
 ## The x86-64 guest kernel (experimental)
 

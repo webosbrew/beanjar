@@ -36,18 +36,13 @@ the separate stream socket.
 One viewer can own each helper socket; a second connection is refused. Viewer backpressure
 uses a bounded lease budget and discards complete decoded outputs. A genuine compressed-ingress
 overload explicitly resets/reconnects the guest port for session replay and a new keyframe.
-`media-sessions.log` records guest lifecycle, `media-helper.log` records decoder work (the
-engine's lines and FFmpeg's own messages), and the viewer records presentation. The helper owns
-both logs (`host/media/log.h`): each line is made printable (a guest's element name or caps with a
-newline or a terminal escape shows it as `\xNN`) and cut to 1 KiB, each call site and port may
-write a burst of 50 lines and then 5 a second (a `log: N lines of port P suppressed: ...` line
-counts the rest), and a file past 4 MiB is renamed to `<name>.1`, replacing the one before.
-`media-helper.out` keeps only the helper's stdout and stderr: fatal errors and what comes before
-its logs open. RLIMIT_FSIZE (the pool's size and 64 MiB) backs these limits up, with SIGXFSZ
-ignored so that a write past it fails rather than ending the helper. The launcher starts the
-helper with a minimal environment (`launch.media_helper_environment`): the locale, PATH, HOME
-and the XDG directories, LD_LIBRARY_PATH and the GPU stacks' own variables (`LIBVA_`, `MESA_`,
-`GALLIUM_`, `VK_`, `CUDA_`), not the session's sockets and secrets. `MEDIAHUB=0` omits the
+`media-sessions.log` records guest lifecycle, `media-helper.log` records decoder work, and the viewer
+records presentation. The helper owns both logs (`host/media/log.h`), which are bounded (printable
+lines cut to 1 KiB, a burst limit per call site and port, rotation at 4 MiB), because a guest
+controls element names and caps; `RLIMIT_FSIZE` backs the limits up, with SIGXFSZ ignored so that a
+write past it fails rather than ending the helper. The launcher starts the helper with a minimal
+environment (`launch.media_helper_environment`), not the session's sockets and secrets.
+`MEDIAHUB=0` omits the
 helper: decoding is off, and the launch's `vm-info.toml` says `media = "off"` so that every
 viewer core of the VM runs as with `--no-media`; there is no compressed decoder in the viewer.
 The helper decodes with the private FFmpeg (beanjar-vendor's, with the V4L2 Request API hwaccels;
@@ -57,20 +52,15 @@ A guest decoder whose output goes to a consumer that needs pixels (media-standin
 for the guest") opens a DECODE session instead. The helper decodes it (hardware first) and
 answers each input on the same port with PICTURE messages in NV12 or YUY2, the last one marked
 LAST; no viewer sees the session. The pictures go into the VM's media pool when it has one.
-The pool is a 128 MiB file `media-pool` in the VM unit's RuntimeDirectory (a tmpfs that
-systemd removes with the unit, after a crash or SIGKILL too), shared through QEMU's stock
-`ivshmem-doorbell` device; the media helper is the device's ivshmem server and owns the
-allocator. A session gets extents of 64 KiB granules (a control extent with its two rings, and
-picture slots, by default four), and the helper punches an extent out of the file
-(`FALLOCATE_FL_PUNCH_HOLE`) once the session ended and the guest no longer maps it, so an idle
-VM costs nothing. Pictures and slot releases go over rings in the control extent, with one
-MSI-X vector each way that rings only while the other side waits; virtio-serial keeps OPEN,
-CLOSE and the control messages. Everything the guest writes into the pool is checked on the
-host against the helper's own copy of the extents. If no slot comes free within 100 ms the
-picture is dropped and counted (`slot-drops`), and the LAST answer still comes; if the pool is
-full the session's pictures come inline from then on. A launch without a unit (the setsid
-fallback) has no device, and its pictures come inline in the PICTURE messages. The guest side
-is the built-in `webos-ivshmem` driver (kernel patch 0018) and the `media-pool` module.
+The pool is a 128 MiB file `media-pool` in the VM unit's RuntimeDirectory (a tmpfs that systemd
+removes with the unit, after a crash or SIGKILL too), shared through QEMU's stock `ivshmem-doorbell`
+device; the media helper is the device's ivshmem server and owns the allocator, and punches a
+session's extents out of the file once it ended, so an idle VM costs nothing. Everything the guest
+writes into the pool is checked on the host against the helper's own copy of the extents. If no
+slot comes free within 100 ms the picture is dropped and counted (`slot-drops`), and the LAST
+answer still comes; if the pool is full the session's pictures come inline from then on, as they do
+in a launch without a unit (the setsid fallback), which has no device. The guest side is the
+built-in `webos-ivshmem` driver (kernel patch 0018) and the `media-pool` module.
 
 The decoded transport and lifetime contract: generation fences, immutable memory, GPU-complete releases and the bounded quarantine
 plus permanent download fallback after an unclean hardware disconnect.

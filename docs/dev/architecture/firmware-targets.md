@@ -25,13 +25,9 @@ loads every file once, at import, and refuses a file that breaks the schema with
 (`guest/targets/release/afro.toml: nvm.tool_option_words: expected an integer`): unknown keys,
 wrong types, missing required keys, a `base` or partition map that does not exist.
 
-| File | What it holds | Python name |
-|---|---|---|
-| `<chip>-<release>.toml` | one target: its model codes, those still in bring-up, whether it was ever booted (`tested`), its own flags, and its own rows where its firmware line differs | `MODELS`, `BRING_UP`, `TARGETS`, `TARGET_SOCS`, `TARGET_RELEASES` |
-| `soc/<chip>.toml` | the SoC: board command line, broadcast boards and other retail models' boards (`model_boards`, a VM's `model`), SoC module parameters, lgemu devices, what its boards are wired for (`mic_wired`), the OpenGL ES version of its GPU (`gles`) | `SOCS`, `Soc` |
-| `release/<release>.toml` | the release: paks and mounts, state and NVM disks, the EEPROM layout, init system, platform and version, always-used layers, peripheral modules | `RELEASES`, `Release` |
-| `partmap/<name>.toml` | a partition map assembled for releases whose own is stale, named for the first row that uses it | `PartmapLayout` |
-| `model/<RETAIL MODEL>.toml` | a retail model's hardware facts (`mic`, `tuner`, `earc`), named by a board's `modelName=` | `MODEL_HARDWARE`, `hardware` |
+The files are `<chip>-<release>.toml` (one target), `soc/`, `release/`, `partmap/` and
+`model/<RETAIL MODEL>.toml` (a retail model's hardware facts, named by a board's `modelName=`);
+the schema and the Python names are in `targets.py`, whose comments say what each key holds.
 
 The soc and release names are the layer directories' (`guest/layers/soc/<chip>`,
 `guest/layers/webos/<release>`). The table sits apart from `guest/layers/`: the host reads it,
@@ -97,17 +93,12 @@ and fails a target on any other ("Regression runs" in `docs/dev/guides/build.md`
 
 A target file's `[capabilities]` gives the state of each capability on that target:
 
-| Key | What |
-|---|---|
-| `tuner.atsc`, `tuner.dvb`, `tuner.arib` | live TV through our tuner on a board of that standard (`arib` is Japan's ISDB-T) |
-| `soundbar.cec`, `soundbar.earc` | a sound bar over that bus |
-| `mic` | LG's far-field microphone |
-| `gles` | the OpenGL ES version the TV's own apps get |
-| `capture.screen` | the system screenshot API: captureservice's one-shot of the blended screen and of video only |
-| `capture.vt` | libvtcapture's video frame capture, which apps use |
-| `capture.histogram` | libvtcapture's histogram calls |
-| `media.audio`, `media.web`, `media.smp`, `media.ndl1`, `media.ndl2`, `media.esplayer`, `media.lgnc` | a media API playing: the audio step, `<video>` and Media Source with H.264, StarfishMediaAPIs, and the direct APIs of the ndl step |
-| `format.ac4`, `format.mpegh`, `format.iamf`, `format.avs2`, `format.private2-lpcm` | a media format the stock elements declare and the host cannot decode (`targets.MEDIA_FORMATS`): our stand-ins declare it as the stock ones do, so its stream reaches the host and stays silent or dark there. `unimplemented` on each target whose stock elements declare it, naming them in the `reason`: the firmware has the component, our side has no decoder for it |
+The keys are `targets.CAPABILITY_KEYS` (tuner, sound bar, microphone, `gles`, the capture kinds, the
+media APIs and the media formats; each is commented there). The `format.*` keys name a media format
+the stock elements declare and the host cannot decode (`targets.MEDIA_FORMATS`): our stand-ins
+declare it as the stock ones do, so its stream reaches the host and stays silent or dark there.
+They are `unimplemented` on each target whose stock elements declare it, naming them in the
+`reason`: the firmware has the component, our side has no decoder for it.
 
 Each is in one of four states (`targets.STATES`; people read them as `targets.STATE_TEXT` says):
 
@@ -129,17 +120,12 @@ capture.histogram = { state = "unsupported", evidence = "libvtcapture's VtHistog
 media.audio = "works"
 ```
 
-The loader holds the states to these rules, each refused with the file and the key
-(`o22-queue.toml: capabilities.mic: ...`): a key of `CAPABILITY_KEYS` (a bare `tuner` names no
-standard); `"works"` or a table with `state`, never `"unknown"`; `unimplemented` with its `reason`
-and `unsupported` with its `evidence`, one line of at most 240 characters and nothing else (an
-issue link is refused); `gles`'s `works` with its `version`, the chip's (`soc/<chip>.toml` `gles`);
-no `works` on a target that has never booted (`tested = false`; `bring_up` may hold any state); and
-`works` only with the wiring that makes it possible: `tuner.<s>` the `dtv_soc` module and a board of
-standard `s` (a chip without `broadcast_boards` boots its one board for any), `soundbar.cec`
-lgemu's `cec=1`, `soundbar.earc` its `earc=1`, `mic` the SoC's `mic_wired`. States live in the
-target file only: nothing is inherited from the SoC, the release or `[lines.*]` rows, because the
-evidence is per chip and release.
+The loader holds the states to rules, each refused with the file and the key (`targets.py`,
+`_check_capabilities`): among them no `works` on a target that has never booted, and `works` only with the
+wiring that makes it possible (`tuner.<s>` needs the `dtv_soc` module and a board of standard `s`,
+`soundbar.cec` lgemu's `cec=1`, `soundbar.earc` its `earc=1`, `mic` the SoC's `mic_wired`). States
+live in the target file only: nothing is inherited from the SoC, the release or `[lines.*]` rows,
+because the evidence is per chip and release.
 
 An `unimplemented` state's issue is in the private tracker; its link is kept beside the tests, in
 `tests/unit/gaps/gap-issues.toml` (`[<target>] "<key>" = "<url>"`), which is never published or
@@ -189,16 +175,11 @@ names some board's `modelName=`.
 
 ### target list and show
 
-`beanjar target list` (`--sort=release` for LG's release order, `--reverse`) has a row per webOS target (`--include-non-webos` adds the NetCast, SimpleSmart and test-guest ones):
-its boot state (`never booted`, `tested = false`; `in bring-up`, any of its models in `bring_up`,
-named when only some are; `passes`), then TUNER (the standards that work, else the best state's
-cell), CEC, EARC, MIC, GLES (`works 3.2`, or the state's cell and the chip's version: `? (3.2)`),
-MEDIA (the media APIs that work, else a cell) and CAPTURE (the capture kinds that work: `screen`,
-`vt`, `histogram`; else a cell), the cells `works`, `missing` (`unimplemented`), `-` (`unsupported`)
-and `?` (`unknown`), which the legend under the table says in words. `show` has a line per key in words with its reason, evidence or version, then each board
-with its retail model's hardware facts and what a VM on it presents. `--json` (the stable form) has
-every key with its `state` (and `reason`, `evidence` or `version`), the file's key names and
-`unknown` explicit, `gles_version`, and `boards`; the private issue link is never in it.
+`beanjar target list` has a row per webOS target (`--include-non-webos` adds the others) with its
+boot state and a cell per capability group, and `target show` a line per key with its reason,
+evidence or version, then each board with its retail model's hardware facts and what a VM on it
+presents: `beanjar target list --help`. `--json` is the stable form; the private issue link is
+never in it.
 
 To add a target, add `<chip>-<release>.toml` with its `models`; add `soc/<chip>.toml` or
 `release/<release>.toml` for a new chip or release, preferably as a `base` of the closest one
@@ -233,30 +214,21 @@ conflicts = ["rootssh"]                   # layers that must not; one side decla
 forwards = [{ guest = 22, host = 6622 }]  # guest TCP ports forwarded to the VM's 127.0.1.N
 ```
 
-`layermeta.check` is the one test of a selection: every name has a `layer.toml`, every required
-layer is there, no two conflict, and a version a selection names (below) is one the layer has. `beanjar create`/`config set`, the dialogs and the launcher
-(`qemu.plan`) all use it; a `vm.toml` read back may still name a layer this tree lacks, which the
-dialogs show but do not save. The launcher's port forwards are `layermeta.forwards`: the
-`forwards` of the selected and the always-used layers (the `webos` layer's SSAP, 3000 and 3001),
-on the VM's address or `vm.toml`'s `network.listen` (`SSH_PORT` replaces host port 6622). The guest build publishes each built layer's file as
+`layermeta.check` is the one test of a selection (`beanjar create`/`config set`, the dialogs and
+`qemu.plan` all use it); a `vm.toml` read back may still name a layer this tree lacks, which the
+dialogs show but do not save. The launcher's port forwards are `layermeta.forwards`: the `forwards`
+of the selected and the always-used layers, on the VM's address or `vm.toml`'s `network.listen`
+(`SSH_PORT` replaces host port 6622). The guest build publishes each built layer's file as
 `build/components/<name>/layer.toml`, and packages install it at the same place under
 `/usr/share/beanjar/guest/layers`; a source layer's `layer.toml` is never put into the guest.
 
 A layer may be built once per version: so far only `hbchannel`, once per Homebrew Channel release.
 A selection names a version as `NAME@VERSION` (`layers=normal,devmode,hbchannel@0.7.3`); plain
-`NAME` is the layer's default version. The layer's directory holds `versions/default` (the
-default's name) and `versions/<version>/`; the guest build publishes each version as the
-component `build/components/<name>/versions/<version>` (`meson/components.py`) with
-`versions/default` beside them. `layermeta.Layer.versions` lists the versions of the source tree
-and the published ones, with the published default (what the build made). A version the layer
-lacks is refused with the list (`layer hbchannel has no version '0.9.0'; its versions: 0.7.3,
-0.8.0 (plain hbchannel: 0.8.0)`), as is a version of a layer built once and one layer
-named at two versions. The rules in `layer.toml` are the layer's whatever its version, and the
-guest knows the layer by its name only (`boot.conf`, the disk serial `layer-hbchannel`):
-`share.resolve_layers` takes the version's component. A version not built for the VM's target is
-left out like any optional layer that is not built. `beanjar config show` shows
-`layer_versions.<name>` and `beanjar list` a `VERSIONS` column (`hbchannel@0.8.0` for plain
-`hbchannel`): the version of the layer, not what the guest's state may have updated it to.
+`NAME` is the layer's default version (`versions/default`). The rules in `layer.toml` are the
+layer's whatever its version, and the guest knows the layer by its name only (`boot.conf`, the
+disk serial `layer-hbchannel`): `share.resolve_layers` takes the version's component. A version
+not built for the VM's target is left out like any optional layer that is not built. The version
+shown is the layer's, not what the guest's state may have updated it to.
 
 Which always-used layers a target gets (`common`, `soc` and `webos`, or `simplesmart`, or
 `netcast45`) is the release's (`always_layers` of its release file), not a layer-to-layer rule. `gl` and `headless`

@@ -6,16 +6,14 @@ pipeline services. These elements hand compressed media to the common host trans
 
 ## Replacement boundary
 
-| Family | Targets | Element boundary |
-|---|---|---|
-| LG115x | `h13-afro`, `m14-afro`, `m14-beehive` | `vdecsink`, `adecsink` |
-| LG1210 | `h15-beehive` (M16P's LG elements over GStreamer 1.2.4 and GLib 2.34, `lx-h15`) | `omx_lxvideodec`, `omx_lxvideosink`, `audio_dec`, `audio_sink` |
-| LG1313 | `m16p-dreadlocks2`, `m16plite-dreadlocks2`, `m16pp-goldilocks` and `m16pplite-goldilocks` (W18H's set over GStreamer 1.12 and GLib 2.48, `lx-m16pp`) | `omx_lxvideodec` / `lxvideodec`, `omx_lxvideosink` / `lxvideosink`, `audio_dec`, `audio_sink` |
-| MStar | `m2-dreadlocks`, `m3-goldilocks` | OMX decoder factories, `mvsink`, `masink`, `omxaudiosink` |
-| MStar | `lm15u-beehive` | OMX decoder factories, `mvsink`, `omxaudiosink` (W16R's set over GLib 2.34, `mstar-lm15u`; no `masink`); for NDL's Esplayer, MStar's OpenMAX IL core itself |
-| MStar | `lm14a-beehive`, `lm14alite-beehive` | W15U's set (`mstar-lm15u`); no OpenMAX IL core stand-in, as they have no NDL Esplayer |
-| Realtek | `k5lp-goldilocks2`, `k6lp-jhericurl`, `k7lp-kisscurl` | OMX decoder factories, `dvovideosink`, `rtkalsasink`; `rvscale` where the firmware has it (K7, K8) |
-| MediaTek | `mtka5lr-beehive` (W15L's set over GStreamer 1.2.4 and GLib 2.34, `mtk-mtka5lr`) | OMX decoder factories and both sinks, `omxmtkvideosink` and `omxmtkaudiosink`, all of `libgstomx.so` |
+The element boundary per family (LG115x `vdecsink`/`adecsink`; LG1210 and LG1313 `omx_lxvideodec`,
+`omx_lxvideosink`, `audio_dec`, `audio_sink`; MStar OMX decoder factories with `mvsink` and
+`masink` or `omxaudiosink`; Realtek OMX decoders with `dvovideosink` and `rtkalsasink`, and
+`rvscale` where the firmware has it; MediaTek's `libgstomx.so` with `omxmtkvideosink` and
+`omxmtkaudiosink`) is set by each soc layer's build (`guest/layers/soc/<chip>/meson.build`), and a
+target's chip is in `guest/targets/`. Two cases are not obvious from the build: `lm14a-beehive` has
+no OpenMAX IL core stand-in, as it has no NDL Esplayer, and `lm15u-beehive` has no `masink` but
+needs MStar's OpenMAX IL core itself for NDL's Esplayer.
 
 `libpf`, `lpsink`, `decproxy` and umediaserver stay stock. A stand-in must be discoverable through
 the same factory names, ranks, caps and class metadata that those clients use. The actual
@@ -140,18 +138,11 @@ host on the same media ports as the sinks', through `mediaport.c` built without 
   MStar's `m2` and `m2r`, whose W16R and W17R HALs open MIXER0 to MIXER7 as 2 to 9).
 
 Which files the stand-ins take over depends on the chip and on the HAL generation, which the soc
-layers record in `hal_stock`; the calls DILE makes (`Open(fourcc, width, height, 3D type)`,
-`SetDEId`, `Play`, `Stop`, `Close`; audio `Open`, `Start(codec, Hz, channels, bits)`, `Write`,
-`Stop`, `Close`, `Pause`, `Resume`, `Flush`, `GetBufferInfo`, `SetNoDelayParam`) and their
-arguments are the same on all of them:
-
-| Targets | Stock HAL under the stand-in | DILE |
-|---|---|---|
-| `h13-afro`, `m14-afro` | `libhal_vdec_direct.so.0.1.0` over `liblxv`'s `lxvdec`, `libhal_audio_direct.so.0.1.0` over KADP; SONAMEs `.so.0` | `.so.1`, as everywhere |
-| `lm14a-beehive`, `lm14alite-beehive` | `.so.0.1.0` files NEEDing `libkadaptor.so` (MStar), named `libhal_vdec_direct.so` and `libhal_audio_direct.so` with `.so.0` links to them | `.so.1` |
-| `m2-dreadlocks`, `m2r-dreadlocks2` | bsppart's `.so.0.1.0` files (SONAMEs `libhal_vdec_direct.so` and `libhal_audio_direct.so`) NEEDing `libkadaptor.so` (MStar), with `.so` and `.so.0` links | `.so.1` |
-| `mtka5lr-beehive` | `.so.0.1.0` files (SONAME `.so.0`) NEEDing `libkadaptor.so.0` (MediaTek's `libmtal.so`), with `.so` links | `.so.1` |
-| `m14-beehive`, `h15-beehive` | `.so.2.0.0` files (SONAME `.so.2`; the vdec one NEEDs `liblxv.so.2`, the audio one `libkadaptor.so.2`) with the `.so`, `.so.0` and `.so.0.1.0` links; the stand-ins take `.so.2` and the `.so.0` link | `.so.1`, NEEDing the `.so.2` HALs |
+layers record in `hal_stock` (`guest/layers/soc/<chip>/meson.build`: the stock file, its SONAME and
+aliases, and whether bsppart or the rootfs has it). The calls DILE makes and their arguments are
+the same on all of them. DILE's SONAME is `.so.1` everywhere; the `m14-beehive` and `h15-beehive`
+HALs are `.so.2` generation, which DILE there NEEDs, so the stand-ins take `.so.2` and the `.so.0`
+link.
 
 Stock, none of them plays here: the LG1x video HAL answers "no lxvdec" (no decoder device), so
 LGNC's first unit is refused (`lgnc returned -1`). DILE's `GetVideoInfo` call is
