@@ -1128,9 +1128,11 @@ checklist's `media` item checks the same in the booted guest.
   full-screen transparent window as SDL's webOS window does (the app is then the foreground one),
   registers with ACB (`libAcbAPI`: media id, full-screen display window, sink, states) and loads
   `libplayerAPIs`' StarfishMediaAPIs with a BUFFERSTREAM H.264 payload, feeds the clip's access
-  units at 30 fps, then starves 3 s, pushes EOS and unloads, logging every callback to PmLog
+  units at 30 fps (on webOS 3+ with a pause inside the run: Pause at 3 s, Seek to 1 s while paused,
+  Play 4 s later, `tvsuite.judge_smp_pause`, item `smp.pause`: the PAUSED callback and the seek's
+  picture on screen while paused), then starves 3 s, pushes EOS and unloads, logging every callback to PmLog
   (`SMPCHECK`). `tvsuite.judge_smp`: LOADCOMPLETED, FRAMEREADY (type 0, the shown frame's PTS)
-  at least twice a second of feeding, never going back and reaching the clip's last frame within
+  at least twice a second of playing, going back only for the seek and reaching the clip's last frame within
   0.5 s, the viewer showing 75 % of the clip's frames in a window, no crash report. SKIP, without
   installing, where the table's `smp` row says the firmware's `libplayerAPIs.so.1` does not
   export the names of either ABI the app looks up (`tv-expect-gen.py` reads its `.dynsym`), or

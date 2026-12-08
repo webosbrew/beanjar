@@ -270,9 +270,10 @@ boot checks, in either mode, with NET_LINK=nat NET_MODE=direct (another network 
              StarfishMediaAPIs client as ss4s's player, which feeds the clip and logs every
              callback; the viewer decodes what the sink sends; tvsuite.judge_smp: FRAMEREADY
              while it plays, advancing to the clip's end, the clip decoded on the host (webOS 1 and 2: the
-             older ABI, item smp.frameready.old, with currentTime for FRAMEREADY). Then (webOS 3+) its
-             pause run: Pause, Seek back while paused, Play; tvsuite.judge_smp_pause, item smp.pause:
-             the PAUSED callback and the seek's picture on screen while paused. Headless, or a firmware whose library lacks a symbol the app looks up
+             older ABI, item smp.frameready.old, with currentTime for FRAMEREADY). On webOS 3+ the
+             same run pauses at 3 s, seeks back while paused and plays on to the end;
+             tvsuite.judge_smp_pause, item smp.pause: the PAUSED callback and the seek's picture on
+             screen while paused. Headless, or a firmware whose library lacks a symbol the app looks up
              (the expected table's smp row, tvsuite.smp_plan): SKIP
   ndl        graphics: the direct media check app (tests/regress/ndl/pack.sh here, with
              build/tests/regress/ndl/ndlcheck and a 10 s H.264 clip with its sound as PCM) installed with
@@ -3796,8 +3797,8 @@ def tv_smp(h, a, r, out, target, ctx, state):
     """--tv smp: the SMP check app (tests/regress/smp, installed with the run's other test apps:
     install_apps) run by sam while the run's
     viewer (the --viewer window, else a headless one) decodes what the sink sends; its lines and the
-    viewer's log judged (tvsuite.judge_smp). Then, on webOS 3+, its pause run (smp/pause/, launched
-    with tvsuite.SMP_PAUSE_PARAMS), judged by tvsuite.judge_smp_pause. Headless, or a firmware whose
+    viewer's log judged (tvsuite.judge_smp). On webOS 3+ the one run also pauses and seeks back while
+    paused, judged by tvsuite.judge_smp_pause from the same lines and captures. Headless, or a firmware whose
     StarfishMediaAPIs library lacks a symbol the app looks up (the expected table's smp row): SKIP."""
     say(f"{target}: smp")
     skip = (
@@ -3820,11 +3821,7 @@ def tv_smp(h, a, r, out, target, ctx, state):
         if not a.dry_run:
             items.append(tvsuite.judge_smp(text, media, abi))
             say(f"{target}:     {items[-1][1]} {items[-1][2][:200]}")
-        if abi != "old" and "smp=abi old" not in text.splitlines():
-            params = tvsuite.SMP_PAUSE_PARAMS % os.urandom(6).hex()
-            h.run(f"mkdir -p {d}/pause", 30)
-            text, media = smp_run(h, a, r, out, f"{d}/pause", "smp/pause/run", params)
-            if not a.dry_run:
+            if abi != "old" and "smp=abi old" not in text.splitlines():
                 items.append(tvsuite.judge_smp_pause(text, media))
                 say(f"{target}:     {items[-1][1]} {items[-1][2][:200]}")
         if not a.viewer:
@@ -3832,15 +3829,15 @@ def tv_smp(h, a, r, out, target, ctx, state):
     media_end(r, "smp", items, target, a.dry_run)
 
 
-def smp_run(h, a, r, out, d, save, params=None):
-    """One launch of the SMP check app (tv.sh smp, with params: its launch parameters) with the
+def smp_run(h, a, r, out, d, save):
+    """The launch of the SMP check app (tv.sh smp) with the
     viewer's captures, a second apart, in d and its log and the media helper's cut to the run:
     (the app's lines, the media facts of d)."""
     log, ctl = f"{out}/host/viewer.log", f"{h.inst.run_dir}/{CAPTURE_CTL}"
     helper_log = f"{h.inst.run_dir}/media/media-helper.log"
     # the viewer's log from here on, and its captures while the app runs (one kept, to look at)
     _, mark = h.run(f"echo $PWD/{d}/shot.ppm > {ctl} && {{ {sizes(log, helper_log)}; }}", 30)
-    gstep(h, a, r, out, "smp", tvsuite.SMP_APP, 60, *([params] if params else []), save=save)
+    gstep(h, a, r, out, "smp", tvsuite.SMP_APP, 60, save=save)
     text = r.text
     h.run(f"sleep {2 * a.scale}; rm -f {ctl}", 30 * a.scale)
     start = (mark.split() + ["0", "0"])[:2]

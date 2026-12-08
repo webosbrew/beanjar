@@ -57,10 +57,9 @@
 #                                   console reaches PmLog ("TVSUITE web CASE ..."), the media
 #                                   stack's recent error lines (pipeline, uMediaServer, sinks), the
 #                                   crash reports
-#   tv.sh smp ID SECONDS [PARAMS]   the SMP check app (tests/regress/smp, installed as ID): sam's launch
-#                                   (with PARAMS, whose "run" token the app logs first: its lines from
-#                                   there on), up to SECONDS for its summary line, its PmLog lines
-#                                   (smp=), sam's closeByAppId, the crash reports
+#   tv.sh smp ID SECONDS            the SMP check app (tests/regress/smp, installed as ID): sam's launch,
+#                                   up to SECONDS for its summary line, its PmLog lines (smp=), sam's
+#                                   closeByAppId, the crash reports
 #   tv.sh ndl ID SECONDS PARAMS     the direct media check app (tests/regress/ndl, installed as ID): sam's
 #                                   launch with PARAMS (its "api", and a "run" token the app logs
 #                                   first), up to SECONDS for its summary line, its lines from that
@@ -640,10 +639,9 @@ web_log() {
 	echo "TV FACTS END"
 }
 
-# smp_lines LOG [TOKEN]: LOG's SMPCHECK lines, with those of its newest rotated file first: the guest
+# smp_lines LOG: LOG's SMPCHECK lines, with those of its newest rotated file first: the guest
 # rotates /var/log/messages every few minutes, and a rotation inside the check's window would
-# otherwise drop its first lines (LOADCOMPLETED among them); with TOKEN, from the line with it on
-# (a run with launch parameters, after another in the same log)
+# otherwise drop its first lines (LOADCOMPLETED among them)
 smp_lines() {
 	{
 		old=$(ls -t "$1".* 2>/dev/null | head -n 1)
@@ -652,7 +650,7 @@ smp_lines() {
 		?*) cat "$old" 2>/dev/null ;;
 		esac | grep 'SMPCHECK'
 		grep 'SMPCHECK' "$1" 2>/dev/null
-	} | awk -v t="${2:-}" 't == "" || index($0, t) { on = 1 } on'
+	}
 }
 # the SMP check app (tests/regress/smp/smpcheck.c) logs every line with "SMPCHECK" through PmLog and syslog
 # and ends with "SMPCHECK frames=..." (or "SMPCHECK no...": it could not run); PmLog's lines are in
@@ -704,29 +702,28 @@ ndl() {
 }
 
 smp() {
-	id=$1 secs=$2 params=${3:-}
-	token=$(echo "$params" | sed -n 's/.*"run":"\([^"]*\)".*/\1/p')
+	id=$1 secs=$2
 	echo "crashes_before=$(ls /var/log/reports/librdx 2>/dev/null | sed -n 's/^RDXDErr[0-9]*_\([^_]*\)__.*\.\([0-9][0-9]*\)\.[^.]*\.gz$/\1.\2/p' | tr '\n' ' ')"
 	# the summary line as the logs get it (their tail, from before the launch), then which log has it
 	t0=$(cs)
 	smp_end() { case $1 in *"SMPCHECK frames="* | *"SMPCHECK no"*) return 0 ;; esac; return 1; }
-	WL_START="lq launch $SAM/launch '{\"id\":\"$id\"${params:+,\"params\":$params}}'" \
+	WL_START="lq launch $SAM/launch '{\"id\":\"$id\"}'" \
 		wait_line $((secs * scale)) 0 smp_end tail -n 0 -F /var/log/messages /var/log/legacy-log
 	unset WL_START
 	echo "line_wait=$(since "$t0")"
 	i=0 log=
 	until [ -n "$log" ] || [ $i -ge $((secs * scale)) ]; do
 		for f in /var/log/messages /var/log/legacy-log; do
-			smp_lines $f "$token" | grep -q -E 'SMPCHECK (frames=|no)' && { log=$f; break; }
+			smp_lines $f | grep -q -E 'SMPCHECK (frames=|no)' && { log=$f; break; }
 		done
 		[ -n "$log" ] || { sleep 1; i=$((i + 1)); }
 	done
 	echo "wait=$i"
 	# without a summary (the app died first), whichever log has its lines
 	[ -n "$log" ] || for f in /var/log/messages /var/log/legacy-log; do
-		smp_lines $f "$token" | grep -q . && { log=$f; break; }
+		smp_lines $f | grep -q . && { log=$f; break; }
 	done
-	smp_lines ${log:-/var/log/messages} "$token" | sed 's/^.* SMPCHECK \({} \)\{0,1\}//; s/^/smp=/' | cut -c1-300 | tail -n 400
+	smp_lines ${log:-/var/log/messages} | sed 's/^.* SMPCHECK \({} \)\{0,1\}//; s/^/smp=/' | cut -c1-300 | tail -n 400
 	lq close $SAM/closeByAppId "{\"id\":\"$id\"}"
 	echo "crashes=$(ls /var/log/reports/librdx 2>/dev/null | sed -n 's/^RDXDErr[0-9]*_\([^_]*\)__.*\.\([0-9][0-9]*\)\.[^.]*\.gz$/\1.\2/p' | tr '\n' ' ')"
 	echo "TV FACTS END"
@@ -747,7 +744,7 @@ gles) gles ;;
 audio) audio_step "$2" "$3" "$4" "$5" "$6" ;;
 unmute) ap unmute "$2/setMuted" '{"muted":false}'; ap down "$2/volumeDown" '{}'; ap up "$2/volumeUp" '{}'; echo "TV FACTS END" ;;
 web-log) web_log "$2" ;;
-smp) smp "$2" "$3" "${4:-}" ;;
+smp) smp "$2" "$3" ;;
 ndl) ndl "$2" "$3" "$4" ;;
 *) echo "unknown step $1"; exit 1 ;;
 esac

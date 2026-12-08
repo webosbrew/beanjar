@@ -13,12 +13,12 @@
  * advance, the first and last, and the other callbacks after the feeding stopped (the underrun's
  * report).
  *
- * Launched with {"pause":...} in its parameters (they come first in its lines), the run pauses and
- * seeks back while paused, as a player's controls do: at PAUSE_AT it calls Pause, then Seek to
- * SEEK_MS and feeds from that keyframe on as fast as Feed takes it, Play PAUSE_S later and feeds
- * on at 30 fps to the clip's end. A TV's video plane shows the seek's frame all through the pause
- * (the pipeline prerolls it); the judge (tvsuite.judge_smp_pause) reads its QR code in the
- * captures of that time, and the PAUSED callback. Webos 3+ ABI only.
+ * On webOS 3+ the run pauses and seeks back while paused, as a player's controls do: at PAUSE_AT it
+ * calls Pause, then Seek to SEEK_MS and feeds from that keyframe on as fast as Feed takes it, Play
+ * PAUSE_S later and feeds on at 30 fps to the clip's end. A TV's video plane shows the seek's frame
+ * all through the pause (the pipeline prerolls it); the judge (tvsuite.judge_smp_pause) reads its
+ * QR code in the captures of that time, and the PAUSED callback. The old ABI plays straight
+ * through.
  *
  * Two ABIs, chosen at run time by what libplayerAPIs exports: webOS 3+ (constructor with the name,
  * Load with a user pointer: the path above) and webOS 1 and 2 (afro's constructor takes nothing,
@@ -104,7 +104,7 @@ static void luna_call(const char *uri, const char *fmt, ...);
 #define VIDEO_INFO     4 /* STARFISH_EVENT_STR_VIDEO_INFO: to ACB's setMediaVideoData */
 
 #define FPS               30
-#define PAUSE_AT          (3 * FPS) /* the pause run: Pause before this frame is fed */
+#define PAUSE_AT          (3 * FPS) /* webOS 3+: Pause before this frame is fed */
 #define PAUSE_S           4         /* paused this long */
 #define SEEK_MS           1000      /* then Seek here, a keyframe (pack.sh: -g 30) */
 #define FRAMEREADY        0
@@ -243,7 +243,7 @@ int main(int argc, char **argv)
     dir[n] = 0;
     snprintf(path, sizeof(path), "%s/clip.h264", dirname(dir));
     const char *params = argc > 1 ? argv[1] : NULL; /* sam's launch parameters */
-    int pausing = params && strstr(params, "\"pause\"");
+    int pausing = 0;
     if (params)
         say("SMPCHECK params %.200s", params);
     FILE *f = fopen(path, "rb");
@@ -285,13 +285,12 @@ int main(int argc, char **argv)
     SYM(foreground, "_ZN17StarfishMediaAPIs16notifyForegroundEv");
     SYM(unload, "_ZN17StarfishMediaAPIs6UnloadEv");
     SYM(media_id, "_ZN17StarfishMediaAPIs10getMediaIDEv");
-    if (pausing) { /* looked up here alone: the plain run needs neither (tvsuite.smp_needs) */
+    if (!old_abi) { /* looked up here alone (tvsuite.smp_needs reads SYM lines) */
         *(void **)&pause_ = dlsym(h, "_ZN17StarfishMediaAPIs5PauseEv");
         *(void **)&seek = dlsym(h, "_ZN17StarfishMediaAPIs4SeekEPKc");
-        if (old_abi || !pause_ || !seek) {
-            say("SMPCHECK no %s", old_abi ? "pause run on the old ABI" : "Pause or Seek");
-            return 1;
-        }
+        pausing = pause_ && seek;
+        if (!pausing)
+            say("SMPCHECK no Pause or Seek");
     }
     const char *appid = getenv("APPID") ? getenv("APPID") : "com.example.smpcheck";
     wlw_open(appid, "SMP Check", 1920, 1080, 1, say);
@@ -384,7 +383,7 @@ int main(int argc, char **argv)
     starts[count] = len;
     t0 = now_ms();
     feeding = 1;
-    /* the pause run: from the seek on, fed as fast as taken until Play, then at 30 fps again (due
+    /* webOS 3+: from the seek on, fed as fast as taken until Play, then at 30 fps again (due
      * from base: frame at time) */
     int64_t base = t0, resume_at = 0;
     int at = 0, paused_seek = 0;

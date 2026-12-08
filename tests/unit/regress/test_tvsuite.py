@@ -2614,7 +2614,6 @@ class SmpTest(unittest.TestCase):
             self.assertEqual(status, "PASS", why)
 
     PAUSE_RUN = (
-        'smp=params {"pause":1,"run":"ab12"}\n'
         "smp=abi new\n"
         "smp=35 cb type=22 num=0 str=true\n"
         "smp=2966 pause 1\n"
@@ -2627,8 +2626,30 @@ class SmpTest(unittest.TestCase):
         "after_feed=3 abi=new feed_bad=0 gaveup=0\n"
     )
 
+    def test_judge_smp_with_the_pause(self):
+        """The one run that pauses and seeks back: FRAMEREADY's one step back (the seek) and the
+        pause's seconds are no fault; the screen's frames are judged either side of the seek (the
+        picture held while paused is no freeze); a freeze outside the pause still fails."""
+        video = [dict(codec="h264", decoded=240, shown=240, mode="sw", errors=0)]
+        before = [[t, "smp", 20 + 30 * t] for t in range(3)]
+        after = [[7 + t, "smp", 40 + 40 * t] for t in range(5)] + [[13, "smp", 239]]
+        held = before + [[3, None, None]] + [[t, "smp", 30] for t in (4, 5, 6)] + after
+        check, status, why = tvsuite.judge_smp(self.PAUSE_RUN, dict(FULL, video=video, codes=held))
+        self.assertEqual((check, status), ("smp.frameready", "PASS"), why)
+        frozen = before + [[t, "smp", 30] for t in (4, 5, 6)] + [[7, "smp", 70], [8, "smp", 70]]
+        frozen += [[9, "smp", 70], [10, "smp", 100], [13, "smp", 239]]
+        status, why = tvsuite.judge_smp(self.PAUSE_RUN, dict(FULL, video=video, codes=frozen))[1:]
+        self.assertEqual(status, "FAIL")
+        self.assertIn("froze at frame 70", why)
+        # a second step back in FRAMEREADY is a fault
+        status, why = tvsuite.judge_smp(
+            self.PAUSE_RUN.replace("backwards=1", "backwards=2"),
+            dict(FULL, video=video, codes=held),
+        )[1:]
+        self.assertIn("FRAMEREADY went back 1 times", why)
+
     def test_judge_pause(self):
-        """The pause run (W18R's, 2026-12-08): PAUSED after Pause, PLAYING after Play, and the
+        """The pause in the one run (W18R's, 2026-12-08): PAUSED after Pause, PLAYING after Play, and the
         seek's frame on screen through the pause; black while paused (the host's codec kept the
         prerolled frame) fails, as does a missing PAUSED, and no Pause or Seek in the library is a
         SKIP."""
