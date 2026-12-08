@@ -95,10 +95,11 @@ implemented. No firmware cursor assets are bundled with the viewer.
 
 ## Layouts
 
-The static layout of the windows is in Blueprint files, `ui/*.blp`: the window (an
-`Adw.ApplicationWindow`: the header bar, the toast overlay), the pane (the TV picture over the
+The static layout of the windows is in Blueprint files, `host/ui/data/viewer/*.blp`: the window
+(an `Adw.ApplicationWindow`: the header bar, the toast overlay), the pane (the TV picture over the
 status bar, and the menu), the status bar and one of its fields, and the remote's
-window. Each is the template of a class in `beanjar_ui/viewer/` (`@Gtk.Template`);
+window. Each is the template of a class in `host/ui/beanjar_ui/viewer/` (`@Gtk.Template`;
+`tests/unit/ui/test_viewer_template_ids.py` checks that their ids and handlers agree);
 the Python fills in the TV picture, the remote's keys (generated from the key table in
 `remote.py`), the status bar's numbers and all behaviour. The host build compiles them with
 blueprint-compiler (Debian's, docs/dev/guides/build.md) into `beanjar-viewer.gresource`, which the viewer
