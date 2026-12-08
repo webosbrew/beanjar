@@ -8,8 +8,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
-# the hooks that run the pre-commit framework (.pre-commit-config.yaml), after an inherited one
-WRAPPED = ("pre-commit", "pre-push")
+# the hooks of scripts/format-hooks (pre-commit and commit-msg run the pre-commit framework,
+# .pre-commit-config.yaml), each after an inherited one
+WRAPPED = ("pre-commit", "commit-msg", "pre-push")
 
 
 def git(*args):
@@ -39,11 +40,20 @@ def main():
                     name = hook.name + ".inherited" if hook.name in WRAPPED else hook.name
                     (dispatch / name).symlink_to(hook)
     for name in WRAPPED:
-        shutil.copyfile(root / f"scripts/format-hooks/{name}.sh", dispatch / name)
-        (dispatch / name).chmod(0o755)
+        hook = dispatch / name
+        if hook.is_symlink():
+            # an inherited hook linked by an earlier install that did not wrap it: it runs as
+            # NAME.inherited, and the copy below must not write through the link
+            inherited_link = dispatch / (name + ".inherited")
+            if inherited_link.exists() or inherited_link.is_symlink():
+                hook.unlink()
+            else:
+                hook.rename(inherited_link)
+        shutil.copyfile(root / f"scripts/format-hooks/{name}.sh", hook)
+        hook.chmod(0o755)
     subprocess.run(["git", "config", "--local", "core.hooksPath", str(dispatch)], check=True)
     print(
-        f"Installed the pre-commit and pre-push hooks in {dispatch}; inherited hooks remain in {inherited}."
+        f"Installed the {', '.join(WRAPPED)} hooks in {dispatch}; inherited hooks remain in {inherited}."
     )
 
 

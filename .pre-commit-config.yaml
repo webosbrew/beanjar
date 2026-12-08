@@ -26,6 +26,14 @@ repos:
         entry: bash -c 'if [ -f scripts/publish/leak-check.py ]; then exec python3 scripts/publish/leak-check.py "$@"; fi' --
         types: [text]
         stages: [pre-commit]
+      # The commit subject is all the public repository gets of a commit: short, no issue numbers,
+      # no private identifiers or agent tooling. A no-op where scripts/publish/ is absent.
+      - id: commit-subject
+        name: Commit subject for the public repository
+        language: system
+        entry: bash -c 'if [ -f scripts/publish/sync.py ]; then exec python3 scripts/format-hooks/commit-subject.py "$@"; fi' --
+        always_run: true
+        stages: [commit-msg]
       - id: ruff-check
         name: Ruff format and import rules check
         language: system

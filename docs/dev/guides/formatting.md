@@ -14,9 +14,11 @@ python3 scripts/format-hooks/install-hooks.py
 
 The installer sets this checkout's local `core.hooksPath` to a dispatch directory inside
 its Git directory. It preserves executable hooks from the previously active hook directory
-as symlinks, including the inherited `commit-msg` hook. An inherited `pre-commit` runs first;
-the standard pre-commit framework runs next. The original hook directory and global Git
-configuration stay untouched. Run the installer again to refresh the formatting wrapper.
+as symlinks. An inherited `pre-commit`, `commit-msg` or `pre-push` hook runs first; the
+standard pre-commit framework runs next (its `commit-msg` stage checks the commit subject,
+`scripts/format-hooks/commit-subject.py`, where `scripts/publish/` is present). The original
+hook directory and global Git configuration stay untouched. Run the installer again to refresh
+the wrappers; an earlier install's linked `commit-msg` then becomes `commit-msg.inherited`.
 To return to an inherited global hooks directory, run `git config --local --unset core.hooksPath`.
 If the checkout previously had its own local hooks path, restore that value instead.
 
