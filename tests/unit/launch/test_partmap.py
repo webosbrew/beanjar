@@ -231,7 +231,7 @@ class PartmapTest(unittest.TestCase):
         self.assertEqual(targets.of_firmware("W22P", "mullet"), target)
         self.assertTrue(targets.in_bring_up(target))
         row = targets.release(target)
-        self.assertEqual((row.version, row.init_system, row.cap_last_cap), ("7", "systemd", 37))
+        self.assertEqual((row.version, row.init_system, row.cap_last_cap), ("22", "systemd", 37))
         self.assertEqual(next(p.file for p in row.paks if p.serial == "fonts"), "fonts-global")
 
     def test_w22l_panel_coordinates(self):
