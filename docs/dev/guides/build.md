@@ -126,7 +126,7 @@ firmware is that target. The first five webOS targets are: `h13-afro` (WT1H, `bu
 `build/guest-m2-dreadlocks -Dsoc=m2 -Dwebos=dreadlocks`), `m16p-dreadlocks2` (W17H,
 `build/guest-m16p-dreadlocks2 -Dsoc=m16p -Dwebos=dreadlocks2`) and `m3-goldilocks` (W18R,
 `build/guest-m3-goldilocks -Dsoc=m3 -Dwebos=goldilocks`); the last three have no
-media elements (`gst_plugin_dir` ''). `k5lp-goldilocks2` (W19P), `k6lp-jhericurl` (W20L, webOS 5: systemd) and `k7lp-kisscurl` (W21P, webOS 6, a global build) are the established Realtek targets. `k8lp-mullet` (W22P), `k8ap-mullet` (W22L), and `k8hp-mullet` (W22H), webOS 7,
+media elements (`gst_plugin_dir` ''). `k5lp-goldilocks2` (W19P), `k6lp-jhericurl` (W20L, webOS 5: systemd) and `k7lp-kisscurl` (W21P, webOS 6, a global build) are the established Realtek targets. `k8lp-mullet` (W22P), `k8ap-mullet` (W22L), and `k8hp-mullet` (W22H), webOS 22,
 are explicit bring-up profiles. W22H also has `k8hp-number1` (webOS 23) and
 `k8hp-ombre` (webOS 24) upgrade profiles. The kernel, lgemu.ko, busybox and the
 initramfs are the same for every target (none of them takes the target) and are published to the same

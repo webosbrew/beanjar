@@ -330,7 +330,7 @@ def webos_major(release):
 
 def reference(api, major):
     """The developer site's word on api for webOS TV <major>.x, or None (not a public API, or a
-    release past the matrix's 1.x to 6.x columns: from webOS 7 on, the rows cite the firmware
+    release past the matrix's 1.x to 6.x columns: from webOS 22 on (release 7), the rows cite the firmware
     alone)."""
     if api is None or not 1 <= major <= len(REFERENCE[api]):
         return None
@@ -657,7 +657,7 @@ def _check_nyx(module, key, value, err, ctx):
     if rc != 0:
         return False, v.strip() or f"exit {rc}"
     if v.startswith("Unknown item:"):
-        return False, v  # webOS 11's nyx-cmd: no such key, exit 0 all the same
+        return False, v  # webOS 26's nyx-cmd: no such key, exit 0 all the same
     want = None
     if module == "OSInfo":
         version = rel.get("version", "")
@@ -735,7 +735,7 @@ def judge_luna(text, ctx):
             rc, v = nyx(facts.get(cid))
             v = " ".join(x for x in (v, facts.get(cid + ".err", "")) if x)
             ok = rc not in (None, 0) and "not available" in v
-            # webOS 11's nyx-cmd, whose help lists no keys: the key is not among those its query
+            # webOS 26's nyx-cmd, whose help lists no keys: the key is not among those its query
             # of them all answers (the tv.sh facts' nyx.MODULE.keys), which is how it says so
             module, _, key = cid[len("nyx.") :].partition(".")
             listed = (facts.get(f"nyx.{module}.keys") or "").split()
@@ -968,7 +968,7 @@ APP_ROLES = (
 )
 LAUNCHER_QML = "usr/lib/qt5/qml/StarfishLauncher/LauncherView.qml"
 # the input apps, which show their no-signal screen in the suite (no broadcast, no HDMI source):
-# where that screen is webOS 11's photo screensaver without its photos, the expected table's
+# where that screen is webOS 26's photo screensaver without its photos, the expected table's
 # "blank" (tv-expect-gen.py, no_signal_blank) says the screenshot is black
 NO_SIGNAL_ROLES = ("livetv", "hdmi1")
 # LG's terms screen: sam opens it in place of an app whose appinfo.json has requiredEULA when the

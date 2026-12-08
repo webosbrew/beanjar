@@ -14,7 +14,7 @@
 # webOS 5 on expects (the model, OTA id and boardType it takes from the firmware's own files).
 # TIME_SCALE (default 1; 4 under TCG, from tests/regress/guest.sh) stretches each call's limit.
 scale=${TIME_SCALE:-1}
-# busybox's timeout takes -t on the older firmwares (before busybox 1.30), the plain number from webOS 7
+# busybox's timeout takes -t on the older firmwares (before busybox 1.30), the plain number from webOS 22 (release 7)
 if timeout -t 1 true 2>/dev/null; then T="timeout -t"; else T="timeout"; fi
 fails=0
 cmdline() { tr ' ' '\n' < /proc/cmdline | sed -n "s/^$1=//p"; }
@@ -317,7 +317,7 @@ check() {
 	esac
 }
 # check_each NAME URL PAYLOAD EXPECTED...: one call (luna-send, 10 s); each EXPECTED substring must be
-# in the reply, in any order (webOS 7 on, tvservicemock orders the keys as it likes)
+# in the reply, in any order (webOS 22 on (release 7), tvservicemock orders the keys as it likes)
 check_each() {
 	name=$1 url=$2 payload=$3; shift 3
 	out=$($T $((10 * scale)) luna-send -n 1 "$url" "$payload" </dev/null 2>&1)

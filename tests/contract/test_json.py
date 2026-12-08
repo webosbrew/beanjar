@@ -185,7 +185,7 @@ def test_list_is_read(monkeypatch):
     assert props and hosts.summary("pi", parsed, None)
     show = contract.sample("show.json")
     info = remote_vm.vm_info(show, row)
-    assert info["platform"] == "webOS" and info["version"] == "1"
+    assert info["platform"] == "webOS" and info["title"] == "webOS 1"
 
 
 def test_list_is_read_by_beanjar_web():

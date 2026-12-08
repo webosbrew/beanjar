@@ -187,13 +187,13 @@ static void gst_adec_sink_class_init(GstAdecSinkClass *klass)
                  G_STRUCT_OFFSET(GstAdecSinkClass, audio_underrun), NULL, NULL,
                  g_cclosure_marshal_VOID__VOID, G_TYPE_NONE, 0);
 #ifdef O22N2_MEDIA
-#if LX_REL >= 24
+#if LX_REL >= WEBOS_OMBRE
     g_signal_new("es-bypass-done", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL,
                  g_cclosure_marshal_VOID__VOID, G_TYPE_NONE, 0);
 #endif
     g_signal_new("clock-calibrated", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION,
                  0, NULL, NULL, g_cclosure_marshal_VOID__VOID, G_TYPE_NONE, 0);
-#if LX_REL >= 26
+#if LX_REL >= WEBOS_QUEUE
     /* W22O queue's action; nothing is queued here to drop */
     g_signal_new("audio-sample-drop", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION,
                  0, NULL, NULL, g_cclosure_marshal_VOID__POINTER, G_TYPE_NONE, 1, G_TYPE_POINTER);
@@ -222,7 +222,7 @@ static gboolean plugin_init(GstPlugin *plugin)
 #define AUDIO_PLUGIN lxaudiosink
 #elif defined(LX_AUDIO_NEW)
 #define AUDIO_PLUGIN audio_sink_new
-#elif defined(O22N2_MEDIA) && LX_REL == 21
+#elif defined(O22N2_MEDIA) && LX_REL == WEBOS_KISSCURL
 #define AUDIO_PLUGIN lxaudiosink /* W21K's older LX name */
 #elif defined(O22N2_MEDIA)
 #define AUDIO_PLUGIN lgaudiosink

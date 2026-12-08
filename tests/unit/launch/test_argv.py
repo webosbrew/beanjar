@@ -789,54 +789,26 @@ class ArgvTest(unittest.TestCase):
             append = p.argv[p.argv.index("-append") + 1].split()
             self.assertEqual(append[-3:], ["virtio_gpu.modifiers=1", "gl.word=1", "extra=1"])
 
-    def test_secondary_display_gpu_process(self):
-        """Two outputs in the GPU's own process: auto no longer leaves them out, and the
-        backend's device keeps max_outputs=2 and the second output's setup."""
-        with (
-            mock.patch.object(probe, "firmware_target", return_value=("o22", "queue")),
-            mock.patch.object(nvm, "board_ram", return_value=2048),
-            mock.patch.object(nvm, "board_graphic", return_value="1920x1080"),
-            mock.patch.object(share, "resolve_layers", return_value=([], [])),
-            mock.patch.object(qemu, "gpu_process", return_value=True) as decide,
-            mock.patch.object(qemu, "gpu_backend", return_value="/b/vhost-user-gpu"),
-        ):
-            p = qemu.plan(
-                dict(
-                    FW=self.fw,
-                    STATE="none",
-                    **net("direct"),
-                    SLOT="1",
-                    LAYERS="normal,gl",
-                    DISPLAY_BACKEND="dbus",
-                ),
-                accel="kvm",
-                tree=paths.Tree(self.top),
-                say=lambda _: None,
-                dry=True,
-            )
-        self.assertNotIn("two_outputs", decide.call_args.kwargs)
-        device = next(a for a in p.argv if a.startswith("vhost-user-gpu-pci,"))
-        self.assertIn("max_outputs=2", device)
-        self.assertTrue(p.display_setup)
-
     def check_secondary_display_plan(self, accel):
-        for target, layers, backend, enabled in (
-            (("k8hp", "queue"), "normal,gl", "dbus", True),
-            (("k8hp", "queue"), "headless", "dbus", False),
-            (("k8hp", "queue"), "normal,gl", "none", False),
-            # queue's two outputs whatever the display: egl-headless forces the second on in the guest
-            (("k8hp", "queue"), "normal,gl", "egl-headless", True),
-            (("o22", "queue"), "normal,gl", "egl-headless", True),
-            (("k8hp", "ponytail"), "normal,gl", "dbus", False),
-            (("o22", "queue"), "normal,gl", "dbus", True),
-            (("o22", "ponytail"), "normal,gl", "dbus", False),
-            # spacebuns has one output, as a set (its TV-2 takes the CRTC's overlay plane)
-            (("o22n2", "spacebuns"), "normal,gl", "dbus", False),
-            (("o22n2", "spacebuns"), "headless", "dbus", False),
-            (("o22n2", "spacebuns"), "normal,gl", "none", False),
-            (("o22n2", "spacebuns"), "normal,gl", "egl-headless", False),
-            (("o22n2", "ombre"), "normal,gl", "dbus", False),
-            (("k8hp", "spacebuns"), "normal,gl", "dbus", False),
+        """One virtio scanout for every target, queue and spacebuns included: both show two outputs
+        on it as a set does, from the guest kernel words their gl layers carry (the connector and
+        the overlay plane), so the plan has no second output and no kernel word
+        of its own for the display."""
+        for target, layers, backend in (
+            (("k8hp", "queue"), "normal,gl", "dbus"),
+            (("k8hp", "queue"), "headless", "dbus"),
+            (("k8hp", "queue"), "normal,gl", "none"),
+            (("k8hp", "queue"), "normal,gl", "egl-headless"),
+            (("o22", "queue"), "normal,gl", "egl-headless"),
+            (("o22", "queue"), "normal,gl", "dbus"),
+            (("k8hp", "ponytail"), "normal,gl", "dbus"),
+            (("o22", "ponytail"), "normal,gl", "dbus"),
+            (("o22n2", "spacebuns"), "normal,gl", "dbus"),
+            (("o22n2", "spacebuns"), "headless", "dbus"),
+            (("o22n2", "spacebuns"), "normal,gl", "none"),
+            (("o22n2", "spacebuns"), "normal,gl", "egl-headless"),
+            (("o22n2", "ombre"), "normal,gl", "dbus"),
+            (("k8hp", "spacebuns"), "normal,gl", "dbus"),
         ):
             with (
                 self.subTest(target=target, layers=layers, backend=backend),
@@ -863,49 +835,12 @@ class ArgvTest(unittest.TestCase):
                 self.assertEqual(
                     "name=webos.capture" in " ".join(p.argv), targets.viewer_capture(target)
                 )
+                append = p.argv[p.argv.index("-append") + 1].split()
                 # kernel words come from the layers (share.kernel_args), none here: not the chip's
-                self.assertNotIn(
-                    "virtio_gpu.modifiers=1", p.argv[p.argv.index("-append") + 1].split()
-                )
-                # queue's primary output is a TV connector, no other target's
-                self.assertEqual(
-                    "virtio_gpu.tv_connector=1" in p.argv[p.argv.index("-append") + 1].split(),
-                    enabled and target[1] == "queue",
-                )
-                # the dbus display sizes the second head (display_setup, QEMU paused until then);
-                # egl-headless cannot, so the guest kernel forces its connector on in that size
-                setup = enabled and backend == "dbus"
-                self.assertEqual(bool(p.display_setup), setup)
-                self.assertEqual("-S" in p.argv, setup)
-                self.assertEqual(
-                    "video=Virtual-1:768x2160e" in p.argv[p.argv.index("-append") + 1].split(),
-                    enabled and backend == "egl-headless",
-                )
-                self.assertEqual("max_outputs=2" in " ".join(p.argv), enabled)
-                if setup:
-                    self.assertEqual(
-                        p.display_setup,
-                        (
-                            f"unix:path={base.sock_dir(p.run_dir)}/dbus.sock",
-                            f"{base.sock_dir(p.run_dir)}/qmp.sock",
-                        ),
-                    )
-                    paused = qemu.plan(
-                        dict(
-                            FW=self.fw,
-                            STATE="none",
-                            **net("direct"),
-                            SLOT="1",
-                            LAYERS=layers,
-                            DISPLAY_BACKEND=backend,
-                            QEMU_EXTRA="-S",
-                        ),
-                        accel=accel,
-                        tree=paths.Tree(self.top),
-                        say=lambda _: None,
-                        dry=True,
-                    )
-                    self.assertEqual(paused.display_setup, (*p.display_setup, "--keep-paused"))
+                self.assertNotIn("virtio_gpu.modifiers=1", append)
+                self.assertNotIn("virtio_gpu.tv_connector=1", append)
+                self.assertFalse(any(w.startswith("video=") for w in append))
+                self.assertNotIn("-S", p.argv)
 
     def qemu_plan(self, accel, tree=None, **env):
         env = dict(dict(FW=self.fw, STATE="none", **net("direct"), SLOT="1"), **env)

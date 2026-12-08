@@ -223,6 +223,26 @@ def test_configure_hwdec(broken_vm):
     assert "hwdec" not in lib.vm("tv").config
 
 
+def test_configure_unset_enum_keys(broken_vm):
+    """config unset (an empty value) removes every enum key that has a default, so the default
+    applies, instead of validating the empty value against the enum."""
+    lib, toml = broken_vm
+    values = {
+        "userland": "qemu-user",
+        "guest_kernel": "x86-64",
+        "gpu": "virtio-gpu-gl",
+        "hwdec": "none",
+    }
+    for key in values:
+        assert settings.SETTING_HELP[key][3]
+    for key, value in values.items():
+        lib.configure("tv", prepare=False, **{key: value})
+        assert key in lib.vm("tv").config
+        lib.configure("tv", prepare=False, **{key: ""})
+        assert key not in lib.vm("tv").config
+        assert f"{key} =" not in toml.read_text()
+
+
 def test_tv_volume(path):
     """audio.tv_volume: follow (the default, not a launcher variable) or ignore."""
     base_doc = {"firmware": {"directory": "firmware"}}

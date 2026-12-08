@@ -10,6 +10,24 @@
 #define STUB_PROPS_H
 #include <gst/gst.h>
 
+/* The webOS releases by codename, as positions in LG's order of them (WEBOS_ORDER in
+ * host/core/beanjar/firmware/targets.py; the video plugin test checks this table against it): a
+ * build that follows its release (LX_REL) compares against these names, never against numbers. */
+#define WEBOS_AFRO        0
+#define WEBOS_BEEHIVE     1
+#define WEBOS_DREADLOCKS  2
+#define WEBOS_DREADLOCKS2 3
+#define WEBOS_GOLDILOCKS  4
+#define WEBOS_GOLDILOCKS2 5
+#define WEBOS_JHERICURL   6
+#define WEBOS_KISSCURL    7
+#define WEBOS_MULLET      8
+#define WEBOS_NUMBER1     9
+#define WEBOS_OMBRE       10
+#define WEBOS_PONYTAIL    11
+#define WEBOS_QUEUE       12
+#define WEBOS_SPACEBUNS   13
+
 /* G_TYPE_BOXED stands for a GstStructure (LG's write-only resource-info and fade). */
 #define PROP_STRUCTURE G_TYPE_BOXED
 /* G_TYPE_POINTER stands for a GValueArray of guint (MStar's mvsink "rectangle"). */

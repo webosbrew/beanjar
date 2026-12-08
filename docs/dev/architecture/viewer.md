@@ -564,10 +564,11 @@ Audio keeps using SDL, with only the audio subsystem initialized.
   prefers the dark style): an `Adw.ToolbarView` whose top bar is a compact `Adw.HeaderBar` (an
   `Adw.WindowTitle`; the Remote toggle; the menu button). The titles come from what the launcher
   wrote at the VM's start into `vm-info.toml` beside the sockets (`probe.vm_info`, every launch: the
-  manager's and `host/scripts/vm-launcher`'s, so `regress --viewer` too): the platform and the version LG markets
-  the release as (`Release.platform`, `Release.version`), board (OTA model code, from the
+  manager's and `host/scripts/vm-launcher`'s, so `regress --viewer` too): the platform and its title
+  (`Release.platform`; `targets.platform_title`: "webOS 27 (12)", the marketing version and, where it
+  differs, LG's release number), board (OTA model code, from the
   firmware's name), SoC, release codename and firmware version; and a library VM's name, its
-  directory's (`<vm>/run/` holds the sockets). The header's title is the platform ("webOS 4.5"; the
+  directory's (`<vm>/run/` holds the sockets). The header's title is the platform with its version ("webOS 4.5", "webOS 27 (12)"; the
   name alone for a platform without a known version), its subtitle the VM's name, board and
   firmware version ("tv1 · W19P 04.10.20.01"); the window manager's title has it all in one line,
   "tv1 - webOS 4.5 (goldilocks2) - W19P k5lp 04.10.20.01 - Beanjar Viewer" (`main.titles`), and whose

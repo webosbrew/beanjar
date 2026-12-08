@@ -596,40 +596,13 @@ def run(words, env=None):
                 stderr=out,
                 close_fds=True,
             )
-    setup = None
-
-    def setup_display():
-        nonlocal setup
-        if p.display_setup:
-            helper_env = helper_environment(p.env)
-            setup = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-m",
-                    "beanjar.display.secondary",
-                    str(os.getpid()),
-                    *p.display_setup,
-                ],
-                env=helper_env,
-                stdin=subprocess.DEVNULL,
-                close_fds=True,
-            )
-
-    try:
-        if p.wrap == "off":
-            # Link-down must complete before the display helper resumes the VM.
-            return netns.off(p.argv, p.env, before_cont=setup_display if p.display_setup else None)
-        setup_display()
-        if p.wrap == "netns":
-            return netns.run(p.argv, p.env)
-        sys.stdout.flush()
-        hostswap.open_fds(p.argv)  # its swap disk's memfd, inherited, if it has one
-        os.execvpe(p.argv[0], p.argv, p.env)
-    finally:
-        if setup is not None:
-            if setup.poll() is None:
-                setup.terminate()
-            setup.wait()
+    if p.wrap == "off":
+        return netns.off(p.argv, p.env)
+    if p.wrap == "netns":
+        return netns.run(p.argv, p.env)
+    sys.stdout.flush()
+    hostswap.open_fds(p.argv)  # its swap disk's memfd, inherited, if it has one
+    os.execvpe(p.argv[0], p.argv, p.env)
 
 
 def prepare_vm(vm_dir=None, force=False):

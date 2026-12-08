@@ -2,7 +2,8 @@
 # (fonts-global; the Japanese firmware's fonts-arib).
 
 base = "ombre"
-version = "25"
+marketing = "25"
+release = "10"
 paks = [
     { file = "rootfs", serial = "rootfs", mount = "/" },
     { file = "bsppart", serial = "bsppart" },

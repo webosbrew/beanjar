@@ -28,7 +28,7 @@ class VmInfoTest(unittest.TestCase):
                 info,
                 {
                     "platform": "webOS",
-                    "version": "6",
+                    "title": "webOS 6",
                     "board": "W21P",
                     "soc": "k7lp",
                     "release": "kisscurl",
@@ -37,7 +37,7 @@ class VmInfoTest(unittest.TestCase):
             )
             self.assertEqual(
                 probe.vm_info(("h13", "afro"), d, "firmware"),
-                {"platform": "webOS", "version": "1", "soc": "h13", "release": "afro"},
+                {"platform": "webOS", "title": "webOS 1", "soc": "h13", "release": "afro"},
             )
             with open(
                 os.path.join(d, "manifest.toml"), "w"
@@ -90,6 +90,44 @@ class VmInfoTest(unittest.TestCase):
             self.assertIn(targets.platform(target), targets.PLATFORMS)
         self.assertEqual(targets.platform_title(("k5lp", "goldilocks2")), "webOS 4.5")
         self.assertEqual(targets.platform_title(("m16p", "dreadlocks2")), "webOS 3.5")
+
+    # release file -> (marketing, release): what LG sells it as, and the major of the firmware's
+    # etc/starfish-release ("Rockhopper release 12.0.0-..."); before webOS 22 the same number
+    NUMBERS = {
+        "afro": ("1", "1"),
+        "beehive": ("2", "2"),
+        "dreadlocks": ("3", "3"),
+        "dreadlocks2": ("3.5", "3.5"),
+        "goldilocks": ("4", "4"),
+        "goldilocks2": ("4.5", "4.5"),
+        "jhericurl": ("5", "5"),
+        "kisscurl": ("6", "6"),
+        "mullet": ("22", "7"),
+        "number1": ("23", "8"),
+        "ombre": ("24", "9"),
+        "ponytail": ("25", "10"),
+        "queue": ("26", "11"),
+        "spacebuns": ("27", "12"),
+        "netcast4": ("4", "4"),
+        "netcast45": ("4.5", "4.5"),
+        "simplesmart": (None, None),
+        "testguest": (None, None),
+    }
+
+    def test_release_numbers(self):
+        """Every release file states its marketing and release number, both or neither."""
+        self.assertEqual(set(targets.RELEASES), set(self.NUMBERS))
+        for name, (marketing, number) in self.NUMBERS.items():
+            with self.subTest(release=name):
+                r = targets.RELEASES[name]
+                self.assertEqual((r.marketing, r.release), (marketing, number))
+
+    def test_platform_text(self):
+        """The release number follows the marketing one in parentheses where they differ."""
+        self.assertEqual(targets.platform_title(("o22n2", "spacebuns")), "webOS 27 (12)")
+        self.assertEqual(targets.platform_title(("k8lp", "mullet")), "webOS 22 (7)")
+        self.assertEqual(targets.platform_title(("k7lp", "kisscurl")), "webOS 6")
+        self.assertEqual(targets.platform_text("SimpleSmart", None, None), "SimpleSmart")
 
 
 class ShareTest(unittest.TestCase):

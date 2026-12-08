@@ -411,7 +411,7 @@ class LunaTest(unittest.TestCase):
         self.assertEqual(r["nyx.DeviceInfo.wifi_addr"][0], "FAIL")
 
     def test_webos11_nyx_cmd(self):
-        """webOS 11's nyx-cmd: its keys from its query of them all (tv.sh), Wi-Fi and BT not among
+        """webOS 26's nyx-cmd: its keys from its query of them all (tv.sh), Wi-Fi and BT not among
         them; a key it does not know answers "Unknown item" with status 0."""
         design = {
             k: dict(present=False, design=True, source=tvsuite.DESIGN_REASON)

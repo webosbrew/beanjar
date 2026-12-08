@@ -13,7 +13,8 @@
 # 1_25G, 1_5G, 2G, 2_5G, 3G, 2G_ADV, 2G_STD; its parser reads the digits in base 16.
 
 base = "dreadlocks"
-version = "3.5"
+marketing = "3.5"
+release = "3.5"
 # LG's 4.4 kernels (W17H's linux-4.4-lg115x, W18R's, W19P's linux_pop and W20L's linux-4.4.3:
 # include/uapi/linux/capability.h line 355, CAP_LAST_CAP CAP_AUDIT_READ)
 cap_last_cap = 37

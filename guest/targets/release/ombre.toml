@@ -2,4 +2,5 @@
 # Its stock libc is 2.35 and systemd 250.5; the Qt daemon route and LLS interface remain.
 
 base = "number1"
-version = "24"
+marketing = "24"
+release = "9"

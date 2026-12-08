@@ -15,7 +15,8 @@
 # the webos layer's job appends $PMLOG_PRELOAD, which init sets, and the start stays stock.
 
 base = "dreadlocks2"
-version = "4"
+marketing = "4"
+release = "4"
 pmlog_mode = "preload-env"
 peripherals = [
     "sit",

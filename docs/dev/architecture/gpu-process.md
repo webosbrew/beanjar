@@ -29,8 +29,8 @@ gpu = "virtio-gpu-gl"   # auto (default, not written), vhost-user-gpu or virtio-
 
 or `beanjar config set NAME gpu=virtio-gpu-gl`; the launcher's variable is `GPU_DEVICE`.
 `auto`, the default, is vhost-user-gpu on an aarch64 host whose render node is a GPU's (not
-vgem's) when the QEMU is ours (it brings the backend), guests with two outputs (queue:
-`max_outputs=2`) included; else virtio-gpu-gl, with a note for a system QEMU. The PC (x86, WSL)
+vgem's) when the QEMU is ours (it brings the backend), guests with two outputs on one scanout
+(queue, spacebuns) included; else virtio-gpu-gl, with a note for a system QEMU. The PC (x86, WSL)
 is unchanged. `vhost-user-gpu` asks for it anywhere and fails the start when there is no render
 node or no backend (`VHOST_USER_GPU` names another backend binary). `virtio-gpu-gl` is the per-VM way
 back to virgl in QEMU.
@@ -38,8 +38,7 @@ back to virgl in QEMU.
 ## The command line
 
 `qemu.plan` swaps `virtio-gpu-gl-pci,...` for `vhost-user-gpu-pci,chardev=vgpu,...` with the same
-properties (`xres`, `yres`, `id` on touch models, `max_outputs=2` for the second output of
-queue), adds `-chardev socket,id=vgpu,path=<RuntimeDirectory>/vhost-user-gpu.sock`, and
+properties (`xres`, `yres`, `id` on touch models), adds `-chardev socket,id=vgpu,path=<RuntimeDirectory>/vhost-user-gpu.sock`, and
 puts the guest RAM on `-object memory-backend-memfd,id=ram,size=<MEM>M,share=on` with
 `-M virt,memory-backend=ram`: the backend maps the guest's RAM to read its buffers. The display
 (`-display dbus,gl=on` or `egl-headless`) is unchanged; the backend passes 3D scanouts to QEMU
@@ -159,7 +158,7 @@ fixes the first two, the display socket after a stop or a reset; the third stays
   queue is stopped, since the frontend sets the queue's base again before it starts it and a
   command taken in between would be taken twice; the queue is served once when it starts. QEMU's
   frontend is unchanged. Measured below ("Reproducing them"). The `cont` after `-S` at start
-  (display_setup, the link-down of `link = "off"`) comes before the guest's driver starts the
+  (the link-down of `link = "off"`) comes before the guest's driver starts the
   device and was always safe, and Quick Start+'s standby and resume do not reset the device
   (guest kernel patch 0004, docs/dev/architecture/suspend.md).
 - **A device reset kills the display until QEMU ends, without patch 0005.** webOS's restart
@@ -184,8 +183,7 @@ fixes the first two, the display socket after a stop or a reset; the third stays
   relay's in standby (2026-11-26) and the media pool's guest test (`guest/kernel/modules/media-pool/tests/run-tests.py`,
   step 3, "the doorbell across a pause"; `--skip-pause` leaves it out). Both stopped only VMs with
   virtio-gpu-gl until the backend took a new display socket (patch 0005, above). The other `cont`s resume a VM started with `-S` before its
-  guest runs: `secondary.py` (the second output; `--keep-paused` with `QEMU_EXTRA=-S` leaves
-  the `cont` to the user, still before the guest), `netns.off` (`link = "off"`'s link-down) and
+  guest runs: `netns.off` (`link = "off"`'s link-down) and
   `tests/integration/viewer/check-qemu-listener-close.py`. The viewer,
   beanjar-vnc, `beanjar screenshot`, the web UI and `tests/regress/audio/capture.py` (HMP `wavcapture`)
   do not pause. Beanjar takes no snapshots and migrates nothing. QEMU itself pauses a VM when a
@@ -247,11 +245,12 @@ The display after a guest restart (only without the unit's monitor now, e.g. a f
 
 The shared resource on two outputs:
 
-Measured with W24G spacebuns while it had two outputs (until 2026-11-23); W22O queue is now the
-two-output guest, and the same steps with it are expected to show the same, not measured.
+Measured with W24G spacebuns while it had two outputs (until 2026-11-23); W22O queue had two
+outputs too until 2026-12-08, and the same steps with it were expected to show the same, not
+measured.
 
 1. Create a VM on W24G spacebuns (02.68.80.01) with layers `normal,gl` and the dbus display, which
-   gave it `max_outputs=2`, and start it with `gpu = "vhost-user-gpu"`.
+   gave it `max_outputs=2` (a build before that date), and start it with `gpu = "vhost-user-gpu"`.
 2. On a fresh state, spacebuns restarts once, about 85 s after the start (it reaches Home on its second boot). During that shutdown the backend exits:
    `gpu-backend.out` ends with `vg_wait_ok: Assertion 'g->wait_in == 0' failed`. Without the
    unit's cold restart (a foreground run), `qemu.out` then has `Failed to set vhost-user-gpu
@@ -261,7 +260,7 @@ two-output guest, and the same steps with it are expected to show the same, not 
    vhost-user-gpu. To trigger the abort in a running guest, stop `surface-manager-daemon` and then
    `webapp-mgr`, the last process with a DRM file open.
 
-### Two outputs (queue, and spacebuns until 2026-11-23)
+### Two outputs (queue until 2026-12-08, spacebuns until 2026-11-23)
 
 Spacebuns has one output since 2026-11-23, as a set: one scanout whose connector is a TV
 connector with an overlay plane (guest kernel patches 0020 and 0028, the words in the gl layer's
@@ -270,10 +269,11 @@ connector with an overlay plane (guest kernel patches 0020 and 0028, the words i
 primary, an overlay and a cursor plane). That output is what gives LSMW's popup window its
 controllers; without it the compositor faulted in `getFocusedWindowInfo`, which is why a second
 scanout was added before (docs/research/graphics/compositors.md, "Spacebuns outputs on a set").
-The fbdev abort below needs two CRTCs, so it no longer happens on spacebuns. Queue still has two
-scanouts.
+The fbdev abort below needs two CRTCs, so it no longer happens on spacebuns. Queue has the same since 2026-12-08: its Weston 10 has the same drm-backend, and the gl layer's
+kernel words (`queue-tv-rootfs`) give it the TV connector and the overlay plane; no target has two
+scanouts now.
 
-What follows was measured on rk-1 on 2026-11-07, with spacebuns' two scanouts then. The backend
+What follows was measured on rk-1 on 2026-11-07, with spacebuns' two scanouts then (queue's were the same). The backend
 was a scratch build with log lines in `virgl_cmd_set_scanout` and `virgl_cmd_resource_flush`.
 
 - Why two outputs then: spacebuns' stock Weston configuration (`product.env`, configd) has two

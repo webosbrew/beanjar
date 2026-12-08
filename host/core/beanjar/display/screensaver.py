@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Native screensaver control, verified on webOS 10.3.1 (no viewer or root SSH).
+"""Native screensaver control, verified on webOS 25 (10.3.1; no viewer or root SSH).
 
 Completion comes from tvpowerd and SAM's real foreground window types. The builtin
 fallback recovers the Ready state left by a failed video ad; it does not simulate

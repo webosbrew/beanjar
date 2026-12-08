@@ -91,7 +91,7 @@ def test_prepare_starts_and_stops_vnc():
     info = vm.prepare()
     assert info == {
         "platform": "webOS",
-        "version": "23",
+        "title": "webOS 23",
         "touch": True,
         "broadcast": "arib",
         "firmware": "43.21.89.01-X",
@@ -137,7 +137,7 @@ def test_title_without_list():
     """A host whose list fails still opens, its title the platform alone."""
     f = Fake(fail=("list",))
     info = rv.RemoteVm("pi/tv", run=f.run, popen=f.popen).prepare()
-    assert info["platform"] == "webOS" and "version" not in info
+    assert info["platform"] == "webOS" and "title" not in info
 
 
 def test_refusals():

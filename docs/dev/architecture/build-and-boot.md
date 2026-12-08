@@ -346,10 +346,7 @@ the guest layers (`share.kernel_args`); every other target sees no modifiers, as
 `0020` virtio-gpu's `tv_connector` parameter: with `virtio_gpu.tv_connector=1` the first
 scanout's connector is a TV connector (TV-1) instead of a Virtual one. Queue's stock Weston names its
 primary output and fb0 after it, and copies every connector into a second head named with index 2,
-so the copies need names of their own. The launcher sets it for queue's two outputs, and spacebuns'
-gl layer for its one (below). QEMU enables the second output only when a UI gives it a size: the
-dbus display's setup does (768x2160), egl-headless does not, so there the launcher also forces the
-second connector on in the guest, `video=Virtual-1:768x2160e`.
+so the copies need names of their own. The gl layers of queue and spacebuns carry it (below).
 `0021` starts gpiolib's dynamic bases at 1024 instead of 512 (below, `GPIOLIB`): the vendor
 module's chip at base 0 serves the firmware's own line numbers, K24's up to 733, and the PL061,
 the one chip with a dynamic base, must sit above them.
@@ -359,11 +356,11 @@ answer as before, and blocking commits wait for it ([The display's refresh](#the
 `0028` virtio-gpu's `overlay_plane` parameter: with `virtio_gpu.overlay_plane=1` each CRTC also has
 an overlay plane, with the primary's formats, that may be positioned and clipped. A set's lg1kdrm
 has one (primary, overlay, cursor on one CRTC), and spacebuns' Weston puts its second output, TV-2,
-on it; without it LSMW's popup window gets no controllers and the compositor faults. A virtio
+on it, and queue's Weston 10 the same; without it LSMW's popup window gets no controllers and the compositor faults. A virtio
 scanout composes nothing, so the overlay is scanned out only while the primary has no framebuffer
-(LG's exclusive output path), at its visible source size, its position not kept. Spacebuns' gl
-layer carries the word with `tv_connector=1` (`guest/layers/gl/native-tv-rootfs`); no other target
-has it.
+(LG's exclusive output path), at its visible source size, its position not kept. The gl layers of
+spacebuns (`guest/layers/gl/native-tv-rootfs`) and of queue (`guest/layers/gl/queue-tv-rootfs`)
+carry the word with `tv_connector=1`; no other target has it.
 `0029` exports `timekeeping_inject_sleeptime64`: lgemu.ko adds the time the host held the VM
 stopped in standby to `CLOCK_REALTIME` and `CLOCK_BOOTTIME` at the resume, as `rtc_resume` does on a
 set, which skips it under suspend-to-idle without a cpuidle driver (docs/dev/architecture/suspend.md).

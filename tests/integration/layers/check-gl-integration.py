@@ -23,6 +23,8 @@ NATIVE_CURSOR_TARGET = "o22n2-spacebuns"
 NATIVE_TV_ROOTFS = TOP / "guest/layers/gl/native-tv-rootfs"
 NATIVE_TV_TARGET = "o22n2-spacebuns"
 KERNEL_CMDLINE = "usr/share/beanjar/kernel.cmdline"
+# Queue's Weston gets the same words (the adapted gl layer of a queue target)
+QUEUE_TV_ROOTFS = TOP / "guest/layers/gl/queue-tv-rootfs"
 NATIVE_CURSOR = (
     "usr/libexec/beanjar/native-cursor-launch",
     "etc/systemd/system/surface-manager-daemon.service.d/emulator-native-cursor.conf",
@@ -162,6 +164,15 @@ def check(layer, integration, build=None, target=None):
                 and (layer / source.relative_to(ROOTFS)).read_bytes() != source.read_bytes()
             ):
                 raise ValueError(f"adapted compositor configuration changed: {source}")
+        words = layer / KERNEL_CMDLINE
+        if target and target.rpartition("-")[2] == "queue":
+            if (
+                not words.is_file()
+                or words.read_bytes() != (QUEUE_TV_ROOTFS / KERNEL_CMDLINE).read_bytes()
+            ):
+                raise ValueError("changed queue TV head kernel words")
+        elif words.exists():
+            raise ValueError("other adapted target acquired TV head kernel words")
         # These are present in both measured queue and ombre artifacts; the
         # later ombre-only input bridge is not a queue baseline requirement.
         for name in (

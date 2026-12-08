@@ -1,167 +1,18 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The display set-up (secondary.py) and qemu.py's GPU backend and GPU process."""
+"""qemu.py's GPU backend and GPU process."""
 
-import io
-import json
 import os
 import shutil
-import signal
 import socket
 import subprocess
 import sys
 import tempfile
-import types
 import unittest
 from unittest import mock
 
-from beanjar.display import secondary
-from beanjar.network import netns
-from beanjar.runtime import launch, qemu
+from beanjar.runtime import qemu
 from launchkit import TOP
-
-
-class DisplaySetupTest(unittest.TestCase):
-    def test_stock_console_protocol(self):
-        connection = mock.Mock()
-        gio = types.SimpleNamespace(
-            Cancellable=mock.Mock(),
-            DBusConnectionFlags=types.SimpleNamespace(
-                AUTHENTICATION_CLIENT=1, MESSAGE_BUS_CONNECTION=2
-            ),
-            DBusCallFlags=types.SimpleNamespace(NONE=0),
-            DBusConnection=mock.Mock(),
-        )
-        gio.DBusConnection.new_for_address_sync.return_value = connection
-        variant = mock.Mock(side_effect=lambda signature, values: (signature, values))
-        with mock.patch.dict(
-            sys.modules,
-            {
-                "gi.repository": types.SimpleNamespace(
-                    Gio=gio, GLib=types.SimpleNamespace(Variant=variant)
-                )
-            },
-        ):
-            secondary.set_ui_info("unix:path=bus", 1)
-        call = connection.call_sync.call_args.args
-        self.assertEqual(
-            call[:4],
-            ("org.qemu", "/org/qemu/Display1/Console_1", "org.qemu.Display1.Console", "SetUIInfo"),
-        )
-        self.assertEqual(call[4], ("(qqiiuu)", (200, 500, 0, 0, 768, 2160)))
-        connection.close_sync.assert_called_once()
-
-    def test_network_off_defers_cont_until_display_setup(self):
-        class Stream(io.StringIO):
-            def readline(self):
-                return '{"return": {}}\n'
-
-            def close(self):
-                pass
-
-        stream = Stream()
-        sock = mock.MagicMock()
-        sock.__enter__.return_value = sock
-        sock.makefile.return_value = stream
-        events = []
-
-        def setup():
-            commands = [json.loads(line)["execute"] for line in stream.getvalue().splitlines()]
-            events.extend(commands)
-            events.append("display")
-
-        with mock.patch.object(netns.socket, "socket", return_value=sock):
-            netns._qmp("qmp", mock.Mock(), before_cont=setup)
-        self.assertEqual(events, ["qmp_capabilities", "set_link", "display"])
-
-    def test_explicit_pause_never_resumes(self):
-        command = mock.Mock()
-        secondary.prepare(
-            "bus",
-            "qmp",
-            1,
-            resume=False,
-            configure=mock.Mock(),
-            command=command,
-            alive=lambda: True,
-        )
-        command.assert_not_called()
-
-    def test_console_before_resume(self):
-        events = []
-
-        def configure(address, timeout):
-            events.append(("console", address))
-            if len(events) == 1:
-                raise OSError("console not yet exported")
-
-        def command(sock, cmd, timeout):
-            events.append(("qmp", json.loads(cmd)["execute"]))
-            return {"return": {}}
-
-        secondary.prepare(
-            "bus",
-            "qmp",
-            1,
-            configure=configure,
-            command=command,
-            alive=lambda: True,
-            sleep=lambda _: None,
-        )
-        self.assertEqual(events, [("console", "bus"), ("console", "bus"), ("qmp", "cont")])
-
-    def test_timeout_never_resumes(self):
-        command = mock.Mock()
-        ticks = iter((0, 0, 1, 2, 3))
-        with self.assertRaises(secondary.Error):
-            secondary.prepare(
-                "bus",
-                "qmp",
-                1,
-                deadline=2,
-                configure=mock.Mock(side_effect=OSError("missing console")),
-                command=command,
-                alive=lambda: True,
-                clock=lambda: next(ticks),
-                sleep=lambda _: None,
-            )
-        command.assert_not_called()
-
-    def test_parent_exit_never_resumes(self):
-        command = mock.Mock()
-        with self.assertRaises(secondary.Error):
-            secondary.prepare("bus", "qmp", 1, command=command, alive=lambda: False)
-        command.assert_not_called()
-
-    def test_main_pause(self):
-        for options, resume in (([], True), (["--keep-paused"], False)):
-            with (
-                self.subTest(options=options),
-                mock.patch.object(sys, "argv", ["helper", "1", "bus", "qmp", *options]),
-                mock.patch.object(secondary, "prepare") as prepare,
-            ):
-                self.assertEqual(secondary.main(), 0)
-                prepare.assert_called_once_with("bus", "qmp", 1, resume=resume)
-
-    def test_failure_quits_paused_vm(self):
-        with (
-            mock.patch.object(sys, "argv", ["helper", "1", "bus", "qmp"]),
-            mock.patch.object(secondary, "prepare", side_effect=secondary.Error("failed")),
-            mock.patch.object(launch, "qmp", return_value={"return": {}}) as command,
-        ):
-            self.assertEqual(secondary.main(), 1)
-        self.assertEqual(json.loads(command.call_args.args[1]), {"execute": "quit"})
-
-    def test_failed_quit_terminates_original_parent(self):
-        with (
-            mock.patch.object(sys, "argv", ["helper", "123", "bus", "qmp"]),
-            mock.patch.object(secondary, "prepare", side_effect=secondary.Error("failed")),
-            mock.patch.object(launch, "qmp", side_effect=OSError()),
-            mock.patch.object(os, "getppid", return_value=123),
-            mock.patch.object(os, "kill") as kill,
-        ):
-            self.assertEqual(secondary.main(), 1)
-        kill.assert_called_once_with(123, signal.SIGTERM)
 
 
 class GpuBackendTest(unittest.TestCase):

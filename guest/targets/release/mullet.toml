@@ -4,7 +4,8 @@
 # M-RCU keys 0x4ae/0x4af. Set the wakeup pulse before starting the input bridge.
 
 base = "kisscurl"
-version = "7"
+marketing = "22"
+release = "7"
 paks = [
     { file = "rootfs", serial = "rootfs", mount = "/" },
     { file = "bsppart", serial = "bsppart" },

@@ -271,7 +271,7 @@ See the [manager README](../../../host/core/README.md#several-machines).
 
 VM identity is separate from firmware and state: [identity](identity.md) describes MAC/serial,
 SSH keys, model-key storage and the per-VM layer. The platform title comes from the resolved
-release (`webOS`, `NetCast`, or `SimpleSmart`), with a marketing version only where known.
+release (`webOS`, `NetCast`, or `SimpleSmart`), followed by its marketing version and, where LG's release number differs, that in parentheses ("webOS 27 (12)", "webOS 4.5"), only where a version is known. A release file states both as `marketing` (what LG sells it as) and `release` (the major of the firmware's `etc/starfish-release`), together or neither; they are for display, and logic keys on the codename.
 
 The GTK manager and [viewer](viewer.md) use generated layouts from the host build. Core
 configuration and runtime operations remain usable through the CLI without GTK.

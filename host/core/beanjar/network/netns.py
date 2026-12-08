@@ -1763,7 +1763,7 @@ def lan(argv, tree=paths.TREE):
             pass
 
 
-def _qmp(path, qemu, before_cont=None):
+def _qmp(path, qemu):
     """set_link net0 down and cont over QEMU's QMP socket at path; QEMU (a Popen) paused until then."""
     for _ in range(300):
         s = socket.socket(socket.AF_UNIX)
@@ -1792,13 +1792,10 @@ def _qmp(path, qemu, before_cont=None):
 
         cmd("qmp_capabilities")
         cmd("set_link", name="net0", up=False)
-        if before_cont is None:
-            cmd("cont")
-        else:
-            before_cont()
+        cmd("cont")
 
 
-def off(argv, env, before_cont=None):
+def off(argv, env):
     """Run QEMU (argv) for link=off; its exit status."""
     d = tempfile.mkdtemp(prefix="webos-netoff-", dir=env.get("TMPDIR") or "/tmp")
     qemu = None
@@ -1814,7 +1811,7 @@ def off(argv, env, before_cont=None):
         finally:
             hostswap.close_fds(fds)
         try:
-            _qmp(os.path.join(d, "qmp.sock"), qemu, before_cont)
+            _qmp(os.path.join(d, "qmp.sock"), qemu)
         except (Error, OSError, ValueError) as e:
             print(e, file=sys.stderr)
             raise Error("net-off: could not set the link down; QEMU stopped") from None

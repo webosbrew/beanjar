@@ -242,12 +242,13 @@ static void gst_lx_video_sink_class_init(GstLxVideoSinkClass *klass)
 #ifdef O22N2_MEDIA
     /* Host-decoded buffers are unavailable for guest readback. These action
      * defaults return NULL/FALSE rather than pretending to render/read pixels.
-     * W22O ponytail's sink (LX_REL 25) has no last-sample action; queue's adds video-frame-info. */
-#if LX_REL < 25
+     * W22O ponytail's sink (LX_REL ponytail) has no last-sample action; queue's adds
+     * video-frame-info. */
+#if LX_REL < WEBOS_PONYTAIL
     g_signal_new("last-sample", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION, 0,
                  NULL, NULL, g_cclosure_marshal_generic, GST_TYPE_BUFFER, 1, GST_TYPE_CAPS);
 #endif
-#if LX_REL >= 26
+#if LX_REL >= WEBOS_QUEUE
     g_signal_new("video-frame-info", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL,
                  g_cclosure_marshal_VOID__POINTER, G_TYPE_NONE, 1, G_TYPE_POINTER);
 #endif

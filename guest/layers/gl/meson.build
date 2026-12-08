@@ -80,6 +80,9 @@ gl_native_cursor_bridge = not gl_adapt_compositor and guest_target == 'o22n2-spa
 # Native Spacebuns shows LG's own two outputs on one TV connector: the kernel words of
 # native-tv-rootfs give the one virtio scanout a TV connector and an overlay plane, as a set's.
 gl_native_tv_head = not gl_adapt_compositor and guest_target == 'o22n2-spacebuns'
+# Queue's Weston 10 (the adapted setup: weston-setup) has the same two outputs on one TV connector,
+# so its image carries the same kernel words (queue-tv-rootfs).
+gl_queue_tv_head = gl_adapt_compositor and webos == 'queue'
 
 subdir('mesa')          # libffi, libdrm, Wayland and Mesa (mesa_dep, wl_compat, mesa_lib)
 # The OpenGL ES version of the chip's GPU: its soc table's gles (guest/targets/soc/<chip>.toml,
@@ -266,6 +269,9 @@ L = 'usr/lib/'
 gl_layer_args = []
 if gl_adapt_compositor
   gl_layer_args += ['--tree', meson.current_source_dir() / 'rootfs', '.']
+  if gl_queue_tv_head
+    gl_layer_args += ['--tree', meson.current_source_dir() / 'queue-tv-rootfs', '.']
+  endif
 else
   # No scanout/input preload, window adapter or weston-setup: the latter's presence
   # enables the initramfs compatibility rewrite of atomic/output settings.
