@@ -829,7 +829,7 @@ guest RAM.
   `packaging/debian/build.py` builds the images of every shipped variant (each version of a
   versioned layer too) and of `normal` into
   beanjar-guest, so an installed host builds none; their variant trees are shipped too (the
-  launcher's checks and `beanjar layers` read them). Images no VM uses any more are removed by
+  launcher's checks and the layer versions `beanjar config show` prints read them). Images no VM uses any more are removed by
   `beanjar host prune-layer-images`: it keeps every image a VM of the library (and its development
   libraries) resolves to, a versioned layer's pinned version included, and prunes nothing while a VM
   runs or starts (`layerimage.prune`, under the cache's exclusive `.lock`; a start looks images up

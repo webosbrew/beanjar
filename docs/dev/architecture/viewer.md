@@ -271,7 +271,7 @@ viewer-headless (C, SDL offscreen): core/headless.c (+ SDL scancode names for --
   relay's (`host/core/beanjar/display/capture_relay.py`), which holds QEMU's port and passes each request
   to the front end that is there. With none, it starts a headless viewer for the captures alone
   (`viewer-headless --capture-sink`: idle, no output drawn, no audio, no IR) and stops it 10 s
-  after the last request, or as soon as the GTK viewer or beanjar-vnc connects; `beanjar view`,
+  after the last request, or as soon as the GTK viewer or beanjar-vnc connects; `beanjar viewer open`,
   `vnc start` and `screenshot` stop it first, since it holds the display's one-client sockets.
 - **Input.** `wv_key_evdev(code, down)` uses the PC keyboard map: the remote's own functions
   (Super/Home, Escape, the volume keys) go as the remote's IR buttons, the rest to QEMU's keyboard.
