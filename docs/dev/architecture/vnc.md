@@ -1068,21 +1068,6 @@ Clients:
   stayed 40x48, so it looks larger relative to the picture (an upstream noVNC limitation).
   The composed default scales with the picture there.
 
-## Not in version 1
-
-- Audio as an RFB extension: noVNC and the other clients have none worth using (QEMU's audio
-  pseudo-encoding is QEMU's own), so audio is the separate `--audio-local` socket above.
-- Use beside the GTK viewer: both front ends connect to QEMU's single-client chardevs (cursor,
-  video, IR, media, capture). The manager refuses `vnc` while a viewer is open, and `view` while
-  beanjar-vnc runs.
-- A second display client for screenshots is not needed: beanjar-vnc answers `beanjar screenshot`
-  as `org.beanjar.Display1` on the VM's bus like the GTK viewer ([viewer](viewer.md#screenshots-from-a-script)), with
-  LG's cursor in the picture even with `--native-cursor`, at the size asked, not `--size`.
-- TLS (VeNCrypt): no certificate is configured; RSA-AES already encrypts the session.
-- A persistent RSA key (`nvnc_set_rsa_creds`): the key is generated per start.
-- Authentication for the WebSocket listener (see above).
-- Rate limiting of failed passwords: each is logged (`authentication failed`), nothing more.
-
 ## Counters
 
 At exit beanjar-vnc prints its counters and the core's. On `SIGUSR1` it prints, and goes on, one

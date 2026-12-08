@@ -796,21 +796,6 @@ and `/usr/bin/beanjar-web`, depending on `beanjar (= <version>)` (the pipes and 
 from the PATH; from the checkout, `host/web/bin/beanjar-web` runs the checkout's manager
 (`host/core`), and `--beanjar COMMAND` overrides either.
 
-## Not in version 1
-
-- Several servers as units, or another unit name than `beanjar-web` (besides the tests'
-  `BEANJAR_WEB_UNIT`); making a certificate.
-- A volume slider: the speaker is on or off; the TV's own volume keys set the level.
-- A/V sync compensation for the browser's buffer: the media audio is mixed against the VM's clock
-  as heard at beanjar-vnc, so the page plays it after the adaptive jitter buffer and browser output delay.
-- The status bar's numbers (CPU, disk, network) of the GTK viewer.
-- The same VM in the GTK viewer and the web at once: both front ends take QEMU's single-client
-  chardevs. Several browsers on the same VM share beanjar-vnc (`shared`).
-- With `--native-cursor` and a neatvnc without VMware's alpha cursor, noVNC shows LG's cursor with
-  red and blue swapped: the local socket is plain RFB, and the swap beanjar-vnc does for noVNC
-  applies to its WebSocket listener only ([vnc](vnc.md#the-cursor)); with the alpha cursor the
-  colours are right. beanjar-web starts VNC without it (LG's cursor in the picture).
-
 ## Tests
 
 - `check-vnc` (`tests/integration/vnc/check-vnc.py`): the local socket (None alone, mode 0600, a frame, a key)
