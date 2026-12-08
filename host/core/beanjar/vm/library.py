@@ -1037,10 +1037,10 @@ class Library:
                 v = identity.parse_mac(v)
             elif k == "serial":
                 v = identity.parse_serial(v)
-            elif k == "userland" and v == settings.DEFAULT_USERLAND:
+            elif k == "userland" and v in ("", settings.DEFAULT_USERLAND):
                 cfg.pop(k, None)  # auto is the default, not written out
                 continue
-            elif k == "guest_kernel" and v == settings.DEFAULT_GUEST_KERNEL:
+            elif k == "guest_kernel" and v in ("", settings.DEFAULT_GUEST_KERNEL):
                 cfg.pop(k, None)  # arm64 is the default, not written out
                 continue
             elif k == "hwdec" and v in ("", settings.DEFAULT_HWDEC):
