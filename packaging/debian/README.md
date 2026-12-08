@@ -90,17 +90,15 @@ Guest components live separately under `layers/common`, `layers/soc`,
 `layers/release` and feature directories. Firmware compatibility selectors
 choose component variants at VM start; packages contain no merged target stack.
 
-Build guest components with the guest Meson lane and host artifacts separately
-for each architecture, commit, rebuild, then assemble:
+Build guest components with the guest Meson lane and host artifacts separately for each
+architecture, commit, rebuild, then assemble (`python3 packaging/debian/build.py --help` has the
+options; `--host-only` and `--guest-only` read no input of the other half):
 
 ```sh
 python3 packaging/debian/build.py
 sudo apt install ./build/packages/beanjar-guest_<version>_all.deb \
   ./build/packages/beanjar_<version>_$(dpkg --print-architecture).deb \
   ./build/packages/beanjar-ui_<version>_all.deb
-# optional: the VNC server, and the web viewer on top of it
-sudo apt install ./build/packages/beanjar-vnc_<version>_$(dpkg --print-architecture).deb \
-  ./build/packages/beanjar-web_<version>_all.deb
 ```
 
 With the default publish directory (`build/`) the script first runs `meson compile` in the
@@ -108,43 +106,21 @@ build directory of every target the published `selections.json` files name (`bui
 so `beanjar-guest` never carries a target last built before a change to a shared source, a Mesa
 patch for instance (`meson/fetch.py` unpacks a wrap's tree again when the wrap or its patches
 change). A selected target without a build directory, or one that fails to build, stops the
-package; `--no-rebuild` skips the step. `--guest-publish` elsewhere is taken as it is.
-
-Separate native inputs can be supplied with `--host-publish`, `--architecture`
-and a `--shlibs-file` holding `dpkg-shlibdeps -O`'s output (its `shlibs:Depends=...`
-line) in that native build lane, and `--vnc-shlibs-file` the same for `beanjar-vnc`.
-`--guest-publish` supplies the shared guest input. `beanjar-qemu` is always assembled, from the
-host publish directory's `qemu` tree.
-
-`--host-only` builds only `beanjar`, `beanjar-ui`, `beanjar-vnc`, `beanjar-web` and `beanjar-qemu`, from the host publish directory
-(the native artifacts, the prebuilt trees, both GResource bundles and `source-version.toml`) and the host's
-sources in the checkout. It reads no guest input: it never looks at the guest publish
-directory, the component builder, a guest tree or a guest package, and it runs no git.
-The private-key audit, the native architecture check and the shared-library dependencies
-still apply. `--guest-only` is its counterpart: only `beanjar-guest`, from the guest publish
-directory and the guest's sources in the checkout, with no host input.
+package; `--no-rebuild` skips the step. `beanjar-qemu` is always assembled, from the host publish
+directory's `qemu` tree.
 
 ### Built on GitHub
 
-The Packages workflow (`.github/workflows/packages.yml`) builds `beanjar`, `beanjar-ui`,
-`beanjar-vnc`, `beanjar-web` and `beanjar-qemu` for amd64 and arm64, each natively on GitHub's
-hosted runner of that architecture in a `debian:trixie` container, with
-`scripts/build-packages.sh host`: the prebuilt programs downloaded and checked, role `host`'s
-build dependencies, the host build, then `build.py --host-only`.
-Pushes to `main` and pull requests run it as a check; a manual run (Actions, Packages, "Run
-workflow") also uploads the `.deb` files as the run's artifacts `beanjar-debs-amd64` (with the
-host's architecture-all packages) and `beanjar-debs-arm64`.
+The Packages workflow (`.github/workflows/packages.yml`) builds the host packages for amd64 and
+arm64, each natively on GitHub's hosted runner of that architecture in a `debian:trixie`
+container, with `scripts/build-packages.sh host`. Pushes to `main` and pull requests run it as a
+check; a manual run also uploads the `.deb` files as artifacts.
 
 `beanjar-guest` takes hours to build, so the Packages workflow does not build it. The Guest
-workflow (`.github/workflows/guest.yml`) does, in the public repository (webosbrew/beanjar) only.
-It runs `scripts/build-packages.sh guest` on the amd64 runner: role `guest`'s build dependencies
-and ccache; the webOS and NetCast SDKs, openlgtv/buildroot-nc4 release assets pinned by SHA-256 in
-the script, unpacked in `/opt` where the cross files look; every target of `guest/targets` built in
-turn, from its checked-in firmware facts, into one publish directory (each build directory removed
-once it has published; ccache makes every target's kernel after the first a cache hit); then
-`build.py --guest-only`, which also makes the optional `beanjar-guest-x86-64` on that amd64
-machine. The wraps download from their upstreams, checked by their hashes. A manual run of the
-workflow only checks that the guest builds and keeps the `.deb` files as a run artifact.
+workflow (`.github/workflows/guest.yml`) does, in the public repository (webosbrew/beanjar) only,
+with `scripts/build-packages.sh guest` on the amd64 runner (every target of `guest/targets`, built
+in turn from its checked-in firmware facts into one publish directory; the SDKs are pinned by
+SHA-256 in the script). A manual run of the workflow only checks that the guest builds.
 
 A release is one tag `v<version>` on the public repository, which both workflows build. A
 release normally tags the commit that bumps `packaging/VERSION` to `X.Y.Z` (its subject
@@ -255,45 +231,16 @@ it, so it reads the arm64 libraries and their packages from multiarch with
 `aarch64-linux-gnu-objdump`.
 `beanjar-guest`, `beanjar-ui` and `beanjar-web` are architecture all and the same as the amd64 build's.
 
-On a plain Debian 13 Rock Pi 4A (2026-10-26) `apt install` of the five packages resolved
-everything from Debian (129 packages). The packages add nobody to a group: a user runs VMs with KVM only
-in group `kvm` (`/dev/kvm`), GPU rendering needs group `render` (`/dev/dri/renderD*`), and the
-media helper's V4L2 request decoding group `video` (`/dev/media*`, `/dev/video*`). The postinst's
-`setcap` fails on a root without extended attributes (that board's NFS root); only `link = "lan"`
-is lost.
+On a plain Debian 13 Rock Pi 4A `apt install` of the five packages resolved everything from
+Debian ([packages on a plain Debian board](../../docs/research/rk3399-media.md)). The packages
+add nobody to a group: a user runs VMs with KVM only in group `kvm` (`/dev/kvm`), GPU rendering
+needs group `render` (`/dev/dri/renderD*`), and the media helper's V4L2 request decoding group
+`video` (`/dev/media*`, `/dev/video*`). The postinst's `setcap` fails on a root without extended
+attributes (that board's NFS root); only `link = "lan"` is lost.
 
 ### Updating the Pi
 
-The packages come from the PC's arm64 cross build ("arm64 packages from the PC" above), not from
-a build on the Pi: the packaging requires `beanjar-virtcam` (`build/virtcam/`), which the Pi's
-native `scripts/build.sh host` skips for want of cmake, spdlog, fmt, asio and libusbredirparser
-(`python3 packaging/debian/build.py --architecture arm64 --host-only` there stops with `missing
-input: build/virtcam/beanjar-virtcam`). The cross build also refuses a tree with uncommitted
-changes (`source-version.toml`), so build from a clean checkout of the commit, for example a
-`git worktree` of it. On the PC:
-
-```sh
-scripts/build.sh host-arm64
-python3 packaging/debian/build.py --host-publish build/publish-arm64 --host-only --output <dir>
-scp <dir>/beanjar{,-vnc,-qemu}_<version>_arm64.deb <dir>/beanjar-{ui,web}_<version>_all.deb <pi-host>:/tmp/
-```
-
-and on the Pi:
-
-```sh
-sudo apt install /tmp/beanjar_<version>_arm64.deb /tmp/beanjar-vnc_<version>_arm64.deb \
-  /tmp/beanjar-qemu_<version>_arm64.deb /tmp/beanjar-ui_<version>_all.deb /tmp/beanjar-web_<version>_all.deb
-```
-
-All together: `beanjar-ui`, `beanjar-vnc` and `beanjar-web` depend on the exact `beanjar` version.
-`beanjar-vnc` and the media helper use their own neatvnc and FFmpeg, not Raspberry Pi OS's. Keep the Pi's own checkout
-current with `git push pi main` (a tree changed by a file sync has to be stashed first:
-the Pi's `receive.denyCurrentBranch` is `updateInstead`). The debs are not kept after installing.
-
-The installed `beanjar-guest` satisfies the dependency while it has the host's `0.Y`. When the
-minor changes, build `beanjar-guest` on the PC and install it on the Pi with the host. Whatever
-apt allows, the launcher refuses a start only when the guest payload lacks a component the target
-needs or a module parameter the host passes.
+The procedure for the private Pi host is in `docs/private/pi-package-update.md`.
 
 `beanjar` (or `beanjar-ui`) opens the manager; `beanjar --help` lists CLI commands.
 `beanjar-viewer` starts the viewer. Libraries, firmware, identities and state
@@ -317,10 +264,6 @@ Users supply extracted firmware. EPK import additionally needs their configured
 packaged ARM LLS probe uses qemu-arm and bubblewrap; generated data goes to the
 user's XDG cache. No firmware, keys, user data, SDP derivation tools, Python
 venvs or mitmproxy are packaged.
-
-These are preparation packages. Public release requires review of the project's
-licensing and corresponding source/license material for bundled components.
-The repository currently has no project license file; packaging does not invent one.
 
 Build dependencies are metapackages, `beanjar-build-deps-<role>` (roles `host`,
 `guest`, `readers`), from `packaging/debian/build-deps/*.control`. Build them with

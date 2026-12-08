@@ -5,29 +5,12 @@ Host-side helpers for the Realtek SoCs (k5lp W19P, k6lp W20L, k8 W22H) and `rtk.
 
 ## rpc-table.py: rtk.ko's RPC answers from libkadaptor
 
-rtk.ko answers every KADP RPC with 4 bytes of S_OK. The exceptions are module parameters:
-
-| Parameter | Syntax (rtk-rpc.c) | Array size | What |
-|---|---|---|---|
-| `rpc_reply` | `P:N:BYTES,...` | 128 | result sizes other than 4 |
-| `rpc_create` | `P:N,...` | 16 | Creates: `{S_OK, new id}`, 8 bytes |
-| `rpc_answer` | `P:N:WORD:VALUE:RESULT,...` | 16 | first word RESULT when argument word WORD is VALUE |
-
-They differ per firmware (W19P's `AIN_GetAudioFormatInfo` result is 20 bytes, W20L's 24), so they
-are generated from the firmware's own `libkadaptor.so.1` and never committed.
-
-    host/helpers/rtk/rpc-table.py /srv/beanjar/firmware/05.40.97.01-HE_DTV_W19P_AFADABAA --cache
-    host/helpers/rtk/rpc-table.py path/to/libkadaptor.so.1.0.0 --json table.json
-    host/helpers/rtk/rpc-table.py --self-test [--cache] [--firmwares DIR]
-
-The source is a firmware directory, where `bsppart*.pak`'s `bsp/usr/lib` (or `rootfs/usr/lib`) is
-unpacked into a temporary directory and removed afterwards, or a library file. The script prints
-the parameters on stdout (one line, space-separated words) and a summary on stderr. `--cache`
-writes `build/rtk/<firmware>/rpc-table.json` and `params` and reuses them while the library's
-sha256 is the same. `--self-test` runs on W19P, W20L and W22H and checks that each gives the
-Creates `100:10,201:1` and the AudioConfig answer.
-
-It needs `python3-pyelftools`, `python3-capstone` and `unsquashfs`.
+rtk.ko answers every KADP RPC with 4 bytes of S_OK; its module parameters `rpc_reply`,
+`rpc_create` and `rpc_answer` (syntax and array sizes in `rtk-rpc.c`) are the exceptions. They
+differ per firmware (W19P's `AIN_GetAudioFormatInfo` result is 20 bytes, W20L's 24), so they are
+generated from the firmware's own `libkadaptor.so.1` and never committed. Usage, options and
+dependencies are in the script's docstring and `--help`; `--self-test` runs on W19P, W20L and W22H
+and checks that each gives the Creates `100:10,201:1` and the AudioConfig answer.
 
 ### How it reads the library
 

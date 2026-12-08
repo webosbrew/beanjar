@@ -5,14 +5,7 @@ from boot-manager timeouts. They run sequentially with private Unix sockets, `ST
 `link=off`, 2 GiB RAM and the existing guest/kernel/initramfs. Every VM is terminated in a
 `finally` block. No Pi connection or persistent guest disk is used.
 
-Build with the SDK and read-only firmware libraries (the guest build; binaries remain under `build/`):
-
-```sh
-sh tests/regress/tcg/build.sh
-python3 tests/regress/tcg/run.py baseline nopauth lean one two cache512
-python3 tests/regress/tcg/run.py baseline nopauth baseline nopauth   # repeats, interleaved
-python3 tests/regress/tcg/run.py --services baseline nopauth lean
-```
+`sh tests/regress/tcg/build.sh` builds the microbenchmark with the SDK and read-only firmware libraries (binaries remain under `build/`); `python3 tests/regress/tcg/run.py PROFILE...` runs profiles in turn (`PROFILES` in `run.py`; repeat them interleaved to compare, `--services` adds the webOS service timing).
 
 The microbenchmark runs without Upstart and repeats each workload three times. It checks
 integer and memory checksums. `--services` starts Normal/headless webOS, requires M1 PASS,
