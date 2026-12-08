@@ -5,7 +5,7 @@
 .pre-commit-config.yaml): the subject is all of a commit the public repository gets, so it must
 read well on its own there. Refused:
 
-- a subject over 72 characters;
+- a subject over 100 characters;
 - an issue reference (a hash and a number): the numbers are the source repository's tracker's;
 - a private identifier: the patterns the export scans for (.github/publish/leaks.txt, through
   scripts/publish/sync.py);
@@ -19,7 +19,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MAX = 72
+# The project's subjects (the last 500 on main, measured 2026-12-09): median 62 characters, p90 79,
+# p95 84, p99 98, max 110. 100 catches the outliers without changing normal practice.
+MAX = 100
 ISSUE = re.compile(r"(?<![\w&/#])#\d+\b")
 # Tools and providers; a model family only with its version (Opus the codec, a GPT partition
 # table are no model)

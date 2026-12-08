@@ -200,7 +200,7 @@ class TestHooks:
         leaks.write_text("fixture-host\n")
         calls = self.repo / ".git/commit-msg-calls"
         before = calls.read_text()
-        for subject in ("fix " + ref, "ui: fixture-host only", "x" * 73, "notes from Claude"):
+        for subject in ("fix " + ref, "ui: fixture-host only", "x" * 101, "notes from Claude"):
             result = self.run_cmd("git", "commit", "-q", "--allow-empty", "-m", subject, ok=False)
             assert result.returncode != 0, subject
             assert "commit subject: " in result.stdout + result.stderr, subject

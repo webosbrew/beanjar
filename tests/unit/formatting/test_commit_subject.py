@@ -31,7 +31,7 @@ def test_the_subject_is_the_first_line_kept():
         "regress: no built-in VM host name",
         "media: Opus and AV1 decode cases",
         "launch: read the GPT partition map",
-        "x" * 72,
+        "x" * 100,
         "docs: C# and #include are no issue",
     ],
 )
@@ -42,7 +42,7 @@ def test_good_subjects(line):
 @pytest.mark.parametrize(
     ("line", "why"),
     [
-        ("x" * 73, "over 72"),
+        ("x" * 101, "over 100"),
         (f"vnc: fix the idle loop ({REF})", "issue reference"),
         (f"fix {REF}", "issue reference"),
         ("notes from Claude", "agent tooling"),
