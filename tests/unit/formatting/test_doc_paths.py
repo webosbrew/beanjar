@@ -11,7 +11,8 @@
   vendor repository's does not, and is not checked. Left out too: what git ignores (a local
   settings file, Meson's package cache), a build output named after the tracked source beside it
   (`tests/regress/tee/tee-probe` of tee-probe.c), and a path with a placeholder or glob in it.
-- Every docs/...md that a source file (Python, C, shell, TOML, Meson) names exists.
+- Every Markdown document under docs/ that a source file (Python, C, shell, TOML, Meson) names
+  exists.
 
 In the public repository the private documents some of these name are absent, so the test runs
 in the source repository only."""
