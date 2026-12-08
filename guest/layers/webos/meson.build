@@ -3,7 +3,7 @@
 # The webos layer, build/layers/<chip>-<release>/webos, always used: how the release's LG userland
 # is put together. Its contents are
 # webos_layer_args, which guest/layers/webos/<release>/meson.build and those of its bases (a file 'base',
-# docs/dev/guides/build.md "Layer bases") fill in, the base's first: each adds its rootfs/ tree and files, so
+# docs/dev/architecture/build-and-boot.md "Layer bases") fill in, the base's first: each adds its rootfs/ tree and files, so
 # a release's own replace its base's.
 # Every release: bootd's timer scaling for TCG (guest/layers/webos/src/bootd-scale), loaded only when
 # guest/initramfs/rootfs/init's override asks for it.

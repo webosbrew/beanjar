@@ -14,6 +14,13 @@
 - Every Markdown document under docs/ that a source file (Python, C, shell, TOML, Meson) names
   exists.
 
+- Every section a source or document cites by name next to a Markdown path
+  (`docs/dev/guides/build.md, "Memory per lane"`; a bare file name (`vnc.md, "Video"`) counts when
+  one tracked document has it) is a heading of that document: its text equals the quoted name,
+  ignoring backticks, case, a leading number and a trailing parenthesis (a date) of the heading. A
+  bold run-in label of a paragraph (`**Firmware facts.** The guest...`) counts as a heading. A citation wrapped between the path and the
+  quote is joined first.
+
 In the public repository the private documents some of these name are absent, so the test runs
 in the source repository only."""
 
@@ -42,6 +49,21 @@ FOREIGN_DOCS = {"docs/usb-redirection-protocol.md": "usbredir's"}
 LINK = re.compile(r"!?\[(?:[^\]]|\][^(])*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 REF_LINK = re.compile(r"^\s*\[[^\]]+\]:\s*(\S+)")
 DOC_MENTION = re.compile(r"(?<![\w/.-])docs/[\w./-]*\.md\b")
+# A Markdown path, then (after , : or ) and spaces) a quoted name: the citation of a section
+CITE = re.compile(
+    r"(?<![\w/.\"'-])((?:[\w.-]+/)*[\w.-]+\.md)\)?[,:]?[ \t]*[\"\u201c]([A-Za-z0-9][^\"\u201d\n]{1,78})[\"\u201d]"
+)
+COMMENT = re.compile(r"[ \t]*(?:#+|//+|/?\*+|;+)?[ \t]*")
+
+
+def COMMENT_KIND(line):
+    """What kind of line a wrap may continue on: its comment marker, or "" for a plain line."""
+    m = re.match(r"[ \t]*(#|//|\*|/\*|;)", line)
+    return m.group(1).replace("/*", "*") if m else ""
+
+
+# Quoted names that are not sections of the cited document, each with why
+FOREIGN_SECTIONS = {}
 ANCHOR_TAG = re.compile(r"<a\s+(?:id|name)=\"([^\"]+)\"")
 
 pytestmark = pytest.mark.skipif(
@@ -150,6 +172,11 @@ def test_rules():
         "one-two-three",
         "one-two-three-1",
     }
+    text = "# A\n\n## Two: `b` (2026-01-01)\n\n3. Three\n\n  - **Four.** x\n"
+    assert {"two: b", "two: b (2026-01-01)", "four"} <= headings(text)
+    assert not {"b", "three"} & headings(text.replace("## Two", "x"))
+    cites = list(citations('# see a/b.md, "Two"; (c.md)\n# "Four"\n# d.md)\nx = "Five"\n'))
+    assert cites == [(1, "a/b.md", "Two"), (1, "c.md", "Four")]
     assert list(repo_paths("see `a/b.md:3`, `/usr/a/b`, `a/<x>/b`, `b/c`", {"a"})) == [
         (1, "a/b.md")
     ]
@@ -186,3 +213,75 @@ def test_sources_name_only_documents_that_are_there():
                 if not tree.has(m.group(0)) and m.group(0) not in FOREIGN_DOCS:
                     found.append(f"{name}:{number}: {m.group(0)}")
     assert not found, "sources name documents that are not there:\n" + "\n".join(found)
+
+
+def headings(text):
+    """The names a Markdown document's sections go by, backticks dropped, lowercase: each heading
+    and each bold run-in label of a paragraph (`**Firmware facts.** The guest...`, also after a
+    list bullet), as written and without a leading number ("4. ") and a trailing parenthesis (the
+    date or issue a heading may end in)."""
+    out = set()
+    for _n, line in prose(text):
+        m = re.match(r"#{1,6}\s+(.*?)\s*#*\s*$", line) or re.match(
+            r"\s*(?:[-*]\s+|\d+\.\s+)?\*\*(.+?)[.:]?\*\*", line
+        )
+        if m:
+            name = m.group(1).replace("`", "").strip().lower()
+            out.update((name, re.sub(r"\s*\([^()]*\)$", "", name)))
+            out.update(re.sub(r"^\d+\.\s+", "", n) for n in list(out))
+    return out
+
+
+def citations(text):
+    """Yield (line number, path, quoted name) of the sections text cites by name. A citation may
+    wrap between its path and its quote, or inside the quote, when the next line is of the same
+    kind (a comment of the same marker, or a plain line)."""
+    lines = text.splitlines()
+    starts, joined = [], ""
+    for i, line in enumerate(lines):
+        body = line[COMMENT.match(line).end() :]
+        if i and COMMENT_KIND(lines[i - 1]) == COMMENT_KIND(line):
+            joined += " "
+        else:
+            joined += "\n"
+        starts.append((len(joined), i + 1))
+        joined += body
+    for m in CITE.finditer(joined):
+        number = [n for off, n in starts if off <= m.start(1)][-1]
+        yield number, m.group(1), m.group(2)
+
+
+def cited_headings(tree, name, path, cache):
+    """The heading set of the document path names from name, or None if it is not one."""
+    base = os.path.normpath(os.path.join(os.path.dirname(name), path))
+    if path.startswith(("docs/", "host/", "guest/", "tests/", "packaging/")) or "/" in path:
+        found = path if tree.has(path) else base
+    else:
+        same = [f for f in tree.files if f == path or f.endswith("/" + path)]
+        found = base if base in tree.files else (same[0] if len(same) == 1 else None)
+    if not found or found not in tree.files:
+        return None
+    if found not in cache:
+        cache[found] = headings((ROOT / found).read_text())
+    return cache[found]
+
+
+def test_cited_sections_exist():
+    tree = Tree(tracked("**/*"))
+    found, cache, checked = [], {}, 0
+    for name in tracked(*SOURCES, "**/*.md"):
+        if name.startswith(SKIPPED_DIRS):
+            continue
+        try:
+            text = (ROOT / name).read_text()
+        except (UnicodeDecodeError, OSError):
+            continue
+        for number, path, quoted in citations(text):
+            have = cited_headings(tree, name, path, cache)
+            if have is None or quoted in FOREIGN_SECTIONS:
+                continue  # not a document of the tree (a missing one the other tests report)
+            checked += 1
+            if quoted.replace("`", "").strip().lower() not in have:
+                found.append(f'{name}:{number}: {path}, "{quoted}": no such heading')
+    assert checked > 100
+    assert not found, "sections cited by name that are not there:\n" + "\n".join(found)

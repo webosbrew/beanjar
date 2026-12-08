@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # webos_tv.ko, LG's DVBv5 tuner driver as bsppart's libdvbfrontend and legacy-broadcast's libdvbv5
 # see it (the wdvb/wfm sysfs, the DVB adapter and its frontends on the built-in DVB core):
-# built as lgemu.ko is (docs/dev/guides/build.md, "Kernel module lgemu"), carried in the initramfs,
+# built as lgemu.ko is (docs/dev/architecture/build-and-boot.md, "Kernel module lgemu"), carried in the initramfs,
 # and loaded by /init when boot.conf's SOC_MODULES names it (the chip table,
 # guest/targets/soc/). Published as build/webos_tv.ko too. Its exports
 # (webos_tv.h) are dtv_soc.ko's.

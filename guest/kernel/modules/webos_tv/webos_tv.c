@@ -647,12 +647,12 @@ static struct proc_dir_entry *proc_dir;
  * An ARIB set's conditional-access card (B-CAS, or the A-CAS chip soldered on 4K boards) as its
  * userland sees it through LG's lxdvb_sci driver: the command APDUs legacy-broadcast-arib's
  * BCAS_EncodeAPDU sends and the answers BCAS_DecodeExtractInfoFromResponse takes (W22O queue
- * 43.21.89, docs/research/arib-data-broadcasting.md "Card protocol"). An answer is
- * 00 | N | IC instruction (2) | return code (2) | data | 90 00, N bytes after the first two
- * before the status word. This card is no real one: its ID is the VM's (card_id=), it holds no key
- * (the system key, the CBC value and any scrambling key are zeros) and has no contract, so it
- * descrambles nothing: an ECM gets "not contracted" (0xA103), the power-on control request
- * (0x80) "none" (0xA101). */
+ * 43.21.89, docs/research/arib-data-broadcasting.md "The stub card on W22O queue's Japanese
+ * board"). An answer is 00 | N | IC instruction (2) | return code (2) | data | 90 00, N bytes after
+ * the first two before the status word. This card is no real one: its ID is the VM's (card_id=), it
+ * holds no key (the system key, the CBC value and any scrambling key are zeros) and has no
+ * contract, so it descrambles nothing: an ECM gets "not contracted" (0xA103), the power-on control
+ * request (0x80) "none" (0xA101). */
 #define ACAS_CLA       0x90
 #define ACAS_INT       0x30 /* initial setting conditions */
 #define ACAS_IDI       0x32 /* card ID information */

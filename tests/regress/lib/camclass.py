@@ -3,8 +3,8 @@
 """Why LG's camera app did not feed its MJPEG decoder, named from the log lines of one launch
 (tests/regress/virtcam/run-camera.py --app; the lines are camera-app.sh's cam= lines).
 
-The classes, and the lines each rests on (docs/research/virtual-camera.md, "Launched 1 to 3 minutes
-after boot", and docs/research/camera-decoder-and-viewer-av.md):
+The classes, and the lines each rests on (docs/research/virtual-camera.md, "The camera app over the
+media pool", and docs/research/camera-decoder-and-viewer-av.md):
 
   fed                    the camera player's `PrintDecodedBuffer` (or the stand-in decoder's "host
                          decoding" line) is there: the decoder got buffers. No failure to name.

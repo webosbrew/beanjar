@@ -7,7 +7,7 @@
  * encoders). Reference-counted from any thread; at the last reference it goes back to its pool
  * (release, which only marks it free). Its pixels are complete when it is handed over (the
  * render's fence has signalled), and stay unchanged while a reference is held.
- * docs/dev/architecture/vnc.md, "Frames on RK3399". */
+ * docs/dev/architecture/vnc.md, "GBM frames". */
 #include <glib.h>
 #include <stddef.h>
 #include <stdint.h>

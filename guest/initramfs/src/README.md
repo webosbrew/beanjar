@@ -19,7 +19,7 @@ The guest gets four kinds of input from the host, each the way a TV gets it:
 
 `LGE RCU` is the remote's device on lk5900, up7560 and oledc5 too: bus USB (0003), vendor/product 0001, version 0004, EV_KEY for every code through
 0x4ff and EV_REL with no relative axes. On WT1H tvservice creates it with exactly these values
-and is its only creator; the codes above KEY_MAX 0x2ff need the kernel patch (docs/dev/guides/build.md,
+and is its only creator; the codes above KEY_MAX 0x2ff need the kernel patch (docs/dev/architecture/build-and-boot.md,
 "Guest kernel": LG's own kernels have KEY_MAX 0x500). Those TVs also expose `LGE M-RCU - Builtin
 [n]`: [0]/[1] on lk5900 and [0]/[1]/[2] on up7560 and oledc5, with selected keys, REL_WHEEL and
 ABS_X/ABS_Y; WT1H's lginput2 creates [0]..[2].

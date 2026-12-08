@@ -22,7 +22,7 @@ plugin or secure variant is replaced.
 
 On `mtka5lr-beehive` (W15L) gst-omx's OpenMAX IL core is `libmtal.so`, MediaTek's whole MTAL,
 which tvservice and the HAL run on stock; gst-omx is the core's only client, so the plugin is the
-boundary there too ([the study](../../research/mediatek-mtka5lr.md), "Media").
+boundary there too ([the study](../../research/mediatek-mtka5lr.md), "Media: the stock pipeline and the stand-ins").
 
 ## Control and timing contract
 
@@ -75,7 +75,7 @@ and pushes the pictures it gets back (`include/webos-media.h`, "Decoding for the
   chroma is garbage. libgstvideo is linked from the firmware; the layer compiles against
   GStreamer core's headers only, so the two functions are declared locally.
 - **Memory.** On a VM run as a systemd unit the pictures sit in the VM's media pool (the
-  transport is in video.md, "Decoding for the guest", and `include/webos-media.h`, "The pool").
+  transport is in video.md, "Transport and session ownership", and `include/webos-media.h`, "The pool").
   The decoder claims its port on `/dev/lg/webos.media-pool` (the `media-pool` module), and the
   helper answers DECODE with POOL: the session's control extent, where a picture ring and a
   release ring sit. Pictures arrive on the ring with the doorbell's interrupt; each names its slot

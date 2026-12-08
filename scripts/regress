@@ -591,7 +591,7 @@ def all_targets():
 
 def soc_tables(target, top=TOP):
     """The meson.build texts of the target's chip table and of its bases, the chip's first
-    (docs/dev/guides/build.md "Layer bases"); [] for a chip with no soc layer."""
+    (docs/dev/architecture/build-and-boot.md "Layer bases"); [] for a chip with no soc layer."""
     chip, out = target.split("-")[0], []
     if not os.path.isdir(os.path.join(top, "guest", "layers", "soc", chip)):
         return out
@@ -609,7 +609,7 @@ def soc_tables(target, top=TOP):
 
 def gl_expected(target, top=TOP):
     """Whether the chip enables GL through vendor stand-ins or gl_standard_abi.
-    Values absent from its table come from its base (docs/dev/guides/build.md "Layer bases")."""
+    Values absent from its table come from its base (docs/dev/architecture/build-and-boot.md "Layer bases")."""
     leaf = target.split("-")[0]
     stubs = gl = standard = None
     tables = soc_tables(target, top)

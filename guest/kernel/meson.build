@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The arm64 guest kernel, build/Image: configs/webos_virt_defconfig (a savedefconfig file; see
-# docs/dev/guides/build.md, "Guest kernel"), with the patches of subprojects/linux.wrap. Built by its own
+# docs/dev/architecture/build-and-boot.md, "Guest kernel"), with the patches of subprojects/linux.wrap. Built by its own
 # Kbuild with CROSS_COMPILE from the arm64_cross_compile option (meson/kbuild.sh); it re-runs when
 # the unpacked source, the defconfig or the script change, and make keeps the re-run incremental.
 # Its second output is the tree's own usr/gen_init_cpio, which packs the initramfs (guest/initramfs/),
