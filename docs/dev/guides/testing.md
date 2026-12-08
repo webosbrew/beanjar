@@ -55,16 +55,10 @@ conventions for all of them: a group without a verb, a wrong order, a missing VM
 
 A VM is the stand-in launcher (`fake-vm`) and QEMU (`qemu-system-fake`), with the build's real
 programs where a command reaches one (beanjar-vnc, the headless viewer, beanjar-virtpad and
-beanjar-virtcam, the tuner feeder, the shell relay). The stand-in QEMU's ends are turned on by
-variables of `beanjar start`'s environment:
-
-| Variable | The stand-in QEMU plays |
-|----------|-------------------------|
-| `FAKE_DISPLAY=WxH`, `FAKE_AUDIO` | its D-Bus display (`fake-qemu.py`): `run/input.log` records the keys, pointer, touches and IR codes that arrive |
-| `FAKE_GUEST=1`, `FAKE_SENSORS` | a booted guest (`tests/lib/guestend.py`): its console, shell agent, mic, micom and a guest root of files (`run/guest-root`) the commands' lines read and write in a real `/bin/sh` |
-| `FAKE_USBREDIR_GUEST` | the guest's USB stack on each usb-redir socket (`tests/fakes/fake-usbredir-guest.c`): `run/usb-ID.guest.log`, a camera's frames in `run/usb-ID.frames.mjpeg` |
-| `FAKE_TUNER=atsc` | the guest's tuner, fed by the real feeder: `run/tuner-rx.ts` |
-| `FAKE_MITM=1` | mode=mitm's network namespace and a stand-in mitmweb on loopback |
+beanjar-virtcam, the tuner feeder, the shell relay). The stand-in QEMU's ends (its D-Bus display, a
+booted guest, usb-redir guests, a tuner, the mitm namespace) are turned on by `FAKE_*` variables in
+the environment of `beanjar start`; each is described where it is read, in `tests/fakes/` and
+`tests/lib/guestend.py`.
 
 What a stand-in receives is checked with standard tools where there is one (`tsp` and `ffprobe` on
 the tuner's stream, `ffprobe` on camera frames and the microphone's audio, `edid-decode` on the
@@ -110,23 +104,16 @@ tests/regress/media-caps-check.py --target 'o22*'     # some targets (fnmatch)
 tests/regress/media-caps-check.py --suggest           # also print entries for what is not recorded
 ```
 
-For each target it builds the soc layer's plugin files in `build/guest-<target>` (ninja, under the
-build lock; `--no-build` takes them as they are) and mounts the firmware that `tv-expect` names, from
-the host's firmware collections, read-only with squashfuse. `capsprobe`
-(`tests/regress/mediacaps/capsprobe.c`, built with the webOS SDK) then loads each stock media
-plugin file the soc layer replaces, and our file for it, into the firmware's own GStreamer under
-`qemu-arm`, and prints every factory the file registers with its rank, long name, klass and pad
-templates, without making an element. The two are compared factory by factory, the caps with
-GStreamer's `Gst.Caps.is_equal` (`tests/regress/lib/mediacaps.py`). The expected formats are never
-written down: they are what the stock file registers in that firmware.
+The script's header says what it does per target. The expected formats are never written down:
+they are what the stock file registers in that firmware.
 
 The stand-ins take what they declare from the same source: each chip's `gst_stock` (beside its
 `gst_elements` in `guest/layers/soc/<chip>/meson.build`) names a target whose firmware's stock
 elements it stands in for, and `scripts/media-stock-tables` writes what that firmware's stock plugin
-files register, read the same way, to `guest/layers/soc/src/video/stock/<gst_stock>/`, which
-`src/stock.h` gives the stand-ins (`--list` shows which targets take each). Rerun it after a change
-of `gst_stock` or of capsprobe; a target whose stock elements differ from its `gst_stock`'s fails
-this check, and gets a `gst_stock` of its own.
+files register to `guest/layers/soc/src/video/stock/<gst_stock>/`, which `src/stock.h` gives the
+stand-ins (`--list` shows which targets take each). Rerun it after a change of `gst_stock` or of
+capsprobe; a target whose stock elements differ from its `gst_stock`'s fails this check, and gets a
+`gst_stock` of its own.
 
 A difference fails unless `tests/regress/media-caps.toml` records it, as intended (with the reason)
 or as known drift (with the reason and the issue that removes it); an entry that no longer matches a
@@ -139,20 +126,12 @@ without firmware.
 ## In CI
 
 The Tests workflow (`.github/workflows/tests.yml`) runs on every pull request and push to main, in
-this repository and the public one, with no secrets. Its jobs run `scripts/tests-ci.sh` in a
-`debian:trixie` container, as root:
-
-- `lint`: `scripts/format check`, `reuse lint` and `tests/unit/formatting`, with Debian's
-  clang-format and reuse and the pinned ruff and pre-commit from pipx (Debian 13 has no ruff, and
-  its pre-commit is older than `.pre-commit-config.yaml` asks for).
-- `unit`, on amd64 and arm64 natively: role host's build dependencies and the vendored prebuilts,
-  as the Packages workflow installs them, a host build, then `meson test --suite unit` (every unit
-  area under pytest and the compiled checks), with the failures' logs.
-
-The integration tier is not run there: some of its tests need what a container lacks (a user
-systemd, TUN, a writable `/proc/sys`) or more than role host declares. A unit test must therefore
-give the same result on any machine, as root too: what it reads of the host (its architecture,
-accelerator, CPUs, an installed beanjar) is pinned or mocked, and a tool it lacks is a skip.
+this repository and the public one, with no secrets: `lint` and `unit` (amd64 and arm64), each by
+`scripts/tests-ci.sh` in a `debian:trixie` container, as root. The integration tier is not run
+there: some of its tests need what a container lacks (a user systemd, TUN, a writable `/proc/sys`)
+or more than role host declares. A unit test must therefore give the same result on any machine, as
+root too: what it reads of the host (its architecture, accelerator, CPUs, an installed beanjar) is
+pinned or mocked, and a tool it lacks is a skip.
 
 To reproduce a job locally, in a throwaway container on a clean clone (it installs packages and
 leaves root-owned files in `build/`):
@@ -164,21 +143,9 @@ docker run --rm -v /path/to/clone:/src debian:trixie /src/scripts/tests-ci.sh un
 
 ## Layout
 
-```
-pyproject.toml            tool settings (ruff, pytest)
-tests/
-  conftest.py          the fixtures: top, artefacts, artefact(name), run_check
-  meson.build          the Meson tests of both tiers, artefacts.json
-  lib/                 helpers the tests import (testunits, rfbclient, launchkit, ...)
-  fakes/               stand-ins the tests run: fake-qemu.py, fake-vm, qemu-system-fake, ...
-  unit/<area>/         test_*.py; compiled checks (check-*.c) with tests/unit/meson.build
-  contract/            the interfaces between hosts, run with the unit tier (below)
-  e2e/                 the CLI end to end on stand-ins (above): one test_*.py per area of commands
-  integration/<area>/  test_*.py, and the check-*.py programs they run
-  regress/             the boot suite's guest scripts (guest.sh, tv.sh), data and app
-    lib/               scripts/regress's library: tvsuite, checklist, device_census, teeref
-    <area>/            what runs in or against a booted VM: guest programs, guest scripts, VM checks
-```
+The tiers' directories are those of the table above; `tests/lib/` holds the helpers the tests
+import, `tests/fakes/` the stand-ins they run, `tests/conftest.py` the shared fixtures and
+`tests/meson.build` the Meson tests and `artefacts.json`.
 
 `tests/contract` is part of the unit tier (`--suite unit`, or `--suite contract` alone): one
 fixture per interface that crosses hosts, the tests that the code still produces and reads those
