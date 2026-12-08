@@ -13,7 +13,8 @@
 # the wakeup pulse libim keeps the cursor hidden at (0,0) and the pointer cannot aim.
 
 base = "jhericurl"
-version = "6"
+marketing = "6"
+release = "6"
 pointer_wakeup = true
 paks = [
     { file = "rootfs", serial = "rootfs", mount = "/" },

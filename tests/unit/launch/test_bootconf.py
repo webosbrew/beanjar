@@ -1592,7 +1592,6 @@ class BootConfTest(unittest.TestCase):
             ],
         )
         self.assertEqual(targets.of_firmware("W24G", "spacebuns"), ("o22n2", "spacebuns"))
-        self.assertEqual(targets.release(("o22n2", "spacebuns")).version, "27")
         self.assertEqual(targets.of_firmware("SS1A", "simplesmart"), ("m2", "simplesmart"))
         self.assertEqual(targets.of_firmware("NC5U", "netcast45"), ("lm14", "netcast45"))
         self.assertEqual(targets.of_firmware("NC4H", "netcast4"), ("h13", "netcast4"))

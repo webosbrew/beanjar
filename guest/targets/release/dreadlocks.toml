@@ -9,7 +9,8 @@
 # PmLogDaemon.conf and both trust bundles and the hashed directory in its rootfs.
 
 base = "beehive"
-version = "3"
+marketing = "3"
+release = "3"
 pmlog_mode = "devlog"
 # W16R and W18R (modules.builtin): those and codepage 949
 # W16R, W18R (modules.builtin, snd-usb-audio a module): uhid and joydev, the HID drivers

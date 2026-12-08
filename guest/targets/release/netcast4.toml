@@ -13,7 +13,8 @@
 # (nvram p15) and the I2C EEPROM start blank.
 
 platform = "NetCast"
-version = "4"
+marketing = "4"
+release = "4"
 always_layers = ["netcast4"]
 init_system = "sysvinit"
 # LG's kernel runs the lginit partition's lginit as PID 1 (CONFIG_LG_INIT)

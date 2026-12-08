@@ -863,7 +863,7 @@ def test_the_titles_of_a_vm():
 
     info = {
         "platform": "webOS",
-        "version": "4.5",
+        "title": "webOS 4.5",
         "release": "goldilocks2",
         "board": "W19P",
         "soc": "k5lp",
@@ -889,8 +889,8 @@ def test_the_sockets_and_the_vm_of_a_bus_address(tmp_path):
     (tmp_path / "tv" / "vm.toml").write_text("")
     assert main.vm_name(str(run)) == "tv"
     assert main.vm_info(str(run)) == {}
-    (run / "vm-info.toml").write_text('platform = "webOS"\nversion = "6"\n')
-    assert main.vm_info(str(run)) == {"platform": "webOS", "version": "6"}
+    (run / "vm-info.toml").write_text('platform = "webOS"\ntitle = "webOS 6"\n')
+    assert main.vm_info(str(run)) == {"platform": "webOS", "title": "webOS 6"}
     (run / "vm-info.toml").write_text("not = toml = at all")
     assert main.vm_info(str(run)) == {}
 
@@ -901,4 +901,4 @@ def test_the_capture_names_and_a_remote_layout_refused():
     assert main.shot_name("out/frame.ppm", 250) == "out/frame-000250.ppm"
     assert main.shot_name("out/frame", 250) == "out/frame-000250.ppm"
     with pytest.raises(SystemExit, match="viewer: "):
-        main.remote_layout("netcast", {"platform": "webOS", "version": "6"})
+        main.remote_layout("netcast", {"platform": "webOS", "title": "webOS 6"})

@@ -302,9 +302,10 @@ VM_INFO = "vm-info.toml"
 
 
 def vm_info(target, fw_dir, fw_name):
-    """What the viewer's title shows of a launch: {platform, version, board, soc, release, firmware}.
-    platform and version are the target's release's (targets.PLATFORMS, Release.version: "webOS", "4.5";
-    version left out where it is not known); board is the OTA model code (W21P) and firmware the
+    """What the viewer's title shows of a launch: {platform, title, board, soc, release, firmware}.
+    platform and title are the target's release's (targets.PLATFORMS, targets.platform_title: "webOS",
+    "webOS 27 (12)"; title is the platform's name alone where it has no version; release is the
+    codename); board is the OTA model code (W21P) and firmware the
     version ("03.34.95.01") of the firmware's name ("<version>-HE_DTV_<model>_<id>": its manifest's
     name for a manager VM, else fw_name). A value the name does not carry is left out."""
     from . import targets
@@ -318,7 +319,7 @@ def vm_info(target, fw_dir, fw_name):
     r = targets.release(target)
     info = {
         "platform": r.platform,
-        "version": r.version,
+        "title": targets.platform_title(target),
         "board": model_of(name),
         "soc": target[0],
         "release": target[1],
