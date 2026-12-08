@@ -84,6 +84,19 @@ picture/audio scheduling use that mapping; viewer receipt delay is not a new clo
 Pause freezes presentation, and flush clears queued output and pauses timing until new state
 arrives. Audio-device drift is corrected in viewer playback.
 
+The first picture of a session or after a flush is shown at once, whatever the clock says: it is
+the frame a paused pipeline's sink prerolled, which a TV's video plane shows while paused (a seek
+while paused shows the seek's frame). A paused sink sends that one frame and nothing more until
+it plays, while a software codec holds pictures back (frame threads, B-frame reordering), so
+nothing came out and the window stayed black after a seek while paused until play resumed
+(hardware decoders gave it). The helper therefore drains a paused video generation that has had
+packets but no picture once it has been idle for 100 ms, then flushes the codec and decodes the
+generation's packets again, from its first, so later packets decode against the same references;
+the pictures they give again are dropped (`host/media/decode/frame.c`, `preroll`). FFmpeg's
+low-delay flag was not used instead: it outputs H.264 in decode order, wrong for B-frame
+streams, and slice-only threading would still leave the reorder delay and cost software decoding
+its frame threads for the whole stream.
+
 FFmpeg video/audio decoding and media-audio resampling run in the helper. A VM's `hwdec`
 setting (`MEDIA_HWDEC`) selects its initial hardware policy; viewer `--hwdec` is acknowledged for
 the next codec-open boundary, without changing an active decoder. With `hwdec=none` the helper runs

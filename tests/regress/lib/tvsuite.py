@@ -4059,6 +4059,90 @@ def judge_smp(text, media, abi=None):
     return (check, "FAIL", "; ".join(bad) + " | " + facts) if bad else (check, "PASS", facts)
 
 
+# The SMP check app's pause run (smpcheck.c, launched with SMP_PAUSE_PARAMS): Pause, Seek back to
+# a keyframe while paused, Play SMP_PAUSE_S later. Its values are smpcheck.c's PAUSE_S and SEEK_MS.
+SMP_PAUSE_ITEM = "smp.pause"
+SMP_PAUSE_PARAMS = '{"pause":1,"run":"%s"}'  # % the run's token (tv.sh smp's PARAMS)
+SMP_PAUSE_S = 4
+SMP_PAUSE_FRAME = 30  # SEEK_MS (1 s) of the clip's 30 fps: the picture prerolled by the seek
+SMP_PAUSE_HELD = SMP_PAUSE_S - 2  # captures (one a second) of it, at least, while paused
+SMP_PAUSED, SMP_SEEKDONE, SMP_PLAYING = 27, 25, 26  # STARFISH_EVENT_STR_STATE_UPDATE_*
+
+
+def judge_smp_pause(text, media):
+    """(smp.pause, PASS/FAIL/SKIP, why) of the SMP check app's pause run (tv.sh smp with
+    SMP_PAUSE_PARAMS): Pause and Seek answered true, the PAUSED callback after the Pause and the
+    PLAYING one after the Play, the seek's picture (SMP_PAUSE_FRAME's QR code) on screen in
+    SMP_PAUSE_HELD captures or more while paused, as a TV's video plane shows the frame the
+    pipeline prerolled, not black, and the clip played on to its end; no crash report."""
+    f = parse(text)
+    lines = [ln[len("smp=") :] for ln in text.splitlines() if ln.startswith("smp=")]
+    nosym = next((ln for ln in lines if ln.startswith("no Pause or Seek")), None)
+    if nosym:
+        return SMP_PAUSE_ITEM, "SKIP", f"the firmware's StarfishMediaAPIs: {nosym[:160]}"
+    summary = next((ln for ln in reversed(lines) if ln.startswith("frames=")), None)
+    if not summary:
+        why = next((ln for ln in lines if ln.startswith("no ")), None) or (
+            lines[-1] if lines else "nothing logged"
+        )
+        return SMP_PAUSE_ITEM, "FAIL", f"no summary after {f.get('wait', '?')} s: {why[:200]}"
+    frames = int(dict(kv.split("=", 1) for kv in summary.split() if "=" in kv)["frames"])
+    bad, events, call = [], [], {}
+    for ln in lines:
+        m = re.match(r"(-?\d+) (pause|seek|resume) (-?\d+)$", ln)
+        if m:
+            call[m.group(2)] = int(m.group(3))
+            events.append(m.group(2))
+        m = re.match(r"-?\d+ cb type=(\d+)", ln)
+        if m:
+            events.append(int(m.group(1)))
+    for name in ("pause", "seek", "resume"):
+        if call.get(name) != 1:
+            bad.append(
+                f"{name.capitalize()} {'not called' if name not in call else 'answered false'}"
+            )
+
+    def after(call_name, cb):
+        return call_name in events and cb in events[events.index(call_name) :]
+
+    if "pause" in call and not after("pause", SMP_PAUSED):
+        bad.append(f"no PAUSED callback (type {SMP_PAUSED}) after Pause")
+    if "resume" in call and not after("resume", SMP_PLAYING):
+        bad.append(f"no PLAYING callback (type {SMP_PLAYING}) after Play")
+    good = [
+        "paused, seeked, playing: callbacks "
+        + ",".join(str(e) for e in events if e in (SMP_PAUSED, SMP_SEEKDONE, SMP_PLAYING))
+    ]
+    if not media or "error" in media:
+        bad.append(f"no viewer facts ({(media or {}).get('error', 'none')})")
+    elif "codes_error" in media:
+        bad.append(f"the screen's codes not read: {media['codes_error']}")
+    else:
+        codes = media.get("codes") or []
+        mine = [fr for _t, st, fr in codes if st == SMP_STREAM]
+        held = mine.count(SMP_PAUSE_FRAME)
+        if held < SMP_PAUSE_HELD:
+            bad.append(
+                f"the seek's picture (frame {SMP_PAUSE_FRAME}) in {held} captures while paused, "
+                f"{SMP_PAUSE_HELD} wanted: {len(codes) - len(mine)} of {len(codes)} captures "
+                "without the clip's code (black)"
+            )
+        last = max(mine, default=-1)
+        if last < frames - 1 - (DECODE_SPAN + 1) * SMP_FPS:
+            bad.append(f"after the pause the screen showed up to frame {last} of {frames}")
+        good.append(f"frame {SMP_PAUSE_FRAME} held in {held} captures, then up to frame {last}")
+    before = set(f.get("crashes_before", "").split())
+    crashes = [c for c in f.get("crashes", "").split() if c not in before]
+    if crashes:
+        bad.append(f"crash reports: {' '.join(crashes)}")
+    facts = "; ".join(good)
+    return (
+        (SMP_PAUSE_ITEM, "FAIL", "; ".join(bad) + " | " + facts)
+        if bad
+        else (SMP_PAUSE_ITEM, "PASS", facts)
+    )
+
+
 NDL_APP = "com.example.ndlcheck"  # tests/regress/ndl (ndlcheck.c and an API's file each, app/), packed by its pack.sh
 NDL_DIR = os.path.join(REGRESS, "ndl")
 # the direct media APIs, newest first, each the file of ndlcheck's that calls it: NDL DirectMedia

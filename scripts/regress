@@ -270,7 +270,9 @@ boot checks, in either mode, with NET_LINK=nat NET_MODE=direct (another network 
              StarfishMediaAPIs client as ss4s's player, which feeds the clip and logs every
              callback; the viewer decodes what the sink sends; tvsuite.judge_smp: FRAMEREADY
              while it plays, advancing to the clip's end, the clip decoded on the host (webOS 1 and 2: the
-             older ABI, item smp.frameready.old, with currentTime for FRAMEREADY). Headless, or a firmware whose library lacks a symbol the app looks up
+             older ABI, item smp.frameready.old, with currentTime for FRAMEREADY). Then (webOS 3+) its
+             pause run: Pause, Seek back while paused, Play; tvsuite.judge_smp_pause, item smp.pause:
+             the PAUSED callback and the seek's picture on screen while paused. Headless, or a firmware whose library lacks a symbol the app looks up
              (the expected table's smp row, tvsuite.smp_plan): SKIP
   ndl        graphics: the direct media check app (tests/regress/ndl/pack.sh here, with
              build/tests/regress/ndl/ndlcheck and a 10 s H.264 clip with its sound as PCM) installed with
@@ -3794,8 +3796,9 @@ def tv_smp(h, a, r, out, target, ctx, state):
     """--tv smp: the SMP check app (tests/regress/smp, installed with the run's other test apps:
     install_apps) run by sam while the run's
     viewer (the --viewer window, else a headless one) decodes what the sink sends; its lines and the
-    viewer's log judged (tvsuite.judge_smp). Headless, or a firmware whose StarfishMediaAPIs
-    library lacks a symbol the app looks up (the expected table's smp row): SKIP."""
+    viewer's log judged (tvsuite.judge_smp). Then, on webOS 3+, its pause run (smp/pause/, launched
+    with tvsuite.SMP_PAUSE_PARAMS), judged by tvsuite.judge_smp_pause. Headless, or a firmware whose
+    StarfishMediaAPIs library lacks a symbol the app looks up (the expected table's smp row): SKIP."""
     say(f"{target}: smp")
     skip = (
         [("smp.frameready", "SKIP", tvsuite.SMP_HEADLESS)]
@@ -3812,33 +3815,48 @@ def tv_smp(h, a, r, out, target, ctx, state):
     if app_ok(state, tvsuite.SMP_APP):
         if not a.viewer:
             viewer(h, out, True, headless=True)
-        log, ctl = f"{out}/host/viewer.log", f"{h.inst.run_dir}/{CAPTURE_CTL}"
-        helper_log = f"{h.inst.run_dir}/media/media-helper.log"
-        # the viewer's log from here on, and its captures while the app runs (one kept, to look at)
-        _, mark = h.run(f"echo $PWD/{d}/shot.ppm > {ctl} && {{ {sizes(log, helper_log)}; }}", 30)
-        gstep(h, a, r, out, "smp", tvsuite.SMP_APP, 60, save="smp/run")
-        text = r.text
-        h.run(f"sleep {2 * a.scale}; rm -f {ctl}", 30 * a.scale)
-        start = (mark.split() + ["0", "0"])[:2]
-        h.run(
-            f"python3 tests/regress/lib/tvsuite.py slice {log} {start[0]} {d}/viewer.log && "
-            f"python3 tests/regress/lib/tvsuite.py slice {helper_log} {start[1]} {d}/media-helper.log; true",
-            60,
-        )
+        abi = ((ctx["expect"] or {}).get("smp") or {}).get("abi")
+        text, media = smp_run(h, a, r, out, d, "smp/run")
+        if not a.dry_run:
+            items.append(tvsuite.judge_smp(text, media, abi))
+            say(f"{target}:     {items[-1][1]} {items[-1][2][:200]}")
+        if abi != "old" and "smp=abi old" not in text.splitlines():
+            params = tvsuite.SMP_PAUSE_PARAMS % os.urandom(6).hex()
+            h.run(f"mkdir -p {d}/pause", 30)
+            text, media = smp_run(h, a, r, out, f"{d}/pause", "smp/pause/run", params)
+            if not a.dry_run:
+                items.append(tvsuite.judge_smp_pause(text, media))
+                say(f"{target}:     {items[-1][1]} {items[-1][2][:200]}")
         if not a.viewer:
             viewer(h, out, False)
-        media = {}
-        if not a.dry_run:
-            rc, ftext = h.run(f"python3 tests/regress/lib/tvsuite.py media {d} --prune", 120)
-            try:
-                media = json.loads(ftext.strip().splitlines()[-1])
-            except (ValueError, IndexError):
-                media = dict(error=f"media facts failed ({rc}): {ftext.strip()[-160:]}")
-            items.append(
-                tvsuite.judge_smp(text, media, ((ctx["expect"] or {}).get("smp") or {}).get("abi"))
-            )
-            say(f"{target}:     {items[-1][1]} {items[-1][2][:200]}")
     media_end(r, "smp", items, target, a.dry_run)
+
+
+def smp_run(h, a, r, out, d, save, params=None):
+    """One launch of the SMP check app (tv.sh smp, with params: its launch parameters) with the
+    viewer's captures, a second apart, in d and its log and the media helper's cut to the run:
+    (the app's lines, the media facts of d)."""
+    log, ctl = f"{out}/host/viewer.log", f"{h.inst.run_dir}/{CAPTURE_CTL}"
+    helper_log = f"{h.inst.run_dir}/media/media-helper.log"
+    # the viewer's log from here on, and its captures while the app runs (one kept, to look at)
+    _, mark = h.run(f"echo $PWD/{d}/shot.ppm > {ctl} && {{ {sizes(log, helper_log)}; }}", 30)
+    gstep(h, a, r, out, "smp", tvsuite.SMP_APP, 60, *([params] if params else []), save=save)
+    text = r.text
+    h.run(f"sleep {2 * a.scale}; rm -f {ctl}", 30 * a.scale)
+    start = (mark.split() + ["0", "0"])[:2]
+    h.run(
+        f"python3 tests/regress/lib/tvsuite.py slice {log} {start[0]} {d}/viewer.log && "
+        f"python3 tests/regress/lib/tvsuite.py slice {helper_log} {start[1]} {d}/media-helper.log; true",
+        60,
+    )
+    media = {}
+    if not a.dry_run:
+        rc, ftext = h.run(f"python3 tests/regress/lib/tvsuite.py media {d} --prune", 120)
+        try:
+            media = json.loads(ftext.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            media = dict(error=f"media facts failed ({rc}): {ftext.strip()[-160:]}")
+    return text, media
 
 
 def tv_ndl(h, a, r, out, target, ctx, state):
