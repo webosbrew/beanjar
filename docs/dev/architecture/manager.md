@@ -53,6 +53,14 @@ or a native macOS host, which would supply the same three calls.
 QEMU's default accelerator is KVM only on an aarch64 host whose `/dev/kvm` the user can open;
 otherwise TCG (an aarch64 container or board without KVM no longer picks KVM and fails).
 
+A library VM can instead be staged for a bare-metal ROCK Pi 4A that netboots it, with nothing running
+QEMU. `launch.materialize` does everything of a boot short of starting QEMU (disks, board data, the
+per-VM layer, the host share) and returns the plan, and `host/core/beanjar/runtime/botw.py` turns
+that plan's disks, shares and kernel command line into the TFTP and NFS trees the board's U-Boot and
+`/init` read (`scripts/botw/stage`). The board runs the media helper beside it on the host
+(`--guest-devices`, [video](video.md)). The design and measurements are in
+[boot to webOS](../../research/boot-to-webos.md).
+
 A manager VM and its viewer have separate lifetimes. The viewer attaches to the VM's D-Bus
 display and runtime sockets and may close without stopping the TV. Stopping the VM collects
 logs, then asks webOS to power the set off (tvpowerd's forced `powerOff`)
