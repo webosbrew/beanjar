@@ -90,7 +90,9 @@ def table(rows, columns):
 
 def version_info():
     """`beanjar --version --json`: {"name", "version", "commit", "source", "dirty", "protocol",
-    "guest"} of this beanjar. protocol is compat.PROTOCOL, the cross-host protocol. source is "package" (the installed package's installation.toml) or "checkout" (the
+    "guest", "netboot"} of this beanjar. netboot says whether its root is a netbooted
+    shared base (compat.netbooted), which changes the package fix of a drift (readers treat it as
+    optional). protocol is compat.PROTOCOL, the cross-host protocol. source is "package" (the installed package's installation.toml) or "checkout" (the
     commit the checkout holds); guest is the guest payload's {"version", "commit"}. A commit that
     cannot be known is null, a version "unknown"."""
     from .. import paths
@@ -105,6 +107,7 @@ def version_info():
         "dirty": host["dirty"],
         "protocol": compat.PROTOCOL,
         "guest": compat.guest_identity(paths.TREE),
+        "netboot": compat.netbooted(),
     }
 
 

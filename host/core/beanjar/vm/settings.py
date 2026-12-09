@@ -127,10 +127,14 @@ def guest_kernel_package_refusal(guest_kernel, tree):
     which build file is missing."""
     if guest_kernel == "x86-64" and tree.installed:
         if not all(os.path.isfile(f) for f in tree.guest_kernel(guest_kernel)):
-            return (
-                "guest_kernel=x86-64 needs the beanjar-guest-x86-64 package: "
-                "install it (apt install beanjar-guest-x86-64)"
+            from ..guestside import compat
+
+            fix = (
+                compat.netboot_fix(None, "beanjar-guest-x86-64")
+                if compat.netbooted()
+                else "apt install beanjar-guest-x86-64"
             )
+            return f"guest_kernel=x86-64 needs the beanjar-guest-x86-64 package: install it ({fix})"
     return None
 
 

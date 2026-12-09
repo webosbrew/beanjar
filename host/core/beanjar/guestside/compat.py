@@ -171,11 +171,37 @@ def label(ident):
 
 
 PACKAGES_DOC = "packaging/debian/README.md"
+NETBOOT_DOC = 'packaging/debian/README.md, "Netbooted boards"'
 
 
-def package_fix(host, version):
+def netbooted(cmdline="/proc/cmdline"):
+    """Whether this machine's root filesystem is a netbooted shared base (a ROCK Pi or Pi 4 board,
+    scripts/rockpi4-netboot): its kernel command line says root=/dev/nfs or an nfsroot=. A fact
+    the board reports itself, not a list of names."""
+    try:
+        with open(cmdline) as f:
+            words = f.read().split()
+    except OSError:
+        return False
+    return any(w == "root=/dev/nfs" or w.startswith("nfsroot=") for w in words)
+
+
+def netboot_fix(host, what):
+    """The fix on a netbooted host, whose packages live in the read-only base its Pi serves and
+    are never installed from the board: what (the packages) goes into that base."""
+    where = f"on {host}: " if host else ""
+    return (
+        f"{where}this board netboots a shared read-only base, so no apt install on it: install "
+        f"{what} into the base on the Pi that serves it with systemd-nspawn "
+        f"(scripts/rockpi4-netboot/setup-pi.sh; {NETBOOT_DOC}), then reboot the board"
+    )
+
+
+def package_fix(host, version, netboot=False):
     """The command that puts the packages of version on a host (host None: this one)."""
     where = f"on {host}: " if host else ""
+    if netboot:
+        return netboot_fix(host, "the beanjar packages of that build")
     if not semver.valid(version):
         return (
             f"{where}install the beanjar and beanjar-guest packages of one build ({PACKAGES_DOC})"
@@ -187,10 +213,12 @@ def package_fix(host, version):
     )
 
 
-def guest_fix(host, ident, installed):
+def guest_fix(host, ident, installed, netboot=False):
     """The command that gives a beanjar of identity ident the guest payload of its own commit."""
     where = f"on {host}: " if host else ""
     if installed:
+        if netboot:
+            return netboot_fix(host, "the beanjar-guest package of this beanjar's build")
         if not semver.valid(ident.get("version")):
             return f"{where}install the beanjar-guest of this beanjar's build ({PACKAGES_DOC})"
         return (
@@ -219,7 +247,7 @@ def drift(own, other, host):
                 "expected": {"version": own.get("version"), "commit": own.get("commit")},
                 "fix": f"on {host}: check out {label(own)} and build it (scripts/regress syncs it)"
                 if source == "checkout"
-                else package_fix(host, own.get("version")),
+                else package_fix(host, own.get("version"), other.get("netboot") is True),
             }
         )
     guest = other["guest"]
@@ -231,7 +259,12 @@ def drift(own, other, host):
                     "package": "beanjar-guest",
                     "found": {"version": guest.get("version"), "commit": guest.get("commit")},
                     "expected": theirs,
-                    "fix": guest_fix(host, theirs, other.get("source") != "checkout"),
+                    "fix": guest_fix(
+                        host,
+                        theirs,
+                        other.get("source") != "checkout",
+                        other.get("netboot") is True,
+                    ),
                 }
             )
     return found
@@ -325,7 +358,7 @@ def skew(tree):
         return ""
     return (
         f"this host's beanjar is {label(host)} and its guest payload {label(guest)}, from different "
-        f"commits; fix: {guest_fix(None, host, tree.installed)}"
+        f"commits; fix: {guest_fix(None, host, tree.installed, netbooted())}"
     )
 
 

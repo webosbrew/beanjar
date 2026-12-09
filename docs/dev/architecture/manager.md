@@ -176,7 +176,9 @@ it with its own (`compat.drift`): a difference is a warning on stderr and a `dri
 of different commits are a supported pairing (the Pi keeps a PC-built guest; a release pairs a host
 with the newest guest of its contract). What actually breaks stays checked by content, and the
 module parameter refusal says when skew explains it. `beanjar host show NAME` shows the comparison
-on demand.
+on demand. The fix it names is `apt install` of the packages, except on a netbooted board (its
+kernel command line has `root=/dev/nfs`; `--version --json` reports it as `netboot`), whose
+packages go into the Pi's base with `systemd-nspawn` (packaging/debian/README.md, "Netbooted boards").
 
 ### How our own programs connect
 

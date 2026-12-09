@@ -109,6 +109,21 @@ change). A selected target without a build directory, or one that fails to build
 package; `--no-rebuild` skips the step. `beanjar-qemu` is always assembled, from the host publish
 directory's `qemu` tree.
 
+### Netbooted boards
+
+A ROCK Pi 4A or Raspberry Pi 4 board netboots one read-only base from the Pi that serves it
+(`scripts/rockpi4-netboot/setup-pi.sh`) and gets packages only there, never from `apt` on the
+board. To put a build on it, copy the `.deb` files to that Pi, install them into the base with
+`systemd-nspawn`, and reboot the board:
+
+```sh
+sudo systemd-nspawn -q --register=no -D /srv/rockpi4/base --bind-ro=$PWD:/mnt apt-get install /mnt/beanjar-guest_<version>_all.deb
+```
+
+A host knows it is netbooted by its kernel command line (`root=/dev/nfs` or `nfsroot=`) and says so
+in `beanjar --version --json` (`netboot`), so the package drift warning and the refusals that suggest
+an install (`start`'s module parameters, the x86-64 kernel package) name this procedure instead of `apt install`.
+
 ### Built on GitHub
 
 The Packages workflow (`.github/workflows/packages.yml`) builds the host packages for amd64 and

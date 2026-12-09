@@ -10,6 +10,7 @@
     "guest": {
       "version": "0.9.0+git12.gaaaaaaaaaaaa",
       "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    }
+    },
+    "netboot": false
   }
 }

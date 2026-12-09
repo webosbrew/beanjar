@@ -439,6 +439,17 @@ def test_x86_64_kernel_refused_when_installed_without_its_package(tmp_path):
         assert settings.guest_kernel_package_refusal("x86-64", tree) is None
 
 
+def test_x86_64_kernel_refusal_on_a_netbooted_board_names_the_base(tmp_path):
+    from beanjar.guestside import compat
+    from beanjar.vm import settings
+
+    tree = paths.Tree(tmp_path)
+    (tmp_path / "installation.toml").write_text('version="test"\n')
+    with mock.patch.object(compat, "netbooted", return_value=True):
+        refusal = settings.guest_kernel_package_refusal("x86-64", tree)
+    assert "systemd-nspawn" in refusal and "apt install beanjar" not in refusal
+
+
 def test_board_definitions_ship_with_the_guest(tmp_path):
     """The board definitions are beanjar-guest's (/usr/share/beanjar/guest/targets, where
     paths.Tree.src finds them), without what only the guest build reads (meson.build, facts/);

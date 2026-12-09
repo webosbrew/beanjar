@@ -217,6 +217,68 @@ def test_drift_version_commit_and_checkout_host():
     assert item["fix"].startswith(f"on pi: check out {V_B}")
 
 
+def test_netbooted_reads_the_kernel_command_line(tmp_path):
+    """A board whose root is NFS says so on its command line; anything else is not netbooted."""
+    cmdline = tmp_path / "cmdline"
+    cmdline.write_text("root=/dev/nfs nfsroot=10.0.0.1:/srv/base,nfsvers=3 ip=dhcp\n")
+    assert compat.netbooted(str(cmdline))
+    cmdline.write_text("console=tty1 nfsroot=10.0.0.1:/srv/base\n")
+    assert compat.netbooted(str(cmdline))
+    cmdline.write_text("root=/dev/nvme0n1p2 rw quiet\n")
+    assert not compat.netbooted(str(cmdline))
+    assert not compat.netbooted(str(tmp_path / "missing"))
+
+
+def test_drift_fix_on_a_netbooted_host_names_the_base_not_apt():
+    """A ROCK Pi or Pi 4 board gets its packages through the Pi's base, never apt on the board;
+    a host that does not report netboot (an older beanjar) keeps the apt hint."""
+    guest = {"version": "0.7.0+git181.g" + "c" * 12, "commit": "c" * 40}
+    other = {"version": V_A, "commit": A, "source": "package", "guest": guest, "netboot": True}
+    host, guest_item = compat.drift(own(), other, "rockpi4a-1")
+    for item in (host, guest_item):
+        assert item["fix"].startswith("on rockpi4a-1: this board netboots a shared read-only base")
+        assert "apt install ./" not in item["fix"]
+        assert (
+            "systemd-nspawn" in item["fix"] and "scripts/rockpi4-netboot/setup-pi.sh" in item["fix"]
+        )
+    assert "fix: on rockpi4a-1: this board netboots" in compat.drift_text(host)
+    other = dict(other, netboot=False)
+    assert all("sudo apt install ./" in d["fix"] for d in compat.drift(own(), other, "pi"))
+    other.pop("netboot")
+    assert all("sudo apt install ./" in d["fix"] for d in compat.drift(own(), other, "pi"))
+    checkout = dict(other, source="checkout", netboot=True)
+    assert all(
+        "scripts/build.sh guest" in d["fix"] or "check out" in d["fix"]
+        for d in compat.drift(own(), checkout, "pi")
+    ), "a checkout is not a package"
+
+
+def test_module_params_refusal_on_a_netbooted_board_names_the_base(env):
+    env.ko("lgemu", "mic")
+    write_guest_stamp(env, V_A, A)
+    installed = mock.patch.object(
+        type(env.tree), "installed", new=mock.PropertyMock(return_value=True)
+    )
+    build = mock.patch.object(
+        env.tree, "build", side_effect=lambda *p: os.path.join(env.repo, "build", *p)
+    )
+    cache = mock.patch.object(
+        env.tree, "cache", side_effect=lambda *p: os.path.join(env.tmp, "cache", *p)
+    )
+    ident = {"version": V_B, "commit": B, "dirty": False}
+    with (
+        mock.patch.object(compat, "host_identity", return_value=ident),
+        mock.patch.object(compat, "netbooted", return_value=True),
+        installed,
+        build,
+        cache,
+    ):
+        with pytest.raises(compat.Error) as e:
+            compat.module_params(env.tree, {"lgemu": ("tee=1",)}, "tv")
+    assert "this board netboots a shared read-only base" in str(e.value)
+    assert "apt install" not in str(e.value).replace("no apt install on it", "")
+
+
 def test_module_params_refusal_names_skew(env):
     """A refusal skew explains names this host's beanjar, the payload and the fix."""
     env.ko("lgemu", "mic")

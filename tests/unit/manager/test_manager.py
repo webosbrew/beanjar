@@ -3450,7 +3450,7 @@ class CliParseTest(unittest.TestCase):
 
         from beanjar.cli import dispatch
 
-        keys = {"name", "version", "commit", "source", "dirty", "protocol", "guest"}
+        keys = {"name", "version", "commit", "source", "dirty", "protocol", "guest", "netboot"}
         for argv, check, lines in (
             (
                 ["--version"],
