@@ -37,9 +37,13 @@ board_cmdline = "/etc/emulator/board.cmdline"
 #   DB nor the firmware names one), so each board is the firmware's own default, named for its
 #   model code.
 model_boards = { "65UN7300PUF" = { broadcast = "atsc", board = "/etc/emulator/board-w20p-atsc.cmdline", firmware = ["W20P"] }, "HU810PW-KR" = { broadcast = "atsc", board = "/etc/emulator/board-w20z-atsc.cmdline", firmware = ["W20Z"] }, "C20L" = { broadcast = "atsc", board = "/etc/emulator/board-c20l-atsc.cmdline", firmware = ["C20L"] }, "C20P" = { broadcast = "dvb", board = "/etc/emulator/board-c20p-dvb.cmdline", firmware = ["C20P"] } }
+# v4l2_hdmi=1: the HDMI receiver at /dev/video12 (lgemu v4l2-hdmi.c), which W20L's
+# libhdmi-conn-protocol (HdmiConnectorDrv::v4l2_hdmi_open, v4l2_hdmi_write_edid) opens to download
+# each port's EDID for eim. Without the node every write fails, eim keeps edidWrite 0 and ACKs
+# tvpower's Request Active Standby, and the set never suspends after a power-off.
 lgemu = [
     "i2c_buses=0,1,2,3,4,5", "i2c_dev=micom:0:0x29,nvm:4:0x50,amp:0:0x2a,amp:0:0x2b",
-    "snd_ctls=1",
+    "snd_ctls=1", "v4l2_hdmi=1",
 ]
 
 # The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
