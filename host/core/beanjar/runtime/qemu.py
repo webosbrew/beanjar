@@ -207,7 +207,7 @@ from ..devices import ir_relay, mic
 from ..display import capture_relay
 from ..firmware import cache as firmware_cache
 from ..firmware import capability, lz4p, probe, targets
-from ..guestside import layerimage, layermeta, share
+from ..guestside import layerimage, layermeta, layersources, share
 from ..tuner import antenna
 from ..vm import keys, settings
 from . import hostswap
