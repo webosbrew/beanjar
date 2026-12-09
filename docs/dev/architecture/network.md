@@ -1,4 +1,5 @@
 # Guest networking
+<!-- covers: host/core/beanjar/network/** host/helpers/network/** tests/integration/network/** -->
 
 A VM's network is two settings in its `vm.toml`, `link` (`nat`, `lan` or `off`: where the guest's
 NIC is attached) and `mode` (`mitm` or `direct`: whether its traffic is intercepted), with the

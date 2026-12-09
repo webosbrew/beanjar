@@ -1,4 +1,5 @@
 # The 32-bit userland under qemu-user (the compat bridge)
+<!-- covers: host/core/beanjar/runtime/hostswap.py guest/kernel/patches/*compat* tests/integration/bridge/** -->
 
 Every firmware's userland is 32-bit ARM, and the arm64 guest kernel normally runs it in AArch32
 EL0. A host whose CPU has no AArch32 at EL0 (Apple silicon) cannot, so a VM there would be fully

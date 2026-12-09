@@ -1,4 +1,5 @@
 # Media stand-ins
+<!-- covers: guest/layers/soc/** host/helpers/media-helper/** -->
 
 The emulator replaces vendor GStreamer decoder and sink elements while retaining LG's
 pipeline services. These elements hand compressed media to the common host transport;

@@ -1,4 +1,5 @@
 # beanjar-vnc: the TV picture over VNC
+<!-- covers: host/vnc/** tests/integration/vnc/** -->
 
 `beanjar-vnc` (`host/vnc/`, Debian package `beanjar-vnc`) serves one VM's TV picture as a VNC
 server. It exists for headless hosts such as the Pi, where watching a VM used to mean the GTK

@@ -1,4 +1,5 @@
 # Build and boot architecture
+<!-- covers: guest/initramfs/** guest/kernel/** meson/** guest/layers/**/meson.build guest/targets/meson.build -->
 
 This describes how the build produces the shared boot artifacts and per-target layers. For
 commands, packages and validation, see the [build guide](../guides/build.md).

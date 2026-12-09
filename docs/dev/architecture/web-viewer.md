@@ -1,4 +1,5 @@
 # beanjar-web: VMs in a browser
+<!-- covers: host/web/** tests/integration/web/** tests/unit/web/** -->
 
 
 `beanjar-web` (`host/web/`, Debian package `beanjar-web`) shows a VM's TV picture in a browser,

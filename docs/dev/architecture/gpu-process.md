@@ -1,4 +1,5 @@
 # The GPU in its own process (vhost-user-gpu)
+<!-- covers: host/core/beanjar/display/gpu.py host/core/beanjar/display/gpu_backend.py -->
 
 A VM's virgl GPU can run in QEMU's own vhost-user-gpu backend (`contrib/vhost-user-gpu` of the
 same QEMU source, in beanjar-vendor's prebuilt QEMU, published as `build/qemu/libexec` and

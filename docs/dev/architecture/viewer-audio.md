@@ -1,4 +1,5 @@
 # Guest and media audio
+<!-- covers: host/viewer/core/audio.* host/viewer/core/pcm-out.* host/viewer/core/sdl-audio.* host/media/decode/** -->
 
 The viewer has two PCM inputs: guest audio from QEMU's D-Bus audio service and media audio
 decoded/resampled by the per-VM helper from the [compressed media transport](video.md). The GTK UI uses the shared C

@@ -1,4 +1,5 @@
 # VM manager and host runtime
+<!-- covers: host/core/beanjar/vm/** host/core/beanjar/runtime/** host/core/beanjar/cli/** host/scripts/vm-launcher -->
 
 Beanjar manages stock webOS, NetCast and SimpleSmart VMs. The Python package in
 `host/core/beanjar` owns VM configuration and the host runtime; `host/scripts/vm-launcher` is the

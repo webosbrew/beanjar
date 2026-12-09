@@ -1,4 +1,5 @@
 # Video and media transport
+<!-- covers: host/media/** host/helpers/media-helper/** host/viewer/core/video* -->
 
 The emulator keeps LG's media services and pipeline control above the vendor decoder/sink
 boundary. Emulator elements send compressed elementary streams to the host for decoding.

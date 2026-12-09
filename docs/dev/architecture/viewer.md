@@ -1,4 +1,5 @@
 # the viewer as a GTK 4 application
+<!-- covers: host/viewer/** host/ui/** -->
 
 The desktop viewer (`host/viewer`) is a GTK 4 window. The guest picture is drawn in a `GtkGLArea`,
 and the chrome is made of real GTK widgets: the status bar, the remote (in a window of its own)

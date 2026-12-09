@@ -1,4 +1,5 @@
 # Quick Start+ (instant on) and suspend
+<!-- covers: host/core/beanjar/devices/ir_relay.py host/core/beanjar/board/lls.py tests/regress/standby.py -->
 
 Decisions for making LG's Quick Start+ work in the emulator. They rest on facts gathered from the
 firmwares and LG's GPL kernels. Each fact is to be

@@ -1,4 +1,5 @@
 # Firmware targets and layers
+<!-- covers: guest/targets/** host/core/beanjar/firmware/** host/core/beanjar/guestside/layermeta.py -->
 
 A firmware is resolved to a `(chip, release)` target. The supported model and release
 combinations live in `guest/targets/`, which `host/core/beanjar/firmware/targets.py` loads; a target file's

@@ -1,4 +1,5 @@
 # SimpleSmart (SS1A) on the emulator
+<!-- covers: guest/layers/simplesmart/** guest/targets/m2-simplesmart.toml guest/targets/release/simplesmart.toml -->
 
 LG's SimpleSmart line is NetCast, not webOS: sysvinit, LG's own process manager (procmgr) and one
 large application, RELEASE, drawing its UI through DirectFB and LG's GX layer. The firmware here
