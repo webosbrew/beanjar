@@ -16,6 +16,8 @@
 # the compiler's version, a module's sources) runs make again in the same directory, once.
 arm64_gcc = get_option('arm64_cross_compile') + 'gcc'
 find_program(arm64_gcc, native: true)
+# the 32-bit vDSO's compiler (CONFIG_COMPAT_VDSO; meson/kbuild.sh)
+find_program('arm-linux-gnueabi-gcc', native: true)
 # kernel_debug: configs/debug.config over the defconfig, as a defconfig of its own name
 kernel_defconfig = files('configs/webos_virt_defconfig')
 kernel_defconfig_name = 'webos_virt_defconfig'

@@ -40,7 +40,10 @@ set -eu
 what=$1 SRC=$2 OBJ=$3
 export ARCH="${GUEST_ARCH:-arm64}" CROSS_COMPILE="$4"
 case $ARCH in
-arm64) SRCARCH=arm64 IMAGE=Image ;;
+arm64) SRCARCH=arm64 IMAGE=Image
+	# the 32-bit vDSO (CONFIG_COMPAT_VDSO: clock_gettime of the ARMv7 userland without a syscall) is
+	# built with Debian's armel cross compiler, gcc-arm-linux-gnueabi
+	export CROSS_COMPILE_COMPAT="${CROSS_COMPILE_COMPAT:-arm-linux-gnueabi-}" ;;
 x86_64) SRCARCH=x86 IMAGE=bzImage ;;
 *) echo "kbuild.sh: GUEST_ARCH $ARCH: arm64 or x86_64" >&2; exit 1 ;;
 esac

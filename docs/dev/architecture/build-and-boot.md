@@ -353,7 +353,7 @@ listed.
 | | `ARM64_VA_BITS_48` | 4-level page tables instead of 52-bit VA's 5 levels on TCG's `max` CPU |
 | | `PARAVIRT`, `ARM64_USE_LSE_ATOMICS`, `ARM64_HW_AFDBM` | KVM steal time; LSE atomics and hardware access/dirty flags, which the Pi's A76 and TCG's `max` have |
 | | `ARM64_ERRATUM_3194386`, `ARM64_ERRATUM_4118414` | the errata that list the Pi 5's Cortex-A76 r4p1 (the other A76 errata stop at r3p1) |
-| 32-bit userland | `COMPAT`, `COMPAT_32BIT_TIME`, `BINFMT_ELF`, `BINFMT_SCRIPT` | the ARMv7 softfp userland at EL0 with its 32-bit `time_t` syscalls; `#!` scripts (VFP/NEON for AArch32 needs no option on arm64) |
+| 32-bit userland | `COMPAT`, `COMPAT_VDSO`, `COMPAT_32BIT_TIME`, `BINFMT_ELF`, `BINFMT_SCRIPT` | the ARMv7 softfp userland at EL0 with its 32-bit `time_t` syscalls and a vDSO, so `clock_gettime` is no syscall (built with `gcc-arm-linux-gnueabi`, `CROSS_COMPILE_COMPAT`); `#!` scripts (VFP/NEON for AArch32 needs no option on arm64) |
 | | `KUSER_HELPERS`, `COMPAT_ALIGNMENT_FIXUPS`, `ARMV8_DEPRECATED`, `SWP_EMULATION`, `CP15_BARRIER_EMULATION`, `SETEND_EMULATION` | glibc 2.14 and old-gcc atomics use the kuser helpers at 0xffff0fa0; unaligned LDM/LDRD fix-ups (`alignment.conf`); old ARMv6/7 instructions |
 | Boot, modules | `BLK_DEV_INITRD`, `RD_GZIP`, `PRINTK_TIME`, `MODULES`, `MODULE_UNLOAD` | the gzip initramfs; timestamps for `tests/regress/boot/timeline.py`; `lgemu.ko` (below, "Kernel module lgemu"), which can be unloaded and reloaded |
 | Processes, IPC | `SYSVIPC`, `POSIX_MQUEUE` | LG's daemons (gm's `mqgm_gmDaemonMq`, tvservice's 31 queues; `sysctl.conf` sets `fs.mqueue.msg_max`) |
