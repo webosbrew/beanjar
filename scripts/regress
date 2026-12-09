@@ -122,7 +122,8 @@ mitmweb, slirp4netns or viewer runs on the VM host):
              (tvpowerd opens /dev/lgib, tvservice's instantBooting; SKIP elsewhere): guest.sh standby-prep turns it on;
              guest.sh screensaver: two rounds of tvpower's turnOnScreenSaver to Screen Saver and
              turnOnScreen back to Active, each within SCREENSAVER_WAIT s (the state changes are tvpower's own subscription,
-             so a Screen Saver of a fraction of a second shows; a stuck Screen Saver Ready, or a saver the
+             so a Screen Saver of a fraction of a second shows; the saver gets 3 s before the step's turnOnScreen,
+             time for a firmware that ends it to do so; a stuck Screen Saver Ready, or a saver the
              firmware ends itself, fails the step; the summary's "saver ON/ON s"; "saver -" where tvpower
              has no request, where the firmware's input app declines a saver of its own accord
              (tv-expect's screensaver gate) and tvpowerd's log shows its NACK, or where the firmware's

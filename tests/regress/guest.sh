@@ -31,7 +31,8 @@
 #                                                     of tvpower's turnOnScreenSaver, each until the
 #                                                     power state subscription shows Screen Saver
 #                                                     (tests/regress/luna-watch.sh: a short one
-#                                                     shows too), then turnOnScreen until Active:
+#                                                     shows too), 3 s for the firmware to end it,
+#                                                     then turnOnScreen until Active:
 #                                                     "SCREENSAVER N <s to Screen Saver> <s to Active>"
 #                                                     a round, then "SCREENSAVER PASS"; "SCREENSAVER
 #                                                     SKIP <why>" where tvpower has no such request,
@@ -441,6 +442,9 @@ screensaver() {
 	limit=${1:-60}
 	gate=${2:-0}
 	manager=${3:-0}
+	# tvpowerd's CLIENT_RESPONSE and TURNON_SENDER, which the gate and the sender check read, reach
+	# /var/log/messages on webOS 5 and later only with libPmLogLib's dev mode on (as standby_watch)
+	in_webos "/usr/libexec/beanjar/pmlog-devmode" >/dev/null 2>&1
 	round=0
 	while [ $round -lt 2 ]; do round=$((round + 1))
 		power_watch $((2 * limit + 30)) || { echo "SCREENSAVER FAIL: no power state subscription"; return 1; }
@@ -472,7 +476,16 @@ screensaver() {
 			sleep 1
 		done
 		on=$(awk -v a="$saver" -v b="$t0" 'BEGIN { printf "%.1f", a - b }')
-		gone=$(power_states | state_at Active "$saver")
+		# a firmware that ends the saver does it within a second (W20L: 0.3 s on a Pi 4, 0.7 s on
+		# a ROCK Pi 4); the poll above may see the saver before that, so the saver gets HOLD s
+		# before the step ends it, or the step's turnOnScreen races the firmware's
+		hold=$(awk -v s="$saver" -v h="$((3 * scale))" 'BEGIN { print s + h }')
+		while :; do
+			gone=$(power_states | state_at Active "$saver")
+			[ -z "$gone" ] || break
+			awk -v u="$(up)" -v h="$hold" 'BEGIN { exit !(u + 0 >= h + 0) }' && break
+			sleep 1
+		done
 		if [ -n "$gone" ] && awk -v a="$gone" -v b="$saver" 'BEGIN { exit !(a + 0 > b + 0) }'; then
 			power_unwatch
 			lasted=$(awk -v a="$gone" -v b="$saver" 'BEGIN { printf "%.2f", a - b }')
