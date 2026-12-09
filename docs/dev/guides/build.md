@@ -351,7 +351,7 @@ be committed; raw captures stay out of packages.
 `packaging/debian/build.py` assembles the packages from what the build lanes published, and the
 GitHub workflows build and release them: `packaging/debian/README.md` ("Built on GitHub",
 "Versions and compatibility", "arm64 packages from the PC") says how,
-`docs/private/pi-package-update.md` updates the private Pi host, and `packaging/VERSION` is the one
+and `packaging/VERSION` is the one
 version. The arm64 packages are cross-built on the PC against Debian's own arm64 libraries (`build/host-arm64`), so their dependencies are Debian's, not
 Raspberry Pi OS's (whose FFmpeg has epoch 8). At each start the launcher checks what the guest
 payload has: the target's components and the module parameters its `.ko` files declare

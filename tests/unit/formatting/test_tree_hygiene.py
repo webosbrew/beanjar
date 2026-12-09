@@ -21,7 +21,6 @@ DOCS = (
     "AGENTS.md",
     ".claude/skills/*/SKILL.md",
     "docs/dev/**/*.md",
-    "docs/private/**/*.md",
     "host/**/*.md",
     "guest/**/*.md",
     "tests/**/*.md",

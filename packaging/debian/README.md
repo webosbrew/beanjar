@@ -238,10 +238,6 @@ needs group `render` (`/dev/dri/renderD*`), and the media helper's V4L2 request 
 `video` (`/dev/media*`, `/dev/video*`). The postinst's `setcap` fails on a root without extended
 attributes (that board's NFS root); only `link = "lan"` is lost.
 
-### Updating the Pi
-
-The procedure for the private Pi host is in `docs/private/pi-package-update.md`.
-
 `beanjar` (or `beanjar-ui`) opens the manager; `beanjar --help` lists CLI commands.
 `beanjar-viewer` starts the viewer. Libraries, firmware, identities and state
 stay user-owned. Package installation never starts VMs or downloads Python
