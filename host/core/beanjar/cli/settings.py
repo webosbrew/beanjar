@@ -11,6 +11,7 @@ from ..access import remote
 from ..base import Error
 from ..runtime import capacity, hostconfig
 from ..vm import library, settings
+from . import hoststatus
 from .common import Usage, emit, layer_versions, progress, table, text_value
 
 
@@ -422,3 +423,4 @@ def register_config(cli):
     s.set_defaults(library_needed=False)
     s = command(g, "list", "the remote hosts: name and URI", cmd_host_list)
     s.set_defaults(library_needed=False)
+    hoststatus.register(cli, host)

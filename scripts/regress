@@ -64,6 +64,10 @@ another run holds the place, keeps the place's comment at the run's progress, an
 a coordinator that cannot be reached, or no python3-labgrid, fails the start. A run on this machine
 claims the place named after this machine, if the coordinator has one. Without one nothing is
 claimed, and the run says so. labgrid is a development requirement of this script only.
+Each VM host (this machine without one) also gets a host status reason for the run, "regress run NAME"
+(`beanjar host status set local reason=...` there, by `regress`), cleared at its end, an error or an
+interrupt included, so that `beanjar host status show` says who is using it; a host whose beanjar
+cannot is said, and the run goes on.
 Several VM hosts (--host repeated or comma-separated; hosts in the file, or REGRESS_HOST, a comma- or space-separated list)
 share one run: each gets the same commit, each is held and checked as one would be, and the targets go
 from one queue, in their order, to whichever host has a free slot and can run the target. The trees
@@ -5123,6 +5127,48 @@ class HostLock:
         return False
 
 
+class HostReason:
+    """The run's reason on each VM host (a.hosts, or this machine without any) for the length of the
+    run: `beanjar host status set local reason="regress run NAME"` on entering, `unset` on leaving,
+    the end by an error, Ctrl-C or SIGTERM included (main turns them into KeyboardInterrupt), so that
+    `beanjar host status show` says who is using the host. The host's installed beanjar does it, at
+    the point the labgrid claim and the host lock are taken (the checkout is not sent yet). Only a
+    host that took it is cleared. A host whose beanjar cannot (an older one without host status) is
+    said, and the run goes on: this is a note to others, not a lock."""
+
+    def __init__(self, a, run=None):
+        self.a = a
+        self.hosts = list(a.hosts) or [None]
+        self.reason = f"regress run {run or a.run}"
+        self.set = []
+
+    def command(self, verb):
+        if verb == "set":
+            return f"beanjar host status set local reason={shlex.quote(self.reason)} --by regress"
+        return "beanjar host status unset local reason"
+
+    def host(self, host):
+        return Host(host, ".", self.a.dry_run)
+
+    def __enter__(self):
+        for host in self.hosts:
+            rc, out = self.host(host).run(self.command("set"), 30)
+            where = host or "this machine"
+            if rc:
+                say(f"{where}: host status reason not set: {out.strip() or f'status {rc}'}")
+            else:
+                self.set.append(host)
+        return self
+
+    def __exit__(self, *exc):
+        for host in reversed(self.set):
+            rc, out = self.host(host).run(self.command("unset"), 30, protected=True)
+            if rc:
+                say(f"{host or 'this machine'}: host status reason not cleared: {out.strip()}")
+        self.set = []
+        return False
+
+
 def send_tree(a, host):
     """The host commit into the VM host's checkout: pushed to its bare repository where it lacks
     it (only the objects it lacks go), then checked out into DEST exactly (hostsrc.checkout_cmd).
@@ -5854,6 +5900,7 @@ def main(argv=None):
     try:
         with claims, contextlib.ExitStack() as mux:
             mux.callback(ssh_mux_close, a.hosts or [])
+            mux.enter_context(HostReason(a))
             return execute(a, sel)
     except ClaimError as e:
         say(f"not starting: {e}")

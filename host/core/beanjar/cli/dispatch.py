@@ -8,6 +8,7 @@ the command here or, for HOST/NAME, on that host (forward.py); ares_main runs an
   common.py          the parser's class, Usage, and the output helpers (emit, table, ...)
   vms.py             list, create, start, stop, show, status, delete, rename, prepare, wipe
   settings.py        config, library config, host config, add, remove, list, prune-layer-images
+  hoststatus.py      host status: show, set, unset
   display.py         screenshot, elements, viewer, vnc, screensaver
   remote_control.py  remote: pipe, press, pointer and touch, layout
   identity.py        identity reset and authorized-keys, clone, key

@@ -96,6 +96,8 @@ beanjar stop tv1
   max_running=N` caps them).
 - `list --local` shows this machine's VMs and their state; `show NAME` one VM's settings, address,
   ports and SSH command.
+- `beanjar host status show HOST` (`local`, a registered host, or `--all`) says why a machine is in use and since when: its own reason (`host status set HOST reason=TEXT`) and each running VM's reason with the time it was set
+  ([manager README](../../host/core/README.md#why-a-host-is-in-use)).
 - `status show NAME` says, while the VM runs, what the TV sends out as audio: the sound output
   and digital mode chosen in its settings, the outputs the emulated hardware has open, the mode
   (PCM, auto, passthrough) and the codec and channel count each output sends, and the streams the

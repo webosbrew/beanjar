@@ -614,6 +614,12 @@ systemd makes when the unit starts and removes when it stops, whether by a stop,
 host's reboot. A VM without a unit (the setsid fallback without a user systemd) cannot have one:
 `start --reason` is refused there before anything starts.
 
+### Why a host is in use
+
+A host carries a reason of its own, in the same one line, saying who is using it and why (a deploy, a reboot, a run of scratch VMs, a regress run), so that the next person sees it before using the host: `beanjar host status set HOST reason=TEXT [--by LABEL]`, `unset HOST reason`, `show HOST`; `HOST` is `local` (this machine) or a registered host (`beanjar host list`), whose own beanjar does it over ssh. `show` prints the reason with the UTC time it was set and, below it, each VM running on that host, of any library, with its own status reason and when that was set. `beanjar host status show --all` shows this machine and every registered host at once; a host that does not answer within the usual ssh limits is shown as `unreachable` with the reason, and does not hold up the others. `--json` is an object per host: `{"host", "reason", "since", "user", "by", "vms": [{"name", "unit", "reason", "since", "user", "by"}], "unreachable"}`, `reason` and `since` null when none is set, `unreachable` null or the error (`--all` is an array of them). A VM's own `status show` carries the time as `reason.set`.
+
+The status is `$XDG_RUNTIME_DIR/beanjar-host/status.json`, beside the VMs' `reason.json` files and with the same life: it survives a beanjar restart, and the host's reboot clears it (a reboot ends what the reason described). `scripts/regress` sets it to `regress run NAME` on each VM host for the length of a run and clears it at its end, an error or interrupt included. beanjar only stores and shows the reason and its time: it does not age or judge it.
+
 ### What the TV sends out as audio
 
 `status show NAME` on a running VM also reports its audio, as `audio` in `--json` (`null` when it

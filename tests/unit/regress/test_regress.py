@@ -4342,6 +4342,63 @@ class ClaimsTests(unittest.TestCase):
         self.assertEqual(fake.places["t-pi"]["acquired"], "box/other")
 
 
+class HostReasonTests(unittest.TestCase):
+    """The run's host status reason: set on each VM host after the claim, cleared at the end."""
+
+    def reasons(self, hosts, fail=()):
+        calls = []
+
+        def run(host, cmd, timeout, protected=False, abort=False):
+            calls.append((host.host, cmd, protected))
+            return (1, "no such command") if host.host in fail else (0, "")
+
+        a = argparse.Namespace(hosts=hosts, dry_run=False, run="media-m2")
+        with mock.patch.object(regress.Host, "run", run), contextlib.redirect_stdout(io.StringIO()):
+            with regress.HostReason(a):
+                pass
+        return calls
+
+    def test_set_for_the_run_and_unset_after(self):
+        calls = self.reasons(["pi", "rock"])
+        self.assertEqual(
+            [(h, c.split(" local ")[0], c.split(" local ")[1]) for h, c, _p in calls],
+            [
+                ("pi", "beanjar host status set", "reason='regress run media-m2' --by regress"),
+                ("rock", "beanjar host status set", "reason='regress run media-m2' --by regress"),
+                ("rock", "beanjar host status unset", "reason"),
+                ("pi", "beanjar host status unset", "reason"),
+            ],
+        )
+        self.assertTrue(all(p for _h, c, p in calls if "unset" in c))  # an interrupt cannot cut it
+
+    def test_this_machine_without_hosts(self):
+        calls = self.reasons([])
+        self.assertEqual([h for h, _c, _p in calls], [None, None])
+
+    def test_unset_follows_a_failed_run(self):
+        calls = []
+
+        def run(host, cmd, timeout, protected=False, abort=False):
+            calls.append(cmd)
+            return 0, ""
+
+        a = argparse.Namespace(hosts=["pi"], dry_run=False, run="r")
+        with mock.patch.object(regress.Host, "run", run), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(KeyboardInterrupt):
+                with regress.HostReason(a):
+                    raise KeyboardInterrupt
+        self.assertEqual(len(calls), 2)
+        self.assertIn(" set local ", calls[0])
+        self.assertIn(" unset local ", calls[1])
+
+    def test_a_host_that_cannot_is_said_and_not_cleared(self):
+        calls = self.reasons(["old", "pi"], fail=("old",))
+        self.assertEqual(
+            [(h, "unset" in c) for h, c, _p in calls],
+            [("old", False), ("pi", False), ("pi", True)],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
 

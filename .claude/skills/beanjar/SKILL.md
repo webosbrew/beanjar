@@ -27,3 +27,6 @@ The command-line rules are in `AGENTS.md`.
   `warning: host H runs beanjar ...` (with `--json`, a `drift` field) means that host runs another
   commit's code than yours: a failure there may be that, and the warning names the fix.
   `beanjar host show HOST` shows a host's beanjar and guest versions.
+- `beanjar host status show HOST` (or `--all`: every host) says who is using a host and since
+  when: its reason, and each running VM's reason with the time set; `host status set HOST
+  reason=TEXT` / `unset HOST reason` change it (`HOST` is `local` or a registered host).
