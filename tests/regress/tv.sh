@@ -696,6 +696,11 @@ ndl() {
 		grep -E '[Ee]rror|ERROR|[Ff]ail|FAIL|not support|NOT_SUPPORT|invalid' |
 		grep -E 'NDL|ndl|DMPlayer|dmplayer|esplayer|lgnc|LGNC|smp|media|pipeline|ums|avc|gst|vdec|adec|sink|omx|OMX|DILE|HAL_' |
 		tail -n 30 | cut -c1-300 | sed 's/^/media=/'
+	# LG's Esplayer lines of the judge's MessageLooper-race signature (tvsuite.ndl_looper_race), from the
+	# run's first line to its summary (the teardown after it runs the stuck looper's late jobs)
+	awk -v t="$token" 'index($0, t) { on = 1 } on { print } on && /NDLCHECK (api=|no )/ { exit }' \
+		/var/log/messages 2>/dev/null | grep -F -e 'first frame presented' -e 'send mediaVideoData' |
+		tail -n 6 | cut -c1-300 | sed 's/^/lgesp=/'
 	lq close $SAM/closeByAppId "{\"id\":\"$id\"}"
 	echo "crashes=$(ls /var/log/reports/librdx 2>/dev/null | sed -n 's/^RDXDErr[0-9]*_\([^_]*\)__.*\.\([0-9][0-9]*\)\.[^.]*\.gz$/\1.\2/p' | tr '\n' ' ')"
 	echo "TV FACTS END"

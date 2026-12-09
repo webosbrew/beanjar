@@ -10,6 +10,7 @@ models = ["W15U"]
 [capabilities]
 media.audio = "works"
 media.web = "works"
+# the ndl check retries once when LG's libndl-directmedia2 MessageLooper startup race hits (tvsuite.ndl_looper_race)
 media.esplayer = "works"
 capture.histogram = { state = "unsupported", evidence = "no usr/lib/libvtcapture.so.1 in rootfs.pak, fonts.pak, otncabi-dvb.pak, otycabi-dvb.pak, smartkey.pak, tvservice-dvb.pak" }
 capture.vt = { state = "unsupported", evidence = "no libvtcapture.so.1 in the firmware (screen capture is tvservice's tv.capture)" }

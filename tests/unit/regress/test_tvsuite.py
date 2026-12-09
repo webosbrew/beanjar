@@ -3174,6 +3174,59 @@ class NdlTest(unittest.TestCase):
         self.assertEqual(status, "FAIL")
         self.assertIn("the code's place on screen not read", why)
 
+    RACE = (
+        "lgesp=Mar  1 00:00:01 tv ndl_esplayer: [Display] first frame presented\n"
+        "ndl=50 cb event 2 HIGH_THRESHOLD_VIDEO\n"
+    )
+
+    def race(self, api="esplayer", lg=None, called=()):
+        """An Esplayer run's text with the race's markers (lg: the LG lines instead), without the
+        callbacks in drop, and its units all taken."""
+        text = self.text(api)
+        text = text.replace("ndl=120 cb event 22 \n", "") + (self.RACE if lg is None else lg)
+        return text + "".join(
+            f"ndl=9 cb event {n} {name}\n"
+            for n, name in ((0, "FIRST_FRAME_PRESENTED"), (5, "HIGH_THRESHOLD_AUDIO"))
+            if name in called
+        )
+
+    def test_looper_race_signature(self):
+        """LG's MessageLooper startup race: all four markers, and nothing narrower or wider."""
+        self.assertTrue(tvsuite.ndl_looper_race("esplayer", self.race()))
+        # one marker alone is not it: the callbacks came, or the mediaVideoData line did
+        for text in (
+            self.race(called=("FIRST_FRAME_PRESENTED",)),
+            self.race(called=("HIGH_THRESHOLD_AUDIO",)),
+            self.race(lg=self.RACE.split("\n")[0] + "\nlgesp=x [Acb] send mediaVideoData : {}\n"),
+            self.race(lg=""),  # the first-frame line not logged
+            self.race(api="ndl2"),
+            self.race().replace("fed_frames=300", "fed_frames=40"),
+            self.race().replace("gaveup=0", "gaveup=1"),
+            "ndl=launch {}\nndl=no symbol NDL_EsplayerCreate\n" + self.RACE,
+        ):
+            self.assertFalse(tvsuite.ndl_looper_race("esplayer", text), text)
+        self.assertFalse(tvsuite.ndl_looper_race("ndl2", self.race()))
+
+    def test_looper_race_retry(self):
+        """Only a FAIL with the signature is retried; the retry's PASS passes and says why, its FAIL
+        (whatever its signature) fails with both attempts."""
+        text = self.race()
+        failed = ("ndl.esplayer", "FAIL", "no first frame")
+        self.assertTrue(tvsuite.ndl_retry("esplayer", failed, text))
+        self.assertFalse(tvsuite.ndl_retry("esplayer", ("ndl.esplayer", "PASS", "ok"), text))
+        self.assertFalse(tvsuite.ndl_retry("esplayer", failed, self.text("esplayer")))
+        self.assertFalse(
+            tvsuite.ndl_retry("esplayer", failed, self.race(called=("HIGH_THRESHOLD_AUDIO",)))
+        )
+        passed = tvsuite.ndl_after_retry(failed, ("ndl.esplayer", "PASS", "facts"))
+        self.assertEqual(passed[:2], ("ndl.esplayer", "PASS"))
+        self.assertIn("MessageLooper startup race", passed[2])
+        self.assertTrue(passed[2].startswith("facts; "))
+        again = tvsuite.ndl_after_retry(failed, ("ndl.esplayer", "FAIL", "no DTMF heard"))
+        self.assertEqual(again[:2], ("ndl.esplayer", "FAIL"))
+        self.assertIn("no DTMF heard", again[2])
+        self.assertIn("first attempt: no first frame", again[2])
+
     def test_card_heard(self):
         """The sound card's recording counts where the media audio has no marks."""
         import tempfile

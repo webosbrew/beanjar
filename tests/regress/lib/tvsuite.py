@@ -78,7 +78,8 @@ which never fails the run (verdict: FAIL, then GAP, then PASS), or for a present
              player) plays a 10 s H.264 clip with its sound as PCM through the newest direct media
              API the firmware has (NDL_APIS: NDL DirectMedia v2 or v1, NDL Esplayer, LGNC), and
              through LGNC too where it has that as well (ndl_plan); the clip's QR codes must be on
-             screen, advancing to its end, and its DTMF heard (judge_ndl); SKIP where the expected
+             screen, advancing to its end, and its DTMF heard (judge_ndl; an Esplayer run failing with
+             LG's MessageLooper startup race's signature, ndl_looper_race, is retried once); SKIP where the expected
              table's ndl row finds none of the APIs' libraries with what the app looks up; headless SKIP
   tuner, soundbar, mic
              the presentation lanes (lane_plan): tuner.<the board's standard>, soundbar.cec and
@@ -4294,6 +4295,76 @@ def judge_ndl(api, text, media):
     )
     return (
         (check, "FAIL", "; ".join(bad) + " | " + facts + stack) if bad else (check, "PASS", facts)
+    )
+
+
+# LG's MessageLooper startup race in libndl-directmedia2 (W15U's Esplayer; its fifth looper can miss
+# its running flag and sleep until the teardown): the app fed everything and the library logged
+# "first frame presented", but the looper's two jobs never ran. Exactly these four markers, in the
+# run's lines (tv.sh ndl: lgesp= LG's lines, ndl= the app's): the library's "first frame presented"
+# line, no "[Acb] send mediaVideoData" line, and no FIRST_FRAME_PRESENTED and no
+# HIGH_THRESHOLD_AUDIO callback (the app's "cb event N NAME" lines).
+LOOPER_RACE_LOGGED = "first frame presented"
+LOOPER_RACE_ABSENT = "send mediaVideoData"
+LOOPER_RACE_EVENTS = ("FIRST_FRAME_PRESENTED", "HIGH_THRESHOLD_AUDIO")
+LOOPER_RACE_WHY = (
+    "LG's MessageLooper startup race (libndl-directmedia2: the fifth looper never runs)"
+)
+
+
+def ndl_looper_race(api, text):
+    """Whether one run of the Esplayer (tv.sh native ndl, judge_ndl's text) shows LG's MessageLooper
+    startup race: every video unit and audio chunk taken, the library's first-frame line logged,
+    none of its mediaVideoData line, none of the FIRST_FRAME_PRESENTED and HIGH_THRESHOLD_AUDIO
+    callbacks. Any other run (another API, a missing marker, a refused unit) is not."""
+    if api != "esplayer":
+        return False
+    lines = text.splitlines()
+    summary = next((ln[4:] for ln in reversed(lines) if ln.startswith("ndl=api=")), None)
+    if not summary:
+        return False
+    sm = dict(kv.split("=", 1) for kv in summary.split() if "=" in kv)
+    try:
+        if (
+            sm["api"] != api
+            or int(sm["gaveup"])
+            or sm["fed_frames"] != sm["frames"]
+            or sm["fed_chunks"] != sm["chunks"]
+        ):
+            return False
+    except (KeyError, ValueError):
+        return False
+    lg = [ln[len("lgesp=") :] for ln in lines if ln.startswith("lgesp=")]
+    if not any(LOOPER_RACE_LOGGED in ln for ln in lg) or any(LOOPER_RACE_ABSENT in ln for ln in lg):
+        return False
+    called = {
+        m.group(1)
+        for ln in lines
+        if ln.startswith("ndl=")
+        for m in [re.search(r" cb event -?\d+ (\w+)", ln)]
+        if m
+    }
+    return not called.intersection(LOOPER_RACE_EVENTS)
+
+
+def ndl_retry(api, item, text):
+    """Whether judge_ndl's item of a run is retried once: it FAILed and its text shows LG's
+    MessageLooper startup race (ndl_looper_race). No other failure is retried."""
+    return item[1] == "FAIL" and ndl_looper_race(api, text)
+
+
+def ndl_after_retry(first, retry):
+    """The final item from the first attempt's (a race, ndl_retry) and the retry's judge_ndl items:
+    a retry PASS passes, saying the first attempt hit the race; a retry FAIL (any signature) fails
+    with both attempts' details."""
+    check, status, why = retry
+    if status == "PASS":
+        return check, "PASS", f"{why}; the first attempt hit {LOOPER_RACE_WHY}, the retry passed"
+    return (
+        check,
+        "FAIL",
+        f"retry after the first attempt hit {LOOPER_RACE_WHY} failed too: {why}"
+        f" | first attempt: {first[2]}",
     )
 
 

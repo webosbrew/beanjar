@@ -281,8 +281,9 @@ boot checks, in either mode, with NET_LINK=nat NET_MODE=direct (another network 
              expected table's ndl row: the newest the firmware has of NDL DirectMedia v2 and v1, NDL
              Esplayer and LGNC, and LGNC too where it has that besides; the viewer decodes and records
              what the guest sends, QEMU records the card; tvsuite.judge_ndl: every unit taken, the clip's
-             codes on screen advancing to its end, its DTMF heard. Headless, or none of
-             the APIs in the firmware: SKIP
+             codes on screen advancing to its end, its DTMF heard. A failed Esplayer run with exactly the
+             signature of LG's MessageLooper startup race (tvsuite.ndl_looper_race) is run once more;
+             a pass the second time passes. Headless, or none of the APIs in the firmware: SKIP
   stop       as above
   Each check is PASS or FAIL, or SKIP where tests/regress/tv-expect/<target>.toml (tests/regress/tv-expect-gen.py,
   from the firmware) has the API, method or key absent from the target's firmware, citing the
@@ -3887,9 +3888,11 @@ def tv_ndl(h, a, r, out, target, ctx, state):
         )
         helper_log = f"{h.inst.run_dir}/media/media-helper.log"
         played = []  # (api, its directory, its run's facts)
-        for api in run:
-            say(f"{target}:   {api}")
-            d = f"{out}/ndl/{api}"
+
+        def play(api, tag):
+            """One run of the app through api, its captures in ndl/TAG: (api, directory, facts)."""
+            say(f"{target}:   {tag}")
+            d = f"{out}/ndl/{tag}"
             # the viewer's log, audio and media helper's log from here on, its captures and the
             # card's recording while the app runs
             _, mark = h.run(
@@ -3908,7 +3911,7 @@ def tv_ndl(h, a, r, out, target, ctx, state):
                 tvsuite.NDL_APP,
                 tvsuite.NDL_WAIT,
                 params,
-                save=f"ndl/{api}.run",
+                save=f"ndl/{tag}.run",
             )
             text = r.text
             h.run(f"sleep {2 * a.scale}; rm -f {ctl}", 30 * a.scale)
@@ -3922,11 +3925,20 @@ def tv_ndl(h, a, r, out, target, ctx, state):
                 f"tail -c 4096 {h.inst.run_dir}/sound-status > {d}/sound-status 2>/dev/null; true",
                 60,
             )
-            played.append((api, d, text))
+            return api, d, text
+
+        for api in run:
+            played.append(play(api, api))
         # each API's captures judged once all have played, at once (media_facts)
         facts = media_facts(h, [d for _, d, _ in played]) if not a.dry_run else []
         for (api, d, text), media in zip(played, facts, strict=False):
             item = tvsuite.judge_ndl(api, text, media)
+            if tvsuite.ndl_retry(api, item, text):
+                # LG's MessageLooper startup race (tvsuite.ndl_looper_race): the API once more
+                say(f"{target}:   {api}: LG's MessageLooper startup race, once more")
+                _, d2, text2 = play(api, f"{api}-retry")
+                media2 = media_facts(h, [d2])[0]
+                item = tvsuite.ndl_after_retry(item, tvsuite.judge_ndl(api, text2, media2))
             if item[1] == "FAIL" and not direct_wired(target, api):
                 need = {"esplayer": "omx_core"}.get(api, "libhal_vdec_direct in hal_stock")
                 item = (*item[:2], f"{item[2]}; the chip's table has no stand-in for it ({need})")
