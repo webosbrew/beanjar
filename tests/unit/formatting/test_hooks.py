@@ -85,21 +85,71 @@ class TestHooks:
         self.run_cmd("git", "remote", "add", "origin", str(bare))
         return bare
 
-    def test_pre_push_wants_a_stamp_for_main_on_github(self):
+    def stub_publish(self, status, gitleaks=True):
+        # sync.py stands in for the export: it records its arguments and exits with STATUS
+        sync = self.repo / "scripts/publish/sync.py"
+        sync.parent.mkdir(parents=True, exist_ok=True)
+        sync.write_text(
+            "import sys\n"
+            "open('sync-calls', 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+            f"if {status}:\n"
+            "    print('sync: stub says no', file=sys.stderr)\n"
+            f"sys.exit({status})\n"
+        )
+        bindir = self.repo.parent / "bin"
+        bindir.mkdir(exist_ok=True)
+        tool = bindir / "gitleaks"
+        tool.unlink(missing_ok=True)
+        if gitleaks:
+            tool.write_text("#!/bin/sh\n")
+            tool.chmod(0o755)
+        self.env["PATH"] = f"{bindir}:{os.environ['PATH']}"
+        if not gitleaks:
+            assert not shutil.which("gitleaks", path=self.env["PATH"]), (
+                "a real gitleaks is installed"
+            )
+
+    def test_pre_push_dry_runs_the_publish_export_for_main_on_github(self):
         self.github_remote()
+        self.stub_publish(0)
         head = self.run_cmd("git", "rev-parse", "HEAD").stdout.strip()
+        self.run_cmd("git", "push", "-q", "origin", "HEAD:refs/heads/main")
+        call = (self.repo / "sync-calls").read_text().split()
+        assert call[0] == "export"
+        assert call[call.index("--ref") + 1] == head
+        assert call[call.index("--target") + 1] == "https://github.com/webosbrew/beanjar.git"
+        for flag in ("--dry-run", "--require-gitleaks", "--missing-target-ok"):
+            assert flag in call
+        assert call[call.index("--source-slug") + 1].endswith("remote")
+
+    def test_pre_push_failure_blocks_with_the_message_and_no_verify_bypasses(self):
+        self.github_remote()
+        self.stub_publish(1)
         result = self.run_cmd("git", "push", "-q", "origin", "HEAD:refs/heads/main", ok=False)
         assert result.returncode != 0
-        assert "scripts/push-main" in result.stderr
-        assert head in result.stderr
-        stamp = self.repo / "build/act/passed" / head
-        stamp.parent.mkdir(parents=True)
-        stamp.write_text("commit " + head + "\n")
-        self.run_cmd("git", "push", "-q", "origin", "HEAD:refs/heads/main")
-        # a new commit has no stamp; --no-verify skips the hook as for any hook
-        self.run_cmd("git", "commit", "-q", "--allow-empty", "-m", "another")
-        self.run_cmd("git", "push", "-q", "origin", "HEAD:refs/heads/main", ok=False)
+        assert "sync: stub says no" in result.stderr
+        assert "would fail the publish workflow" in result.stderr
         self.run_cmd("git", "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/main")
+
+    def test_pre_push_wants_gitleaks(self):
+        self.github_remote()
+        self.stub_publish(0, gitleaks=False)
+        result = self.run_cmd("git", "push", "-q", "origin", "HEAD:refs/heads/main", ok=False)
+        assert result.returncode != 0
+        assert "install gitleaks" in result.stderr
+        assert not (self.repo / "sync-calls").exists()
+
+    def test_pre_push_does_nothing_without_the_publishing_machinery(self):
+        self.github_remote()  # no scripts/publish here, as in the public repository
+        self.run_cmd("git", "push", "-q", "origin", "HEAD:refs/heads/main")
+
+    def test_pre_push_skips_a_main_deletion_and_other_branches(self):
+        self.github_remote()
+        self.run_cmd("git", "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/main")
+        self.stub_publish(1)
+        self.run_cmd("git", "push", "-q", "origin", "HEAD:refs/heads/topic")
+        self.run_cmd("git", "push", "-q", "origin", "--delete", "topic")
+        assert not (self.repo / "sync-calls").exists()
 
     def test_pre_push_skips_other_hosts_and_branches(self):
         sync = self.repo.parent / "host-sync.git"  # a source sync to one of the project's hosts

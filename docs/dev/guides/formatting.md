@@ -38,16 +38,19 @@ blocks the commit.
 
 ## Before a push
 
-Push `main` to GitHub with `scripts/push-main` (usage and behaviour: its header and
-`scripts/act-check`, which it runs on the commit in a throwaway clone, in the CI's `debian:trixie`
-container through [nektos/act](https://github.com/nektos/act): the public Tests workflow's `lint`
-and `unit` jobs, and the Test guest workflow when the commit changes `guest/`, `meson/` or
-`packaging/debian/build-deps/`, or with `--guest`). It takes about 7 minutes without the guest
-build and 16 with it, and writes a stamp `build/act/passed/<sha>` when the jobs pass. The check is
-not a pre-push hook because git opens the connection before running that hook and GitHub drops the
-idle connection during the minutes the check takes; the `pre-push` hook only looks for the stamp
-and refuses a push of `main` to a GitHub URL without one (other branches and remotes are not held
-up; `git push --no-verify` skips it).
+A plain `git push` of `main` to GitHub runs the `pre-push` hook, which does a dry run of what the
+Publish workflow does on every main push: `scripts/publish/sync.py export --dry-run` builds the
+public commits from the pushed sha and scans them (the leak patterns, and gitleaks, which must be
+on `PATH` as in the workflow). A failure blocks the push with the script's message, so the
+workflow does not fail afterwards. Other branches, deletions and other remotes are not held up, a
+tree without `scripts/publish` (the public repository) is not checked, and `git push --no-verify`
+skips the hook. Testing is not part of the hook.
+
+`scripts/act-check` is a manual tool: it runs the public workflows' jobs locally in the CI's
+`debian:trixie` container through [nektos/act](https://github.com/nektos/act), the Tests workflow's
+`lint` and `unit` jobs, and the Test guest workflow with `--guest` (by default when the checked
+commit changes `guest/`, `meson/` or `packaging/debian/build-deps/`). It takes about 7 minutes
+without the guest build and 16 with it.
 
 The jobs run on a temporary copy of each workflow with only the container image replaced, by
 `beanjar-act-node:trixie`: the stock `debian:trixie` plus this machine's `node`, which the

@@ -7,7 +7,7 @@
 
 Each document of docs/dev/architecture/ names the files it describes in a `covers:` comment on
 the line after its title (docs/dev/README.md, "Architecture"). For the range (origin/main..HEAD
-is what scripts/push-main passes), the script prints every document whose covered files changed
+is the usual one), the script prints every document whose covered files changed
 in the range while the document itself did not, with those files. It is a warning, not a check:
 the exit status is 0 whatever it finds, and also when it cannot read the range (it says so on
 stderr). Only a missing argument is a usage error (2)."""
