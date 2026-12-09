@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The bare-metal board's card boot (docs/research/boot-to-webos.md, "The card"), on the host:
+"""The bare-metal board's card boot (docs/research/boot-to-webos.md, "ROCK Pi 4A: the card"), on the host:
 board-card's menu driven through a pseudo terminal (keys, the countdown, entries that are missing)
 and its state disks; board-boot's list of a card tree's entries (guest/initramfs/board/bin)."""
 

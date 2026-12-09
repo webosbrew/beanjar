@@ -1,8 +1,7 @@
 # Systemd-era webOS targets
 
-The supported systemd-era targets are W20L `k6lp-jhericurl` (webOS 5) and W21P
-`k7lp-kisscurl` (webOS 6). Later release families are not additional
-supported targets. `targets.MODELS` remains the authority for import support.
+The systemd-era webOS targets are the release files in `guest/targets/release/`;
+`targets.MODELS` is the authority for import support.
 
 ## Init and service boundaries
 

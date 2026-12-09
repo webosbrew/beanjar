@@ -5,18 +5,7 @@ commands, packages and validation, see the [build guide](../guides/build.md).
 
 ## Layout
 
-Repository source is grouped by its role:
-
-| Directory | Contents |
-|---|---|
-| `host/core`, `host/ui`, `host/web`, `host/viewer` | The Python packages (`beanjar`, the core and CLI; `beanjar_ui`, the GTK windows and their UI resources; `beanjar_web`), and the native viewer code |
-| `host/helpers/` | Native host runtime support: media, networking, SSH key conversion, SquashFS inspection and firmware-derived tables |
-| `guest/helpers/` | Guest-architecture programs, including the ARM LLS EEPROM probe |
-| `guest/kernel`, `guest/initramfs`, `guest/layers` | Guest kernel, early userspace and firmware adaptation layers |
-| `guest/tools/` | Build utilities for guest SSH binaries |
-| `host/scripts/` | Host VM launcher and helper scripts |
-| `guest/scripts/` | Scripts executed inside the VM |
-| `scripts/` | Shared build and regression entry points |
+The top-level directories (`host/`, `guest/`, `scripts/`, `tests/`) are grouped by role: `host/` is what runs on the host, `guest/` what runs in or builds the VM, `scripts/` the shared entry points, `tests/` the tests.
 
 MStar mmap and Realtek RPC table readers belong to `host/helpers/`: launches use them
 to prepare firmware-derived inputs. Their analysis origins do not make them
@@ -28,27 +17,13 @@ boundary: native host executables install in `libexec`, guest executables in
 `share/beanjar/guest`. Installed runtime paths are independent of these checkout
 directories.
 
-The top-level `meson.build` sets up what the modules share (options, the firmware target and its
-facts, the host build's firmware directory, the guest's glibc ceiling and staging command, the list of what is published) and enters one
-directory per module with `subdir()`. For a webOS guest build (`meson.is_cross_build()`), it enters
-`guest/tools/ssh`, `guest/layers/soc/<chip>` after its bases (the chip's table: `hal_stock`, `gst_plugin_dir`,
-`soc_phys_base`, `gl_vendor_stubs`; and its `rootfs/`), `guest/layers/webos/src/pmlogd`,
-`guest/layers/webos/<release>` after its bases (the release's table, its `rootfs/` and files),
-`guest/layers/webos` (the webos layer of those), `guest/layers/common` (entering `hal-common` and `tvservice`; before the soc layer, whose shims link its `hal_common`, compiled with the chip's
-`soc_phys_base`), `guest/layers/soc` (the soc layer: `guest/layers/soc/src`, one directory per library the
-chip's `hal_stock` names and `video`, shared by every chip), `guest/layers/{gl,headless,rootssh,devmode,hbchannel}` (`guest/layers/gl` enters
-`guest/layers/gl/mesa`, the Mesa stack),
-`kernel` (entering `guest/kernel/modules/{lgemu,mstar-utopia,lg115x,rtk,btmtk_usb,webos_tv}`),
-`initramfs` (entering `guest/initramfs/busybox` and `guest/initramfs/src`), and the test programs `tests/{tcg,devmode,virgl,gm}`
-and `guest/layers/gl/test`. SimpleSmart instead enters `guest/layers/simplesmart`, `kernel` and
-`initramfs`; NetCast enters `guest/layers/gl/mesa`, `guest/layers/netcast45`, `kernel` and `initramfs`.
-On the host build it enters `host/viewer`, `host/helpers/kvm`, `host/helpers/media-helper`,
-`host/ui` (the GTK windows' layouts),
-`host/scripts` (the firmware cache), `host/helpers/network` (the port relay and the LAN helper) and the unit tests
-`tests/{netstub,securestore,input,viewer,manager}`. `meson/meson.build` holds the helpers: the build's scripts
-(the Python ones share `meson/common.py`: stamps written only when they change, depfiles, locks, tree hashes),
-the source trees of the wraps and, in the host build, the prebuilt programs (`vendor`, `vendor_deps`). Layer directories without a `meson.build` (normal)
-are used as they are; a `guest/layers/<name>` with one is only the source of a generated layer, and the
+The top-level `meson.build` sets up what the modules share and enters one directory per module with
+`subdir()`, differently for a webOS guest build (`meson.is_cross_build()`), SimpleSmart, NetCast and
+the host build; it is the source of truth for what is entered. `meson/meson.build` holds the
+helpers (the Python scripts share `meson/common.py`: stamps written only when they change,
+depfiles, locks, tree hashes), the source trees of the wraps and, in the host build, the prebuilt
+programs (`vendor`, `vendor_deps`). Layer directories without a `meson.build` (normal) are used as
+they are; a `guest/layers/<name>` with one is only the source of a generated layer, and the
 launcher never takes it for the layer itself.
 
 The webOS layers (see [firmware targets](firmware-targets.md)):
@@ -59,7 +34,7 @@ The webOS layers (see [firmware targets](firmware-targets.md)):
 | `guest/layers/soc/src` + `guest/layers/soc/<chip>` | `soc`, always | the HAL and DILE shims under the chip's stock sonames, the media elements under their stock names, the kernel-driver and GPU job overrides, `board.cmdline` |
 | `guest/layers/webos/<release>` | `webos`, always | the release's job overrides and fstabs (state formatter, mounts, `lginit_app`, jail nodes, securitymanager), the PmLog preload (`libpmlog-keep-all.so` from `guest/layers/webos/src/pmlogd`, afro and beehive) or devlog job (`emulator-pmlog-devlog.conf`, dreadlocks), tvservice's and tvwin's jobs and tvwin's LS2 service files |
 | `guest/layers/normal` | optional, source-only | as it is |
-| `guest/layers/{gl,headless,rootssh,devmode,hbchannel}`, `tests/regress/tcg` | optional, generated per target | `gl` takes the chip's GPU vendor names (`gl_vendor_stubs`, `gl_vendor_gl`) and whether the release needs the Wayland compat library (`wayland_server_compat`); a chip without vendor names gets no gl layer and no `tests/gl` programs; `hbchannel` is built once per HBC release of `hbchannel_versions` (`hbchannel@<version>`, published as `build/components/hbchannel/versions/<version>`), each with the release's capture of a real install of it, as `guest/layers/hbchannel/versions/<version>/releases` names it ([firmware targets](firmware-targets.md#homebrew-channel-hbchannel)) |
+| `guest/layers/{gl,headless,rootssh,devmode,hbchannel}`, `tests/regress/tcg` | optional, generated per target | `gl` takes the chip's GPU vendor names (`gl_vendor_stubs`, `gl_vendor_gl`) and whether the release needs the Wayland compat library (`wayland_server_compat`); a chip without vendor names gets no gl layer and no `build/tests/gl` programs; `hbchannel` is built once per HBC release of `hbchannel_versions` (`hbchannel@<version>`, published as `build/components/hbchannel/versions/<version>`), each with the release's capture of a real install of it, as `guest/layers/hbchannel/versions/<version>/releases` names it ([firmware targets](firmware-targets.md#homebrew-channel-hbchannel)) |
 
 guest/initramfs/rootfs/init stacks them webos over soc over common, under the optional ones.
 Legacy targets instead have their own always-used `simplesmart` or `netcast45` layer.
@@ -176,24 +151,17 @@ checkerboard (as with `--no-media`); the viewer cannot decode compressed QEMU so
 
 ## Downloads
 
-QEMU, FFmpeg and neatvnc (with aml) are not built here: they are beanjar-vendor's prebuilt
-tarballs, pinned by release tag and SHA-256 in `packaging/vendor.toml`. The host build's
-`meson/vendor.py` downloads the tarballs for its architecture into `build/vendor/download`,
-refuses one whose hash differs, unpacks each into `build/vendor` and publishes the trees as
-`build/qemu`, `build/ffmpeg`, `build/ffmpeg-helper` (the media helper's own FFmpeg) and
-`build/neatvnc` (packaging/debian/README.md, "The prebuilt programs"). The published executable is `build/qemu/bin/qemu-system-aarch64`; the launcher runs it
+QEMU, FFmpeg and neatvnc (with aml) are not built here: they are beanjar-vendor's prebuilt tarballs,
+pinned by release tag and SHA-256 in `packaging/vendor.toml` and fetched by `meson/vendor.py`
+(packaging/debian/README.md, "The prebuilt programs"). The launcher runs `build/qemu/bin/qemu-system-aarch64`
 whenever it is published, and the system QEMU otherwise (`paths.Tree.qemu`).
 
-Every source tarball is a `[wrap-file]` in `subprojects/` with its `source_hash` (sha256), and
-Meson's own wrap handling fetches it: `meson subprojects download` puts the tarball in Meson's
-package cache, `subprojects/packagecache` (or `$MESON_PACKAGE_CACHE_DIR`), checks it, unpacks it
-into `subprojects/<directory>` (one tree for every build directory), and applies the wrap's
-patches. Patches are `diff_files` of the wraps, listed in order; `subprojects/packagefiles/*` are
-links to `guest/kernel/patches` and `guest/layers/gl/patches/{mesa,wayland}`, so a new patch
-is a new file there plus a line in the wrap. The trees of packages that do not build with Meson
-(Linux, busybox, Dropbear, OpenSSH, libffi, GStreamer, usbipdcpp) get `patch_directory = source-only`, a
-`meson.build` that only marks them as unpacked for Meson (it is never configured; Meson refuses a
-subproject tree without one).
+Every source tarball is a `[wrap-file]` in `subprojects/` with its `source_hash`, fetched by Meson's
+own wrap handling (`meson subprojects download`) into one tree for every build directory. Patches
+are `diff_files` of the wraps; `subprojects/packagefiles/*` are links to `guest/kernel/patches` and
+`guest/layers/gl/patches/{mesa,wayland}`, so a new patch is a new file there plus a line in the
+wrap. The trees of packages that do not build with Meson get `patch_directory = source-only`, a
+`meson.build` that only marks them as unpacked (Meson refuses a subproject tree without one).
 
 `meson subprojects download` leaves a tree that exists alone, Meson only warns about a changed
 wrap for subprojects it configures, `meson subprojects update --reset` fails on a missing tree, and
@@ -242,17 +210,11 @@ and updated separately: the Pi builds its host and keeps the PC-built guest. Ver
 not trusted to say whether the two work together; the launcher checks what the payload actually
 has (`beanjar/guestside/compat.py`):
 
-- **Components.** At VM create and start, before LLS, disk creation, EEPROM or key
-  synchronisation, or any helper starts (`launch.py`, `create.py`), the payload must have every
-  always-used component (`soc`, `webos`, `common`, ...) of the firmware's target. An `.epk` import
-  checks once its target is known, before keys are made.
+- **Components.** At VM create and start, before any disk, key or helper work, the payload must
+  have every always-used component of the firmware's target (`compat.components`).
 - **Module parameters.** Before boot, every parameter the host passes to a guest module (boot.conf's
-  `MODULE_PARAMS_*`, `targets.module_params`: `mic=`, `cec=`, the scaler and capture settings, the
-  firmware-derived ones, `tee_huk=`) must be declared in that module's `.ko` (`parm=` or
-  `parmtype=` in its `.modinfo`, read with pyelftools). A missing one refuses the start, naming the
-  module, the parameter and the payload's `.ko`. The declared names are cached by the `.ko`'s
-  path, size and mtime (`modinfo-params.json` in the host's cache: `build/` or
-  `~/.cache/beanjar/`). Init's own `nvm_disk=` and `partinfo_disk=` are the guest's business.
+  `MODULE_PARAMS_*`) must be declared in that module's `.ko` `.modinfo` (`compat.module_params`);
+  a missing one refuses the start, naming the module, the parameter and the payload's `.ko`.
 - **Protocols.** The wire formats identify themselves (`WOSCUR1`, `WOSVID3`, the media helper's
   HELLO/ACK) and stay the guard between viewer and VM; the viewer has no version check.
 
@@ -291,7 +253,7 @@ cross file for two single-file programs.
 
 Linux 6.18.53 (`subprojects/linux.wrap`, patches in `guest/kernel/patches`), configured by
 `guest/kernel/configs/webos_virt_defconfig`: a `savedefconfig` file, so it lists only what differs from
-Kconfig's defaults (68 options set, 135 default options turned off). `meson/kbuild.sh` copies it
+Kconfig's defaults. `meson/kbuild.sh` copies it
 to `arch/arm64/configs/` of the object tree (`build/kernel/<key>/linux-obj`, shared by every target's
 build directory: [Incremental builds](../guides/build.md#incremental-builds)), where Kbuild's
 `%_defconfig` target finds it, and runs `make webos_virt_defconfig`, then `make Image`. The
@@ -319,7 +281,7 @@ copied back survives only until the defconfig changes.
 
 The patches (`guest/kernel/patches`, in the wrap's order): `0001` KEY_MAX 0x4ff (LG's input key range),
 `0002` virtio-snd's `pcm_device_base` (the PCM as hw:0,6), `0003` LG's `/sys/power/mode`, always
-"cold": every LG webOS kernel has it (LG's GPL trees, WT1H to W22H, `guest/kernel/power/main.c`, the
+"cold": every LG webOS kernel has it (LG's GPL trees, WT1H to W22H, `kernel/power/main.c`, the
 snapshot boot's "making"/"resume"/"cold"), and W19P's securitymanager checks its partitions'
 signatures at start unless it reads "cold" or "making", then powers the set off ("verificationFail")
 when bspfw, a partition the VM has not, fails. It is in the kernel because a module cannot add a
@@ -753,7 +715,7 @@ character device and not a file, because the jailer copies `/dev/gfx` into a nat
 
 ### lgib
 
-`lgib.c` is `/dev/lgib`, LG's instant-boot device (`CONFIG_LG_INSTANT_BOOT`, `guest/kernel/power/user.c`
+`lgib.c` is `/dev/lgib`, LG's instant-boot device (`CONFIG_LG_INSTANT_BOOT`, `kernel/power/user.c`
 in LG's GPL kernels for W16R to W22H): `LGIB_SUSPEND_TO_RAM` (`_IO('i',1)`, needs
 `CAP_SYS_ADMIN`) suspends to idle, LG's `pm_suspend(PM_SUSPEND_MEM)` on this kernel, and returns at
 the wake. One open at a time (`EBUSY` until it is closed), as LG's. tvpowerd's
@@ -829,7 +791,7 @@ guest RAM.
   `packaging/debian/build.py` builds the images of every shipped variant (each version of a
   versioned layer too) and of `normal` into
   beanjar-guest, so an installed host builds none; their variant trees are shipped too (the
-  launcher's checks and `beanjar layers` read them). Images no VM uses any more are removed by
+  launcher's checks and the layer versions `beanjar config show` prints read them). Images no VM uses any more are removed by
   `beanjar host prune-layer-images`: it keeps every image a VM of the library (and its development
   libraries) resolves to, a versioned layer's pinned version included, and prunes nothing while a VM
   runs or starts (`layerimage.prune`, under the cache's exclusive `.lock`; a start looks images up

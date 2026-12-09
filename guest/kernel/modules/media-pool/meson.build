@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 # media-pool.ko, the media pool's device (main.c; include/webos-media.h, "The pool"), over the
-# kernel's webos-ivshmem (patch 0018): built as lgemu.ko is (docs/dev/guides/build.md, "Kernel module
+# kernel's webos-ivshmem (patch 0018): built as lgemu.ko is (docs/dev/architecture/build-and-boot.md, "Kernel module
 # lgemu"), loaded by guest/initramfs/rootfs/init after lgemu.ko. Published as build/media-pool.ko
 # too, for a manual rmmod/insmod from /host.
 media_pool_dir = kernel_root / 'media-pool'

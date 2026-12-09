@@ -188,10 +188,31 @@ def register(cli):
             if verb == "show":
                 s.set_defaults(**shown)
             elif kind == "light":
-                s.add_argument("values", nargs="+", type=light_count, metavar="CH")
+                s.add_argument(
+                    "values",
+                    nargs="+",
+                    type=light_count,
+                    metavar="CH",
+                    help="the light level of each channel",
+                )
             elif kind == "presence":
-                s.add_argument("mm", type=presence_mm, metavar="present|absent|MM")
+                s.add_argument(
+                    "mm",
+                    type=presence_mm,
+                    metavar="present|absent|MM",
+                    help="presence, or the distance in millimetres",
+                )
             elif kind == "temperature":
-                s.add_argument("celsius", type=celsius, metavar="CELSIUS")
+                s.add_argument(
+                    "celsius",
+                    type=celsius,
+                    metavar="CELSIUS",
+                    help="the temperature in degrees Celsius",
+                )
             else:
-                s.add_argument("angle", type=rotation_angle, metavar="ANGLE")
+                s.add_argument(
+                    "angle",
+                    type=rotation_angle,
+                    metavar="ANGLE",
+                    help="the rotation angle in degrees",
+                )

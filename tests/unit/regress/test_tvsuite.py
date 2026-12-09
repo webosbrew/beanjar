@@ -2613,6 +2613,73 @@ class SmpTest(unittest.TestCase):
             status, why = tvsuite.judge_smp(head + cbs.replace("21", "22") + unit_text, media)[1:]
             self.assertEqual(status, "PASS", why)
 
+    PAUSE_RUN = (
+        "smp=abi new\n"
+        "smp=35 cb type=22 num=0 str=true\n"
+        "smp=2966 pause 1\n"
+        "smp=2967 seek 1\n"
+        "smp=2969 cb type=27 num=0 str=true\n"
+        "smp=2969 cb type=25 num=0 str=true\n"
+        "smp=6976 resume 1\n"
+        "smp=6977 cb type=26 num=0 str=true\n"
+        "smp=frames=240 fed_ms=13976 frameready=49 first=133333333 last=7933333333 backwards=1 "
+        "after_feed=3 abi=new feed_bad=0 gaveup=0\n"
+    )
+
+    def test_judge_smp_with_the_pause(self):
+        """The one run that pauses and seeks back: FRAMEREADY's one step back (the seek) and the
+        pause's seconds are no fault; the screen's frames are judged either side of the seek (the
+        picture held while paused is no freeze); a freeze outside the pause still fails."""
+        video = [dict(codec="h264", decoded=240, shown=240, mode="sw", errors=0)]
+        before = [[t, "smp", 20 + 30 * t] for t in range(3)]
+        after = [[7 + t, "smp", 40 + 40 * t] for t in range(5)] + [[13, "smp", 239]]
+        held = before + [[3, None, None]] + [[t, "smp", 30] for t in (4, 5, 6)] + after
+        check, status, why = tvsuite.judge_smp(self.PAUSE_RUN, dict(FULL, video=video, codes=held))
+        self.assertEqual((check, status), ("smp.frameready", "PASS"), why)
+        frozen = before + [[t, "smp", 30] for t in (4, 5, 6)] + [[7, "smp", 70], [8, "smp", 70]]
+        frozen += [[9, "smp", 70], [10, "smp", 100], [13, "smp", 239]]
+        status, why = tvsuite.judge_smp(self.PAUSE_RUN, dict(FULL, video=video, codes=frozen))[1:]
+        self.assertEqual(status, "FAIL")
+        self.assertIn("froze at frame 70", why)
+        # a second step back in FRAMEREADY is a fault
+        status, why = tvsuite.judge_smp(
+            self.PAUSE_RUN.replace("backwards=1", "backwards=2"),
+            dict(FULL, video=video, codes=held),
+        )[1:]
+        self.assertIn("FRAMEREADY went back 1 times", why)
+
+    def test_judge_pause(self):
+        """The pause in the one run (W18R's, 2026-12-08): PAUSED after Pause, PLAYING after Play, and the
+        seek's frame on screen through the pause; black while paused (the host's codec kept the
+        prerolled frame) fails, as does a missing PAUSED, and no Pause or Seek in the library is a
+        SKIP."""
+        before = [[t, "smp", 20 + 30 * t] for t in range(3)]
+        after = [[7 + t, "smp", 40 + 40 * t] for t in range(5)] + [[13, "smp", 239]]
+        held = before + [[3, None, None]] + [[t, "smp", 30] for t in (4, 5, 6)] + after
+        check, status, why = tvsuite.judge_smp_pause(self.PAUSE_RUN, dict(FULL, codes=held))
+        self.assertEqual((check, status), ("smp.pause", "PASS"), why)
+        self.assertIn("callbacks 27,25,26", why)
+        self.assertIn("frame 30 held in 3 captures", why)
+        black = before + [[t, None, None] for t in (3, 4, 5, 6)] + after
+        status, why = tvsuite.judge_smp_pause(self.PAUSE_RUN, dict(FULL, codes=black))[1:]
+        self.assertEqual(status, "FAIL")
+        self.assertIn("the seek's picture (frame 30) in 0 captures while paused", why)
+        status, why = tvsuite.judge_smp_pause(
+            self.PAUSE_RUN.replace("type=27", "type=9"), dict(FULL, codes=held)
+        )[1:]
+        self.assertEqual(status, "FAIL")
+        self.assertIn("no PAUSED callback", why)
+        status, why = tvsuite.judge_smp_pause(
+            self.PAUSE_RUN.replace("seek 1", "seek 0"), dict(FULL, codes=held)
+        )[1:]
+        self.assertIn("Seek answered false", why)
+        stopped = before + [[t, "smp", 30] for t in (4, 5, 6)]
+        why = tvsuite.judge_smp_pause(self.PAUSE_RUN, dict(FULL, codes=stopped))[2]
+        self.assertIn("showed up to frame 80 of 240", why)
+        self.assertEqual(
+            tvsuite.judge_smp_pause("smp=no Pause or Seek\n", {})[:2], ("smp.pause", "SKIP")
+        )
+
     def test_missing_symbol_fails_where_the_api_is(self):
         """Run (the row says present), the app's own "no symbol" is a FAIL."""
         check, status, why = tvsuite.judge_smp("smp=no symbol _ZN17StarfishMediaAPIsC1EPKc\n", {})

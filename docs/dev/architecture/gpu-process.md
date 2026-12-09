@@ -176,8 +176,7 @@ fixes the first two, the display socket after a stop or a reset; the third stays
   `backend_blocked` flag), so the updates cannot be sent together either. The backend has no
   option against it. In a guest, only the kernel's fbdev emulation puts one resource on both
   outputs, and only when the last DRM file closes. That happens at shutdown and at a restart,
-  and with the cold restart the next boot has a new backend anyway. See "Two outputs (queue, and
-  spacebuns until 2026-11-23)" below. So `auto` does not leave two-output guests out.
+  and with the cold restart the next boot has a new backend anyway. See "Outputs" below. So `auto` does not leave two-output guests out.
 - What pauses or resets a VM in beanjar (audited 2026-11-07): webOS's own restart, above, is a
   normal workflow, and a cold start now; no pause is. The `stop` and `cont` targets are the IR
   relay's in standby (2026-11-26) and the media pool's guest test (`guest/kernel/modules/media-pool/tests/run-tests.py`,
@@ -260,56 +259,18 @@ measured.
    vhost-user-gpu. To trigger the abort in a running guest, stop `surface-manager-daemon` and then
    `webapp-mgr`, the last process with a DRM file open.
 
-### Two outputs (queue until 2026-12-08, spacebuns until 2026-11-23)
+### Outputs
 
-Spacebuns has one output since 2026-11-23, as a set: one scanout whose connector is a TV
-connector with an overlay plane (guest kernel patches 0020 and 0028, the words in the gl layer's
-`native-tv-rootfs`). LG's drm-backend copies that connector into a second head, TV-2, and puts the
-768x2160 popup output on the overlay plane, as it does on a set's lg1kdrm (one CRTC with a
-primary, an overlay and a cursor plane). That output is what gives LSMW's popup window its
-controllers; without it the compositor faulted in `getFocusedWindowInfo`, which is why a second
-scanout was added before (docs/research/graphics/compositors.md, "Spacebuns outputs on a set").
-The fbdev abort below needs two CRTCs, so it no longer happens on spacebuns. Queue has the same since 2026-12-08: its Weston 10 has the same drm-backend, and the gl layer's
-kernel words (`queue-tv-rootfs`) give it the TV connector and the overlay plane; no target has two
-scanouts now.
-
-What follows was measured on rk-1 on 2026-11-07, with spacebuns' two scanouts then (queue's were the same). The backend
-was a scratch build with log lines in `virgl_cmd_set_scanout` and `virgl_cmd_resource_flush`.
-
-- Why two outputs then: spacebuns' stock Weston configuration (`product.env`, configd) has two
-  displays, the 1920x1080 TV and a 768x2160 popup. With one output and no overlay plane its
-  compositor faulted on the second window's missing controllers. Queue's setup is the same and
-  keeps its second scanout.
-- What shares the resource: our guest kernel's fbdev emulation (`CONFIG_DRM_FBDEV_EMULATION`,
-  guest/kernel/configs/webos_virt_defconfig). At boot, before the compositor runs, it creates
-  `fb0` as one 1920x2160 buffer covering both modes (`/sys/class/graphics/fb0/virtual_size`;
-  resource 2 in the backend). While any process has a DRM file open, it stays off the screen.
-  When the last one closes, the kernel restores fbdev's mode, and fbdev, as always in DRM, scans
-  one framebuffer out on every CRTC: `set_scanout 0 res=2`, then `set_scanout 1 res=2`, and that
-  plane's flush of resource 2 aborts the backend. Neither LG's compositor nor our Weston settings
-  mirror anything. While the compositor runs, both scanouts show its own buffers. Stopping the
-  compositor alone disables both scanouts and nothing more, because WebAppMgr still holds the
-  render node. In normal use, the last close comes only at shutdown or a restart.
-- So spacebuns' black screen on a fresh VM was its first-boot restart, the restart limit above.
-  The two-output abort happens in that same shutdown. With the cold restart the abort is harmless:
-  the old backend dies with the old QEMU, and the next boot gets a new one. The only guest-side lever would be to turn
-  off fbdev emulation for the target (`drm_kms_helper.fbdev_emulation=0`). That removes the
-  `/dev/fb0` that LG's eplmanager, captureservice and pqcontroller open, and it would not bring
-  the display back after a restart. It is not done.
-- An abort during the guest's shutdown does not cut the shutdown short. With `beanjar stop`
-  (webOS's power-off), the backend aborted in the shutdown, and the guest still synced and
-  remounted read-only, reached `reboot: Power down`, and QEMU exited 5 s after the call, as
-  with virtio-gpu-gl. With webOS's restart (`reboot -f` in webOS, which `webos-start` turns
-  into a reset), it aborted when webOS's processes ended, the guest reached
-  `reboot: Restarting system`, and QEMU ran on into the next boot (without a GPU: `[drm] KMS
-  disabled`, the restart limit). The first-boot restart behaves the same way. The guest only
-  queues commands that nothing reads any more and does not wait on them.
-- A backend fix, sized and not applied, if one is ever taken with the restart fix, would update one scanout at a time:
-  keep the flush's resource, rectangle and next scanout in `VuGpu`, and send the next update from
-  `source_wait_cb` after QEMU's answer before resuming the queue (about 25 lines in `virgl.c`,
-  `vhost-user-gpu.c` and `vugpu.h`). The backend also leaves `scanout[].resource_id` set when the
-  resource is unreferenced. A guest that reuses that id for another output's buffer would hit the
-  same assertion. That was not seen here: no unreference of a resource still on a scanout.
+No target has two scanouts now. Spacebuns (since 2026-11-23) and queue (since 2026-12-08) have one
+scanout whose connector is a TV connector with an overlay plane (guest kernel patches 0020 and
+0028, the words in the gl layer's `native-tv-rootfs` and `queue-tv-rootfs`). LG's drm-backend copies
+that connector into a second head, TV-2, and puts the 768x2160 popup output on the overlay plane,
+as it does on a set's lg1kdrm. That output is what gives LSMW's popup window its controllers;
+without it the compositor faulted in `getFocusedWindowInfo`
+([compositors](../../research/graphics/compositors.md), "Spacebuns outputs on a set"). The abort
+below needs one resource on two CRTCs, which only the kernel's fbdev emulation does, when the last
+DRM file closes, so it no longer happens; the 2026-11-07 investigation of it is in
+[spacebuns fresh state restarts](../../research/spacebuns-fresh-state-restarts.md#two-scanouts-and-the-fbdev-abort-2026-11-07).
 
 ## Measured (2026-11-07)
 

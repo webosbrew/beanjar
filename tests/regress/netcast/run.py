@@ -44,7 +44,7 @@ PLATFORMS = {
     "NetCast": {"gal": b"[libgal] Init", "key": "0x7c"},
     "SimpleSmart": {"gal": b"[halgal] Init", "key": "0x7c"},
 }
-# What each host is expected to show (measured; tests/regress/netcast/README.md):
+# What each host is expected to show (measured; docs/research/netcast-platforms.md):
 # - KVM (the Pi): NetCast 4.5's populated FX HOME, about 0.59 non-black and 6000 to 7000 colours
 #   (the accepted captures of docs/research/netcast45-bringup.md); RIGHT moves its focus.
 # - TCG (an x86 PC): FX HOME's grey tile skeleton, 0.56 and about 100 colours, with no text or

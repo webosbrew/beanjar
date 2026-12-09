@@ -301,7 +301,14 @@ def config_verbs(cli, g, func, what, usage_name, keys_help="", epilog=None, vm=F
         if vm:
             cli.vm_name(s)
         if nargs:
-            s.add_argument("items", nargs=nargs, metavar=metavar)
+            s.add_argument(
+                "items",
+                nargs=nargs,
+                metavar=metavar,
+                help="the settings to change as KEY=VALUE"
+                if verb == "set"
+                else "the keys to reset",
+            )
         else:
             s.set_defaults(items=[])
         if usage_name == "host config":
@@ -401,7 +408,7 @@ def register_config(cli):
         cmd_host_remove,
         usage="beanjar host remove NAME [--json]",
     )
-    s.add_argument("host_name", metavar="NAME")
+    s.add_argument("host_name", metavar="NAME", help="the remote host's name")
     s.set_defaults(library_needed=False)
     s = command(
         g,
@@ -411,7 +418,7 @@ def register_config(cli):
         cmd_host_show,
         usage="beanjar host show NAME [--json]",
     )
-    s.add_argument("host_name", metavar="NAME")
+    s.add_argument("host_name", metavar="NAME", help="the remote host's name")
     s.set_defaults(library_needed=False)
     s = command(g, "list", "the remote hosts: name and URI", cmd_host_list)
     s.set_defaults(library_needed=False)

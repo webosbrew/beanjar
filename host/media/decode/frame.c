@@ -452,12 +452,30 @@ void return_picture(struct stream *s, AVFrame *f, uint32_t input, int last)
         free(m);
 }
 
-static void push_frame(struct stream *s, AVFrame *f, unsigned gen)
+/* pts not to be shown: a frame before the segment (DECODE_ONLY) */
+static void skip_pts(struct stream *s, int64_t pts)
 {
-    int64_t pts = f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : f->pts;
+    s->decode_only[s->decode_only_w++ % DECODE_ONLY_RING] = pts;
+    if (s->decode_only_n < DECODE_ONLY_RING)
+        s->decode_only_n++;
+}
+static int skipped(const struct stream *s, int64_t pts)
+{
     for (unsigned i = 0; i < s->decode_only_n && pts != AV_NOPTS_VALUE; i++)
         if (s->decode_only[i] == pts)
-            return; /* before the segment: reference only */
+            return 1;
+    return 0;
+}
+static int64_t frame_pts(const AVFrame *f)
+{
+    return f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : f->pts;
+}
+
+static void push_frame(struct stream *s, AVFrame *f, unsigned gen)
+{
+    int64_t pts = frame_pts(f);
+    if (skipped(s, pts))
+        return; /* before the segment: reference only */
     AVFrame *out = av_frame_clone(f);
     if (!out)
         return;
@@ -640,6 +658,14 @@ static void receive(struct stream *s, AVFrame *f, unsigned gen)
             return;
         }
         int64_t pts = f->best_effort_timestamp;
+        if (s->ctx->codec_type == AVMEDIA_TYPE_VIDEO) {
+            if (s->redrained) { /* given before the packets were decoded again (preroll) */
+                s->redrained--;
+                av_frame_unref(f);
+                continue;
+            }
+            s->gen_outputs++;
+        }
         if (s->replay_until != NONE && pts != AV_NOPTS_VALUE) {
             if (pts <= s->replay_until) { /* given by the hardware before the fallback */
                 av_frame_unref(f);
@@ -656,9 +682,10 @@ static void receive(struct stream *s, AVFrame *f, unsigned gen)
         if (gen == s->generation)
             s->decoded++;
         pthread_mutex_unlock(&s->lock);
-        if (s->ctx->codec_type == AVMEDIA_TYPE_VIDEO)
+        if (s->ctx->codec_type == AVMEDIA_TYPE_VIDEO) {
+            s->gen_pictures += !skipped(s, frame_pts(f));
             push_frame(s, f, gen);
-        else
+        } else
             push_audio(s, f, gen);
         av_frame_unref(f);
     }
@@ -673,17 +700,85 @@ static void to_software(struct stream *s, AVPacket *pkt, AVFrame *f, unsigned ge
          s->hw_fallback ? "not available for this stream" : "fails", s->nreplay + 1);
     s->hw_banned = 1;
     int64_t last = s->hw_last_pts;
+    int off = s->pre_off;
     software_codec(s);
     s->replay_until = last;
+    s->pre_off = 1; /* kept for the preroll already */
     for (unsigned i = 0; i < s->nreplay && s->ctx; i++)
         decode_packet(s, s->replay[i], f, gen);
     if (s->ctx)
         decode_packet(s, pkt, f, gen);
+    s->pre_off = off;
     drop_replay(s);
+}
+
+void drop_pre(struct stream *s)
+{
+    for (unsigned i = 0; i < s->npre; i++)
+        av_packet_free(&s->pre[i]);
+    s->npre = s->pre_drained = 0;
+    s->pre_bytes = 0;
+}
+
+/* A video generation's packets until its first picture (a session's start, a flush), kept for
+ * preroll below: once one has come out, or too many to decode again, none. */
+static void keep_pre(struct stream *s, const AVPacket *pkt)
+{
+    if (s->pre_off || s->dec_ret || !pkt || s->ctx->codec_type != AVMEDIA_TYPE_VIDEO)
+        return;
+    if (s->gen_pictures || s->npre == PREROLL_PACKETS ||
+        s->pre_bytes + (size_t)pkt->size > PREROLL_BYTES) {
+        drop_pre(s);
+        s->pre_off = 1; /* until the next generation */
+        return;
+    }
+    AVPacket *copy = av_packet_alloc();
+    if (copy && av_packet_ref(copy, pkt) >= 0) {
+        s->pre[s->npre++] = copy;
+        s->pre_bytes += (size_t)pkt->size;
+    } else
+        av_packet_free(&copy);
+}
+
+/* With s->lock held: a paused video generation that has had packets but given no picture, and
+ * has had none since its last drain. A paused pipeline's sink prerolls one frame and takes
+ * nothing more until it plays (essink.c, es_sink_preroll), and that frame is to be shown at
+ * once, as a TV's video plane shows the frame its decoder prerolled; but a codec holds pictures
+ * back (frame threads, B-frame reordering), so the frame stays inside it and the window stays
+ * black: after a seek while paused until playing again. */
+static int preroll_due(struct stream *s)
+{
+    return s->ctx && s->ctx->codec_type == AVMEDIA_TYPE_VIDEO && !s->dec_ret && s->open &&
+           s->have_state && !s->state.playing && s->dec_generation == s->generation &&
+           !s->gen_pictures && s->npre > s->pre_drained;
+}
+
+/* The codec's held pictures out (the prerolled one shown at once: need_first), then the codec
+ * flushed and the generation's packets given to it again, so that what comes next decodes
+ * against the same references; the same packets give the same pictures in the same order, and
+ * as many as the generation gave before are not shown twice (receive, redrained). */
+static void preroll(struct stream *s, AVFrame *f)
+{
+    unsigned gen = s->dec_generation, before = s->gen_pictures;
+    avcodec_send_packet(s->ctx, NULL);
+    receive(s, f, gen);
+    avcodec_flush_buffers(s->ctx);
+    s->redrained = s->gen_outputs; /* every picture so far comes again first */
+    int off = s->pre_off;
+    s->pre_off = 1;
+    for (unsigned i = 0; i < s->npre && s->ctx; i++)
+        decode_packet(s, s->pre[i], f, gen);
+    s->pre_off = off;
+    elog(s->index, "media %d: paused: %u prerolled picture(s) out of the codec (%u packets again)",
+         s->index, s->gen_pictures - before, s->npre);
+    s->pre_drained = s->npre;
+    if (s->gen_pictures)
+        drop_pre(s);
 }
 
 void decode_packet(struct stream *s, AVPacket *pkt, AVFrame *f, unsigned gen)
 {
+    keep_pre(s, pkt);
     int r = avcodec_send_packet(s->ctx, pkt);
     if (r == AVERROR(EAGAIN)) {
         receive(s, f, gen);
@@ -722,6 +817,7 @@ static void end_session(struct stream *s, unsigned session)
 {
     int had = s->ctx || s->caps;
     close_codec(s);
+    drop_pre(s);
     free(s->caps);
     s->caps = NULL;
     s->hw_banned = 0;
@@ -737,9 +833,22 @@ void *decoder_thread(void *arg)
     AVFrame *f = av_frame_alloc();
     for (;;) {
         pthread_mutex_lock(&s->lock);
+        int64_t idle = mono_ns() + PREROLL_IDLE_NS;
         while (!s->head && !s->m->quit &&
-               !(!s->open && s->dec_session != s->session && (s->ctx || s->caps)))
-            pthread_cond_wait(&s->cond, &s->lock);
+               !(!s->open && s->dec_session != s->session && (s->ctx || s->caps))) {
+            if (!preroll_due(s)) {
+                pthread_cond_wait(&s->cond, &s->lock);
+                continue;
+            }
+            if (mono_ns() < idle) { /* playing again soon (a seek while playing) needs none */
+                struct timespec ts = {idle / 1000000000, idle % 1000000000};
+                pthread_cond_timedwait(&s->cond, &s->lock, &ts);
+                continue;
+            }
+            pthread_mutex_unlock(&s->lock);
+            preroll(s, f);
+            pthread_mutex_lock(&s->lock);
+        }
         if (s->m->quit) {
             pthread_mutex_unlock(&s->lock);
             break;
@@ -768,7 +877,10 @@ void *decoder_thread(void *arg)
             s->hw_last_pts = s->replay_until = NONE;
             if (s->swr)
                 swr_free(&s->swr);
-            s->decode_only_n = 0;
+            s->decode_only_n = s->decode_only_w = 0;
+            drop_pre(s);
+            s->gen_pictures = s->gen_outputs = s->redrained = 0;
+            s->pre_off = 0;
             s->next_apts = NONE;
             s->dec_generation = gen;
         }
@@ -807,9 +919,7 @@ void *decoder_thread(void *arg)
             if (it->flags & WEBOS_MEDIA_KEYFRAME)
                 pkt->flags |= AV_PKT_FLAG_KEY;
             if ((it->flags & WEBOS_MEDIA_DECODE_ONLY) && it->pts != NONE)
-                s->decode_only[s->decode_only_n++ % DECODE_ONLY_RING] = it->pts;
-            if (s->decode_only_n > DECODE_ONLY_RING)
-                s->decode_only_n = DECODE_ONLY_RING;
+                skip_pts(s, it->pts);
             int64_t t0 = mono_ns(), w0 = s->wait_ns;
             if (s->parser) {
                 /* NAL-aligned byte-stream: the parser assembles access units, with the

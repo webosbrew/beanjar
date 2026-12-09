@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 # lg115x.ko, LG's own kernel drivers (the LG115x kdrivers) for KADP on H13, M14 and M16P:
-# built as lgemu.ko is (docs/dev/guides/build.md, "Kernel module
+# built as lgemu.ko is (docs/dev/architecture/build-and-boot.md, "Kernel module
 # lgemu"), carried in the initramfs, and loaded by /init when boot.conf's SOC_MODULES names it (the
 # chip table, guest/targets/soc/). Published as build/lg115x.ko too.
 lg115x_dir = kernel_root / 'lg115x'

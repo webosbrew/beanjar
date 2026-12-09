@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* What the SoC vendors' driver modules (lg115x.ko, mstar-utopia.ko, rtk.ko) share, in lgemu.ko
  * (drv.c): each of them emulates a vendor's kernel drivers for the vendor's userland, and they do
- * it with the same few mechanisms. docs/dev/guides/build.md, "Kernel module lgemu".
+ * it with the same few mechanisms. docs/dev/architecture/build-and-boot.md, "Kernel module lgemu".
  *
  * - A page store: zeroed pages by address (a physical or bus address), allocated as they are
  *   first touched and shared by every mapping of the same address.

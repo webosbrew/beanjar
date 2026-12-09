@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The initramfs's static arm64 busybox (subprojects/busybox.wrap), configured by
 # configs/webos_initramfs.config: the applets guest/initramfs/rootfs/, its scripts and the tests typed on its
-# console use, everything else off (docs/dev/guides/build.md, "Initramfs busybox"). Built by its own Kbuild
+# console use, everything else off (docs/dev/architecture/build-and-boot.md, "Initramfs busybox"). Built by its own Kbuild
 # with CROSS_COMPILE from the arm64_cross_compile option (meson/kbuild.sh).
 # It depends on nothing of the target: it is built once, in <shared_dir>/busybox/<key> (meson/shared.py;
 # the key: the compiler prefix and the source tree), and each target's build copies it; a changed

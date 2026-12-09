@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * portpair.ko: the guest's virtio-serial ports without QEMU, on a bare-metal board
- * (docs/research/boot-to-webos.md, "Video"). Each port named by the module parameter ports= is a
- * pair of character devices joined by two byte rings:
+ * (docs/research/boot-to-webos.md, "ROCK Pi 4A: video and sound"). Each port named by the module
+ * parameter ports= is a pair of character devices joined by two byte rings:
  *
  *   /dev/lg/<name>        the guest's end, mode 0666: what webOS's processes open where a VM has
  *                         the virtio port (the media sinks' /dev/lg/webos.media.<n>, the scaler

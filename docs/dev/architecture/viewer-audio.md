@@ -24,17 +24,14 @@ decision the guest kernel scaled the card's PCM (a virtio-sound patch, since dro
 recordings and the viewer all got the attenuated samples, a muted TV's as zeros, and the host
 could neither undo it nor offer a volume of its own.
 
-The guest only reports the value: the firmware's stand-ins (lg115x.ko, mstar-utopia.ko, rtk.ko,
-mtk.ko, the card's LG control elements) pass the master (OSD) level and the speaker mute to
-lgemu.ko's `snd.c`, which gives them on `/dev/lgemu-sound` as a line at each change,
-`level=0x7300 mute=0 gain=16422` (the level's gain in Q16, 0 when muted or at level 0). The
-initramfs's `virtio-sound` pump copies it to the `webos.sound` port, and QEMU writes it to
-`sound-status` beside `qemu.pid`. The core (`core/sound-status.c`) reads the file's last whole
-line every 100 ms, beside the bus socket by default or `--sound-status PATH`; a missing or empty
-file is unity, as the guest is before the firmware sets a volume. Each player applies it to both
-inputs in one place each: the guest's Writes as they arrive (`core/audio.c`, before the SDL
-queue, `--audio-wav` and beanjar-vnc's mix, ramped over one Write) and the final media mix
-(`core/media.c`, ramped over one mixing block), in one of two modes, the VM's config `tv_volume`:
+The guest only reports the value: the firmware's stand-ins pass the master (OSD) level and the
+speaker mute to lgemu.ko's `snd.c`, which gives them on `/dev/lgemu-sound` as a line at each change
+(`level=0x7300 mute=0 gain=16422`, the gain in Q16, 0 when muted or at level 0). The initramfs's
+`virtio-sound` pump copies it to the `webos.sound` port, QEMU writes it to `sound-status`, and the
+core (`core/sound-status.c`) reads it every 100 ms; a missing or empty file is unity, as the guest
+is before the firmware sets a volume. Each player applies it to both inputs in one place each (the
+guest's Writes in `core/audio.c`, the final media mix in `core/media.c`), in one of two modes, the
+VM's config `tv_volume`:
 
 - `follow` (the default): the TV's level and mute scale the output, so the TV's volume and the
   computer's multiply, as on a set connected to speakers;
@@ -42,17 +39,12 @@ queue, `--audio-wav` and beanjar-vnc's mix, ramped over one Write) and the final
   TV's speaker mute still mutes: it is an explicit user action; only the level is ignored, a level
   of 0 included.
 
-`tv_volume` is kept in `vm.toml` as `[audio] tv_volume`, beside the audio backend, and changes
-whether the VM runs or not (`beanjar config set NAME tv_volume=ignore`, `config unset NAME
-tv_volume`): the players read it, not the launch. The launch writes it to `run/tv-volume`, and a
-change while the VM runs writes it there again; the core looks at that file with `sound-status`,
-so the GTK viewer, the headless viewer and beanjar-vnc (and through it the web viewer and a
-viewer of a VM on another host) follow a change within 100 ms, without a restart and without a
-gap in the sound. The GTK viewer's Sound popover has the switch (**Follow the TV's volume**): it
-sets its own core at once (`wv_tv_volume`), then the config. A viewer's `--tv-volume
-follow|ignore` fixes the mode whatever the file says. The viewer's own virtual AMP
-(`--media-volume`, `--media-mute`) multiplies on top of the media mix. A viewer whose bus address
-is not a unix socket in the run directory, with no `--sound-status`, plays at unity. Which
+`tv_volume` changes whether the VM runs or not (`beanjar config set NAME tv_volume=ignore`): the
+players read it, not the launch. The launch writes it to `run/tv-volume`, and a change while the VM
+runs writes it there again, so every player (and through beanjar-vnc the web viewer and a viewer of
+a VM on another host) follows a change within 100 ms, without a restart and without a gap in the
+sound. A viewer's `--tv-volume follow|ignore` fixes the mode whatever the file says. The viewer's
+own virtual AMP (`--media-volume`, `--media-mute`) multiplies on top of the media mix. Which
 firmware lines report a volume at all is listed in
 [viewer audio research](../../research/viewer-audio.md#implemented-the-volume-after-the-pcm-2026-10-04).
 
@@ -80,33 +72,18 @@ separate inputs, so a successful test of one does not establish the other.
 
 ## Listener ownership
 
-`core/audio.c` owns the guest AudioOutListener on a dedicated thread and GMainContext.
-It initiates the asynchronous RegisterOutListener call there, authenticates the returned
-peer there, and registers the method vtable on that context before starting message
-processing. Guest Writes therefore keep arriving while the display's default context
-composes or reads back a frame. `pcm-out.c` keeps its separate 10 ms mixing clock and
-locked guest FIFO; this change does not alter its buffer sizes or the wire formats.
+`core/audio.c` owns the guest AudioOutListener on a dedicated thread and GMainContext, so guest
+Writes keep arriving while the display's default context composes or reads back a frame. Registration,
+peer authentication, the method vtable, SDL queue handling and its underrun poll all live on that
+thread, and Init, Write, SetVolume, SetEnabled and Fini stay ordered on one context. Optional WAV
+capture stays synchronous on its owner thread: slow recording storage can delay that listener, and
+there is no unbounded recording queue.
 
-Init, Write, SetVolume, SetEnabled and Fini remain ordered on one listener context.
-The tap and its data are installed before the thread starts. SDL device/queue handling
-and its underrun poll also belong to that thread, with the shared SDL lifecycle guard
-still coordinating with media audio. Optional WAV capture stays synchronous on its
-owner thread; slow recording storage can still delay that listener and is not a new
-unbounded recording queue.
-
-Shutdown first cancels async registration and the peer authentication's blocking I/O.
-A source attached explicitly to the worker context requests its stop; pending
-registration must finish before that loop exits. The worker unregisters the object,
-closes the peer and finalizes WAV/SDL state. The caller joins it before releasing its
-context or freeing the tap's PCM sink. A viewer that closes immediately after starting
-therefore has no callback left referring to freed viewer state.
-
-`check-audio-context` runs against fake QEMU without ever dispatching the default main
-context, checks Writes and their maximum gap, then exercises immediate teardown and
-cancellation against a peer that never answers authentication and a manager that never
-replies to registration. The VNC tests continue
-to check unchanged WAV/PCM/Opus delivery; the GTK and SDL tests cover the shared
-desktop lifecycle.
+Shutdown cancels the asynchronous registration and the peer authentication's blocking I/O, and the
+caller joins the worker before releasing its context or freeing the tap's PCM sink, so a viewer
+that closes immediately after starting has no callback left referring to freed viewer state.
+`check-audio-context` tests this against a fake QEMU whose peer never answers authentication and a
+manager that never replies to registration.
 
 ## Over VNC and in a browser
 

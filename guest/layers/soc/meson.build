@@ -4,7 +4,7 @@
 # the LG userland on the build's SoC. One source
 # tree per shim for every chip (src/), compiled with the chip's table (guest/layers/soc/<chip>/meson.build:
 # hal_stock, gst_plugin_dir), plus the chip's own files (soc_layer_trees: guest/layers/soc/<chip>/rootfs,
-# after its base's where it names one, docs/dev/guides/build.md "Layer bases").
+# after its base's where it names one, docs/dev/architecture/build-and-boot.md "Layer bases").
 #
 # The shims of LG's HAL and DILE libraries are system libraries, loaded by every process that links
 # the stock one (tvservice, tvwin, gm, libgm's and libim's clients, libsecretagent's); what is

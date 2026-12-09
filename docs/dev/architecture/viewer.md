@@ -1,10 +1,8 @@
 # the viewer as a GTK 4 application
 
-Design from 2026-09-28. The desktop viewer (`host/viewer`) moves from an SDL2 window to a GTK 4
-window. The guest picture is drawn in a `GtkGLArea`, and the chrome is made of real GTK widgets:
-the status bar, the remote (in a window of its own) and the menu. The headless path used by the
-tests stays a small C program without GTK. It replaces the earlier SDL chrome; the stats sources, launcher changes and UX rules below are
-the specification implemented here.
+The desktop viewer (`host/viewer`) is a GTK 4 window. The guest picture is drawn in a `GtkGLArea`,
+and the chrome is made of real GTK widgets: the status bar, the remote (in a window of its own)
+and the menu. The headless path used by the tests is a small C program without GTK.
 
 ## Decision: Python (PyGObject) for the UI, and a C core as a shared library
 
@@ -62,20 +60,12 @@ the chrome would be about three times as much code. Rust and C++ would mean rewr
 
 ## Versions and backends
 
-| | x86 PC (Debian 13 since 2026-09-28, WSLg) | Pi 5 (Debian 13) |
-|---|---|---|
-| GTK | 4.18.6 (4.8.3 on Debian 12 before); `gir1.2-gtk-4.0`, `python3-gi` installed | 4.18.6; `gir1.2-gtk-4.0` installed by 2026-09-28 (no `-dev`, none needed) |
-| PyGObject | 3.50 (3.42 before) | 3.50 (`python3-gi` installed) |
-| libadwaita | 1.7.6, `gir1.2-adw-1` | 1.7.6, `gir1.2-adw-1` |
-| Session | WSLg: Wayland (`WAYLAND_DISPLAY=wayland-0`) and X11 `:0` | none (tty; headless use only) |
+GTK 4.18, PyGObject 3.50 and libadwaita 1.7 on Debian 13 (the PC and the Pi); the headless path needs none of them.
 
 - **GL.** GTK uses EGL on Wayland. On X11, GTK 4.8 used **GLX** unless `GDK_DEBUG=gl-egl`
   (measured: under Xvfb with `GDK_BACKEND=x11` the area's context was not EGL), so the launcher
-  set that flag for GTK older than 4.12. GTK 4.18 uses EGL on X11 by itself, and the flag is gone
-  (2026-09-28, without it: EGL on Xvfb on both machines, and on the Pi 148 dma-buf imports in 15 s
-  from the KVM VM, V3D). The area asks for GLES (`set_allowed_apis(GLES)`, GTK 4.12), so the
-  core's GLES 2 shaders and client-side vertex arrays are valid unchanged. On WSL, Mesa 25
-  (Debian 13) picks llvmpipe unless `GALLIUM_DRIVER=d3d12`, which the launcher sets when there is
+  set that flag for GTK older than 4.12. GTK 4.18 uses EGL on X11 by itself, and the flag is gone. The area asks for GLES (`set_allowed_apis(GLES)`, GTK 4.12), so the
+  core's GLES 2 shaders and client-side vertex arrays are valid unchanged. On WSL, Mesa 25 picks llvmpipe unless `GALLIUM_DRIVER=d3d12`, which the launcher sets when there is
   `/dev/dxg` and no `/dev/dri` (measured: `D3D12 (Intel(R) UHD Graphics 770)` with it; the
   llvmpipe viewer took 59 % of a core). On a GLX context anyway,
   `eglGetCurrentDisplay()` is `EGL_NO_DISPLAY`: the core says so, a dmabuf scanout ends the
@@ -194,98 +184,44 @@ viewer-headless (C, SDL offscreen): core/headless.c (+ SDL scancode names for --
 
 ### The C core API (`core.h`)
 
-- **Setup.** `wv_new`, `wv_option(name, value)` takes the CLI names: `size`, `straight-alpha`,
-  `cursor-socket`, `video-socket`, `capture-socket`, `media-socket`, `no-media`, `hwdec`, `media-wav`,
-  `media-latency`, `media-volume` (0 to 2, 1.0 standard), `media-mute`, `sound-status`,
-  `tv-volume` (follow or ignore, [the TV's volume](viewer-audio.md#the-tvs-volume-the-player-is-the-amplifier)),
-  `no-audio`, `audio-wav`, `sdl-audio`, `headless`, `osd-alpha`, `no-osd`, `no-cursor`, `no-ir`,
-  `output-hz`
-  ([Output rate](#output-rate)).
-  `wv_callbacks(make_current, redraw, quit, data)`. `wv_start()` needs the GL context current. It
-  creates the GL objects, connects the display, and opens the cursor, video, media and audio
-  sources. `wv_attach()` adds the 4 ms poll source to the default main context, for GTK.
-  `wv_poll()` is one poll step, for the headless loop. `wv_attach()` also owns `org.beanjar.Display1` on the VM's bus, see
-  [Screenshots from a script](#screenshots-from-a-script).
-- **Drawing.** `wv_render(w, h)` draws into the bound framebuffer. `wv_view(lw, lh)` gives the
-  logical size of the area, for input. `wv_picture(&x, &y, &w, &h)` returns the letterboxed picture
-  in logical pixels. `wv_screenshot(path, w, h)` renders offscreen at w×h, so screenshots are
-  guest-only by construction. With `--osd-alpha` it also writes the `.osd.pam`.
-  `wv_frame(pixels, w, h)` composes the same scene offscreen into a caller's RGBA buffer, top row
-  first, and counts as the render the `redraw` callback asked for, which is the core's "frame
-  changed" signal. [beanjar-vnc](vnc.md) is built on these two.
-- **LG's cursor for a front end that draws it itself** (`WV_ABI` 5). With `no-cursor` the scene is
-  drawn without LG's cursor, and neither the pointer nor libim moving the cursor marks it changed;
-  a change of the cursor's picture, hotspot, visibility or scale still does (the guest's capture
-  keeps the cursor). `wv_cursor(rgba, &w, &h, &hot_x, &hot_y, &view_w, &view_h)` returns 0 while
-  it is hidden, else a serial that changes with those; with a buffer it also copies the picture
-  (straight-alpha RGBA) and gives the size it covers in the view, scaled like the TV picture.
-  [beanjar-vnc](vnc.md#the-cursor) sends it as the clients' cursor. The GTK viewer does not use it.
-- **Standby** (`WV_ABI` 7). `wv_standby(on)` says the TV's panel is off. While it is on the
-  core skips LG's cursor in every render and `wv_cursor` returns 0: the guest never sends a hide
-  (s2idle freezes it; in Active Standby it keeps running and still does not). After the wake the
-  cursor is what the guest last sent. The counter `standby` reads it back. The GTK pane sets it
-  from `stats.panel_off()`: QMP's `standby` chardev open (the SoC suspended) or `micom-status`
-  `power=2` (the micom's warm standby, Active Standby after Power Off). lgemu's micom has only
-  power states 3 (active) and 2; its power off (`25 00`) ends the VM.
-- **No version check** (`WV_ABI` 9). `wv_check` (ABI 8), which compared the run's versions
-  with the viewer's, is gone: versions are information only. The display, cursor, video and media
-  protocols identify themselves (`WOSCUR1`, `WOSVID3`, the media helper's HELLO/ACK)
-  (build-and-boot.md, "Host and guest compatibility").
-- **The mix for a front end** (`WV_ABI` 10). `wv_audio_sink(fn, data)`, before `wv_start`, gives
-  the sound to the front end instead of SDL: `pcm-out.c`'s thread, a 10 ms clock, mixes the media
-  audio (`media_fill`, media.c's mixer, which then starts no clock thread of its own) with the
-  guest's (audio.c's Writes through a tap, linearly resampled to 48 kHz through a FIFO that absorbs
-  QEMU's timing) and calls `fn(data, pcm, 480)` with 48 kHz s16 stereo, the one call the core makes
-  from a thread of its own. `wv_audio_wanted(on)` says whether anyone listens; while not, the
-  media mix is still consumed on time and the rest skipped. [beanjar-vnc](vnc.md#audio) serves it
-  as Opus or PCM. The GTK viewer and viewer-headless do not use it: their guest and media audio
-  stay on two SDL devices, mixed by the desktop's sound server.
-- **A front end's own screenshots** (`WV_ABI` 13). `wv_screenshot_hook(fn, data)` makes the
-  `Screenshot` calls on `org.beanjar.Display1` queue for the front end, which takes the oldest with
-  `wv_screenshot_request(&w, &h)` (its path) and answers it with `wv_screenshot_reply(failed)`,
-  then or later; `failed` < 0 hands it to the core's own `wv_screenshot`. The counter `changes`
-  counts the scene's changes. [beanjar-vnc's thumbnails](vnc.md#thumbnails) are built on them.
-- **The display's pixels** (`WV_ABI` 17). `wv_display_size`, `wv_pointer_abs` and `wv_touch_abs`
-  are the bus's `Pointer` and `Touch` in the guest display's pixels, for beanjar-vnc's remote socket.
-- **The TV's volume** (`WV_ABI` 18). `wv_tv_volume(mode)` sets whether the player applies the
-  TV's volume level and speaker mute (0, follow) or only the mute (1, ignore) to the guest's sound
-  and the media mix, at once; -1 only reads it. The VM's `tv_volume` changing later
-  (`run/tv-volume`) changes it again unless the `tv-volume` option fixed it. The GTK viewer's Sound
-  popover calls it, then sets the config
+The API is `host/viewer/core/core.h`, whose comments say what each call does and which option names
+`wv_option` takes. `WV_ABI` is bumped on every change, and the Python binding is generated from the
+header. What the header does not say:
+
+- **Who uses what.** The GTK viewer draws with `wv_render` into GTK's framebuffer. beanjar-vnc is
+  built on `wv_frame`, `wv_frame_fbo`, `wv_cursor` (LG's cursor as the clients' cursor, with
+  `no-cursor`: [the cursor](vnc.md#the-cursor)), `wv_audio_sink` ([audio](vnc.md#audio)), the
+  screenshot hook ([thumbnails](vnc.md#thumbnails)), `wv_planes` ([planes](vnc.md#planes)) and the
+  display-pixel pointer and touch calls (its remote socket). The GTK viewer and viewer-headless use
+  none of the audio sink or the cursor calls: their guest and media audio stay on two SDL devices,
+  mixed by the desktop's sound server.
+- **Standby.** The GTK pane sets `wv_standby` from `stats.panel_off()`: QMP's `standby` chardev
+  open (the SoC suspended) or `micom-status` `power=2` (the micom's warm standby, Active Standby
+  after Power Off). lgemu's micom has only power states 3 (active) and 2; its power off (`25 00`)
+  ends the VM. The guest never sends a cursor hide in standby (s2idle freezes it; in Active Standby
+  it keeps running and still does not), which is why the core hides the cursor itself.
+- **No version check.** `wv_check`, which compared the run's versions with the viewer's, is gone:
+  versions are information only. The display, cursor, video and media protocols identify
+  themselves (`WOSCUR1`, `WOSVID3`, the media helper's HELLO/ACK); see
+  [build-and-boot.md](build-and-boot.md#host-and-guest-compatibility).
+- **The TV's volume.** The GTK viewer's Sound popover calls `wv_tv_volume`, then sets the config
   ([viewer audio](viewer-audio.md#the-tvs-volume-the-player-is-the-amplifier)).
-- **Planes shown** (`WV_ABI` 16). `wv_planes(hidden)` sets the planes this front end
-  leaves out of its picture, `WV_PLANE_VIDEO`, `WV_PLANE_UI` and `WV_PLANE_CURSOR` (`hide-planes`
-  at start: `video,ui,cursor`); a negative value only reads them. `draw()` skips them in
-  `wv_render`, `wv_frame*` and `wv_screenshot`, and `wv_cursor` gives no cursor while it is hidden.
-  A hidden video plane leaves the background's black in the UI's hole; a hidden UI leaves the
-  video windows alone. It is a view setting: the guest's capture and the bus's `Screenshot` calls
-  (`beanjar screenshot`) always draw every plane. The GTK window's More menu has a check item for
-  each, for that window and its session; beanjar-vnc's are shared by its clients
-  ([vnc.md](vnc.md#planes)).
-- **Guest capture.** `capture.c` connects to `capture.sock` next to the display
-  socket (`--capture-socket` overrides it). A target with `v4l2_capture` exposes
-  `webos.capture` for its video60 driver. Requests render the real TV scene on the GL owner
-  thread and return bounded RGBA pixels, excluding GTK controls. The guest
-  converts these to its mapped capture format. Disconnects and timeouts fail
-  capture; no screenshot file or retained-frame fallback is used. `capture.sock` is the capture
-  relay's (`host/core/beanjar/display/capture_relay.py`), which holds QEMU's port and passes each request
+- **Guest capture.** `capture.c` connects to `capture.sock` next to the display socket. A target
+  with `v4l2_capture` exposes `webos.capture` for its video60 driver. Requests render the real TV
+  scene on the GL owner thread and return bounded RGBA pixels, excluding GTK controls; the guest
+  converts them to its mapped capture format. Disconnects and timeouts fail capture: no
+  screenshot file or retained-frame fallback is used. `capture.sock` is the capture relay's
+  (`host/core/beanjar/display/capture_relay.py`), which holds QEMU's port and passes each request
   to the front end that is there. With none, it starts a headless viewer for the captures alone
   (`viewer-headless --capture-sink`: idle, no output drawn, no audio, no IR) and stops it 10 s
-  after the last request, or as soon as the GTK viewer or beanjar-vnc connects; `beanjar view`,
+  after the last request, or as soon as the GTK viewer or beanjar-vnc connects; `beanjar viewer open`,
   `vnc start` and `screenshot` stop it first, since it holds the display's one-client sockets.
-- **Input.** `wv_key_evdev(code, down)` uses the PC keyboard map: the remote's own functions
-  (Super/Home, Escape, the volume keys) go as the remote's IR buttons, the rest to QEMU's keyboard.
-  `wv_ir(code, down)` sends a remote button, LG's IR data code, over `ir.sock` (the `webos.ir` port,
-  `include/webos-ir.h`) to the guest's micom; the remote uses it. `wv_motion(x, y)`, `wv_leave()`,
-  `wv_button(b, down, x, y)`, `wv_wheel(steps)` and `wv_release()` complete the set.
-  `wv_pointer_blank()` hides the host pointer whenever it is inside the displayed TV picture,
-  independently of guest cursor visibility or channel connection. Controls, remote and
-  letterbox bars retain their normal pointer. Only `webos.cursor` supplies cursor pixels;
-  QEMU listener cursor messages are acknowledged and discarded.
-- **Exit.** `wv_signals()` installs the SIGINT/SIGTERM handling: the first signal is a clean quit,
-  a second signal or 5 s of grace is `_exit`. `wv_finish()` releases the held keys, waits up to
-  3 s for pending input calls, prints the exit counters, closes everything, and returns the failure
-  status.
+- **Pointer.** `wv_pointer_blank` hides the host pointer whenever it is inside the displayed TV
+  picture, independently of guest cursor visibility or channel connection; controls, remote and
+  letterbox bars keep their normal pointer. Only `webos.cursor` supplies cursor pixels; QEMU
+  listener cursor messages are acknowledged and discarded.
+- **Screenshots.** `wv_screenshot` renders offscreen at the size asked, so screenshots are
+  guest-only by construction; with `--osd-alpha` it also writes the `.osd.pam`.
 
 ## Input
 
@@ -388,8 +324,8 @@ composes them (Guest capture, above).
 
 Audio keeps using SDL, with only the audio subsystem initialized.
 - `audio.c` (the QEMU AudioOutListener queue with its prefill, cap and underrun logic) and the
-  media mixer's callback are proven code, and SDL audio runs happily inside a GTK process: on WSLg
-  it uses PulseAudio, and on the Pi PipeWire's pulse or ALSA.
+  media mixer's callback are proven code, and SDL audio runs happily inside a GTK process: it
+  uses PulseAudio or PipeWire's pulse, or ALSA on a board.
 - GTK has no audio output API. PulseAudio simple, or GStreamer's appsrc, would mean rewriting both
   queues and their measurements, for no gain.
 
@@ -455,108 +391,59 @@ Audio keeps using SDL, with only the audio subsystem initialized.
 
 ### Remote (`remote.py`)
 
-- **Widgets.** The layout is the existing table from `build/remote-reference.html`: 48 buttons, in
-  CSS pixels, on a 188-wide panel. Each button is a real widget (a `Gtk.Box` with a `Gtk.Label` or
-  a symbolic `Gtk.Image`). `RemotePanel` positions them in its `size_allocate` at scale s, which is
-  the panel height / 652.
-  - The body (`BODY`) follows LG's own remotes rather than the reference's pill: a slim, nearly
-    rectangular bar, corner radii 16 at the top and 10 at the bottom, running 72 px past the colour
-    keys into a chin where LG prints its logo (panel 188×652). The keys keep their places.
-  - Colours, radii and font sizes come from one generated CSS provider, rebuilt when s changes.
-  - The layouts themselves are data in `remote_layouts.py`, a module without GTK that `remote.py`
-    re-exports, so the manager's `beanjar remote layout` and the [web viewer](web-viewer.md) use
-    the same tables (`as_json`).
-  - The colours are a small named palette at the top of `remote_layouts.py` (`BODY_FACE`, `BODY_RIM`,
-    `KEY_DARK`, `KEY_LIGHT`, `LABEL_ON_DARK`, `LABEL_ON_LIGHT`, `PRINT`, `CHIN_PRINT`,
-    `POWER_RED`, the four colour keys, `NETFLIX_RED`, `AMAZON_BLUE`), sampled from a photo of an
-    LG remote and rounded to clean hex values; the table and the key groups are in
-    host/viewer/README.md ("TV remote"). A near-black body; black keys with white labels for the
-    digits and the SAP/SLEEP/STOP row; light grey keys with dark labels for the top row, the
-    rockers and the keys between them, the streaming keys (brand-coloured text), the D-pad group,
-    BACK/EXIT and the playback row; a red power key.
-  - Icons are Adwaita symbolic icons (`system-shutdown`, `go-home`, `pan-*`, `media-*`,
-    `audio-volume-muted`, `emblem-system`, …), with a text fallback when the theme lacks one.
-  - The body and the printed labels (VOL, CH, QUICK ACCESS, MAGIC LINK) are widgets too
-    (boxes with CSS radii, labels), drawn in child order.
-- **Pressing.** A `Gtk.GestureClick` per button:
-  - press sends the button's IR code down (`core.ir`), and release or cancel sends it up, so
-    holding a button is a long press (the guest's micom repeats it);
-  - the held button gets the `held` style class;
-  - keys WT1H lacks are dimmed and insensitive, with a tooltip saying why.
+- **Widgets.** Each button is a real widget laid out by `RemotePanel` at a scale from the panel
+  height; the layouts are data in `remote_layouts.py`, a module without GTK that `remote.py`
+  re-exports, so the manager's `beanjar remote layout` and the [web viewer](web-viewer.md) use the
+  same tables (`as_json`). The body follows LG's own remotes (a slim, nearly rectangular bar with
+  a chin where LG prints its logo) rather than the reference's pill. The palette and the key groups
+  are in host/viewer/README.md ("TV remote").
+- **Pressing.** Press sends the button's IR code down (`core.ir`), release or cancel sends it up, so
+  holding a button is a long press (the guest's micom repeats it). Keys the target lacks are
+  dimmed and insensitive, with a tooltip saying why.
 - **Its own window, always.** The remote is only ever the separate `Gtk.Window` titled "Remote"
   (`RemoteWindow`), built at each show and destroyed at each hide (`ViewerPane.show_remote`,
-  `close_remote`), never kept hidden. It is never docked into the TV
-  window: the docked sidebar (the TV window growing and shrinking by its width, its 2× cap, the
-  dock control) was removed by user decision on 2026-09-28. The TV window holds the picture and
-  the status bar only and never changes size for the remote.
-  - The header bar's Remote toggle and the Menu key show and hide it; `--remote` shows it once the
-    TV window is mapped. It is an independent toplevel, not transient for the TV window: a click on the
-    picture can put it behind the TV window while the toggle still says shown (accepted). It is
-    destroyed, not `set_visible(False)`, when hidden: GTK 4 then destroys the xdg_toplevel but
-    keeps a hidden window's wl_surface, and WSLg leaves a stale Windows window. What outlives it is
-    the pane's: the panel (`pane.remote`, with the chosen layout), `remote_position` (where the
-    last window was closed, X11) and `remote_ever_shown`. The
-    toggle is active exactly while the window is visible and not minimized (`Gtk.Window:suspended`),
-    kept in step on `notify::visible` and `notify::suspended`, whatever showed or hid it.
-  - It is 1.125× as tall as the TV picture, at 1.125× to 2.25× the reference (the normal remote
-    212×734 to 423×1467; `remote.window_scale`), and follows the picture's size (the view's
-    `resize`). So it is taller than the picture beside it: 734 px beside the default 540 px picture
-    (the least, 1.125×), 810 px beside 720 px, 1125 px beside 1000 px, and 2.25× from a 1304 px
-    picture up. Nothing fits it to the display; above a 1067 px picture it is taller than a
-    1200 px screen. Earlier on 2026-09-29 it was 3/4 as tall at 0.75× to 1.5× (141×489 to
-    282×978), too small to use; before that 2× the reference, or as tall as the display allows.
-  - On X11 it is placed right of the TV window (16 px gap, top edges aligned) when first shown:
-    GTK 4 has no call to position a toplevel, so `XMoveWindow` goes through ctypes on a connection
-    of the viewer's own. On Wayland no client can place a toplevel, and the compositor decides.
-    A Pi trial on 2026-10-07 confirmed that XWayland allows adjacent placement, but the user
-    chose to retain native Wayland and accept its placement limitation. The remote stays a
-    separate window; the viewer does not force XWayland or dock it into the picture window.
-  - It looks and handles like the physical remote.
-  - It is undecorated (`decorated=False`: no title bar, no frame, no CSD shadow). The window and
-    the panel have no background (`.remote-window`, `.remote-panel.floating`), so only the body is
-    drawn. The corners are transparent where a compositor is running (WSLg, any desktop);
-    under a bare X server such as Xvfb they are black.
-  - Its input region is the body's shape: `RemotePanel.body_rects()` gives one rectangle per pixel
-    row through the rounded corners, and `gdk_surface_set_input_region` gets them after every
-    allocation and on every map. That call goes through ctypes with a cairo region from
-    `libcairo.so.2`, because PyGObject needs `python3-gi-cairo` for a `cairo.Region` and the Pi
-    has not got it. On X11 this is the SHAPE extension's input shape, checked on Xvfb. On Wayland
-    it is `wl_surface.set_input_region`.
-  - A `Gtk.GestureDrag` on the window moves it: past the drag threshold, on anything that is not
-    a key or a control (the chin included; nothing while the chin's menu is open), it claims the
-    sequence and calls `Gdk.Toplevel.begin_move` with the
-    gesture's device, button, start point and event time, as `GtkWindowHandle` does. The window
-    manager or compositor then moves it (on X11 `_NET_WM_MOVERESIZE`; without a window manager GDK
-    moves it itself, which the check uses). Presses on a key are the key's.
-  - With no title bar, the window's own controls sit on the chin, in place of LG's logo, and are
-    styled like it: faint grey glyphs in a thin ring, transparent, brightening on hover, so they
-    read as print on the body and not as TV keys. They send nothing to the guest.
-    - **close** (x) closes the window: a plain `Gtk.Button` on GTK's own `window.close` action,
-      so it is the window's close request, the same as closing it from the desktop or turning the
-      Remote toggle off (the window destroyed, the toggle off, the toggle or the Menu key
-      building a new one).
-    - **menu** is a `Gtk.MenuButton` popping up with `remote_menu` (`remote-window.blp`): Normal
-      Remote / Service Remote (`remote.layout`) and Place Next to TV (`remote.place`: the X11
-      placement again; the action is disabled and the item hidden, `hidden-when: action-disabled`,
-      where the display is not X11). No Hide Remote (the x beside it closes) and no Save Screenshot
-      (the TV window's header bar has it). The `remote` action group is the window's. While the popover is open the capture key controller lets keys through to it
-      (`ViewerPane.menu_open()` covers both menus), so Escape closes the menu only.
-    - No keep-on-top item: GTK 4 has no call for it, and Wayland no protocol a client may use.
-  - Escape and a close request from the desktop hide it too. Escape is
-    the one key the remote's window keeps for itself. It is chrome with nothing else to dismiss it
-    by keyboard, and the guest's back key is on the remote as BACK. In the TV window Escape still
-    goes to the guest.
-  - The window is resizable only through the desktop (no frame to grab). The panel keeps its
-    aspect ratio and the input region follows the body.
-  - The window has the same capture key controller as the TV window, so keys typed there go to
-    the guest. The Menu key's auto-repeat is told apart by time (a press within 1 s of the last
-    unreleased one), with the state in the pane: the window hides or shows under the key, so the
-    repeats and the release may land in the other window, or the release nowhere.
-- **`--remote-preview OUT.ppm [--remote-press KEY]`** renders the panel alone, with no VM, at 2×
-  (376×1304) through `Gtk.WidgetPaintable` → `gsk_renderer_render_texture` → PPM. PyGObject 3.42
-  cannot carry a `GskRenderNode`, so those few calls go through ctypes into `libgtk-4.so.1`. It
-  needs a display (`xvfb-run -a` for scripts). The chin's controls are drawn, inert. The SDL rasteriser and its bitmap font (`remote.c`,
-  `raster.c`) are deleted.
+  `close_remote`), never kept hidden. It is never docked into the TV window: the docked sidebar
+  was removed by user decision on 2026-09-28, and the TV window holds the picture and the status
+  bar only and never changes size for the remote.
+  - It is an independent toplevel, not transient for the TV window: a click on the picture can put
+    it behind the TV window while the toggle still says shown (accepted). It is destroyed, not
+    `set_visible(False)`, when hidden: GTK 4 then destroys the xdg_toplevel but keeps a hidden
+    window's wl_surface, which leaves a stale window under some compositors. What outlives it is
+    the pane's (`pane.remote`, `remote_position`, `remote_ever_shown`). The header toggle is active
+    exactly while the window is visible and not minimized (`Gtk.Window:suspended`).
+  - Its size follows the picture's (1.125x as tall, from 1.125x to 2.25x the reference;
+    `remote.window_scale`). Nothing fits it to the display, so beside a large picture it is taller
+    than a 1200 px screen.
+  - On X11 it is placed right of the TV window when first shown: GTK 4 has no call to position a
+    toplevel, so `XMoveWindow` goes through ctypes on a connection of the viewer's own. On Wayland
+    no client can place a toplevel. A Pi trial on 2026-10-07 confirmed that XWayland allows
+    adjacent placement, but the user chose to retain native Wayland and accept its placement
+    limitation: the viewer does not force XWayland or dock it into the picture window.
+  - It is undecorated, and the window and the panel have no background, so only the body is drawn
+    (the corners are black under a bare X server such as Xvfb). Its input region is the body's
+    shape (`RemotePanel.body_rects()` to `gdk_surface_set_input_region`), through ctypes with a
+    cairo region from `libcairo.so.2`, because PyGObject needs `python3-gi-cairo` for a
+    `cairo.Region` and the Pi has not got it.
+  - A `Gtk.GestureDrag` past the drag threshold, on anything that is not a key or a control, calls
+    `Gdk.Toplevel.begin_move`, as `GtkWindowHandle` does, so the window manager or compositor moves
+    it.
+  - With no title bar, the window's own controls sit on the chin in place of LG's logo, styled as
+    print on the body, and send nothing to the guest: close (the window's own close request, the
+    same as turning the Remote toggle off) and a menu (`remote_menu` in `remote-window.blp`: layout
+    choice and Place Next to TV, disabled where the display is not X11). No Hide Remote, Save
+    Screenshot or keep-on-top item: the x closes, the TV window's header bar has the screenshot, and
+    GTK 4 has no call for keep-on-top. While the popover is open the capture key controller lets
+    keys through to it (`ViewerPane.menu_open()`), so Escape closes the menu only.
+  - Escape hides the window: it is chrome with nothing else to dismiss it by keyboard, and the
+    guest's back key is on the remote as BACK. In the TV window Escape still goes to the guest.
+  - The window has the same capture key controller as the TV window. The Menu key's auto-repeat is
+    told apart by time (a press within 1 s of the last unreleased one), with the state in the pane:
+    the window hides or shows under the key, so the repeats and the release may land in the other
+    window, or the release nowhere.
+- **`--remote-preview OUT.ppm [--remote-press KEY]`** renders the panel alone, with no VM, at 2x
+  through `Gtk.WidgetPaintable` and `gsk_renderer_render_texture`. PyGObject 3.42 cannot carry a
+  `GskRenderNode`, so those few calls go through ctypes into `libgtk-4.so.1`. It needs a display
+  (`xvfb-run -a` for scripts).
 
 ### The window
 
@@ -863,40 +750,8 @@ beanjar viewer open pi/tv   (forward.py: this machine's viewer, --vm pi/tv; pid 
   reuses its buffer after the reply). A remote picture's texture is the core's own, so it has
   none: on Mesa's d3d12 that wait took up to 460 ms whenever pictures came sparsely.
 
-### Measured
-
-2026-11-28, this PC (WSL2, d3d12 on the Intel UHD 770, CUDA decoding on the RTX 4070 Ti), the GTK
-viewer in a headless weston (Wayland, so that GTK's frame clock runs as on a desktop, without the
-user's display), 1280x720 at most 60 fps, default 10 Mbit/s cap, Opus sound on.
-
-- **Latency.** `--latency-probe MS` (the core's `remote-probe`) moves the pointer over RFB
-  between two points every MS and watches the decoded luma around them: beanjar-vnc draws LG's
-  cursor there with its next frame, so the time from the event's send to the screen draw of the
-  first picture that shows it is a round trip (input to the host, compose, encode, the picture
-  back, decode, draw). Remote pipe's echo (the link field's, above) times the transport's round
-  trip alone. Picture latency is the first less half the second. The browser study's "source to
-  canvas" ([SBC web viewer latency](../../research/sbc-web-av-latency.md)) starts at a fake QEMU's frame; here it starts
-  at the input that changes the picture on the host, through the same compose, encode, pipe and
-  decode stages, and ends at the GL draw (not the compositor's presentation).
-
-| Host, encoder | probe round trip ms (median, p5 to p95) | to decoded | transport echo | picture latency | browser's source to canvas |
-|---|---|---|---|---|---|
-| ROCK Pi 4 (RK3399), 0.8.1, v4l2 (hantro VEPU2) | 34.0 (31.5 to 37.2), n=136 | 33.2 | 3.6 | about 32 | 59.2 |
-| Raspberry Pi 5, 0.8.1+git43, x264 | none: 32 of 39 probes timed out | | 2.2 (1.8 to 4.0), n=74 | | |
-
-On the Pi's webOS 5 VM (W20H) the probe found no cursor in the pictures, on Home and on Live TV
-alike, so its round trip is not measured; the keys, Home and Back reached the set as on the ROCK
-Pi.
-
-- **Frame rate and CPU**, a looping 1280x720 60 fps clip in a web app on the VM, 30 s: ROCK Pi
-  4 decoded 55 units a second and the window drew 38 a second (headless weston repaints at that
-  rate; pictures not yet drawn are replaced); beanjar-vnc on the board took 33 to 39% of a core,
-  the viewer on this PC 28% (decoding, GL, Python), the ssh master 1%. On a still home screen
-  with the probe: beanjar-vnc 8%, the viewer 6%. Raspberry Pi 5, 60 s of the same clip: 59 units a
-  second decoded, 38 drawn, x264 in beanjar-vnc 103% of a core, the viewer 30%, the ssh master
-  1%; on Home, beanjar-vnc 6% and the viewer 7%; on Live TV's animated gallery, 48% and 19%.
-- From the unit's arrival: decoded in 2.5 ms (median), in the texture 3 ms, drawn 4.3 ms (still
-  screen) or 10.7 ms (the clip, waiting for the frame clock).
+The latency and CPU measurements of the remote viewer on a ROCK Pi 4 and a Raspberry Pi 5 are in
+[SBC web A/V latency](../../research/sbc-web-av-latency.md#remote-viewer-latency-and-cpu-2026-11-28).
 
 ## Signals
 
@@ -930,8 +785,7 @@ The build stays in `host/viewer/meson.build`, in the host build.
   `/usr/bin/python3` and checks each class and property against the installed typelibs, so a
   layout using something newer than the host's GTK (4.18 on both machines) fails to build. Without it Meson says so and builds no bundle; the launcher
   still runs headless.
-- **Packages:** `python3-gi gir1.2-gtk-4.0`, present on both machines (the Pi's since
-  2026-09-28); `blueprint-compiler` (0.16.0, on both since 2026-09-29); `glib-compile-resources` (`libglib2.0-dev-bin`, with `libglib2.0-dev`).
+- **Packages:** `python3-gi gir1.2-gtk-4.0`, present on both machines; `blueprint-compiler` (0.16.0); `glib-compile-resources` (`libglib2.0-dev-bin`, with `libglib2.0-dev`).
   `check-gtk` also needs `xvfb` and libXtst (`libxtst6`), present on both. `libjson-glib-dev` is
   not needed.
 
@@ -944,61 +798,6 @@ things on both machines:
 - `-name webos,debug-threads=on`, for the vCPU count
 - `-pidfile $QEMU_PIDFILE`, which defaults to `build/qemu.pid`, so every start path writes it, not
   only `host/scripts/vm-launcher start`.
-
-## Verification (2026-09-28)
-
-- **Host tests** (x86 and Pi): `meson test --suite viewer` passes, `check-cursor` and
-  `check-gtk`, all 26 checks. `check-gtk` also passes on WSLg's XWayland (`DISPLAY=:0`), except
-  that the real desktop pointer's motion over the window showed up in the input log.
-- **Headless path unchanged:** `tests/regress/input/check-viewer.py` passes against the x86 VM
-  (replay 18/18). `tests/regress/video/check-media.sh build/media-test/h264-aac-720p.mp4` passes all its
-  checks (735 pictures, h264 hw, lateness avg 1.9 ms, audio slip avg 0.5 ms). On the Pi,
-  headless against the KVM VM imports dmabufs (V3D, EGL), with 63 imports in 6 s.
-- **Media in the GTK window** (Xvfb, SDL disk audio, the same clip with `VIEWER=none`): 795 of
-  803 frames shown, h264 hw, lateness avg 2.1 ms, decoded video under the OSD in the window's
-  screenshots. Audio slip avg 20 ms through SDL's disk driver, which paces itself, so this is not
-  comparable with the headless clock thread. A/V with the frame clock on a real display is not
-  measured yet (`WEBOS_MEDIA_PROBE=1` with `av-sync.mp4`).
-- **Stats against the x86 VM (TCG, NET=mitm):** CPU 55–60 % against `top`'s 57–67 %. Disk
-  W 10.7 + 57.8 MB/s during `dd` of 64 MB. Net ↓ ~10 MB/s during a 20 MB `curl`, which reported
-  8.8 MB/s. On the Pi (KVM), CPU 8–10 % against `top`'s 11.5 %, and QMP read 204.6 MB.
-- **WSLg (Wayland, real window, scripted), before docking was removed:** dock and undock (1280 ↔
-  1499 wide, the picture staying 1280×720), pop out (376×1192) and close back, maximize without
-  growing, restore to the previous size, resize, Save Screenshot. It was not possible to inject
-  keyboard and pointer input into a Wayland window, so that was checked on XWayland and Xvfb only.
-  WSLg's PulseAudio server refused connections at the time (`pactl info` too), so sound was not
-  heard. On Debian 13 (2026-09-28) it accepts them: `pactl info` reaches WSLg's server
-  (`RDPSink`), and the viewer's SDL audio opens on it.
-- **The layouts in Blueprint:** `check-gtk` (41 checks) passes on x86 (GTK 4.8) and the Pi
-  (4.18) with the templates from the build's bundle; a grab of the window with the docked remote
-  (since removed), of the popped-out remote and of the undocked window under Xvfb is
-  pixel-identical to one of the previous hand-built window on both.
-- **The remote as its own window only (2026-09-28):** `check-gtk` (49 checks) passes on x86 and
-  the Pi under Xvfb. On WSLg's XWayland against the running x86 VM, scripted with XTest (the
-  keyboard given to a window with `XSetInputFocus`, as WSLg does not focus X windows for
-  injected input): the Remote toggle shows the window 16 px right of the TV window and hides it;
-  the Menu key hides and shows it; its RIGHT and LEFT keys and keys typed in it reach the guest;
-  the hide control, Escape and a close request hide it; the TV window stays 1280×745 throughout.
-  A drag on the body calls `begin_move`, but the compositor moves the window with the real
-  pointer, not XTest's, so the move itself was not seen there. On Wayland the viewer starts with
-  `--remote` through the manager (`beanjar viewer open default --remote`).
-- **The slim body and its chin (2026-09-28):** `check-gtk` (57 checks) passes on x86 and the Pi
-  under Xvfb: the input shape follows the small corners and the chin, a drag on the chin moves the
-  window, the chin's hide and menu controls and all three menu items work and send nothing to the
-  guest, and Escape with the menu open closes only the menu. On WSLg's Wayland the menu shows Hide
-  Remote and Save Screenshot only (Place Next to TV hidden); on its XWayland the chin and menu
-  checks pass, with the window-manager differences noted above.
-- **SIGTERM:** a clean exit in 47 ms, with the counters printed. When the display goes away (the
-  stand-in QEMU is killed), the window closes.
-
-## Deleted
-
-- The SDL windowed path: the SDL window, `cursor_host`'s SDL cursors and the SDL remote window.
-- `remote.c`/`remote.h` and `raster.c`/`raster.h`: the CPU rasteriser and its font.
-- `stats.c`/`stats.h`: moved to Python.
-- `viewer.c`: split into `core.c` (the core) and `headless.c`.
-- The SDL windowed viewer is not kept: the GTK window replaces it on both machines, and only the
-  headless SDL program remains.
 
 SDL remains only for the headless program's offscreen GL context and for audio.
 

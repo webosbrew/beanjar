@@ -2,25 +2,18 @@
 
 The guest gets four kinds of input from the host, each the way a TV gets it:
 
-- **The TV remote** (infrared on a real set) comes through the micom, as on a TV. The viewer sends
-  each button's LG IR code over the `webos.ir` virtio-serial port; `virtio-ir.c`, the IR pump the
-  initramfs starts, copies the port's stream to `/dev/lgemu-ir` (the kernel cannot read a virtio
-  port itself), and the micom model in lgemu.ko (guest/kernel/modules/lgemu/i2c.c) reports it to
-  tvservice's MICOM_Task over the I2C bus; tvservice injects the Linux key on its own uinput
-  device, `LGE RCU` (`MICOM_UINPUT_Init`). Errors go to `/run/virtio-ir.log`. See
-  `host/viewer/README.md`, "TV remote".
+- **The TV remote** (infrared on a real set) comes through the micom, as on a TV: `virtio-ir.c`,
+  the IR pump the initramfs starts, copies the `webos.ir` port's stream to `/dev/lgemu-ir` (the
+  kernel cannot read a virtio port itself) for the micom model in lgemu.ko. The rest of the path
+  is in `host/viewer/README.md`, "TV remote". Errors go to `/run/virtio-ir.log`.
 - **The PC keyboard** is QEMU's `virtio-keyboard-pci`, left as it is: libim reads "QEMU Virtio
   Keyboard" as a HID keyboard ("HID Keyboard detected"), as a USB keyboard on a TV. The viewer
   sends the remote's own functions (Home, Back, volume) as the remote's IR buttons instead.
 - **The Magic Remote's pointer** is `virtio-pointer.c`, below: a bridge program, built
   statically for arm64 by the guest build (`meson.build`) into the initramfs (as the IR pump is),
   which starts it before webOS. Errors go to `/run/virtio-pointer.log`.
-
 - **The touch screen** of a model that has one (the StanbyME) is `virtio-touch.c`, below: QEMU's
   `virtio-multitouch-pci` given to webOS as LG's panel. Errors go to `/run/virtio-touch.log`.
-
-Both launchers attach `virtio-keyboard-pci`, `virtio-tablet-pci` and the `webos.ir` port through
-`host/core/beanjar/runtime/qemu.py`, and `virtio-multitouch-pci` for a touch model (`targets.Soc.touch`).
 
 ## A bare-metal board
 
@@ -48,17 +41,15 @@ system instead:
 
 `LGE RCU` is the remote's device on lk5900, up7560 and oledc5 too: bus USB (0003), vendor/product 0001, version 0004, EV_KEY for every code through
 0x4ff and EV_REL with no relative axes. On WT1H tvservice creates it with exactly these values
-and is its only creator; the codes above KEY_MAX 0x2ff need the kernel patch (docs/dev/guides/build.md,
+and is its only creator; the codes above KEY_MAX 0x2ff need the kernel patch (docs/dev/architecture/build-and-boot.md,
 "Guest kernel": LG's own kernels have KEY_MAX 0x500). Those TVs also expose `LGE M-RCU - Builtin
 [n]`: [0]/[1] on lk5900 and [0]/[1]/[2] on up7560 and oledc5, with selected keys, REL_WHEEL and
 ABS_X/ABS_Y; WT1H's lginput2 creates [0]..[2].
 
-The devices of a running WT1H guest (Pi, 2026-09-28), with the processes that hold `/dev/uinput`
-open: QEMU Virtio Keyboard, QEMU Virtio Tablet, `LGE M-RCU - Builtin [3]` (virtio-pointer),
-CHECK INPUT (libim, in surface-manager), `LGE RCU` (tvservice), `LGE M-RCU - Builtin [0..2]`
-(lginput2), Bluetooth-manager, LGE NLP (nlp), LGE AllJoyn Remote (ajservice). Until 2026-09-28 a
-second `LGE RCU`, the virtio keyboard bridge (`virtio-remote`), stood beside tvservice's; it is
-gone, and with it the stand-in keys it mapped.
+The input devices of a running WT1H guest, with the processes that hold `/dev/uinput` open: QEMU
+Virtio Keyboard, QEMU Virtio Tablet, `LGE M-RCU - Builtin [3]` (virtio-pointer), CHECK INPUT
+(libim, in surface-manager), `LGE RCU` (tvservice), `LGE M-RCU - Builtin [0..2]` (lginput2),
+Bluetooth-manager, LGE NLP (nlp), LGE AllJoyn Remote (ajservice).
 
 Stock libim also contains named paths for LGE RCU, LGE M-RCU - Builtin,
 Smart Remote RCU Input, LGE Smart Remote - TouchPad, LG Magic gamepad, LGE NLP,
@@ -134,20 +125,10 @@ console's mouse buttons stay the pointer's and its touches (multitouch events, w
 does not take) go to the touch screen. QEMU's `BTN_TOUCH` of a touch may land on the tablet,
 whose bridge ignores it; the touch bridge makes its own.
 
-Measured on W21U 03.70.10 under TCG (2026-11-04): surface-manager logs `event4(67): LGE Touch
-Device detected` and `Close device (EV_KEY type, but no KEY_Q) : QEMU Virtio MultiTouch`; a tap
-on Home's settings icon opens Quick Settings, one on the Apps tile launches its app, and the
-mouse's buttons still arrive on `LGE M-RCU - Builtin [3]`.
+The touch checks on W21U are in [guest-host I/O](../../../docs/research/guest-host-io.md).
 
 ## Tests
 
-On the VM host, with the VM booted (Normal) and no viewer attached (each socket takes one client):
-
-- `python3 tests/regress/input/check-ir.py [--keys [service]] [RUN_DIR [LOG_DIR]]`: the remote's path,
-  ir.sock to tvservice's `LGE RCU` (a tap, a long press with repeats; `--keys`: every key of a
-  remote layout, checked against tvservice's key table).
-- `python3 tests/regress/input/check-viewer.py [RUN_DIR [LOG_DIR]]`: the headless viewer's replay
-  (`letterbox.replay`) through D-Bus, virtio and `webos.ir` into a Qt probe app: pointer, a
-  keyboard letter and the remote's colour keys.
-
-RUN_DIR/LOG_DIR default to `build`; for a library VM they are its `run/` and `logs/`.
+The checks are `tests/regress/input/check-ir.py` (the remote's path, ir.sock to tvservice's
+`LGE RCU`) and `tests/regress/input/check-viewer.py` (the headless viewer's replay into a Qt probe
+app); each file's docstring has its options and what it needs.

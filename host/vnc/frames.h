@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #ifndef VNC_FRAMES_H
 #define VNC_FRAMES_H
-/* beanjar-vnc's GBM frames (docs/dev/architecture/vnc.md, "Frames on RK3399"): the picture composed
+/* beanjar-vnc's GBM frames (docs/dev/architecture/vnc.md, "GBM frames"): the picture composed
  * by the GPU straight into linear XRGB8888 buffer objects on the render node, each a colour
  * attachment (EGL image) and a dma-buf, handed to neatvnc as GBM frames (its Open H.264 encoder
  * takes them uncopied) and to the video socket's encoders, with no read back on the CPU. Each

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #ifndef VIEWER_DISABLE_H
 #define VIEWER_DISABLE_H
-/* QEMU's display Disable, taken as provisional (docs/dev/architecture/viewer.md, "Disable").
+/* QEMU's display Disable, taken as provisional (docs/dev/architecture/viewer.md, "Versions and
+ * backends").
  *
  * Under load QEMU's D-Bus display sends a stray Disable between two page flips: vhost-user-gpu
  * releases the previous dmabuf on each scanout, the listener turns that release into a Disable

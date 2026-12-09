@@ -152,12 +152,3 @@ interrupt flag, the state, acknowledgement by the placed devices only, a write d
 STOP, an unanswered micom command and an absent slave not acknowledged, reset, register storage
 outside the decoded bytes and rejection of the upper half of a register slot.
 `/proc/mstar-utopia/hwi2c` counts each port's transfers and NACKs.
-
-## Isolated refactor validation
-
-The nine isolated checks passed with their documented profiles, including genuine
-HAL TSP ALIVE returning true in all 100 calls. The initial ARM64 IDAC attempt
-inherited `lm14_unprovisioned=1` and received SIGBUS; rerunning with the documented
-separate `lm14_unprovisioned=0` profile passed. This corrected a harness setup
-error and required no module behavior change. Final MStar and synthetic MMIO
-fixture unloads both returned zero.

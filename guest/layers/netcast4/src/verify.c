@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* RELEASE's partition verification for NetCast 4, inactive: the one place the emulator changes a
- * value inside one of LG's programs (docs/dev/architecture/netcast4.md, "Secure boot").
+ * value inside one of LG's programs (docs/dev/architecture/netcast4.md, "Secure boot and the
+ * micom").
  *
  * MAIN_Root always starts the init task tVerifyInit (DDM_VerifyTask), which checks the signatures
  * of base, patch, opensrc, lglib, emanual, estreamer and extra with sb_verify_application,

@@ -494,7 +494,7 @@ def register(cli):
         usage="beanjar io tuner map NAME RF... [--stream FILE] [--json]",
     )
     vm_name(s, "tuner")
-    s.add_argument("channels", nargs="+", metavar="RF")
+    s.add_argument("channels", nargs="+", metavar="RF", help="the RF channels to map")
     s.add_argument(
         "--stream",
         metavar="FILE",
@@ -513,7 +513,7 @@ def register(cli):
         usage="beanjar io tuner unmap NAME RF|all... [--json]",
     )
     vm_name(s, "tuner")
-    s.add_argument("channels", nargs="+", metavar="RF|all")
+    s.add_argument("channels", nargs="+", metavar="RF|all", help="the RF channels to unmap, or all")
     # from another machine's map and unmap (remote_tuner): its feed makes the streams
     s.add_argument("--fed", action="store_true", help=argparse.SUPPRESS)
 
@@ -545,7 +545,7 @@ def register(cli):
         usage="beanjar io tuner lineup set NAME FILE [--json]",
     )
     vm_name(s, "tuner")
-    s.add_argument("file", metavar="FILE")
+    s.add_argument("file", metavar="FILE", help="the channel lineup file, or - for stdin")
     s.add_argument("--fed", action="store_true", help=argparse.SUPPRESS)
     s = command(
         lineup,
@@ -621,7 +621,7 @@ def register(cli):
         cmd_usb_detach,
     )
     vm_name(s, "usb-detach")
-    s.add_argument("id", metavar="ID")
+    s.add_argument("id", metavar="ID", help="the id of the attached device")
     s = command(
         g,
         "list",
@@ -640,8 +640,10 @@ def register(cli):
         usage="beanjar io usb mkimage FILE --fs fat32|exfat|ntfs [--size 64M] [--label LABEL] "
         "[--overwrite] [--json]",
     )
-    s.add_argument("file", metavar="FILE")
-    s.add_argument("--fs", required=True, choices=["fat32", "exfat", "ntfs"])
+    s.add_argument("file", metavar="FILE", help="the disk image file to create")
+    s.add_argument(
+        "--fs", required=True, choices=["fat32", "exfat", "ntfs"], help="the filesystem to create"
+    )
     s.add_argument("--size", default="64M", help="the disk's size, whole MiB (default 64M)")
     s.add_argument("--label", default="BEANJAR", help="the filesystem's label (default BEANJAR)")
     s.add_argument("--overwrite", action="store_true", help="replace FILE if it exists")

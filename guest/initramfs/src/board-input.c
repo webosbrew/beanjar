@@ -368,8 +368,8 @@ fail:
  * LG's daemons that make a uinput device (lginput2, btmngr, nlp, ajservice) do once they made it:
  * libim opens devices when it starts and otherwise only when its own device CHECK INPUT gets the
  * key CHECK_INPUT_KEY with value 2, which is what IM_RequestToCheckInput has libim write to it
- * (IM_INPUT_RequestToCheckInput; docs/research/wt1h-bringup.md, "Input hotplug"). An evdev node
- * takes events written to it as the device's own, so the key is written to CHECK INPUT's node.
+ * (IM_INPUT_RequestToCheckInput; docs/research/wt1h-bringup.md, "Input hotplug: KEY_MAX"). An evdev
+ * node takes events written to it as the device's own, so the key is written to CHECK INPUT's node.
  * Physical devices are not announced here: on a set the uevent helper tells
  * physical-device-manager, which asks for the check itself (bin/webos-uevent). Nothing to do before
  * libim made its device, nor on firmware without it. */

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 # rtk.ko, Realtek's kernel drivers for its KADP userland (libkadaptor):
-# built as lgemu.ko is (docs/dev/guides/build.md, "Kernel module lgemu"), carried in the initramfs, and loaded
+# built as lgemu.ko is (docs/dev/architecture/build-and-boot.md, "Kernel module lgemu"), carried in the initramfs, and loaded
 # by /init when boot.conf's SOC_MODULES names it (the chip table,
 # guest/targets/soc/). Published as build/rtk.ko too. Its internal micom (sys-misc's UCOM) is lgemu.ko's micom: it
 # is built after lgemu.ko, with its Module.symvers and lgemu-i2c.h, as mstar-utopia.ko is.

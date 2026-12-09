@@ -12,7 +12,7 @@ re-checked when its step is implemented.
     panel and audio off.
   - tvpowerd's `PowerStatesMgr::stateSuspendReady` then calls `ioctl(/dev/lgib, 0x6901)`
     (`LGIB_SUSPEND_TO_RAM`). LG's kernel answers that with `pm_suspend(PM_SUSPEND_MEM)`; the driver
-    lives in `guest/kernel/power/user.c` under `CONFIG_LG_INSTANT_BOOT`.
+    lives in `kernel/power/user.c` of LG's kernel under `CONFIG_LG_INSTANT_BOOT`.
   - The micom stays powered. Its power key, or a timer, wakes the SoC, and tvservice reads the wake
     reason from the micom.
 - **Snapshot boot is a separate mechanism.** It is hibernation to a raw `hib` partition through
@@ -196,7 +196,7 @@ the wake. No guest kernel change beyond one export (patch 0029), no QEMU patch.
   and cont, and on the Pi (W22O queue, 2026-11-26) aborted at the third cont; the guest's
   captureservice then hung in virtio-gpu (D state) and every later suspend failed to freeze it.
   beanjar-vendor's QEMU 10.0.2+beanjar3 (patch 0005) takes the new display socket QEMU hands it at
-  the cont (docs/dev/architecture/gpu-process.md, "Limits"), so the relay stops every VM, the ARM
+  the cont (docs/dev/architecture/gpu-process.md, "Limits of QEMU 10.0.2's backend"), so the relay stops every VM, the ARM
   hosts' default GPU included: 6 standby cycles on the Pi with W22O queue kept the display.
 - **The relay alone wakes it**: the power key (decision 3) is `system_powerdown`, then `cont` if the
   relay stopped the VM. The edge is latched by QEMU's PL061 (and ACPI's PM1 status) while the VM is

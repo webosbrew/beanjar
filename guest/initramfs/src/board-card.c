@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* The bare-metal board's boot menu and the small things its card boot needs that the initramfs
  * busybox has no applet for (guest/initramfs/board/bin/board-boot; docs/research/boot-to-webos.md,
- * "The card"). Only in the board's initramfs (rk3399_kernel), never in a VM's.
+ * "ROCK Pi 4A: the card"). Only in the board's initramfs (rk3399_kernel), never in a VM's.
  *
  *   board-card menu [--timeout S] [--default N] [--tty DEV]... ENTRY...
  *       shows the numbered ENTRYs on every DEV (the consoles: HDMI's tty1 and the serial port) and

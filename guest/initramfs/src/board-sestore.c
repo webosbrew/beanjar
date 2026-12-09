@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* The bare-metal board's secure store, read from a card entry's identity/sestore.toml at each boot
- * (docs/research/boot-to-webos.md, "The card"). Only in the board's initramfs (rk3399_kernel); a
- * VM's store is compiled on the host (host/core/beanjar/vm/sestore.py) and loaded by sestore-load.
+ * (docs/research/boot-to-webos.md, "ROCK Pi 4A: the card"). Only in the board's initramfs
+ * (rk3399_kernel); a VM's store is compiled on the host (host/core/beanjar/vm/sestore.py) and
+ * loaded by sestore-load.
  *
  *   board-sestore load IDENTITY      provisions the store from IDENTITY/sestore.toml into lgemu
  *                                    (/dev/lg/beanjar-sestore), as sestore-load does with a VM's
