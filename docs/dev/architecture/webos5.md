@@ -16,6 +16,11 @@ by the guest's choice of init system.
 variant. A missing or unsupported `instantBooting` response produces a standby skip rather
 than an invented Quick Start+ capability.
 
+PulseAudio's job starts only where the kernel has the PCM that the firmware's sink opens
+(`hw:0,6`). On a bare-metal board, where the card has its PCM elsewhere, the board's
+`asound.conf` maps it and the job starts on that
+([boot to webOS](../../research/boot-to-webos.md)).
+
 ## Board state and storage
 
 The release is identified by its codename, not its version prefix or model year. Board

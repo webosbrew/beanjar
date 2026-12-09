@@ -25,6 +25,9 @@ On `mtka5lr-beehive` (W15L) gst-omx's OpenMAX IL core is `libmtal.so`, MediaTek'
 which tvservice and the HAL run on stock; gst-omx is the core's only client, so the plugin is the
 boundary there too ([the study](../../research/mediatek-mtka5lr.md), "Media: the stock pipeline and the stand-ins").
 
+The HAL stand-ins open the video port the same way on a bare-metal board, where it is a character
+device (`/dev/lg/webos.video`) and not a virtio port ([video](video.md)).
+
 ## Control and timing contract
 
 - Preserve the properties and event shapes the stock pipeline reads and writes, including
