@@ -5,6 +5,7 @@ host (`local`, or a registered host, whose own beanjar does it over ssh), and sh
 registered host and this machine at once, a host that does not answer marked unreachable.
 runtime/hoststatus.py keeps it; beanjar only stores and shows the reason and the time it was set."""
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 
 from ..access import remote
@@ -21,7 +22,13 @@ def object_of(host, data):
     if not isinstance(data, dict) or not isinstance(data.get("vms"), list):
         raise Error(f"host {host}: its beanjar host status is not a status object")
     keep = ("reason", "since", "user", "by")
-    return {"host": host, **{k: data.get(k) for k in keep}, "vms": data["vms"], "unreachable": None}
+    return {
+        "host": host,
+        **{k: data.get(k) for k in keep},
+        "vms": data["vms"],
+        "unreachable": None,
+        "unsupported": None,
+    }
 
 
 def local_object():
@@ -37,7 +44,13 @@ def unreachable_object(host, why):
         "by": None,
         "vms": [],
         "unreachable": why,
+        "unsupported": None,
     }
+
+
+def unsupported_object(host, version):
+    """A host that answered but whose beanjar (version) has no host status."""
+    return {**unreachable_object(host, None), "unsupported": version}
 
 
 def resolve(host):
@@ -50,11 +63,30 @@ def resolve(host):
     return hosts[host]
 
 
+class Unsupported(Error):
+    """A host whose beanjar answered, but has no `host status` (a usage error from an older one)."""
+
+    def __init__(self, host, version):
+        super().__init__(f"{host}: no host status (beanjar {version}; update its packages)")
+        self.host, self.version = host, version
+
+
 def remote_object(host, uri, verb="show", items=(), by=None):
     """host's status after its own `beanjar host status VERB local ITEMS` (--by LABEL), read from
-    its --json; a HostError when it cannot be asked."""
+    its --json. A HostError when it cannot be asked (no answer, ssh failed); Unsupported when its
+    beanjar answered with a usage error, which an older one without host status gives."""
     words = ["host", "status", verb, remote.LOCAL, *items, *(["--by", by] if by else [])]
-    return object_of(host, remote.call_json(host, uri, words))
+    rc, out, err = remote.call(host, uri, [*words, "--json"], timeout=remote.LIST_TIMEOUT)
+    if rc == 2:
+        info = remote.identity(host, uri) or {}
+        raise Unsupported(host, info.get("version") or "unknown")
+    if rc != 0:
+        raise remote.HostError(host, remote.remote_error(err) or f"beanjar exited with status {rc}")
+    try:
+        data = json.loads(out)
+    except ValueError:
+        raise remote.HostError(host, "its beanjar printed no JSON") from None
+    return object_of(host, data)
 
 
 def who(o):
@@ -68,6 +100,8 @@ def reason_text(o):
 
 def host_lines(o):
     """One host's status as lines: its reason, then a table of its running VMs."""
+    if o["unsupported"]:
+        return [f"{o['host']}: no host status (beanjar {o['unsupported']}; update its packages)"]
     if o["unreachable"]:
         return [f"{o['host']}: unreachable ({o['unreachable']})"]
     lines = [f"{o['host']}: {reason_text(o)}"]
@@ -94,6 +128,8 @@ def all_objects():
         for h, future in futures.items():
             try:
                 found.append(future.result())
+            except Unsupported as e:
+                found.append(unsupported_object(h, e.version))
             except Error as e:
                 found.append(unreachable_object(h, getattr(e, "reason", None) or str(e)))
     return found

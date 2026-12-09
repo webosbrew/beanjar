@@ -45,6 +45,9 @@ class FakeHosts:
             return 255, b"", f"ssh: {h['down']}\n"
         if words == ["--version", "--json"]:
             return 0, json.dumps(hostfake.identity()).encode(), ""
+        if h.get("old"):  # a beanjar without host status: argparse's usage error
+            err = json.dumps({"error": "the verb comes first: beanjar host show status"})
+            return 2, b"", err + "\n"
         assert words[:2] == ["host", "status"], words
         verb = words[2]
         if verb == "set":
@@ -116,7 +119,7 @@ class Local(Base):
         self.assertEqual(
             o,
             {"host": "local", "reason": None, "since": None, "user": None, "by": None,
-             "vms": [], "unreachable": None},
+             "vms": [], "unreachable": None, "unsupported": None},
         )  # fmt: skip
         rc, out, _ = self.beanjar("host", "status", "show", "local")
         self.assertEqual((rc, out.splitlines()[0]), (0, "local: no reason"))
@@ -213,6 +216,24 @@ class AllHosts(Base):
         self.assertIn("pi: regress run a (set 2026-12-09T03:00:00Z", out)
         self.assertIn("gone: unreachable (", out)
         self.assertRegex(out, r"tv9\s+there\s+2026-12-09T04:00:00Z")
+
+    def test_an_older_beanjar_is_unsupported_not_unreachable(self):
+        self.add_host("old", status=status(), old=True)
+        self.add_host("gone", status=status(), down="No route to host")
+        o = self.json("host", "status", "show", "--all")
+        old, gone = o[1], o[2]
+        self.assertEqual(old["unsupported"], hostfake.identity()["version"])
+        self.assertIsNone(old["unreachable"])
+        self.assertIsNone(gone["unsupported"])
+        self.assertIsNotNone(gone["unreachable"])
+        out = self.beanjar("host", "status", "show", "--all")[1]
+        self.assertIn(
+            f"old: no host status (beanjar {old['unsupported']}; update its packages)", out
+        )
+        self.assertIn("gone: unreachable (", out)
+        rc, _o, err = self.beanjar("host", "status", "show", "old")
+        self.assertEqual(rc, 1)
+        self.assertIn("no host status", err)
 
     def test_a_host_that_answers_nonsense_is_unreachable_not_fatal(self):
         self.add_host("odd", status={"nonsense": 1})
