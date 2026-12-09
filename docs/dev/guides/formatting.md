@@ -40,8 +40,10 @@ blocks the commit.
 
 A plain `git push` of `main` to GitHub runs the `pre-push` hook, which does a dry run of what the
 Publish workflow does on every main push: `scripts/publish/sync.py export --dry-run` builds the
-public commits from the pushed sha and scans them (the leak patterns, and gitleaks, which must be
-on `PATH` as in the workflow). A failure blocks the push with the script's message, so the
+public commits from the pushed sha and scans them (the leak patterns, and gitleaks). The hook uses
+the workflow's gitleaks: it reads `GITLEAKS_VERSION` and `GITLEAKS_SHA256` from `publish.yml`,
+downloads that release once into `build/tools/gitleaks-<version>/` and refuses a file that fails
+the checksum; off Linux x86_64 it needs a `gitleaks` on `PATH`. A failure blocks the push with the script's message, so the
 workflow does not fail afterwards. Other branches, deletions and other remotes are not held up, a
 tree without `scripts/publish` (the public repository) is not checked, and `git push --no-verify`
 skips the hook. Testing is not part of the hook.

@@ -92,6 +92,8 @@ class TestHooks:
         sync.write_text(
             "import sys\n"
             "open('sync-calls', 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+            "import shutil\n"
+            "open('sync-gitleaks', 'w').write(str(shutil.which('gitleaks')))\n"
             f"if {status}:\n"
             "    print('sync: stub says no', file=sys.stderr)\n"
             f"sys.exit({status})\n"
@@ -138,6 +140,83 @@ class TestHooks:
         assert result.returncode != 0
         assert "install gitleaks" in result.stderr
         assert not (self.repo / "sync-calls").exists()
+
+    def stub_pinned_download(self, sum_matches=True, arch="x86_64"):
+        # publish.yml names the version and checksum; a stand-in curl "downloads" a tarball
+        import hashlib
+        import tarfile
+
+        bindir = self.repo.parent / "bin"
+        bindir.mkdir(exist_ok=True)
+        (bindir / "gitleaks").unlink(missing_ok=True)
+        payload = self.repo.parent / "payload"
+        payload.mkdir(exist_ok=True)
+        (payload / "gitleaks").write_text("#!/bin/sh\n")
+        (payload / "gitleaks").chmod(0o755)
+        tarball = self.repo.parent / "gitleaks.tar.gz"
+        with tarfile.open(tarball, "w:gz") as tar:
+            tar.add(payload / "gitleaks", arcname="gitleaks")
+        digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
+        if not sum_matches:
+            digest = "0" * 64
+        workflow = self.repo / ".github/workflows/publish.yml"
+        workflow.parent.mkdir(parents=True, exist_ok=True)
+        workflow.write_text(
+            f"env:\n  TARGET_REPO: x/y\n  GITLEAKS_VERSION: 9.8.7\n  GITLEAKS_SHA256: {digest}\n"
+        )
+        curl = bindir / "curl"
+        curl.write_text(
+            "#!/bin/sh\n"
+            'echo "$@" >> "' + str(self.repo.parent / "curl-calls") + '"\n'
+            'while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done\n'
+            f'cp "{tarball}" "$out"\n'
+        )
+        curl.chmod(0o755)
+        uname = bindir / "uname"
+        uname.write_text(f"#!/bin/sh\necho Linux {arch}\n")
+        uname.chmod(0o755)
+        self.env["PATH"] = f"{bindir}:{os.environ['PATH']}"
+        self.pinned = self.repo / "build/tools/gitleaks-9.8.7"
+        self.curl_calls = self.repo.parent / "curl-calls"
+
+    def test_pre_push_downloads_the_pinned_gitleaks_once(self):
+        self.github_remote()
+        self.stub_publish(0, gitleaks=False)
+        self.stub_pinned_download()
+        self.run_cmd("git", "push", "-q", "origin", "HEAD:refs/heads/main")
+        calls = self.curl_calls.read_text().splitlines()
+        assert len(calls) == 1
+        assert "gitleaks/releases/download/v9.8.7/gitleaks_9.8.7_linux_x64.tar.gz" in calls[0]
+        assert (self.pinned / "gitleaks").exists()
+        assert (self.repo / "sync-gitleaks").read_text() == str(self.pinned / "gitleaks")
+        assert not list(self.pinned.glob("download.*"))
+        # the second push uses the cached binary
+        self.run_cmd("git", "commit", "-q", "--allow-empty", "-m", "another")
+        self.run_cmd("git", "push", "-q", "origin", "HEAD:refs/heads/main")
+        assert len(self.curl_calls.read_text().splitlines()) == 1
+
+    def test_pre_push_refuses_a_download_that_fails_the_checksum(self):
+        self.github_remote()
+        self.stub_publish(0, gitleaks=False)
+        self.stub_pinned_download(sum_matches=False)
+        result = self.run_cmd("git", "push", "-q", "origin", "HEAD:refs/heads/main", ok=False)
+        assert result.returncode != 0
+        assert "checksum" in result.stderr
+        assert not (self.pinned / "gitleaks").exists()
+        assert not list(self.pinned.glob("download.*"))
+        assert not (self.repo / "sync-calls").exists()
+
+    def test_pre_push_uses_the_gitleaks_on_path_off_linux_x86_64(self):
+        self.github_remote()
+        self.stub_publish(0, gitleaks=False)
+        self.stub_pinned_download(arch="aarch64")
+        result = self.run_cmd("git", "push", "-q", "origin", "HEAD:refs/heads/main", ok=False)
+        assert "install gitleaks" in result.stderr
+        assert not self.curl_calls.exists()
+        self.stub_publish(0)  # a gitleaks on PATH now
+        self.run_cmd("git", "push", "-q", "origin", "HEAD:refs/heads/main")
+        assert not self.curl_calls.exists()
+        assert not self.pinned.exists()
 
     def test_pre_push_does_nothing_without_the_publishing_machinery(self):
         self.github_remote()  # no scripts/publish here, as in the public repository
