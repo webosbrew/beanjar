@@ -26,7 +26,9 @@ The chosen split is `libbeanjar-viewer-core.so` (C) for the first kind and the P
 
 - **The Pi does not need GTK development packages.** The C core does not include a single GTK
   header. It needs EGL, GLES, GIO and SDL2 (audio only); FFmpeg is the per-VM media helper's, which
-  the core uses itself only for a VM on another host ([below](#a-vm-on-another-host)).
+  the core uses itself only for a VM on another host ([below](#a-vm-on-another-host)). The media
+  and video modules also build without SDL (`MEDIA_NO_SDL`) for a bare-metal board's own display
+  ([boot to webOS](../../research/boot-to-webos.md)).
   The GTK side needs only the runtime packages `python3-gi` and `gir1.2-gtk-4.0`. A native GTK
   program would need `libgtk-4-dev` and its whole chain of `-dev` packages on every host that
   builds it.
