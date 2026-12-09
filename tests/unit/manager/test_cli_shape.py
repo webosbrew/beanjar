@@ -156,3 +156,16 @@ def test_duration_units(value):
                 assert a.type(value) > 0
                 return
     pytest.fail("no --hold DURATION")
+
+
+def test_every_option_has_help_text():
+    found = []
+    for path, p in leaves():
+        for a in p._actions:
+            if a.dest == "help" or a.help is argparse.SUPPRESS:
+                continue  # suppressed on purpose
+            if not (a.help or "").strip():
+                found.append(
+                    f"{' '.join(path)} {a.option_strings[0] if a.option_strings else a.dest}"
+                )
+    assert not found, f"options and arguments without help text: {found}"

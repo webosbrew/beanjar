@@ -756,7 +756,7 @@ def register_vm(cli):
         usage="beanjar status set NAME reason=TEXT [--by LABEL] [--json]",
     )
     vm_name(s)
-    s.add_argument("items", nargs="+", metavar="KEY=VALUE")
+    s.add_argument("items", nargs="+", metavar="KEY=VALUE", help="the status to set: reason=TEXT")
     reason_options(s)
     s = command(
         g,
@@ -766,7 +766,7 @@ def register_vm(cli):
         usage="beanjar status unset NAME reason [--json]",
     )
     vm_name(s)
-    s.add_argument("items", nargs="+", metavar="KEY")
+    s.add_argument("items", nargs="+", metavar="KEY", help="the status keys to clear: reason")
     s = command(
         g,
         "pipe",

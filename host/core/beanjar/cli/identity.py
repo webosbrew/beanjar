@@ -200,7 +200,7 @@ def register(cli):
         usage="beanjar key model set NAME FILE [--json]",
     )
     vm_name(s, "keymodel-set")
-    s.add_argument("file", metavar="FILE")
+    s.add_argument("file", metavar="FILE", help="the file holding the model key, or - for stdin")
     s = command(
         g,
         "unset",
