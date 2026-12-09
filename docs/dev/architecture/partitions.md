@@ -1,4 +1,5 @@
 # Partition maps and disks
+<!-- covers: guest/targets/partmap/** host/core/beanjar/board/partmap.py -->
 
 The VM exposes the partition names and indices that stock firmware expects. The launcher
 derives a map from the supplied firmware using `host/core/beanjar/board/partmap.py` and the

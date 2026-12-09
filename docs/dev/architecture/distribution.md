@@ -1,4 +1,5 @@
 # Distribution layout
+<!-- covers: packaging/** Formula/** -->
 
 Debian 13 packages for the Raspberry Pi (arm64) and x86_64 (amd64), below; on macOS, a Homebrew
 tap for the programs a VM needs from outside Beanjar ("macOS: the Homebrew tap").

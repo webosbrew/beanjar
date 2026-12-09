@@ -1,4 +1,5 @@
 # NetCast 4 (H13) on the emulator
+<!-- covers: guest/layers/netcast4/** guest/targets/h13-netcast4.toml guest/targets/release/netcast4.toml -->
 
 LG's NetCast 4 on its H13 SoC (LG1154), the 2013 line before webOS: LG's 3.4 kernel, glibc 2.14.1,
 LG's process manager (procmgr) and one large application, RELEASE. The firmware here is the

@@ -1,4 +1,5 @@
 # Systemd-era webOS targets
+<!-- covers: guest/layers/webos/** guest/layers/common/** guest/targets/release/** -->
 
 The systemd-era webOS targets are the release files in `guest/targets/release/`;
 `targets.MODELS` is the authority for import support.

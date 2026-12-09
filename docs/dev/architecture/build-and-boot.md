@@ -1,4 +1,5 @@
 # Build and boot architecture
+<!-- covers: guest/initramfs/** guest/kernel/** meson/** guest/layers/**/meson.build guest/targets/meson.build -->
 
 This describes how the build produces the shared boot artifacts and per-target layers. For
 commands, packages and validation, see the [build guide](../guides/build.md).
@@ -407,19 +408,7 @@ D-Bus front end does). Now:
   waits for the host's answer to its flush first, so a slow host gives fewer. The UI is timed by
   this 60 Hz vblank of its own whatever the panel's refresh.
 
-Measured 2026-11-12 with a probe of our own (`DRM_IOCTL_WAIT_VBLANK`, and a dumb-buffer page
-flip loop as DRM master with the compositor stopped), and the UI's frames as beanjar-vnc's core
-counts them (QEMU's updates) while the home screen's app row was navigated with RIGHT and LEFT
-every 0.25 s, 15 s:
-
-| | preferred mode | vblanks a second | flip loop, flips a second | UI navigated, frames a second |
-|---|---|---|---|---|
-| Pi 5, KVM, W22O 04.40.93 (`o22-mullet`, vhost-user-gpu), before | 1920x1080 at 75 | none (`WAIT_VBLANK`: not supported) | 157.1 | 63.7 |
-| the same, after | 1920x1080 at 60 | 60.1 | (not run) | 57.6, 57.2 |
-| Pi 5, KVM, W22P 04.60.90 (`k8lp-mullet`), after | 1920x1080 at 60 | | | 57.6 |
-| x86 PC, TCG, W22P (virtio-gpu-gl), before | 1920x1080 at 75 | | | 29.5 |
-| the same, after | 1920x1080 at 60 | 59.7 | 60.0 | 28.4 |
-| x86 PC, TCG, W22O, after | 1920x1080 at 60 | 60.2 | 60.1 | |
+The UI frame rate before and after the 60 Hz mode, on the Pi 5 and on the PC under TCG, with the vblank and flip-loop probes: [the measurements](../../research/design-doc-measurements.md#build-and-boot).
 
 On TCG the UI's rate is the guest's CPU's, before and after; on the Pi it went above 60 before.
 
@@ -491,7 +480,7 @@ keeps `SB_RDONLY` on tntfs in `get_tree` and `reconfigure`, as it came up on ntf
 `ntfs`. The backend is looked up at the first mount and held until lgfs unloads; a mounted
 type holds lgfs. It is a module of its own rather than part of lgemu: it loads per release line
 with the peripheral modules, after vfat and ntfs3, through modprobe, where lgemu is the SoC
-emulation every target insmods. Verified on the PC (2026-11-05, QMP hot-plug on `qemu-xhci`): N21D
+emulation every target insmods. Verified on the PC (QMP hot-plug on `qemu-xhci`): N21D
 webOS 6 and W22A webOS 22 mount a FAT32 stick as `tfat` (`MOUNT_OK`, the "browse the file from the
 connected device" popup, a file written by the guest read back from the image after unplug), N21D
 an NTFS stick as read-only `tntfs`; W22A lists the USB keyboard (HID), USB audio (SOUND) and the
@@ -512,11 +501,7 @@ VM's host is `qemu-xhci`, so device paths differ: audiod's `86-audiod.rules` (we
 `usb-headset-inserted` and `usb-mic-inserted` only for a sound card under the stock controller's
 `/devices/platform/soc/3f980000.usb/usb*/1-1/1-1.*/...` path, which no card here has.
 
-Measured (2026-11-05): `Image` 10,219,528 to 10,285,064 bytes, the initramfs 4,413,311 to 5,543,932
-bytes (49 modules, 3.8 MB unpacked); `modprobe -a` of WT1H's 20 modules took 0.16 s of the boot
-on the PC's TCG (dmesg, from the last SoC module to the end of the modprobe).
-With USB serial and lgfs: `Image` unchanged (10,285,064 bytes), the initramfs 5,673,206
-bytes (59 modules, 4.5 MB unpacked).
+Image and initramfs sizes, and the time `modprobe -a` took, are in [the measurements](../../research/design-doc-measurements.md#build-and-boot).
 
 ## Kernel module lgemu
 
@@ -809,40 +794,11 @@ guest RAM.
   `vm` into tmpfs at `/run/layers/vm`, root's, and the mode=mitm trust steps write the proxy's CA
   into that copy, as before. Nothing else writes into `/run/layers`: `binds.conf` binds files from
   `/host`, not from a layer, and every other layer was only ever read.
-- **Compression**, measured on rk-1 (RK3399) for the lm21u-kisscurl gl layer (16.6 MB of
-  files), `unsquashfs -p 1` to tmpfs on one core, warm, best of five runs on an A53 and three on an A72 (2026-11-05). The guest kernel
-  has zlib, lzo and zstd, not lz4 or xz. LZO decompresses fastest on the A53; its image is 25% of
+- **Compression** is lzo. The guest kernel has zlib, lzo and zstd, not lz4 or xz. LZO decompresses fastest on the A53; its image is 25% of
   the tree against zstd's 20%, which matters less: the images are small and shared, and the reads
-  come from the host's page cache on a warm boot.
+  come from the host's page cache on a warm boot. The times per compression, with their table, are in [the measurements](../../research/design-doc-measurements.md#build-and-boot).
 
-  | compression | image | A53 time | of which decompression (minus none) | A72 time |
-  |---|---|---|---|---|
-  | none | 16.6 MB | 130 ms | - | 104 ms |
-  | lzo | 4.2 MB | 195 ms | 65 ms | 157 ms |
-  | zstd -3 | 4.0 MB | 224 ms | 94 ms | 145 ms |
-  | zstd -15 | 3.4 MB | 238 ms | 108 ms | 157 ms |
-  | zstd -19 | 3.3 MB | 245 ms | 115 ms | 157 ms |
-  | gzip -9 | 3.8 MB | 284 ms | 154 ms | 205 ms |
-
-- **Boot time**, lm21u-kisscurl (webOS 6 StanbyME N21D 04.44.16), `LAYERS=normal,gl`, warm boots
-  (the state disks from an earlier boot, the host's page cache warm), 2026-11-05. On rk-1
-  (RK3399, KVM, the checkout and firmware on NFS from the Pi), times from the start command, the
-  guest's clock against the host's to about 0.5 s; two to four boots each:
-
-  | | copies (before) | images (after) |
-  |---|---|---|
-  | initramfs layer step (guest time, `state:` to `layer vm`) | 17.6-19.5 s | 1.5 s |
-  | start to guest kernel (the host side) | 7.9-8.3 s | 5.2-5.5 s |
-  | start to core-boot-done | 39.1-43.5 s | 22.5-22.7 s |
-  | start to the Home app's process | 47.9-52.0 s | 30.8-30.9 s |
-  | start to boot-done | 63.5-66.9 s | 44.0-44.1 s |
-  | guest Shmem at boot-done | 101.8-102.1 MiB | 85.6 MiB |
-
-  The host side lost the share's link tree of every layer (about 2.8 s there); building the seven
-  images of a cold cache (the first start after a layer changed) takes 2.1-2.3 s on the board, the
-  gl layer's 1.4 s of it, and finding them in a warm one 0.06 s. On the x86 PC (TCG) the layer step
-  went from 3.3-3.9 s to 0.6 s (guest time; headless, without gl: 0.7-0.8 s to 0.4-0.5 s). What is
-  left of the step is mostly finding each disk by its serial and the per-VM copy.
+- **Boot time.** Images instead of copies cut the initramfs layer step from 17.6-19.5 s to 1.5 s on an RK3399 board (lm21u-kisscurl, warm boots), and the start to boot-done from 63.5-66.9 s to 44.0-44.1 s; the table is in [the measurements](../../research/design-doc-measurements.md#build-and-boot).
 
 ### Guest memory channel
 

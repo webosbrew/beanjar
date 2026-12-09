@@ -1,4 +1,5 @@
 # Guest networking
+<!-- covers: host/core/beanjar/network/** host/helpers/network/** tests/integration/network/** -->
 
 A VM's network is two settings in its `vm.toml`, `link` (`nat`, `lan` or `off`: where the guest's
 NIC is attached) and `mode` (`mitm` or `direct`: whether its traffic is intercepted), with the
@@ -160,7 +161,7 @@ Enforcement is below mitmweb, in the inner namespace, beside the loopback and LA
   administratively prohibited, not a timeout), in `mitm` before mitmweb sees it, and mitmweb's
   own upstream connections are refused too.
 - **The online check.** `lg_mock.py` serves port 80 on `10.0.2.254` with LG's own answer to
-  `GET http://lgtvonline.lge.com/` (fetched 2026-11-21): `200 OK`, `Content-Type: text/html`,
+  `GET http://lgtvonline.lge.com/` (fetched from LG's server): `200 OK`, `Content-Type: text/html`,
   `Server: Apache`, `Accept-Ranges: bytes`, `X-ConnMan-Status: online` and its 347-byte "LDAS
   Service html Test" page, without the `Date`, `Last-Modified` and `ETag` that vary between LG's
   servers, and closing the connection (`lg_mock.ONLINE_RESPONSE`). connman's online check

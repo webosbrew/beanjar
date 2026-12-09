@@ -1,4 +1,5 @@
 # Per-VM identity
+<!-- covers: host/core/beanjar/vm/identity.py host/core/beanjar/vm/modelkey.py host/core/beanjar/vm/keys.py host/core/beanjar/cli/identity.py host/core/beanjar/board/macadr.py -->
 
 Each VM has its own board MAC, serial and generated credentials. Firmware paks and shared
 guest/kernel/initramfs artifacts contain no identity for an installation. The library owns the proxy

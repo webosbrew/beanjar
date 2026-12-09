@@ -1,4 +1,5 @@
 # the viewer as a GTK 4 application
+<!-- covers: host/viewer/** host/ui/** -->
 
 The desktop viewer (`host/viewer`) is a GTK 4 window. The guest picture is drawn in a `GtkGLArea`,
 and the chrome is made of real GTK widgets: the status bar, the remote (in a window of its own)
@@ -140,17 +141,7 @@ two, and on a 144 Hz panel each picture lasts the pictures its time covers.
 - **beanjar-vnc** paces its own frames by the same rule and lowers its rate when the host cannot
   keep it ([vnc.md](vnc.md#frame-rate)); it sets `output-hz` 0.
 
-Measured 2026-11-12 with viewer-headless (30 s, `--no-audio`) on a looping 1280x720 H.264 clip
-with its frame number burned in (`<video>` in a 960x540 window, the test app of
-`tests/regress/video/app`), pictures from the exit line's `pictures=`, the media's from its
-`present` report:
-
-| | panel | clip | pictures a second | received | shown | picked, not shown | late drops |
-|---|---|---|---|---|---|---|---|
-| Pi 5, KVM, W22O (`o22-mullet`) | 120 Hz | 120 fps | 116.8 | 3598 | 3494 | 94 | 7 |
-| the same | 120 Hz | 60 fps | 67.8 (the UI's bar too) | 1799 | 1792 | 4 | 0 |
-| Pi 5, KVM, W22P (`k8lp-mullet`) | 60 Hz | 120 fps | 60.0 | 3597 | 1793 | 1791 | 10 |
-| x86 PC, TCG, W22O | 120 Hz | 120 fps | 105.9 | 3536 | 3163 | 348 | 22 |
+Measured with viewer-headless on a looping 1280x720 clip (Pi 5 and PC, 120 and 60 Hz panels, 120 and 60 fps clips): [the measurements](../../research/design-doc-measurements.md#viewer).
 
 On a 60 Hz panel a 120 fps clip shows every other picture, as on such a TV. The PC's TCG guest
 delivers fewer pictures on time and its D3D12 draws are slower: the misses there are the host's.
@@ -416,7 +407,7 @@ Audio keeps using SDL, with only the audio subsystem initialized.
     than a 1200 px screen.
   - On X11 it is placed right of the TV window when first shown: GTK 4 has no call to position a
     toplevel, so `XMoveWindow` goes through ctypes on a connection of the viewer's own. On Wayland
-    no client can place a toplevel. A Pi trial on 2026-10-07 confirmed that XWayland allows
+    no client can place a toplevel. A Pi trial confirmed that XWayland allows
     adjacent placement, but the user chose to retain native Wayland and accept its placement
     limitation: the viewer does not force XWayland or dock it into the picture window.
   - It is undecorated, and the window and the panel have no background, so only the body is drawn

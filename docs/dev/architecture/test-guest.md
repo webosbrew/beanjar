@@ -1,4 +1,5 @@
 # The open test guest
+<!-- covers: guest/testguest/** guest/targets/virt-testguest.toml scripts/testguest-* -->
 
 Public CI may not use LG firmware, so without something else it cannot boot a VM. The test guest
 is that something else: a small, freely licensed 32-bit ARM userland, booted by the guest kernel

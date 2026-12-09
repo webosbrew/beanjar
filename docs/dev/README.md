@@ -14,6 +14,13 @@ architecture pages record the current contracts and the decisions behind them, o
 
 ## Architecture
 
+Each page starts, on the line after its title, with a comment that names the files it describes,
+`<!-- covers: host/vnc/** tests/integration/vnc/** -->` (space-separated git globs; every glob
+must match a tracked file, which a test checks). `scripts/doc-coverage-check RANGE` lists the
+pages whose covered files changed in a range while the page did not, and `scripts/push-main`
+prints that list as a warning before it pushes. When a page's code changes, read the page and
+change what became wrong; when you add a page, give it a `covers:` line.
+
 The host:
 
 - [VM manager and host runtime](architecture/manager.md): the library, a VM's launch and

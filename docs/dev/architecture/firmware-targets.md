@@ -1,4 +1,5 @@
 # Firmware targets and layers
+<!-- covers: guest/targets/** host/core/beanjar/firmware/** host/core/beanjar/guestside/layermeta.py -->
 
 A firmware is resolved to a `(chip, release)` target. The supported model and release
 combinations live in `guest/targets/`, which `host/core/beanjar/firmware/targets.py` loads; a target file's
@@ -308,7 +309,7 @@ On a TV that updated itself the newer copy is what runs, and so it is here: a VM
 plain `hbchannel` (then 0.8.0-rc1, the same version from another IPK: the layer's copy is installed) and after a switch
 back to `@0.7.3`. A layer's newer release (a later default) is installed over an older copy in the
 state. To run an older release on a VM whose state has a newer one, wipe its state (`beanjar
-wipe`). Checked on queue (W22O 43.21.89), 2026-11-08. Then `emulator-hbchannel` puts the VM's root `authorized_keys` and
+wipe`). Checked on queue (W22O 43.21.89). Then `emulator-hbchannel` puts the VM's root `authorized_keys` and
 SSH host key (the rootssh ones) where HBC reads them (`/home/root/.ssh`,
 `/var/lib/webosbrew/sshd`), sets `webosbrew_sshd_enabled`, and runs HBC's `startup.sh` from the
 dev install, as a rooted TV's boot hook does. Its Dropbear owns the guest's port 22, which the
