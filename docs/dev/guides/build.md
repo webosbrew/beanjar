@@ -39,6 +39,16 @@ changes. The Pi builds only the host side. A build directory set up by another M
 pinned 1.8.5 venv this build used on Debian 12) cannot be reused by 1.7: remove it or
 `meson setup --wipe`.
 
+A published layer is named by the digest of its content, which says nothing of the sources it was
+built from, so every guest compile (the meson target `guest-sources`, run after each one, also
+when no layer changed) records the commit and a fingerprint of the layers' sources (`guest/`
+without the kernel and initramfs, `meson/`, `meson.build`, `subprojects/`: git's blobs at HEAD plus
+the uncommitted changes) per target in `build/components/sources.json`
+(`host/core/beanjar/guestside/layersources.py`). `beanjar start` compares it with the checkout's
+now and, when they differ, warns that the guest layers of the target are older than the sources
+and names `FW=<fw> scripts/build.sh guest`; it never refuses. A package has no sources and no such
+file, a checkout without a record for the target (never built here) says nothing.
+
 The open test guest (`virt-testguest`, [test guest](../architecture/test-guest.md)) needs no SDK:
 `scripts/testguest-setup` fetches its userland and toolchain and writes the cross file
 `build/testguest/cross.ini`, with which `meson setup --cross-file build/testguest/cross.ini

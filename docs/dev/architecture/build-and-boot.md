@@ -751,6 +751,13 @@ debug shell without it.
   `file /lib/modules/<name>.ko ${NAME} 0644 0 0` line in `initramfs.list`, as lgemu.ko has.
   busybox has `insmod`, `rmmod` and `lsmod`.
 
+### Layers older than their sources
+
+A component variant is named by its content digest, so the published layers do not say which
+sources they were built from. The guest build records that apart, in
+`build/components/sources.json` (`layersources.py`; how: docs/dev/guides/build.md), and start
+warns when a target's layers are older than the checkout's sources.
+
 ### Layer images
 
 The layers are used in place: each is a read-only squashfs image on the host, attached as a disk

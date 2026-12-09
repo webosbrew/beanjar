@@ -665,6 +665,10 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
     say("guest layers: " + ", ".join(f"{la.name} from {la.rel}" for la in p.guest_layers))
     if missing:
         say("guest layers not on the host, left out: " + ", ".join(missing))
+    # layers built before the last change to their sources (a warning only; layersources.py)
+    stale = layersources.stale(tree, p.target)
+    if stale:
+        say(layersources.warning(targets.name(p.target), stale))
 
     # state disks (targets.py: the target's read-write partitions, tvservice's NVM and the eMMC
     # partitions of emmc_disks), one sparse raw image each

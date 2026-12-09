@@ -285,6 +285,14 @@ if guest_lane
     command: [python, files('meson/components.py'), '--dest', publish_dir / 'components',
               '--soc', soc, '--release', webos, '--stamp', '@OUTPUT@'] + component_args,
     depends: component_targets, depend_files: component_meta, build_by_default: true)
+  # What these layers were built from (host/core/beanjar/guestside/layersources.py), after every
+  # compile, also one that changed no layer, so that a start can tell layers older than the sources.
+  publish_depends += custom_target('guest-sources',
+    output: 'guest-sources.stamp',
+    command: [python, files('host/core/beanjar/guestside/layersources.py'), 'record',
+              meson.current_source_dir(), publish_dir / 'components', soc + '-' + webos,
+              '@OUTPUT@'],
+    depends: component_targets, build_always_stale: true, build_by_default: true)
   # The test programs, stripped and held to the firmware's glibc like the layers.
   tests_args = []
   foreach rel, exe : guest_programs
