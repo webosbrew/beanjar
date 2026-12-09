@@ -117,6 +117,13 @@ panel refresh (60, 120, 144 Hz...: [output rate](viewer.md#output-rate)) while t
 draws at most 60 frames a second, so a clip faster than 60 fps shows at its own rate up to the
 panel's, each picture chosen by its pts at the poll before the draw.
 
+On a bare-metal board (booted by `host/core/beanjar/runtime/botw.py`, no QEMU) the guest's ports are
+character devices of the board, and `media-helper --guest-devices DIR` opens `webos.video` and
+`webos.media.<n>` in DIR instead of QEMU's chardev sockets; the guest side finds
+`/dev/lg/webos.video` when it has no virtio port. The viewer core's media and video modules also
+build without SDL and GLib for the board's own display (`MEDIA_NO_SDL`). Measurements are in
+[boot to webOS](../../research/boot-to-webos.md).
+
 ## Validation and scope
 
 The [TV feature suite](../guides/build.md#tv-feature-suite) checks web cases separately
