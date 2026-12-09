@@ -160,12 +160,15 @@ def av_inputs(services, v, dur, label_of, scratch=None):
                 "fontsize=44:fontcolor=white:box=1:boxcolor=black@0.6:x=(w-tw)/2:y=h/2-th"
             )
         code = s.get("code")
-        if "pattern" in pic and not code:
+        # A label goes in the one -filter_complex graph, never in a lavfi input: ffmpeg reads each
+        # input in a thread of its own, and FFmpeg 7.1's drawtext then frees faces of HarfBuzz's
+        # one FreeType library from two threads at once and crashes (FFmpeg trac #11152).
+        if "pattern" in pic and not code and not draw:
             args += [
                 "-f",
                 "lavfi",
                 "-i",
-                f"{pic['pattern']}=s={v['size']}:r={v['fps']}:d={dur}{draw}",
+                f"{pic['pattern']}=s={v['size']}:r={v['fps']}:d={dur}",
             ]
             maps += ["-map", f"{n}:v"]
         else:

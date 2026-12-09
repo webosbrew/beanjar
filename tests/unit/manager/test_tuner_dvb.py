@@ -414,3 +414,18 @@ class RunToolTest(unittest.TestCase):
     def test_missing_tool(self):
         with self.assertRaisesRegex(mux.Error, "no-such-tool.*cannot run"):
             mux.run_tool(["no-such-tool", "-x"])
+
+
+class LabelThreadTest(unittest.TestCase):
+    def test_labels_are_drawn_in_the_filter_graph(self):
+        """ffmpeg reads each input in a thread of its own, and two drawtext filters in two lavfi
+        inputs crash FFmpeg 7.1 (FFmpeg trac #11152): every label is in the one -filter_complex."""
+        services = mux.channel(DVB, "21")["services"]
+        labelled = [s for s in services if s["label"]]
+        self.assertGreater(len(labelled), 1)
+        args, maps = mux.av_inputs(services, DVB["video"], 10, lambda s: s["name"])
+        inputs = [args[k + 1] for k, a in enumerate(args) if a == "-i"]
+        self.assertFalse([i for i in inputs if "drawtext" in i], inputs)
+        graph = args[args.index("-filter_complex") + 1]
+        self.assertEqual(graph.count("drawtext="), len(labelled))
+        self.assertEqual(maps.count("-map"), len(mux.streams(services)))
