@@ -114,7 +114,8 @@ def warning(name, found):
     since = ""
     if found["commit"]:
         since = f" (built at {found['commit'][:12]}"
-        since += f", {found['commits']} commits touch the sources since" if found["commits"] else ""
+        n = found["commits"]
+        since += f", {n} commit{'s' if n != 1 else ''} since touched the sources" if n else ""
         since += ")"
     return (
         f"warning: the guest layers of {name} are older than the sources{since}; "

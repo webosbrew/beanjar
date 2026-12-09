@@ -71,7 +71,7 @@ def test_a_guest_fix_since_the_build_is_stale_and_named(checkout):
     assert found == {"commit": built, "commits": 1}
     text = layersources.warning("h13-afro", found)
     assert text.startswith("warning: the guest layers of h13-afro are older than the sources")
-    assert built[:12] in text and "1 commits" in text
+    assert built[:12] in text and "1 commit since" in text
     assert "rebuild: FW=<fw> scripts/build.sh guest" in text
     build(checkout)
     assert layersources.stale(tree_of(checkout), TARGET) is None, "rebuilding clears it"
