@@ -33,6 +33,114 @@ module_param(hdmirx_module, uint, 0444);
 MODULE_PARM_DESC(hdmirx_module, "Utopia's HDMIRX module id, whose HDCP 2.2 wait (command 23) "
                                 "times out (W18R 43, W18A 49)");
 
+/* DIP (module 11, the scaler's capture engine) in kernel mode: W18R's KADP starts a thread per DIP
+ * window on MApi_XC_DIP_InterruptAttach (command 10, op 4), DIP_WINDOW_TASK, whose loop
+ * (_DIP_Callback_Proc) asks command 9 with op 6 ({u32 op; u16 status at +4; u32 window at +6})
+ * for the window's interrupt status and, on success, calls the HAL's callback with the status,
+ * with no sleep of its own: MStar's kernel blocks the call until the DIP's interrupt. No DIP
+ * interrupt comes here, so the wait times out: success with the status left 0 (no bits; any
+ * other answer makes KADP's UtopiaIoctl print an error every time), after a second, as the
+ * demux's and HDCP's waits. Answered at once, that thread spun at about 170,000 calls a second
+ * after the first tv.capture. W19R's KADP is the same; W18A's sleeps 5 ms a round (a 200 Hz
+ * loop without it). dip_wait: module:command:op, unset none. */
+static char *dip_wait;
+module_param(dip_wait, charp, 0444);
+MODULE_PARM_DESC(dip_wait, "DIP's interrupt wait, module:command:op, which times out after a "
+                           "second (W18R 11:9:6); unset: answered at once");
+static u32 dip_wait_mco[3] = {~0u};
+
+int dip_wait_parse(void)
+{
+    return dip_wait ? lgemu_parse_u32s(dip_wait, 0, dip_wait_mco, 3) : 0;
+}
+
+static bool dip_wait_call(u32 module, u32 cmd, u32 uarg)
+{
+    u32 op;
+
+    return module == dip_wait_mco[0] && cmd == dip_wait_mco[1] &&
+           !get_user(op, (u32 __user *)compat_ptr(uarg)) && op == dip_wait_mco[2];
+}
+
+/* AUDIO's input delay, read back (W18R's libkadaptor and libhal_msd94bcg): the HAL's
+ * _HAL_AUDIO_DOLBY_DTS_CODEC_Monitor, every 20 ms, reads a decoder's delay with
+ * MAdp_ADUIO_GetDecoderDelayTime (MApi_AUDIO_GetAudioInfo2, command 161: {u8 ret; u32 decoder at
+ * +4; u32 info type at +8, 98; u32 user pointer at +12 to the u32 delay}) and, where it is not
+ * the delay it wants, sets it with MAdp_ADUIO_SetInputDelayTime (MApi_AUDIO_SetAudioParam2,
+ * command 160: {u32 ret; u32 decoder at +4; u32 type at +8, 146 for decoder 0, 147 for decoder
+ * 2; u32 value at +12}) and prints "Foreground ADEC(n) is MM. Set input delay" to the kernel log
+ * (/proc/MsOS/PMLog). Answered 0, the delay never matched: the line came 50 times a second, and
+ * the console thread printing it took a quarter to half of a core. MStar's kernel answers the
+ * delay the decoder was given; so does this, per decoder. W19R's and W18A's (commands 203 and
+ * 204) are packed: the u32s at +1, +5 and +9 after the u8 ret; W19R's types are W18R's, W18A's
+ * 4157 and 4158 with info 4117 (their libkadaptor's MAdp_ADUIO_SetInputDelayTime and
+ * GetDecoderDelayTime). audio_delay: "module:set:type,...:get:info", ":packed" after it for
+ * that layout; unset none. */
+static char *audio_delay;
+module_param(audio_delay, charp, 0444);
+MODULE_PARM_DESC(audio_delay, "AUDIO's input delay, set and read back, module:setparam2:type,...:"
+                              "getinfo2:info[:packed] (W18R 48:160:146,147:161:98, W19R "
+                              "48:203:146,147:204:98:packed); unset: read as 0");
+#define AUDIO_DELAY_TYPES    2
+#define AUDIO_DELAY_DECODERS 8
+static u32 ad_module = ~0u, ad_set, ad_types[AUDIO_DELAY_TYPES], ad_get, ad_info;
+static int ad_type_count;
+static unsigned int ad_off = 4; /* the decoder's offset; the type and the value follow it */
+static u32 ad_delay[AUDIO_DELAY_DECODERS];
+
+int audio_delay_parse(void)
+{
+    char rest[48], *p, *tok, *get, *layout;
+    int n;
+
+    if (!audio_delay)
+        return 0;
+    if (sscanf(audio_delay, "%u:%u:%n", &ad_module, &ad_set, &n) != 2 ||
+        strscpy(rest, audio_delay + n, sizeof(rest)) < 0)
+        return -EINVAL;
+    get = strchr(rest, ':');
+    if (!get || sscanf(get + 1, "%u:%u%n", &ad_get, &ad_info, &n) != 2)
+        return -EINVAL;
+    layout = get + 1 + n;
+    if (*layout && strcmp(layout, ":packed"))
+        return -EINVAL;
+    ad_off = *layout ? 1 : 4;
+    *get = 0;
+    p = rest;
+    while ((tok = strsep(&p, ",")) && *tok) {
+        if (ad_type_count == AUDIO_DELAY_TYPES || kstrtou32(tok, 0, &ad_types[ad_type_count++]))
+            return -EINVAL;
+    }
+    return ad_type_count ? 0 : -EINVAL;
+}
+
+/* true where the call was the delay's read, answered */
+static bool audio_delay_call(u32 module, u32 cmd, u32 uarg)
+{
+    u8 st[16];
+    u32 decoder, type;
+
+    if (module != ad_module || (cmd != ad_set && cmd != ad_get) ||
+        copy_from_user(st, compat_ptr(uarg), ad_off + 12))
+        return false;
+    decoder = get_unaligned_le32(st + ad_off);
+    type = get_unaligned_le32(st + ad_off + 4);
+    if (decoder >= AUDIO_DELAY_DECODERS)
+        return false;
+    if (cmd == ad_set) {
+        for (int i = 0; i < ad_type_count; i++)
+            if (type == ad_types[i])
+                WRITE_ONCE(ad_delay[decoder], get_unaligned_le32(st + ad_off + 8));
+        return false;
+    }
+    if (type != ad_info ||
+        put_user(READ_ONCE(ad_delay[decoder]),
+                 (u32 __user *)compat_ptr(get_unaligned_le32(st + ad_off + 8))) ||
+        put_user((u8)1, (u8 __user *)compat_ptr(uarg)))
+        return false;
+    return true;
+}
+
 /* XC (module 8), the scaler: W18R's KADP asks it two things in kernel mode that answer more than
  * a status (W18R's libkadaptor). MApi_XC_S_Disp_Ctrl (0x48c184) passes its command (0x158 on W18R)
  * an stXC_CMD_S_DISP_CTRL { u32 cmd; u32 pbuf; u32 size; MS_BOOL bReturn (u8 at +12) } and
@@ -787,6 +895,12 @@ static long utopia_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
             msleep_interruptible(1000);
             return UTOPIA_STATUS_SUCCESS;
         }
+        if (dip_wait_call(module, w[0], w[1])) {
+            msleep_interruptible(1000);
+            return UTOPIA_STATUS_SUCCESS;
+        }
+        if (audio_delay_call(module, w[0], w[1]))
+            return UTOPIA_STATUS_SUCCESS;
         snd_out_decode(module, w[0], w[1]);
         if (module == UTOPIA_MODULE_XC)
             return xc_ioctl(w[0], w[1]);

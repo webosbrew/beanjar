@@ -73,6 +73,12 @@ params = [
     "pnl_area=70,71,72,73",
     "xc_r2bytemsk=202",
     "adv_fn009=51:254:LGSE_FN_009_VARIABLES:inline",
+    # AUDIO's input delay read back and DIP's interrupt wait, as M3's (soc/m3.toml): GetAudioInfo2
+    # and SetAudioParam2 are commands 204 and 203, packed (libkadaptor 0x36530c, 0x36527c), the
+    # delay types 4157 and 4158 and the info 4117 (MAdp_ADUIO_SetInputDelayTime 0x1731bc,
+    # GetDecoderDelayTime 0x17330c); DIP is module 11 as on M3
+    "audio_delay=51:203:4157,4158:204:4117:packed",
+    "dip_wait=11:9:6",
     "reg_init=0x1f200000:0x10cc0:0x78d5,0x1f200000:0x10cc2:0x29,0x1f200000:0x3448:0xc00",
     "reg_autoclear=0x1f000000:0x2050:0x2000,0x1f000000:0x132382:0x100,0x1f000000:0x13a382:0x100",
     "gpio_lines=149",

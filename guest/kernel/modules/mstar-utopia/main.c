@@ -137,6 +137,10 @@ static int __init mstar_utopia_init(void)
     if (!err)
         err = snd_out_parse();
     if (!err)
+        err = dip_wait_parse();
+    if (!err)
+        err = audio_delay_parse();
+    if (!err)
         err = gpio_parse();
     /* XC's windows are in the panel's pixels */
     utopia_screen_init();
