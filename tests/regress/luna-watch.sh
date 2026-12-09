@@ -17,5 +17,8 @@ rm -f "$2" "$2.pid"
 	echo $! >"$2.pid"
 	wait $!
 } | while IFS= read -r l; do
-	echo "$(cut -d' ' -f1 /proc/uptime) $l" >>"$2"
+	# the shell's own read, no process a line: a reader that forks falls a second behind while the
+	# set is busy (a multi-line reply, the saver's end), and the time is when the line is read
+	read -r u _ </proc/uptime
+	echo "$u $l" >>"$2"
 done

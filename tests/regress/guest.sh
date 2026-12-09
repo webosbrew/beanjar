@@ -487,19 +487,24 @@ screensaver() {
 			sleep 1
 		done
 		if [ -n "$gone" ] && awk -v a="$gone" -v b="$saver" 'BEGIN { exit !(a + 0 > b + 0) }'; then
-			power_unwatch
 			lasted=$(awk -v a="$gone" -v b="$saver" 'BEGIN { printf "%.2f", a - b }')
 			# tvpowerd's TURNON_SENDER (webOS 5) names who ended it, where PmLog keeps it (a full log)
 			by=$(log_since 'tvpowerd TURNON_SENDER .*sender: ' "$t0" | head -n 1 | sed 's/^.*sender: *//' | tr -d ' \r')
 			if [ "$manager" = 1 ]; then
-				w=$(playing_at "$(awk -v g="$gone" 'BEGIN { print g + 1 }')")
+				# the window states by a second after the end, once the watches (still running) have
+				# them: a watch's time is when it read the reply, not when the reply was sent
+				by1=$(awk -v g="$gone" 'BEGIN { print g + 1 }')
+				while awk -v u="$(up)" -v t="$by1" 'BEGIN { exit !(u + 0 < t + 0.5) }'; do sleep 1; done
+				power_unwatch
+				w=$(playing_at "$by1")
 				if [ -n "$w" ] && { [ -z "$by" ] || [ "$by" = com.webos.service.screenmanager ]; }; then
 					echo "SCREENSAVER SKIP: the firmware's screenmanager ends a screen saver over a full-screen playing window (Live TV's, back once the saver closes Home): ended after $lasted s, $w unblocked (utp.broadcast) and full screen${by:+, tvpowerd TURNON_SENDER $by}"
 					return 0
 				fi
-				echo "broadcast windows: $(last_reply $BW "$gone" | cut -c1-300)"
-				echo "video windows: $(last_reply $VW "$gone" | cut -c1-300)"
+				echo "broadcast windows: $(last_reply $BW "$by1" | cut -c1-300)"
+				echo "video windows: $(last_reply $VW "$by1" | cut -c1-300)"
 			fi
+			power_unwatch
 			echo "SCREENSAVER FAIL: request $round: the Screen Saver (after $on s) was ended by the firmware $lasted s later${by:+ (by $by)}, not by the step"
 			return 1
 		fi
