@@ -145,7 +145,7 @@ as `local_key`:
 - webOS 3.4 to 4.5: with where tvservice reads it, `nvm.local_key` of the release file in
   `guest/targets/release/`; webOS 1 and 2 have no such option and map the key as a joystick only.
 
-On the default targets (decoded 2026-10-13) it is onekey on W18R, W19P and every webOS 5 and later
+On the default targets (as decoded) it is onekey on W18R, W19P and every webOS 5 and later
 target, and joystick on WT1H, W15M, W16R and W17H. None decodes ninekey or sevenkey, and no
 firmware here has a value for "no key"; the key is hidden only where nothing is decoded.
 

@@ -118,7 +118,7 @@ before handing it to the sync thread); it is in no release yet, 1.3.0 included.
 
 ## Limits of QEMU 10.0.2's backend
 
-Debian's 10.0.13 has the same code for all three (checked 2026-11-07): the stable releases
+Debian's 10.0.13 has the same code for all three (checked): the stable releases
 since 10.0.2 changed `contrib/vhost-user-gpu` only for hardening (size and overflow checks in
 `vugbm.c`, `submit_3d` and the frontend's message payloads), Debian's patches do not touch it, and
 upstream master has fixed neither the `sock_fd == -1` refusal in `vg_process_msg`
@@ -177,9 +177,9 @@ fixes the first two, the display socket after a stop or a reset; the third stays
   option against it. In a guest, only the kernel's fbdev emulation puts one resource on both
   outputs, and only when the last DRM file closes. That happens at shutdown and at a restart,
   and with the cold restart the next boot has a new backend anyway. See "Outputs" below. So `auto` does not leave two-output guests out.
-- What pauses or resets a VM in beanjar (audited 2026-11-07): webOS's own restart, above, is a
+- What pauses or resets a VM in beanjar (audited): webOS's own restart, above, is a
   normal workflow, and a cold start now; no pause is. The `stop` and `cont` targets are the IR
-  relay's in standby (2026-11-26) and the media pool's guest test (`guest/kernel/modules/media-pool/tests/run-tests.py`,
+  relay's in standby and the media pool's guest test (`guest/kernel/modules/media-pool/tests/run-tests.py`,
   step 3, "the doorbell across a pause"; `--skip-pause` leaves it out). Both stopped only VMs with
   virtio-gpu-gl until the backend took a new display socket (patch 0005, above). The other `cont`s resume a VM started with `-S` before its
   guest runs: `netns.off` (`link = "off"`'s link-down) and
@@ -210,28 +210,9 @@ Without patch 0005: the picture is the one from before the stop and never change
 `gpu-backend.out` has `vg_process_msg: assertion 'g->sock_fd == -1' failed`, followed by two
 `vg_sock_fd_write: runtime check failed: (ret == buflen)`; a later `cont` aborts the backend
 (`set_gpu_protocol_features: Assertion 'g->wait_in == 0' failed`). The same VM with
-`gpu = "virtio-gpu-gl"` keeps its display across the same steps. Measured:
+`gpu = "virtio-gpu-gl"` keeps its display across the same steps.
 
-- Pi (k8hp-mullet, before 2026-11-26): the picture grabbed with `tests/regress/virgl/dbus-grab.py`
-  before the stop, after it with a remote key, and after a HOME: all three the same with
-  vhost-user-gpu, changed with virtio-gpu-gl. Pi (W22O queue, the relay's standby, 2026-11-26): the
-  abort at the third `cont`, captureservice hung in `virtio_gpu`, later suspends failed.
-- PC (2026-11-26, W22O queue, x86-64 guest kernel): the PC's only render node is vgem, which
-  virgl cannot export scanouts from (`virgl_cmd_set_scanout: Assertion 'fd >= 0' failed`), so the
-  backend ran without `--virgl` (2D, a wrapper as `VHOST_USER_GPU`) on vgem's primary node; the
-  protocol over the display socket is the same. 10.0.2+beanjar2's backend: the refusal and the two
-  failed writes at the first `cont`, the abort at the second.
-
-With patch 0005, measured 2026-11-26:
-
-- PC, the same 2D setup: 5 `stop`/`cont` cycles, no warning or assertion from the backend, which
-  ran on.
-- Pi (W22O queue, the default display, so vhost-user-gpu, 10.0.2+beanjar3's arm64 backend): 6
-  Quick Start+ standby and wake cycles through the IR relay with its vhost-user-gpu guard off,
-  each paused 40 to 60 s. The relay stopped and continued the VM each time; after each wake the
-  picture followed HOME and RIGHT (Home's focus moved), the backend logged no warning or
-  assertion and ran on, captureservice slept in `do_sys_poll` with no task in D state, and
-  `getForegroundAppInfo` answered `com.webos.app.home`.
+With patch 0005 the picture follows and the backend runs on: 5 stop/cont cycles on the PC and 6 Quick Start+ standby cycles on the Pi. The runs without and with the patch, on the Pi and on the PC, are in [the measurements](../../research/design-doc-measurements.md#gpu-process).
 
 The display after a guest restart (only without the unit's monitor now, e.g. a foreground
 `vm-launcher run` with `GPU_DEVICE=vhost-user-gpu`):
@@ -244,8 +225,8 @@ The display after a guest restart (only without the unit's monitor now, e.g. a f
 
 The shared resource on two outputs:
 
-Measured with W24G spacebuns while it had two outputs (until 2026-11-23); W22O queue had two
-outputs too until 2026-12-08, and the same steps with it were expected to show the same, not
+Seen with W24G spacebuns while it had two outputs; W22O queue had two
+outputs too, and the same steps with it were expected to show the same, not
 measured.
 
 1. Create a VM on W24G spacebuns (02.68.80.01) with layers `normal,gl` and the dbus display, which
@@ -272,63 +253,7 @@ below needs one resource on two CRTCs, which only the kernel's fbdev emulation d
 DRM file closes, so it no longer happens; the 2026-11-07 investigation of it is in
 [spacebuns fresh state restarts](../../research/spacebuns-fresh-state-restarts.md#two-scanouts-and-the-fbdev-abort-2026-11-07).
 
-## Measured (2026-11-07)
-
-On the Raspberry Pi 5 (KVM), `scripts/regress` booted k7lp-kisscurl (W21P, webOS 6),
-k8hp-mullet (W22H) and o22-queue (W22O, webOS 26, two outputs) to Home with vhost-user-gpu. It
-also booted k5lp-goldilocks2 and m3-goldilocks, which went through Quick Start+ standby and
-resume (0% QEMU CPU in standby, Home after resume). The decode regression (`--tv --tv-steps decode
---codecs h264`) passed on k7lp-kisscurl, k8hp-mullet and lm21u-kisscurl with
-493 to 496 pictures shown of 500 to 502 decoded, 28 or 29 of 37 captures with a picture. That is
-the same as virtio-gpu-gl the same day and as the earlier reference run. The contact sheets look
-the same.
-
-On rk-2 (KVM, RK3399), with LG's camera app (`tests/regress/virtcam/run-camera.py --app`, 40 s),
-the alt 12 camera, usb-redir `debug=4`, and the home app left running:
-
-| Firmware | GPU | Pictures/s | Overflows per run | Main loop (cores) | Backend (cores) |
-| --- | --- | --- | --- | --- | --- |
-| N21D, webOS 6, 1536 MiB | virtio-gpu-gl | 22.7-23.1 | 59-71 | 0.91-0.93 | - |
-| N21D | vhost-user-gpu | 26.9-27.8 | 20-27 | 0.85-0.90 | 0.54-0.56 |
-| W22H, webOS 24, 2048 MiB | virtio-gpu-gl | 26.0-26.4 | 28-35 | 0.85 | - |
-| W22H | vhost-user-gpu | 29.2-29.3 | 1-3 | 0.89 | 0.35-0.37 |
-
-The main loop is as
-busy as before (usb-redir and the xHCI), but no longer stalls behind virgl. One N21D run of four
-never fed its decoder; its numbers are left out. On rk-1, W22O queue, W24G spacebuns
-(virtio-gpu-gl, see above) and WT1H booted to their UI. beanjar-vnc served the picture. After a
-`kill -9` of QEMU the backend was gone at once, and the unit was cleaned up.
-
-Idle at Home on the Pi (k8hp-mullet, 30 s, the picture still): QEMU's main loop 0.001 core with
-either device, the backend 0.000, the vCPUs 1.04 cores with vhost-user-gpu and 1.33 with
-virtio-gpu-gl.
-
-### Restarts, a power-off and a full disk (2026-11-07, rk-2, KVM)
-
-With vhost-user-gpu, beanjar-vnc open, `mode = "mitm"`:
-
-- N21D (webOS 6), webOS's own restart (`reboot` as root in webOS): `qemu.out` had `the guest
-  restarted (guest-reset)` and `the new QEMU runs 8.1 s after the guest's restart` (18 s from the
-  command, webOS's shutdown included). beanjar-vnc kept its pid and said `display: connected to the
-  new QEMU`; its picture and `beanjar screenshot` (taken by it) showed Home, the clock moving. The
-  virtual camera, plugged by `tests/regress/virtcam/run-camera.py --keep` from the PC, was attached and
-  connected again (`USB devices put back: 2`, with a stick image), and after the boot LG's camera
-  app (`run-camera.py --app`) passed: 561 of 561 inputs shown, 28.05 pictures/s. The stick is on
-  the guest's bus at boot (`sda`), but this firmware's PDM does not mount a stick present at boot
- .
-- What the 8.1 s are, against a reset in place (which costs nothing here): the last QEMU's helpers
-  end in 0.6 to 1.0 s, then the launcher's preparation and the network namespace with its
-  inspector (mitmweb ready about 6 s after its start), then QEMU's start. The guest's own boot is
-  the same either way: a reset reloads the kernel too. Spacebuns: 9.0 s.
-- W24G spacebuns (two outputs), fresh state: its first-boot restart came with the backend's
-  `vg_wait_ok` abort in the shutdown, as above; the unit started QEMU again (9.0 s), and the VM
-  reached Home with the new backend, beanjar-vnc reattached.
-- `beanjar stop` (webOS's power-off) on both: QEMU exited 6 to 10 s after the call, the unit
-  ended, no restart, and no QEMU, backend, helper, beanjar-vnc or runtime directory was left.
-- A full disk: a fresh N21D VM with its `state/` on a 48 MiB tmpfs. About 30 s after the start
-  QEMU's write to `nvram` hit ENOSPC; `qemu.out` said `beanjar: the host's disk is full: writing
-  nvram failed (No space left on device); QEMU quits instead of pausing the VM`, the unit ended
-  failed (status 1) and was not started again, and nothing of the VM was left running.
+The boots, the decode regression, the camera app and the idle cost of vhost-user-gpu against virtio-gpu-gl on the Pi 5 and an RK3399 board, and the restarts, a power-off and a full disk, are in [the measurements](../../research/design-doc-measurements.md#gpu-process).
 
 ## Measured on the Pi: camera (why it is the ARM default)
 

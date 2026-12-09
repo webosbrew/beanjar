@@ -103,20 +103,7 @@ the renderer is D3D12 the core uploads the scanout through one (`core.c` `tex_up
 direct: a 1920x1080 luminance plane takes 4 ms on the RTX. The GTK viewer uses the same core,
 so it would take that path too if it ran on D3D12.
 
-Measured 2026-10-25 on the x86 PC (WSL, Mesa 25.0.7) on `w22o-number1` (W22O, webOS 23, TCG, 4
-vCPUs) at 1280x720, a headless Chromium page from a beanjar-web of the checkout (the user's
-closed) and the home screen's app row navigated with RIGHT and LEFT every 0.3 s; beanjar-vnc
-restarted for each GL, 30 s in H.264 mode (NVENC), then 30 s in VNC mode, two 10 s windows in
-each; three rounds, in the orders llvmpipe, RTX, UHD; UHD, RTX, llvmpipe; default (UHD), llvmpipe,
-RTX. CPU in % of one core:
-
-| | llvmpipe | d3d12, RTX 4070 Ti | d3d12, UHD 770 |
-|---|---|---|---|
-| beanjar-vnc, H.264 mode | 34.9, 38.1; 35.5, 34.9; 33.0, 33.1 | 6.2, 6.2; 6.9, 6.5; 5.4, 5.3 | 5.8, 6.0; 5.2, 5.7; 4.3, 4.4 |
-| beanjar-vnc, VNC mode | 34.4, 34.3; 33.2, 33.0; 32.2, 32.1 | 6.1, 6.0; 6.4, 6.4; 5.0, 5.0 | 5.9, 5.8; 5.9, 6.4; 4.3, 4.5 |
-| its main thread | 4 to 6 | 4 to 7 | 4 to 6 |
-| QEMU | 76 to 97 | 78 to 144 | 72 to 211 |
-| frames a second, H.264 / VNC | 9.9, 8.3, 7.9 / 16.0, 12.2, 12.4 | 9.9, 6.8, 8.1 / 14.6, 11.0, 12.4 | 8.6, 8.3, 8.6 / 11.4, 4.9, 13.8 |
+beanjar-vnc took 33 to 38% of a core under llvmpipe and 4 to 7% under d3d12 (RTX 4070 Ti or UHD 770), in H.264 mode and in VNC mode alike, on W22O under TCG; the three rounds are in [the measurements](../../research/design-doc-measurements.md#beanjar-vnc).
 
 With llvmpipe the rest of the process is its 24 worker threads at about 2% each. The frame rates
 (the page's H.264 pictures drawn, noVNC's updates) follow the TCG guest and the navigation, not
@@ -339,17 +326,7 @@ instead of 8.4 to 10.8. The comparison costs the main thread about 2.2 ms a rend
 second against 19.1 without it (the table below), which the [CPU placement](#cpu-placement)
 more than wins back.
 
-The steps of the RK3399 read-back cap like for like (2026-10-27, the netboot base's shared root, the same build of
-the board's manager, the same 15 s of RIGHT/LEFT presses on the launcher row, the JPEG stream (since removed), three
-rounds in rotating order; frames a second as means, CPU in % of one core):
-
-| | units a second | changed frames a second | gap p50 | beanjar-vnc main thread | QEMU main thread |
-|---|---|---|---|---|---|
-| before (read back, `glFinish`) | 12.1 | 8.5 | 84 ms | 52 | 33 |
-| answer at a fence | 12.2 | 8.3 | 84 ms | 54 | 33 |
-| GBM frames, no read back | 29.4 | 19.1 | 35 ms | 24 | 51 |
-| unchanged frames dropped | 17.0 | 17.0 | 70 ms | 28 | 49 |
-| and on the big cores | 20.8 | 20.8 | 40 ms | 16 | 36 |
+The steps of the RK3399 read-back cap like for like, on three rounds of the launcher row: 12.1 units a second with the read back, 12.2 answering at a fence, 29.4 with GBM frames and no read back ([the measurements](../../research/design-doc-measurements.md#beanjar-vnc)).
 
 Tight reads the mapped GBM buffer although that is slower per byte than cached memory: on the
 RK3399 a Tight client got 17.7 and 18.7 updates a second with GBM frames, 10.8 and 11.5 with
@@ -423,16 +400,7 @@ until the answer). The core copied the guest's 1920x1080 buffer into its cache o
 a frame; it now copies on the update only, and on a draw if a scanout comes with no update
 (`refresh`).
 
-Measured 2026-10-27 on the RK3399 boards ([Counters](#counters), `fps60.py`-style rounds: an RFB
-client asking for Open H.264 updates back to back, the launcher row navigated with RIGHT/LEFT,
-15 s each, the two builds alternating; means):
-
-| | guest frames/s | copies a frame | QEMU's wait, ms an update (share of time) | render ms | client updates/s |
-|---|---|---|---|---|---|
-| w22o-queue (webOS 26), two copies (3 rounds) | 23.8 | 2.0 | 12.4 (30%) | 14.3 | 22.1 |
-| w22o-queue, one copy (3 rounds) | 27.2 | 1.1 | 5.8 (16%) | 12.6 | 25.1 |
-| wt1h-afro (webOS 1), two copies (2 rounds) | 21.3 | 2.0 | 9.8 (21%) | 12.5 | 20.5 |
-| wt1h-afro, one copy (2 rounds) | 21.5 | 1.0 | 4.2 (9%) | 11.7 | 20.5 |
+Measured on the RK3399 boards, with one copy a frame instead of two (rounds on w22o-queue and wt1h-afro: [the measurements](../../research/design-doc-measurements.md#beanjar-vnc)):
 
 The wait QEMU sees per frame halves on both. On w22o-queue the guest then draws more frames; on
 wt1h-afro it does not, so there the guest's own rate (about 21 a second in this motion) is the
@@ -487,14 +455,7 @@ level in 0.001 of the mean (PSNR 77.9 dB, no pixel over 8; two shots of one buil
 the 1920x1080 screenshot is identical. Not softer. `check-vnc` checks that a 1920x1080
 screenshot halved is the stream's frame and that the stream's frames follow it.
 
-Board 1 (RK3399, 2026-10-27), the builds alternating, one measurement at a time:
-
-| | answer, ms an update (share of time) | render ms | guest updates/s | client updates/s |
-|---|---|---|---|---|
-| wt1h-afro launcher motion, copy at 1080p (3 rounds, 15 s) | 3.15 (9.7%) | 9.9 | 30.8 | 24.3 |
-| same, copy at 720p (3 rounds) | 2.55 (7.8%) | 9.5 | 30.4 | 23.0 |
-| steady 60 source, copy at 1080p (2 runs, 8 s) | 9.6 | 9.2 | 50.2 | 49.8 |
-| same, copy at 720p (2 runs) | 8.8 | 9.3 | 49.8 | 49.7 |
+Board 1 (RK3399), the builds alternating: the copy at 720p cut the answer QEMU waits for by about 0.6 ms with the real guest ([the measurements](../../research/design-doc-measurements.md#beanjar-vnc)).
 
 The wait QEMU sees fell by about 0.6 ms (19%) with the real guest and by 0 to 0.8 ms with the
 steady source, much less than the 2.25 times fewer pixels written suggest, and between runs of one
@@ -569,19 +530,7 @@ frames they can. The stats line has `fps=` (the rate now) and `frame_main_us=`,
 `frame_encode_us=` (the last window's means in us; 0 and -1 before one, and -1 for the encoding of
 a window with nothing encoded).
 
-Measured 2026-11-12 at 1280x720 with one video client (`beanjar vnc video-pipe`, `bitrate=20000`)
-and the same clips as the [viewer's](viewer.md#output-rate), 20 s from two stats lines, the media
-from the `present` reports around them (about 25 s):
-
-| | panel | clip | encoder, frames | rate | main loop, encoding (ms a frame) | frames, units a second | received, shown |
-|---|---|---|---|---|---|---|---|
-| x86 PC, TCG, W22O | 120 Hz | 120 fps | NVENC, memory | 120 kept | 3.5, 4.9 | 110.1, 109.3 | 2905, 2774 |
-| the same | 120 Hz | 60 fps | NVENC, memory | 120 kept | 3.6, 5.1 | 63.2, 60.5 | 1481, 1477 |
-| Pi 5, KVM, W22O | 120 Hz | 120 fps | x264, memory | 120 to 60 | 15.6, 9.0 | 47.7, 47.7 | 2986, 1154 |
-| the same | 120 Hz | 120 fps | x264, `--frames gbm` | 120 to 60 | 17.8, 7.7 | 42.7, 42.7 | 2994, 1032 |
-| the same | 120 Hz | 60 fps | x264, memory | 60 | | 54.0, 54.0 | 1496, 1291 |
-| Pi 5, KVM, W22P | 60 Hz | 120 fps | x264, memory | 60 | | 39.0, 38.9 | 2869, 934 |
-| the same | 60 Hz | 60 fps | x264, memory | 60 | | 55.1, 55.0 | 1495, 1336 |
+Measured at 1280x720 with one video client on the PC (NVENC) and the Pi 5 (x264), 120 and 60 Hz panels, 120 and 60 fps clips: [the measurements](../../research/design-doc-measurements.md#beanjar-vnc).
 
 The PC keeps 120 (its TCG guest delivers about 114 pictures a second); the Pi 5, which has no
 H.264 encoder, does not: its main loop alone needs about 16 ms a frame with the guest's virgl on
@@ -619,16 +568,7 @@ keyframe. RFB clients without video clients cost no H.264 work (frames are copie
 only while one is connected), and video clients alone do not feed neatvnc, nor do they with RFB
 clients that are all paused (below).
 
-Measured 2026-10-25 on the x86 PC (WSL, TCG), W22O webOS 23 (`w22o-number1`) at 1280x720, the home
-screen's category row navigated with RIGHT and LEFT every 0.3 s throughout, beanjar-vnc's CPU (all
-threads, % of one core) over two 10 s windows each, a headless Chromium page from beanjar-web as
-the client:
-
-| State | Before | After |
-|---|---|---|
-| no client | 47, 47 | 2.0, 2.1 |
-| one noVNC page (Tight JPEG q3) | 79, 83 (19 updates/s) | 108, 118 (35 updates/s); 118, 111 (35/s) |
-| the page with H.264 (NVENC; noVNC at q0) | 116, 108 (30 updates/s) | 111, 116 (31/s); 111, 106 (29/s) |
+Measured on the PC (W22O, TCG), beanjar-vnc's CPU before and after: [the measurements](../../research/design-doc-measurements.md#beanjar-vnc).
 
 Idle went from 47% of a core to 2%. With the 2D shadow (above) the same VM idled at 1.8 and 1.9%
 (2.1 and 2.0 just before, with the YouTube page open in its browser): it uses the shared surface
@@ -639,28 +579,7 @@ host's CPU no longer spent on an unwatched beanjar-vnc goes to TCG), so per upda
 
 ## Against WayVNC on the Pi
 
-What watching a VM costs the Pi 5 through beanjar-vnc, against the setup it replaces: the GTK
-viewer on the desktop (labwc, 1920x1080) with WayVNC capturing the whole desktop. Measured
-2026-11-25 (22:25 to 22:38 UTC) on the Pi 5 (KVM), W22O 43.21.89.01 (webOS 26, 2560 MiB, nat and
-mitm), the checkout's build of a47c617, nothing else of ours running. The same RFB client for both,
-`tests/lib/rfbclient.py` with noVNC's encodings (Tight JPEG, continuous updates); beanjar-vnc on
-its `--local` socket at its default 1280x720, `--fps 60` or `--fps 30`; WayVNC as a second
-instance like the desktop's (`wayvnc` 0.10.2, neatvnc 1.0.4, `--gpu`, its default 30 fps limit),
-but on a Unix socket without authentication, so with no TLS; the viewer window at its default
-size. "Playing" is a looping 1280x720 60 fps H.264 test pattern in the video test app
-(`tests/regress/video/app`, a 960x540 window); "idle" is Home with nothing moving (a key pressed
-before each window keeps the screen on). 20 s windows, three setups in turn, two rounds in
-alternating order. CPU in % of one core (all threads; the host's is all cores busy, other
-users' services included):
-
-| | client updates/s | watching it | QEMU | media-helper | host |
-|---|---|---|---|---|---|
-| playing, beanjar-vnc at 60 | 57.5, 57.8 | 72.0, 75.0 (main thread 57, 60) | 55.7, 60.0 | 42.5, 44.2 | 236, 235 |
-| playing, beanjar-vnc at 30 | 30.0, 30.0 | 40.3, 38.9 (main thread 32, 31) | 48.2, 49.2 | 38.2, 36.9 | 186, 180 |
-| playing, viewer and WayVNC | 28.0, 28.4 | 66.8, 67.7: WayVNC 34.1, 33.8, viewer 26.6, 27.3, labwc 6.1, 6.6 | 55.9, 55.7 | 44.0, 43.8 | 240, 232 |
-| idle, beanjar-vnc at 60 | 0 | 1.3, 1.3 | 22.2, 23.1 | 0.6, 0.5 | 37, 38 |
-| idle, beanjar-vnc at 30 | 0 | 1.4, 1.3 | 23.5, 26.8 | 0.5, 0.5 | 38, 42 |
-| idle, viewer and WayVNC | 1.3, 1.2 | 3.7, 3.6: WayVNC 1.0, 1.0, viewer 2.4, 2.3, labwc 0.3, 0.3 | 23.0, 24.8 | 0.6, 0.6 | 43, 39 |
+What watching a VM costs the Pi 5 through beanjar-vnc, against the setup it replaces: the GTK viewer on the desktop with WayVNC capturing the whole desktop. The setup, the build and the table are in [the measurements](../../research/design-doc-measurements.md#beanjar-vnc).
 
 At the same 30 updates a second beanjar-vnc takes about 40% of a core where the viewer, WayVNC
 and the compositor take 67%, and the host as a whole is about 50 points lower; at 60 it sends
@@ -697,16 +616,7 @@ When the VM stops the manager keeps its last thumbnail (any screenshot of 640x36
 `vms/NAME/thumbnail.png`), and beanjar-web's Off card shows it dimmed under the Start button
 (`beanjar screenshot NAME - --last`).
 
-Measured with `tests/integration/vnc/bench-thumbnail.py` (fake-qemu `--animate`, 5 calls a second for 10 s;
-2026-10-28). "Made" is the counter `thumbnail_us` a thumbnail, the main thread's time to compose if
-need be, draw and read back; the call's time includes waiting for the frame due:
-
-| Machine | Desktop | Cached, call | Idle, made / call | With a Tight client, made / call | Frames a second with the client, without / with calls |
-|---|---|---:|---:|---:|---:|
-| PC / D3D12 | 1280x720 | 0.70 ms | 5.10 / 5.41 ms | 1.36 / 7.06 ms | 29.4 / 29.4 |
-| PC / D3D12 | 1920x1080 | 0.67 ms | 8.14 / 8.44 ms | 1.86 / 9.77 ms | 29.3 / 29.4 |
-| Pi 5 / V3D | 1280x720 | 0.76 ms | 10.44 / 10.73 ms | 2.99 / 15.20 ms | 29.4 / 29.3 |
-| Pi 5 / V3D | 1920x1080 | 0.75 ms | 17.56 / 19.02 ms | 6.71 / 34.71 ms | 29.3 / 29.2 |
+Measured with `tests/integration/vnc/bench-thumbnail.py` (fake-qemu `--animate`, 5 calls a second for 10 s; PC with D3D12 and Pi 5 with V3D, 1280x720 and 1920x1080): a cached call takes 0.7 ms, and the rest is in [the measurements](../../research/design-doc-measurements.md#beanjar-vnc).
 
 The idle cost is mostly the compose and the upload of fake-qemu's shared surface; a cached call
 costs the bus round trip and writing 249 KB. The frame rate beside a client did not change.
@@ -732,13 +642,7 @@ connection is no longer paused. With paused clients and no video client the core
 client. Each change logs `RFB client paused|resumed (N of M paused, vnc_feeds=F)`, and
 `vnc_feeds=` at exit counts the frames fed to neatvnc (`vnc_frames=`: those composed).
 
-Measured 2026-10-25 on the x86 PC (WSL, TCG), `w22o-number1` at 1280x720, a headless Chromium page
-from beanjar-web in H.264 mode (NVENC) and the home screen's app row navigated with RIGHT and LEFT
-every 0.3 s, beanjar-vnc's threads (% of one core, two 10 s windows each, two rounds in opposite
-orders): its main thread, where neatvnc's refinery runs, took 7.5, 7.7 and 6.5, 6.4 with the
-feed (with the NVENC change), and 5.7, 5.7 and 5.3, 5.6 without; `vnc_feeds` stayed at 13
-through each 30 s pause. The whole process (48 to 98%, most of it llvmpipe composing, and moving
-with the guest's frame rate, 15 to 26 a second over the rounds) is too noisy to show either change.
+During a pause, feeding neatvnc took the main thread 6.4 to 7.7% of a core and not feeding it 5.3 to 5.7% on W22O under TCG; the whole process is too noisy to show either change ([the measurements](../../research/design-doc-measurements.md#beanjar-vnc)).
 
 ## Planes
 
@@ -981,13 +885,7 @@ looked worse than the composed one, and the released neatvnc has nothing else.
   them swapped, and noVNC on the local socket (the web viewer) sees them swapped. VMware's cursor
   has no such bug, so with the alpha cursor nothing is swapped.
 
-Measured 2026-10-12, LG's cursors (all on a 1920x1080 UI screen), and what beanjar-vnc sends in
-its default 1280x720 desktop with `--native-cursor`:
-
-| Release | LG's arrow | Sent | Appearance |
-|---|---|---|---|
-| WT1H afro (PC, TCG) | 60x85, visible 57x71 at 2,7, hotspot 9,9 | 40x48, hotspot 4,1 (0.9: 40 is a multiple of 8) | grow-in on an 80x95 buffer (hotspot 12,11): 4 frames, then the arrow; 5 updates, 1 more when it hides |
-| W22O queue, webOS 26 (Pi, KVM) | 60x85, visible 50x50 at 3,7, hotspot 9,9 | 33x34, hotspot 4,1 | grow-in on 80x95: 3 frames, then the arrow; 4 updates |
+LG's arrow is 60x85 on a 1920x1080 UI screen. What each release draws, what beanjar-vnc sends in its default 1280x720 desktop with `--native-cursor`, and the grow-in frames are in [the measurements](../../research/design-doc-measurements.md#beanjar-vnc).
 
 Clients:
 

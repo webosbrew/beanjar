@@ -281,17 +281,7 @@ command's expensive headless viewer for a VM without beanjar-vnc. This is a poin
 the manager can change between list and capture. The explicit full-size screenshot in the
 viewer keeps its existing behavior.
 
-Measured 2026-10-28 on the PC against an RK3399 board's running `w22o-queue`, using a private
-loopback web server and read-only list/screenshot requests. Both runs first populated the page's
-VM list; browser/service caches started empty in each private server. The user's port 8059
-service and board VMs/VNC were left running.
-
-| Preview time to first byte | Before | Shared list and background refresh |
-|---|---:|---:|
-| First image | 4.8171 s | 2.3135 s |
-| Cached image | 0.0013 s | 0.0008 s |
-| Stale image, after 5.2 s | 5.1663 s | 0.0011 s |
-| Next image, 4 s later | 0.0009 s | 0.0009 s |
+Measured against an RK3399 board's running `w22o-queue`: the first image took 2.3 s instead of 4.8 s and a stale image 0.0011 s instead of 5.2 s ([the measurements](../../research/design-doc-measurements.md#beanjar-web)).
 
 The next response contained the refreshed PNG. A second board's `wt1h-afro` was Off without
 beanjar-vnc: its first kept `--last` image took 3.3511 s before and 1.2115 s after. This does not
@@ -688,28 +678,7 @@ pages, and other VMs, are not touched. noVNC and neatvnc are not patched.
 - **A changed bitrate** closes the stream and opens another; when the old one ends first, the RFB
   picture is resumed for that moment, and one whole-screen update comes.
 
-Measured 2026-10-25 on the x86 PC (WSL, TCG), W22O webOS 23 (`w22o-number1`) at 1280x720, headless
-Chromium 156 on `http://127.0.0.1` (a secure context), 15 s per mode:
-
-- The home screen navigated with the remote (RIGHT, LEFT every 0.3 s): VNC at JPEG quality 3
-  received 0.87 Mbit/s at 31 RFB updates a second. H.264 (NVENC, `avc1.4D401F`, 6 Mbit/s cap)
-  drew 20 frames a second from 0.20 Mbit/s, while noVNC's RFB stream at quality 0 still took
-  0.63 Mbit/s underneath (before the pause below).
-- A still screen re-encoded once a second: about 60 bytes a unit (0.5 kbit/s).
-- Headless Chromium decoded in software: `VideoDecoder.isConfigSupported` with
-  `hardwareAcceleration: "prefer-hardware"` said no. Every unit received was decoded and drawn.
-- The two pictures look alike; H.264 at constant quality 23 is a little sharper than JPEG
-  quality 3 around text.
-- A `video-pipe` killed under the page: the notice "H.264 stopped (beanjar failed): back to VNC",
-  the picture back on noVNC at quality 3. On `http://lan.test` (a host name mapped to 127.0.0.1,
-  not a secure context) the H.264 choice is disabled with "WebCodecs needs a secure context".
-
-The RFB pause, measured 2026-10-25 the same way (no other client), with YouTube open in the TV's
-browser and RIGHT, LEFT every 0.3 s, 15 s per run: in H.264 mode noVNC's RFB socket took 253, 199
-and 288 kbit/s before (at quality 0) and 0 bytes in each of three runs after, H.264 drawing 11 to
-13 frames a second either way; VNC alone at quality 3 took 315 kbit/s. A `video-pipe` killed after
-8 s, and after 60 s, of H.264: the notice, 484 kB (the whole screen at quality 3) in the first
-second, then about 230 to 315 kbit/s as in VNC mode; noVNC never disconnected.
+In H.264 mode the page received 0.20 Mbit/s of video at 20 frames a second against 0.87 Mbit/s of JPEG at 31 updates a second in VNC mode (home screen navigated, W22O on the PC under TCG); the rest of that run (a still screen, software decoding in headless Chromium, a killed `video-pipe`) and the RFB pause's numbers are in [the measurements](../../research/design-doc-measurements.md#beanjar-web).
 
 ## Packaging
 
