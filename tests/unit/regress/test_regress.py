@@ -4499,8 +4499,10 @@ class HostReasonTests(unittest.TestCase):
                 return 1, "no such command"
             if " show " in cmd:
                 r = held.get(host.host)
+                # indented, as beanjar prints it
                 return 0, json.dumps(
-                    {"reason": r, "since": "2026-12-11T01:00:00Z" if r else None, "by": "agent"}
+                    {"reason": r, "since": "2026-12-11T01:00:00Z" if r else None, "by": "agent"},
+                    indent=2,
                 )
             calls.append((host.host, cmd, protected))
             return 0, ""
@@ -4551,6 +4553,15 @@ class HostReasonTests(unittest.TestCase):
             [(h, "unset" in c) for h, c, _p in calls],
             [("pi", False), ("pi", True)],
         )
+
+    def test_existing_reads_beanjar_json(self):
+        held = {"host": "local", "reason": "agent claims the board", "vms": []}
+        self.assertEqual(regress.HostReason.existing(json.dumps(held, indent=2)), held)
+        self.assertEqual(regress.HostReason.existing("a warning\n" + json.dumps(held)), held)
+        self.assertIsNone(
+            regress.HostReason.existing(json.dumps(dict(held, reason=None), indent=2))
+        )
+        self.assertIsNone(regress.HostReason.existing("not json"))
 
     def test_an_existing_reason_is_kept_and_not_cleared(self):
         calls = self.reasons(["pi", "rock"], held={"pi": "agent claims the board"})
