@@ -638,7 +638,8 @@ resumed() {
 # HOME once that has passed (the other targets' compositors answer "none" by then). A compositor
 # without getCurrentState gives no state and is not waited for. webOS 4.5's Home (W19P's
 # com.webos.app.fullhome) is a window of type HOME over the first app, with the compositor's state
-# "none"; it comes up by itself after boot and stays. Still shown at the end of SECONDS:
+# "none"; it comes up by itself after boot and stays (every regress run on record: still there 60 s
+# on), so it is not waited for either. Such a window, or a Home still shown at the end of SECONDS:
 # "HOMESHOWN", and the host presses HOME twice (hide, show).
 home_shown() {
 	s=$(wt $((10 * scale)) luna-send -n 1 luna://com.webos.surfacemanager/getCurrentState '{}' </dev/null 2>/dev/null | tr -d ' \n')
@@ -651,7 +652,9 @@ home_shown() {
 home_idle() {
 	end=$(($(up | cut -d. -f1) + $1))
 	while home_shown; do
-		[ "$(up | cut -d. -f1)" -lt $end ] || { echo "HOMESHOWN $(up) $state"; return 0; }
+		if [ "$state" = home-window ] || [ "$(up | cut -d. -f1)" -ge $end ]; then
+			echo "HOMESHOWN $(up) $state"; return 0
+		fi
 		sleep 1
 	done
 	echo "HOMEIDLE $(up) ${state:-n/a}"

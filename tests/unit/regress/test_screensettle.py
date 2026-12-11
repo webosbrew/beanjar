@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""tests/regress/lib/screensettle.py, the wait of dbus-grab.py --settle, on made-up frame times
+"""The shot's waits: tests/regress/lib/screensettle.py, the wait of dbus-grab.py --settle, on
+made-up frame times, and guest.sh's home-idle step on mocked compositor answers
 (`pytest tests/unit/regress/test_screensettle.py`)."""
 
 import os
+import subprocess
 import sys
 import unittest
 
@@ -94,6 +96,57 @@ class Settle(unittest.TestCase):
         self.assertIn("UpdateDMABUF", ss.FRAMES)
         self.assertNotIn("MouseSet", ss.FRAMES)
         self.assertNotIn("CursorDefine", ss.FRAMES)
+
+
+# the compositor mocked for guest.sh's home_shown: wt's 5th argument is the URL; each sleep a second
+HOME_MOCK = r"""scale=1; t=100
+up() { echo $t.00; }
+sleep() { t=$((t + 1)); }
+wt() { case $5 in *getCurrentState) echo "$STATE" ;; *) echo "$FG" ;; esac; }
+"""
+
+
+class HomeIdle(unittest.TestCase):
+    """guest.sh's home-idle step (before the shot's HOME), with the compositor's answers mocked."""
+
+    def home_idle(self, state, fg, limit=60):
+        body = subprocess.run(
+            [
+                "sed",
+                "-n",
+                "/^home_shown() {/,/^}/p;/^home_idle() {/,/^}/p",
+                os.path.join(REGRESS, "guest.sh"),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        r = subprocess.run(
+            ["sh", "-c", f"{HOME_MOCK}{body}\nhome_idle {limit}"],
+            capture_output=True,
+            text=True,
+            env=dict(os.environ, STATE=state, FG=fg),
+        )
+        return r.stdout.strip()
+
+    def test_nothing_shown(self):
+        out = self.home_idle('{"currentState":"none"}', '{"foregroundAppInfo":[]}')
+        self.assertEqual(out, "HOMEIDLE 100.00 none")
+
+    def test_home_window_stays_no_wait(self):
+        # webOS 4.5's fullhome: a window of type HOME, which stays: HOMESHOWN at the first look
+        out = self.home_idle(
+            '{"currentState":"none"}',
+            '{"foregroundAppInfo":[{"appId":"com.webos.app.fullhome",'
+            '"windowType":"_WEBOS_WINDOW_TYPE_HOME"}]}',
+        )
+        self.assertEqual(out, "HOMESHOWN 100.00 home-window")
+
+    def test_home_state_waited_for(self):
+        # a Home the compositor reports by its state (webOS 3.5's Home Auto Launch) is waited
+        # for, SECONDS at most
+        out = self.home_idle('{"currentState":"home"}', "{}", limit=5)
+        self.assertEqual(out, "HOMESHOWN 105.00 home")
 
 
 if __name__ == "__main__":
