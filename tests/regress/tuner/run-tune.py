@@ -314,8 +314,9 @@ def tune_atsc(name, a, chans, fails, facts):
     return True
 
 
-def dvb_tune(rf, center_hz):
-    """The tune object of a DVB lineup's RF (the shapes the Manual Tuning screen sends)."""
+def dvb_tune(rf, center_hz, country=None):
+    """The tune object of a DVB lineup's RF (the shapes the Manual Tuning screen sends); a DVB-T
+    RF's bandwidth is its lineup country's plan's (tuner.band.DVBT_PLANS: AUS 7 MHz, else 8)."""
     khz = center_hz // 1000
     if rf["system"] == "c":
         return {
@@ -326,7 +327,7 @@ def dvb_tune(rf, center_hz):
     n = rf["channel"]
     return {
         "band": "FREQUENCYBAND_UHF" if n >= 21 else "FREQUENCYBAND_VHF",
-        "bandwidth": 8,  # the lineup's raster (builtin-lineups/dvb.toml), VHF too
+        "bandwidth": band.dvbt_bandwidth_mhz(country),  # the plan's raster, VHF too
         "frequency": khz,
         "physicalNumber": n,
         "physicalNumberString": str(n),
@@ -339,7 +340,7 @@ def tune_dvb(name, a, chans, lineup, centers, fails, facts):
     for ch in chans:
         rf = by_rf[ch]
         status, setter, saver = DVB_CALLS[rf["system"]]
-        tune = dvb_tune(rf, centers[ch])
+        tune = dvb_tune(rf, centers[ch], lineup.get("country"))
         B, why = open_broadcast(name)
         if not B:
             fails.append(f"RF {ch}: {why}")
