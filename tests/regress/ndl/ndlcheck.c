@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* ndlcheck: plays its clip through one of the firmware's direct media APIs, the one the launch
- * parameter {"api": NAME} names (api.h: ndl2, ndl1, esplayer, lgnc), as a native app such as
- * moonlight-tv's player does: a full-screen transparent window (wlwindow.c, so that the app is
- * the one in front and the video plane shows through), the API initialised as the app, both
+ * parameter {"api": NAME} names (api.h: ndl2, ndl1, esplayer, esplayer-pcm, lgnc), as a native app
+ * such as moonlight-tv's player does: a full-screen transparent window (wlwindow.c, so that the app
+ * is the one in front and the video plane shows through), the API initialised as the app, both
  * decoders opened, the video on the whole screen; then the clip's H.264 access units (clip.h264:
  * Annex-B with access unit delimiters, 30 fps) and its sound (clip.pcm: S16LE, 48 kHz stereo; or
  * clip.aac, ADTS, for an API that takes AAC) fed
@@ -37,7 +37,8 @@
 #define REFUSED_MS 5000 /* a unit refused this long: the feed gives up */
 #define DRAIN_S    2
 
-static const struct api *const apis[] = {&api_ndl2, &api_ndl1, &api_esplayer, &api_lgnc};
+static const struct api *const apis[] = {&api_ndl2, &api_ndl1, &api_esplayer, &api_esplayer_pcm,
+                                         &api_lgnc};
 
 int api_rc;
 static int (*pmlog)(void *ctx, int level, const char *msgid, const char *kv, const char *text);
@@ -194,7 +195,7 @@ int main(int argc, char **argv)
     unsigned char *clip = slurp(dir, "clip.h264", &vlen);
     unsigned char *pcm = slurp(dir, api && api->aac ? "clip.aac" : "clip.pcm", &alen);
     if (!api)
-        say("no api: the launch parameters name none of ndl2, ndl1, esplayer, lgnc");
+        say("no api: the launch parameters name none of ndl2, ndl1, esplayer, esplayer-pcm, lgnc");
     if (!api || !clip || !pcm)
         return 1;
     /* the access units: each starts at its delimiter */

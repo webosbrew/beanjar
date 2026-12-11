@@ -13,9 +13,9 @@
 #include "api.h"
 
 typedef enum { ESP_AUDIO_ES, ESP_VIDEO_ES } esp_stream;
-enum { ESP_VIDEO_H264 = 2 }; /* NDL_ESP_VIDEO_CODEC_H264 */
-enum { ESP_AUDIO_AAC = 5 };  /* NDL_ESP_AUDIO_CODEC_AAC */
-enum { ESP_FOREGROUND = 1 }; /* NDL_ESP_APP_STATE_FOREGROUND */
+enum { ESP_VIDEO_H264 = 2 };                             /* NDL_ESP_VIDEO_CODEC_H264 */
+enum { ESP_AUDIO_AAC = 5, ESP_AUDIO_PCM_48000_2CH = 8 }; /* NDL_ESP_AUDIO_CODEC_* */
+enum { ESP_FOREGROUND = 1 };                             /* NDL_ESP_APP_STATE_FOREGROUND */
 enum { ESP_VIDEO_INFO = 8, ESP_END_OF_STREAM = 7 };
 #define ESP_FLAG_EOS  1
 #define ESP_FEED_FULL (-1)
@@ -48,6 +48,7 @@ static int (*window)(void *, int, int, int, int, int);
 static int (*foreground)(void *, int);
 static void *player;
 static const char *app;
+static int audio_codec = ESP_AUDIO_AAC;
 
 static const char *const names[] = {
     "FIRST_FRAME_PRESENTED", "LOW_THRESHOLD_VIDEO", "HIGH_THRESHOLD_VIDEO",
@@ -89,7 +90,7 @@ static int open_(int width, int height, int rate, int channels)
     say("foreground %d", foreground(player, ESP_FOREGROUND));
     esp_meta meta = {
         .video_codec = ESP_VIDEO_H264,
-        .audio_codec = ESP_AUDIO_AAC,
+        .audio_codec = audio_codec,
         .framerate = 30,
         .width = width,
         .height = height,
@@ -139,5 +140,14 @@ static void close_(void)
     destroy(player);
 }
 
+static int init_pcm(void *lib, const char *appid)
+{
+    audio_codec = ESP_AUDIO_PCM_48000_2CH;
+    return init(lib, appid);
+}
+
 const struct api api_esplayer = {
     "esplayer", "libndl-directmedia2.so.1", 0, 1, init, open_, video, audio, eos, close_};
+/* the same with the sound as PCM (S16LE, 48 kHz stereo: NDL_ESP_AUDIO_CODEC_PCM_48000_2CH) */
+const struct api api_esplayer_pcm = {
+    "esplayer-pcm", "libndl-directmedia2.so.1", 0, 0, init_pcm, open_, video, audio, eos, close_};
