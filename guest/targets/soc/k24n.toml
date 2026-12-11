@@ -15,8 +15,15 @@ broadcast_boards = { atsc = "/etc/emulator/board-atsc.cmdline", dvb = "/etc/emul
 # ponytail's (33.31.68) byte for byte, si2178b.ko and the libdile_i2c tuner rows too, and the US
 # board's hwopt gives the same tv.hw in both: tuner NTSC_SI2178B, demodulator ATSC_DTV_SOC, one
 # frontend. W25H adds atv_soc.ko and atv_soc_chip.ko, the SoC's analog demod, which only a tuner
-# level of 5 selects. The queue board is the Japanese ARIB one, which keeps K24's default
-# values (two DVB frontends: no ISDB-T lock).
+# level of 5 selects.
+# The Japanese board (W25H 43.22.66) writes tuner_nr 2 and two frontends, each
+# tuner=ISDB_CXD6868 demod=ISDB_CXD2878 (terrestrial and satellite), an LNB on the first, and its
+# legacy-broadcast-arib tunes the scan's terrestrial pass as transSystem 4, which libdil_tu_plugin
+# sets as SYS_ISDBT (8): with K24's two DVB frontends every tune failed at DIL_TU_ChangeTransMedia
+# (MEDIA_D_TERRESTRIAL, "Invalid tune parameter") and the scan started no pass. So it takes O22's
+# ARIB values (soc/o22.toml): two ISDB-T frontends and the A-CAS chip (acas=1). The demods'
+# satellite half (SYS_ISDBS) is left out as on O22: no lineup carries BS/CS.
+broadcast_params = { atsc = { webos_tv = ["frontends=1", "delsys=11+19+2"] }, arib = { webos_tv = ["frontends=2", "delsys=8,8", "acas=1"] } }
 
 # The OpenGL ES version of the chip's GPU (gles), at most which the gl layer's Mesa
 # gives a context: W25H 33.31.68 and 43.22.66: libmali.so.0.51.0 prints "OpenGL ES 3.2"
