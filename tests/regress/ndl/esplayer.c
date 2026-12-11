@@ -3,8 +3,9 @@
 /* NDL Esplayer (webOS 2 to 3.4, libndl-directmedia2, over OpenMAX IL): a player handle with an
  * event callback, Load with the streams' metadata, Play, FeedData with a PTS in 90 kHz ticks, end
  * of stream as an empty buffer with the EOS flag per stream. The sound goes as AAC (ADTS frames),
- * as the samples feed it: with its PCM codec on W15U the client took 10 access units and never
- * rendered a picture. As the webosbrew sample
+ * as the samples feed it: with its PCM codec (esplayer-pcm) W15U's client never renders a picture,
+ * as on a real set, for it starts rendering only once the audio decoder, which PCM does not have,
+ * has handed it frames (docs/research/lm15u-bringup-study.md). As the webosbrew sample
  * media/ndl/esplayer and ss4s's Esplayer module call it. The SDK has no header for it; the few
  * types it takes are declared here as LG's esplayer-api.h, media-common.h and media-types.h
  * (webosbrew/webos-userland, include/ndl-directmedia2) have them. */
