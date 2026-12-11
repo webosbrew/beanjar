@@ -23,7 +23,7 @@ def run(s, frames, command_runs=None, step=0.05):
     while True:
         t = round(i * step, 4)
         while frames and frames[0] <= t:
-            s.frame(frames.pop(0))
+            s.change(frames.pop(0))
         if s.due(t):
             s.started(t)
         if s.ran is not None and s.ended is None and t - s.ran >= (command_runs or 0):
@@ -65,7 +65,7 @@ class Settle(unittest.TestCase):
         self.assertEqual((st, t), (ss.SETTLED, 3.25))
         self.assertEqual(s.ran, 0.25)
         self.assertEqual(s.after, 2)  # the registration's frame is not the command's
-        self.assertTrue(s.describe(st, t).startswith("screen: settled in 3.2 s (2 frames after"))
+        self.assertTrue(s.describe(st, t).startswith("screen: settled in 3.2 s (2 changes after"))
 
     def test_quiet_counts_from_the_command_end(self):
         # a frame while the keys are still being pressed, none after the last: QUIET from the end
@@ -78,7 +78,7 @@ class Settle(unittest.TestCase):
         s = ss.Settle(1.0, 5, command=True)
         st, t = run(s, [0.1], command_runs=0.5)
         self.assertEqual((st, t), (ss.UNCHANGED, 5.0))
-        self.assertEqual(s.describe(st, t), "screen: no frame after the command in 5 s")
+        self.assertEqual(s.describe(st, t), "screen: no change after the command in 5 s")
 
     def test_command_still_running(self):
         s = ss.Settle(1.0, 3, command=True)
@@ -88,7 +88,7 @@ class Settle(unittest.TestCase):
     def test_command_not_before_the_first_frame(self):
         s = ss.Settle(1.0, 5, command=True)
         self.assertFalse(s.due(1.0))
-        s.frame(1.0)
+        s.change(1.0)
         self.assertFalse(s.due(1.1))
         self.assertTrue(s.due(1.25))
 
@@ -96,6 +96,33 @@ class Settle(unittest.TestCase):
         self.assertIn("UpdateDMABUF", ss.FRAMES)
         self.assertNotIn("MouseSet", ss.FRAMES)
         self.assertNotIn("CursorDefine", ss.FRAMES)
+
+
+class Picture(unittest.TestCase):
+    """Looks at the picture: the same picture drawn again (an app's render loop) is no change."""
+
+    def test_render_loop_settles(self):
+        # the test app draws its pattern again on every frame: looks every 0.25 s see one digest
+        s = ss.Settle(1.0, 11)
+        p = ss.Picture(s)
+        t = 0.0
+        while s.state(t) == ss.WAIT:
+            p.look(t, b"pattern" if t >= 0.5 else b"launching")
+            t += 0.25
+        self.assertEqual((s.state(t), t), (ss.SETTLED, 1.5))
+        self.assertEqual(s.after, 2)  # the first look and the pattern's
+
+    def test_key_effect_then_render_loop(self):
+        s = ss.Settle(1.0, 11, command=True)
+        p = ss.Picture(s)
+        p.look(0.0, b"home")  # the first picture: no change of the command's
+        s.started(0.25)
+        s.finished(0.75)
+        for t, d in ((0.5, b"home"), (1.0, b"menu"), (1.25, b"menu"), (1.5, b"menu")):
+            p.look(t, d)
+        self.assertEqual((s.after, s.last), (1, 1.0))
+        self.assertEqual(s.state(1.75), ss.WAIT)
+        self.assertEqual(s.state(2.0), ss.SETTLED)
 
 
 # the compositor mocked for guest.sh's home_shown: wt's 5th argument is the URL; each sleep a second

@@ -2978,7 +2978,7 @@ class ScreenWaitTest(unittest.TestCase):
     def test_home_once(self):
         rc, grabs, cmds = self.shot(
             "HOMEIDLE 99.3 none",
-            ["screen: settled in 2.1 s (9 frames after the command, then 1.5 s without one)"],
+            ["screen: settled in 2.1 s (9 changes after the command, then 1.5 s without one)"],
         )
         self.assertEqual(rc, 0)
         self.assertEqual(len(grabs), 1)
@@ -2997,7 +2997,7 @@ class ScreenWaitTest(unittest.TestCase):
         self.assertIn(" o/s.png 11", grabs[1])
 
     def test_unseen_home_pressed_again(self):
-        unseen = "screen: no frame after the command in 11 s"
+        unseen = "screen: no change after the command in 11 s"
         _, grabs, _ = self.shot("HOMEIDLE 1 none", [unseen, "screen: settled in 3 s"], tries=3)
         self.assertEqual(len(grabs), 2)
         # once only for the boot's shot: the picture as it is
@@ -3007,7 +3007,7 @@ class ScreenWaitTest(unittest.TestCase):
     def test_moving_screen_not_pressed_again(self):
         # an animation keeps the screen changing: HOME did show, a second one would hide it
         _, grabs, _ = self.shot(
-            "HOMEIDLE 1 none", ["screen: still changing at 11 s (300 frames)"], tries=3
+            "HOMEIDLE 1 none", ["screen: still changing at 11 s (300 changes)"], tries=3
         )
         self.assertEqual(len(grabs), 1)
 

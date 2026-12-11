@@ -31,15 +31,17 @@ Uses only what Debian's python3-gi, python3-pil and the Mesa runtime provide (EG
 ctypes). Run it on the VM host, against a QEMU started with -display dbus,gl=on,addr=...
 
 --settle QUIET waits on the screen instead of collecting for WAIT_SECONDS
-(tests/regress/lib/screensettle.py): it ends once QUIET s pass without a new frame, WAIT_SECONDS
-at most. With --then COMMAND (a shell command: the remote's keys, HOME) the command runs once the
-current frame is in, and the wait ends once it has ended, a frame came after it started and QUIET s
-passed with none; a failed command fails the grab. A "screen: ..." line says how the wait ended. OUT
-"-" writes no picture: the wait alone.
+(tests/regress/lib/screensettle.py): it ends once QUIET s pass without the picture changing (looked
+at every screensettle.SAMPLE s while frames come: an app that draws the same picture again on every
+frame does not change it), WAIT_SECONDS at most. With --then COMMAND (a shell command: the remote's
+keys, HOME) the command runs once the current picture is in, and the wait ends once it has ended,
+the picture changed after it started and QUIET s passed with no change; a failed command fails the
+grab. A "screen: ..." line says how the wait ended. OUT "-" writes no picture: the wait alone.
 """
 
 import argparse
 import ctypes as C
+import hashlib
 import mmap
 import os
 import socket
@@ -104,8 +106,14 @@ class Grabber:
 
     def method_call(self, conn, sender, path, iface, method, params, invocation):
         self.counts[method] = self.counts.get(method, 0) + 1
-        if self.on_frame and method in screensettle.FRAMES:
-            self.on_frame()
+        try:
+            self.call(method, params, invocation)
+        finally:
+            # after the call's own work: a scanout is in place for the look that follows
+            if self.on_frame and method in screensettle.FRAMES:
+                self.on_frame()
+
+    def call(self, method, params, invocation):
         if method == "ScanoutDMABUF":
             h, w, hgt, stride, fcc, mod, y0 = params.unpack()
             fd = invocation.get_message().get_unix_fd_list().get(h)
@@ -158,6 +166,9 @@ gles.glGetString.restype = C.c_char_p
 create_image = C.CFUNCTYPE(
     C.c_void_p, C.c_void_p, C.c_void_p, C.c_uint, C.c_void_p, C.POINTER(C.c_int)
 )(egl.eglGetProcAddress(b"eglCreateImageKHR"))
+destroy_image = C.CFUNCTYPE(C.c_uint, C.c_void_p, C.c_void_p)(
+    egl.eglGetProcAddress(b"eglDestroyImageKHR")
+)
 image_target = C.CFUNCTYPE(None, C.c_uint, C.c_void_p)(
     egl.eglGetProcAddress(b"glEGLImageTargetTexture2DOES")
 )
@@ -176,28 +187,65 @@ def egl_setup():
     return dpy
 
 
-def read_dmabuf(dpy, fd, w, h, stride, fcc, mod):
+def dmabuf_pixels(dpy, fd, w, h, stride, fcc, mod, say=print):
+    """The dmabuf's pixels, RGBA rows in memory order, read back through GL (its EGL image, texture
+    and framebuffer released after); None where it does not import."""
     a = [0x3057, w, 0x3056, h, 0x3271, fcc, 0x3272, fd, 0x3273, 0, 0x3274, stride]
     if mod != 0x00FFFFFFFFFFFFFF:  # DRM_FORMAT_MOD_INVALID: let the driver guess
         a += [0x3443, mod & 0xFFFFFFFF, 0x3444, mod >> 32]
     a.append(0x3038)
     img = create_image(dpy, None, 0x3270, None, (C.c_int * len(a))(*a))  # EGL_LINUX_DMA_BUF_EXT
     if not img:
-        print(f"  import as {fourcc_str(fcc)} failed, EGL error {egl.eglGetError():#x}")
+        say(f"  import as {fourcc_str(fcc)} failed, EGL error {egl.eglGetError():#x}")
         return None
     tex, fbo = C.c_uint(), C.c_uint()
-    gles.glGenTextures(1, C.byref(tex))
-    gles.glBindTexture(0x0DE1, tex)
-    image_target(0x0DE1, img)
-    gles.glGenFramebuffers(1, C.byref(fbo))
-    gles.glBindFramebuffer(0x8D40, fbo)
-    gles.glFramebufferTexture2D(0x8D40, 0x8CE0, 0x0DE1, tex, 0)
-    if gles.glCheckFramebufferStatus(0x8D40) != 0x8CD5:
-        print("  framebuffer incomplete")
-        return None
-    buf = C.create_string_buffer(w * h * 4)
-    gles.glReadPixels(0, 0, w, h, 0x1908, 0x1401, buf)  # GL_RGBA, GL_UNSIGNED_BYTE
-    return Image.frombuffer("RGBA", (w, h), buf.raw, "raw", "RGBA", 0, 1)
+    try:
+        gles.glGenTextures(1, C.byref(tex))
+        gles.glBindTexture(0x0DE1, tex)
+        image_target(0x0DE1, img)
+        gles.glGenFramebuffers(1, C.byref(fbo))
+        gles.glBindFramebuffer(0x8D40, fbo)
+        gles.glFramebufferTexture2D(0x8D40, 0x8CE0, 0x0DE1, tex, 0)
+        if gles.glCheckFramebufferStatus(0x8D40) != 0x8CD5:
+            say("  framebuffer incomplete")
+            return None
+        buf = C.create_string_buffer(w * h * 4)
+        gles.glReadPixels(0, 0, w, h, 0x1908, 0x1401, buf)  # GL_RGBA, GL_UNSIGNED_BYTE
+        return buf.raw
+    finally:
+        gles.glBindFramebuffer(0x8D40, 0)
+        gles.glDeleteFramebuffers(1, C.byref(fbo))
+        gles.glDeleteTextures(1, C.byref(tex))
+        destroy_image(dpy, img)
+
+
+def read_dmabuf(dpy, fd, w, h, stride, fcc, mod):
+    px = dmabuf_pixels(dpy, fd, w, h, stride, fcc, mod)
+    return None if px is None else Image.frombuffer("RGBA", (w, h), px, "raw", "RGBA", 0, 1)
+
+
+class Looker:
+    """A digest of the current frame's pixels (screensettle.Picture's looks): the dmabuf read back
+    (GL set up at the first look), or the mapped surface; None where the frame cannot be read."""
+
+    def __init__(self, g):
+        self.g, self.dpy = g, None
+
+    def can(self):
+        return bool(self.g.dmabuf or self.g.map)
+
+    def digest(self):
+        if self.g.dmabuf:
+            if self.dpy is None:
+                self.dpy = egl_setup()
+            fd, w, h, stride, fcc, mod, _ = self.g.dmabuf
+            px = dmabuf_pixels(self.dpy, fd, w, h, stride, fcc, mod, say=lambda _: None)
+        elif self.g.map:
+            m, offset, _, h, stride, _ = self.g.map
+            px = m[offset : offset + stride * h]
+        else:
+            return None
+        return None if px is None else hashlib.blake2b(px, digest_size=16).digest()
 
 
 def peer_auth(sock):
@@ -285,12 +333,27 @@ def settle(a, g, conn, loop):
     """--settle: the loop run until the screen settles (screensettle.Settle), --then's command run
     on the way; prints how it ended. False where there is no frame to write."""
     s = screensettle.Settle(a.settle, a.wait, bool(a.then), time.monotonic())
-    g.on_frame = lambda: s.frame(time.monotonic())
-    proc, end = None, [screensettle.WAIT]
+    pic, looker = screensettle.Picture(s), Looker(g)
+    proc, end, fresh, looked = None, [screensettle.WAIT], [False], [None]
+
+    def on_frame():
+        if looker.can():
+            fresh[0] = True  # looked at in the next tick
+        else:
+            s.change(time.monotonic())  # no pixels to read: each frame counts
+
+    g.on_frame = on_frame
 
     def tick():
         nonlocal proc
         now = time.monotonic()
+        if fresh[0] and (looked[0] is None or now - looked[0] >= screensettle.SAMPLE):
+            fresh[0], looked[0] = False, now
+            d = looker.digest()
+            if d is None:
+                s.change(now)
+            else:
+                pic.look(now, d)
         if s.due(now):
             proc = subprocess.Popen(a.then, shell=True, stdin=subprocess.DEVNULL)
             s.started(now)
