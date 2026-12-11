@@ -103,6 +103,39 @@ class BandTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(band.Error):
                 hz(b, bad)
 
+    def test_australian_plan(self):
+        """A lineup of country AUS numbers its DVB-T RFs in Australia's 7 MHz plan, as a W23P set
+        with country AUS tunes them; cable and the other countries keep theirs."""
+        hz = band.center_hz
+        self.assertEqual(hz("dvb", "6", "AUS"), 177_500_000)
+        self.assertEqual(hz("dvb", "9", "AUS"), 198_500_000)
+        self.assertEqual(hz("dvb", "10", "AUS"), 212_500_000)  # 9A (205.5 MHz) in between
+        self.assertEqual(hz("dvb", "12", "AUS"), 226_500_000)
+        self.assertEqual(hz("dvb", "27", "AUS"), 522_500_000)
+        self.assertEqual(hz("dvb", "28", "AUS"), 529_500_000)
+        self.assertEqual(hz("dvb", "69", "AUS"), 816_500_000)
+        self.assertEqual(hz("dvb", "C38", "AUS"), 346_000_000)
+        self.assertEqual(hz("dvb", "21", "NZL"), 474_000_000)
+        self.assertEqual((band.dvbt_bandwidth_mhz("AUS"), band.dvbt_bandwidth_mhz("DEU")), (7, 8))
+        for bad in ("21", "26", "70", "5"):
+            with self.subTest(bad=bad), self.assertRaises(band.Error):
+                hz("dvb", bad, "AUS")
+
+    def test_australian_lineup(self):
+        path = os.path.join(os.path.dirname(lineup.default_path("dvb")), "dvb-aus.toml")
+        lu = lineup.load(path, "dvb")
+        self.assertEqual((lu["country"], [rf["rf"] for rf in lu["rf"]]), ("AUS", ["6", "28"]))
+        self.assertEqual(
+            [antenna.from_spec(lu).center_hz(c) for c in ("6", "28")], [177_500_000, 529_500_000]
+        )
+        t = dvb._tables(lu, mux.channel(lu, "28"), time.time())
+        (d,) = attrs(t["nit"], "terrestrial_delivery_system_descriptor")
+        self.assertEqual((d["centre_frequency"], d["bandwidth"]), ("529500000", "7MHz"))
+        with self.assertRaises(lineup.Error):  # UHF 21 is not in Australia's plan
+            text = DVB_MIN.replace("channel = 30", "channel = 21")
+            lineup.parse(text.replace('broadcast = "dvb"\n', 'broadcast = "dvb"\ncountry = "AUS"\n'),
+                         "t.toml", HERE, check_files=False)  # fmt: skip
+
 
 class LineupTest(unittest.TestCase):
     def test_us_cable(self):

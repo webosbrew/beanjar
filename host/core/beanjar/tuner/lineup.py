@@ -275,9 +275,9 @@ MEDIUMS = ("air", "cable")
 MODULATIONS = ("qam64", "qam256")  # a US cable channel's, its CVCT's modulation_mode
 
 
-def _band(w, where, broadcast, name):
+def _band(w, where, broadcast, name, country=None):
     try:
-        band.center_hz(broadcast, name)
+        band.center_hz(broadcast, name, country)
     except band.Error as e:
         w.fail(where, str(e))
     return name
@@ -340,7 +340,7 @@ def _atsc_rf(w, where, rf, base, check):
 SYSTEMS = ("t", "c")  # DVB-T, DVB-C (tuner.band); DVB-T2 is not made yet
 
 
-def _dvb_rf(w, where, rf, base, check):
+def _dvb_rf(w, where, rf, base, check, country=None):
     _keys(
         w,
         where,
@@ -353,7 +353,7 @@ def _dvb_rf(w, where, rf, base, check):
         w.fail(f"{where}.system", f"{system!r}: t (DVB-T) or c (DVB-C); DVB-T2 is not made yet")
     cable = system == "c"
     ch = _int(w, f"{where}.channel", rf["channel"], 1, 106 if cable else 69)
-    name = _band(w, f"{where}.channel", "dvb", band.name(ch, cable))
+    name = _band(w, f"{where}.channel", "dvb", band.name(ch, cable), country)
     for k in ("modulation", "symbol_rate"):
         if k in rf and not cable:
             w.fail(f"{where}.{k}", 'a DVB-C channel\'s (system = "c")')
@@ -541,7 +541,9 @@ def parse(text, source, base, broadcast=None, check_files=True):
     if not isinstance(rfs, list) or not rfs:
         w.fail("rf", "one physical channel or more ([[rf]])")
     make_rf = {"atsc": _atsc_rf, "arib": _arib_rf, "dvb": _dvb_rf}[b]
-    out["rf"] = [make_rf(w, f"rf[{i}]", _table(w, f"rf[{i}]", rf), base, check_files)
+    # a DVB lineup's RFs are numbered in its country's plan (tuner.band.DVBT_PLANS)
+    extra = {"country": out["country"]} if b == "dvb" else {}
+    out["rf"] = [make_rf(w, f"rf[{i}]", _table(w, f"rf[{i}]", rf), base, check_files, **extra)
                  for i, rf in enumerate(rfs)]  # fmt: skip
     out["rf"].sort(key=lambda rf: band.sort_key(rf["rf"]))
     _unique(w, "rf", [rf["rf"] for rf in out["rf"]], "RF")

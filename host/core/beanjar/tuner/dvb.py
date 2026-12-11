@@ -106,8 +106,10 @@ def local_offset(timezone, now):
     return cur, int(now) + 365 * 86400, cur
 
 
-def _delivery(rf):
-    hz = band.center_hz("dvb", rf["rf"])
+def _delivery(rf, country=None):
+    """The NIT's delivery descriptor of the RF, its frequency and bandwidth in the plan of the
+    lineup's country (tuner.band.DVBT_PLANS)."""
+    hz = band.center_hz("dvb", rf["rf"], country)
     if rf["system"] == "c":
         modulation = {"qam64": "64-QAM", "qam256": "256-QAM"}[rf["modulation"]]
         return (
@@ -115,7 +117,8 @@ def _delivery(rf):
             f'modulation="{modulation}" symbol_rate="{rf["symbol_rate"]}" FEC_inner="none"/>'
         )
     return (
-        f'<terrestrial_delivery_system_descriptor centre_frequency="{hz}" bandwidth="8MHz" '
+        f'<terrestrial_delivery_system_descriptor centre_frequency="{hz}" '
+        f'bandwidth="{band.dvbt_bandwidth_mhz(country)}MHz" '
         'priority="HP" no_time_slicing="true" no_MPE_FEC="true" constellation="64-QAM" '
         'hierarchy_information="0" code_rate_HP_stream="2/3" code_rate_LP_stream="2/3" '
         'guard_interval="1/4" transmission_mode="8k" other_frequency="false"/>'
@@ -161,7 +164,7 @@ def _tables(lu, rf, now):
             f'<service service_id="{s["service_id"]}" service_type="0x01"/>' for s in services
         )
         + "</service_list_descriptor>\n"
-        f"    {_delivery(rf)}\n"
+        f"    {_delivery(rf, lu['country'])}\n"
         f'    <private_data_specifier_descriptor private_data_specifier="{pds}"/>\n'
         f"    <{tag}>{lcns}</{tag}>\n"
         "  </transport_stream>\n</NIT>\n"

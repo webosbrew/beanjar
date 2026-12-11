@@ -128,7 +128,7 @@ class Lineup:
         """The centre frequency of RF ch of the band (any of it, not only the lineup's); Error for
         an RF the band does not have."""
         try:
-            return band.center_hz(self.name, ch)
+            return band.center_hz(self.name, ch, self.spec.get("country"))
         except band.Error as e:
             raise Error(str(e)) from None
 

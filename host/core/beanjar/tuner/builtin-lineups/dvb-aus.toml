@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# An Australian DVB-T lineup, for a DVB board of the Asia-Pacific country group (RMM group AJ, whose
+# default country is AUS): an Australian set scans the 7 MHz VHF and UHF plan and has no cable pass,
+# so it never tunes the European lineup's (dvb.toml) UHF 21 or C38. Two DVB-T multiplexes, on VHF 6
+# (177.5 MHz) with two services and on UHF 28 (529.5 MHz) with one. The network, TS and service
+# numbers are picked from the ranges for private and temporary use, not taken from a broadcaster.
+# Not the built-in lineup of any VM: `beanjar io tuner lineup set NAME dvb-aus.toml` gives it to one,
+# and the tuner lane's map-channels.py does for a set whose country is AUS. docs/user/tuner.md
+# describes the format; host/core/beanjar/tuner/lineup.py reads it.
+
+broadcast = "dvb"
+timezone = "Australia/Sydney"  # each service's programme cycle repeats from local midnight
+country = "AUS"                # the RF numbers are Australia's plan; the TOT's offset is AUS's
+loop_seconds = 10              # of the picture and sound, looped
+
+[video]
+size = "720x576"
+fps = "25"
+bitrate = 2000000
+
+[audio]
+bitrate = 192000
+
+[[rf]]
+channel = 6
+system = "t"
+onid = 0xFF03
+tsid = 0x0306
+network_name = "Beanjar VHF"
+
+[[rf.services]]
+service_id = 0x4001
+name = "Beanjar One"
+lcn = 1
+provider = "Beanjar"
+picture = "testsrc2"
+sound = [{ tone = 440, language = "eng" }, { tone = 554, language = "ita" }]
+events = [
+  { title = "Test Card", minutes = 60, text = "A test card with a 440 Hz tone." },
+  { title = "News", minutes = 30, text = "Nothing happened." },
+  { title = "Feature Film", minutes = 90, text = "A long film of colour bars." },
+]
+
+[[rf.services]]
+service_id = 0x4002
+name = "Beanjar Two"
+lcn = 2
+provider = "Beanjar"
+picture = "smptebars"
+sound = { tone = 660, language = "eng" }
+events = [
+  { title = "Weather", minutes = 15, text = "Clear skies in the emulated state." },
+  { title = "Music", minutes = 45, text = "A 660 Hz tone." },
+]
+
+[[rf]]
+channel = 28
+system = "t"
+onid = 0xFF04
+tsid = 0x041C
+network_name = "Beanjar UHF"
+
+[[rf.services]]
+service_id = 0x4101
+name = "Beanjar Ten"
+lcn = 10
+provider = "Beanjar"
+picture = "pal75bars"
+sound = { tone = 880, language = "eng" }
+events = [
+  { title = "Sport", minutes = 60, text = "Results of the emulated league." },
+  { title = "Documentary", minutes = 30, text = "A programme about test signals." },
+]

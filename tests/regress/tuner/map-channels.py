@@ -8,7 +8,9 @@ which run-scan.py needs ("no channel mapped" otherwise).
 
 A VM on the built-in lineup gets it as its own with codes = true first (beanjar io tuner lineup set),
 so that its pictures carry QR codes and its sound DTMF, which run-watch.py and run-tracks.py read; a
-VM's own lineup stays as it is.
+VM's own lineup stays as it is. On a DVB board whose set has a country with a lineup of its own
+beside the built-in one (builtin-lineups/dvb-aus.toml for AUS, the Asia-Pacific group's default),
+the VM gets that one instead.
 
 Prints the channels mapped and PASS, or FAIL; the exit status is 0 only for PASS."""
 
@@ -41,6 +43,36 @@ def run(*words, timeout=120, stdin=None, cwd=None):
     )
 
 
+def set_country(name):
+    """The country the set has (settings option country, alpha-3), None when it does not answer."""
+    r = run(
+        "shell",
+        name,
+        "--",
+        "sh",
+        "-c",
+        "luna-send -n 1 -w 8000 luna://com.webos.settingsservice/getSystemSettings "
+        """'{"category":"option","keys":["country"]}' </dev/null""",
+        timeout=60,
+    )
+    try:
+        c = (json.loads(r.stdout.strip().splitlines()[-1]).get("settings") or {}).get("country")
+    except (ValueError, IndexError, AttributeError):
+        return None
+    return c if isinstance(c, str) and len(c) == 3 and c.isalpha() else None
+
+
+def lineup_file(name, broadcast):
+    """(the built-in lineup file the lane gives the VM, the set's country): the one of the set's
+    country where one ships beside the standard's (builtin-lineups/dvb-aus.toml: a DVB board of the
+    Asia-Pacific group, whose sets scan Australia's plan and no cable), else the standard's."""
+    country = set_country(name) if broadcast == "dvb" else None
+    own = os.path.join(BUILTIN, f"{broadcast}-{country.lower()}.toml") if country else None
+    return (
+        own if own and os.path.exists(own) else os.path.join(BUILTIN, f"{broadcast}.toml")
+    ), country
+
+
 def main():
     if len(sys.argv) != 2:
         print("usage: map-channels.py NAME", file=sys.stderr)
@@ -60,7 +92,8 @@ def main():
     except ValueError:
         print(f"FAIL: io tuner lineup show: {shown.stderr.strip()}")
         return 1
-    with open(os.path.join(BUILTIN, f"{lu['broadcast']}.toml"), encoding="utf-8") as f:
+    path, country = lineup_file(name, lu["broadcast"])
+    with open(path, encoding="utf-8") as f:
         text = CODES + f.read()  # its paths relative to its own folder
     # the built-in lineup, or the copy with codes an earlier run set: set each time, even when the
     # VM has it already, since a VM on another host is fed from this machine's copy of its lineup
@@ -72,7 +105,13 @@ def main():
         if r.returncode:
             print(f"FAIL: io tuner lineup set (codes = true): {r.stderr.strip()}")
             return 1
-        print(f"lineup: the built-in {lu['broadcast']} one, with codes = true")
+        which = os.path.basename(path)
+        print(f"lineup: {which} (the set's country {country or 'unknown'}), with codes = true")
+        r = run("io", "tuner", "list", name, "--json")
+        if r.returncode:
+            print(f"FAIL: io tuner list: {r.stderr.strip()}")
+            return 1
+        data = json.loads(r.stdout)
     channels = [c["channel"] for c in data["channels"] if not c.get("stream")]
     if not channels:
         print(f"FAIL: the lineup ({data.get('broadcast')}) has no channel")
