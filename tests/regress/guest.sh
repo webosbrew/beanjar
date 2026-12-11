@@ -644,6 +644,18 @@ checklist() {
 	webos-enter env TIME_SCALE=$scale sh /mnt/host/tests/regress/guest.sh checklist-webos "${1:-0}" "${3:--}" </dev/null 2>&1
 	echo "CHECKLIST FACTS END"
 }
+# The app bootd launched first, from its log $1. webOS 5's bootd keeps its first app's id as the
+# template (its log: "Set first action (Input App) appId (${Last Input App})") and getBootStatus
+# answers firstAppId "": the id of its launch request with "boot":true among the params. Those are
+# a JSON object in bootd's serialiser's key order: "boot" first, or last when bootd adds a "locale"
+# (W25P queue on a slow boot: {"signals":..,"locale":..,"boot":true}). An NMRM set's bootd
+# (MODEL_NMRM: NmrmBootSequencer's doNmrmAppLaunching) launches Home without boot params and also
+# answers firstAppId "" ("Set firstApp() Launched."): its log's "Set first action (Nmrm App) appId
+# (com.webos.app.home)".
+firstapp_launch() {
+	{ sed -n '/Request : {"id":"[^"]*",.*"params":{.*"boot":true/s/.*Request : {"id":"\([^"]*\)",.*/\1/p' "$1"
+		sed -n 's/.*Set first action (Nmrm App) appId (\([^)]*\)).*/\1/p' "$1"; } 2>/dev/null | head -n 1
+}
 # The webOS half (the firmware's busybox, which has dd and od): what tvservice and the settings say
 # (model name, broadcast system, country, groups, service country), tvconfig's selectors (webOS 3
 # on), bootd's first app, the EEPROM's Last_Input_info DB mark at offset $1 (the disk whose serial
@@ -662,13 +674,7 @@ checklist_webos() {
 	# the board name behind boardType: what RELEASE.cfg says, and what nyx makes of it
 	echo "main_board=$(sed -n 's/^eMainBoardType,//p' /mnt/lg/model/RELEASE.cfg 2>/dev/null | head -n 1)"
 	echo "nyx_board_type=$(nyx-cmd DeviceInfo query board_type 2>&1 | tr '\n' ' ' | sed -n 's/.*\(Error [0-9]* in executing query\).*/\1/p;t;s/^ *\([A-Za-z0-9_]*\) *$/\1/p' | head -n 1)"
-	# webOS 5's bootd keeps its first app's id as the template (its log: "Set first action (Input
-	# App) appId (${Last Input App})") and getBootStatus answers firstAppId "": the id it launched.
-	# An NMRM set's bootd (MODEL_NMRM: NmrmBootSequencer's doNmrmAppLaunching) launches Home without
-	# boot params and also answers firstAppId "" ("Set firstApp() Launched."): its log's "Set first
-	# action (Nmrm App) appId (com.webos.app.home)"
-	echo "firstapp_launch=$({ sed -n 's/.*Request : {"id":"\([^"]*\)",.*"params":{"boot":true.*/\1/p' /var/log/bootd.log
-		sed -n 's/.*Set first action (Nmrm App) appId (\([^)]*\)).*/\1/p' /var/log/bootd.log; } 2>/dev/null | head -n 1)"
+	echo "firstapp_launch=$(firstapp_launch /var/log/bootd.log)"
 	for f in continentname rmmgroup rmmcountry; do
 		[ -f /var/run/tvconfig/selectors/$f ] && echo "tvconfig_$f=$(cat /var/run/tvconfig/selectors/$f)"
 	done

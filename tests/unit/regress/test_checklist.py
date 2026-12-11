@@ -6,6 +6,7 @@ tests/regress/guest.sh's checklist step prints them (`meson test -C build/host -
 or `pytest tests/unit/regress/test_checklist.py`)."""
 
 import os
+import subprocess
 import sys
 from unittest import mock
 
@@ -149,6 +150,47 @@ def test_first_app():
     # webOS 1 and 2: no offset in the table, the first app alone
     assert items(edit(GOOD, lastinput=None))["first-app"][0] == "PASS"
     assert items(edit(GOOD, bootstatus=None))["first-app"][0] == "FAIL"
+
+
+def firstapp_launch(tmp_path, log):
+    """guest.sh's firstapp_launch on a bootd.log of these lines."""
+    src = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "..", "regress", "guest.sh"
+    )
+    body = subprocess.run(
+        ["sed", "-n", "/^firstapp_launch() {/,/^}/p", src],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert body
+    path = tmp_path / "bootd.log"
+    path.write_text(log)
+    return subprocess.run(
+        ["sh", "-c", body + '\nfirstapp_launch "$1"', "sh", str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def test_firstapp_launch(tmp_path):
+    """bootd's launch request, whatever the order of its params' keys (W25P queue's bootd put
+    "boot" last when it added a "locale"), or an NMRM set's Home; other launches are not it."""
+    req = 'DEBUG( 48.615453849) : Client) Request : {"id":"com.webos.app.livetv","noSplash":true,'
+    sig = '"signals":{"core-boot-done":true,"boot-done":false}'
+    loc = '"locale":{"localeInfo":{"keyboards":["en"],"clock":"locale","timezone":""}}'
+    assert firstapp_launch(tmp_path, f'{req}"params":{{"boot":true,{sig}}}}}\n') == (
+        "com.webos.app.livetv"
+    )
+    assert firstapp_launch(tmp_path, f'{req}"params":{{{sig},{loc},"boot":true}}}}\n') == (
+        "com.webos.app.livetv"
+    )
+    other = 'Client) Request : {"id":"com.webos.app.home","params":{"launchedFrom":"x"}}\n'
+    assert firstapp_launch(tmp_path, other) == ""
+    nmrm = "Action) Set first action (Nmrm App) appId (com.webos.app.home)\n"
+    assert firstapp_launch(tmp_path, other + nmrm) == "com.webos.app.home"
+    assert firstapp_launch(tmp_path, "") == ""
 
 
 def test_region_mismatch():
