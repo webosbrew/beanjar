@@ -13,7 +13,7 @@ media.web = "works"
 media.smp = "works"
 media.ndl2 = "works"
 tuner.atsc = "works"
-tuner.dvb = { state = "unimplemented", reason = "the board's Asia-Pacific country group finds no services in the DVB lineup and Live TV starts no video decoder" }
+tuner.dvb = "works"
 format.ac4 = { state = "unimplemented", reason = "omxac4dec, omxac4dec1, omxautoaudiodec and 1 more declare audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
 format.mpegh = { state = "unimplemented", reason = "omxmpeghdec, omxmpeghdec1 declare audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
 format.avs2 = { state = "unimplemented", reason = "omxavs2dec, omxavs2dec1 declare video/x-avs2 as stock does; the host's FFmpeg has no AVS2 decoder" }

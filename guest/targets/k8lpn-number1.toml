@@ -14,7 +14,7 @@ media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_dir
 media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
 media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
 tuner.atsc = "works"
-tuner.dvb = { state = "unimplemented", reason = "the board's Asia-Pacific country group finds no services in the DVB lineup and Live TV starts no video decoder" }
+tuner.dvb = "works"
 media.smp = "works"
 format.ac4 = { state = "unimplemented", reason = "omxac4dec, omxac4dec1, omxautoaudiodec and 1 more declare audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
 format.mpegh = { state = "unimplemented", reason = "omxmpeghdec, omxmpeghdec1 declare audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }

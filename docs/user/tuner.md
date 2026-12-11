@@ -41,6 +41,7 @@ air, QAM on cable). The channel plans are the sets' own:
 | ATSC (US) | 2 to 36 | C1 to C135, the US cable plan's standard (STD) frequencies |
 | ARIB (Japan) | UHF 13 to 62 | none |
 | DVB (Europe) | VHF 6 to 12 and UHF 21 to 69, 8 MHz apart (21 is 474 MHz) | C1 to C106, 50 MHz and on in 8 MHz steps (C38 is 346 MHz) |
+| DVB, a lineup of `country = "AUS"` | Australia's plan, 7 MHz apart: VHF 6 to 12 (6 is 177.5 MHz; 9A, between 9 and 10, has no name here) and UHF 27 to 69 (28 is 529.5 MHz) | as above; an Australian set scans no cable |
 
 Then scan for channels on the set (Settings, Channels, Channel Tuning, Auto Tuning) and watch
 them in Live TV. A scan finds cable channels in its cable pass, so let that pass run. The streams of a mapped channel are made when you map it (or set the lineup),
@@ -67,7 +68,10 @@ streams stay. A removed stream is made again when a lineup of that content comes
 
 The built-in lineups are complete examples: `beanjar io tuner lineup show NAME` prints the one in
 effect, and they are `host/core/beanjar/tuner/builtin-lineups/atsc.toml`, `arib.toml` and `dvb.toml` in the
-source.
+source. Beside them, `dvb-aus.toml` is an Australian DVB-T lineup for a DVB board of
+the Asia-Pacific country group, whose sets take Australia (AUS) unless another country is chosen:
+such a set scans Australia's plan and no cable, so it finds nothing of `dvb.toml`. Give it to the
+VM with `beanjar io tuner lineup set NAME host/core/beanjar/tuner/builtin-lineups/dvb-aus.toml`.
 
 ### ATSC (US)
 
@@ -168,7 +172,8 @@ events = [
 ```toml
 broadcast = "dvb"
 timezone = "Europe/Berlin"     # the programme cycle repeats from midnight here
-country = "DEU"                # the TOT's local time offset is this country's (ISO 3166 alpha-3)
+country = "DEU"                # the TOT's local time offset is this country's (ISO 3166 alpha-3);
+                               # AUS numbers the DVB-T RFs in Australia's plan
 loop_seconds = 10
 
 [video]

@@ -6,7 +6,7 @@ media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_dir
 media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
 media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
 tuner.atsc = "works"
-tuner.dvb = { state = "unimplemented", reason = "the board's Asia-Pacific country group finds no services in the DVB lineup and Live TV starts no video decoder" }
+tuner.dvb = "works"
 soundbar.earc = "works"
 gles = { state = "works", version = "3.2" }
 media.audio = "works"
