@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Grab the guest scanout the way the host viewer will: from QEMU's dbus display.
 
-    dbus-grab.py [--dir VM-DIR | --bus ADDRESS] [--raw] [--straight-alpha] OUT.png [WAIT_SECONDS]
+    dbus-grab.py [--dir VM-DIR | --bus ADDRESS] [--raw] [--straight-alpha]
+                 [--settle QUIET [--then COMMAND]] OUT.png|- [WAIT_SECONDS]
 
 The display is the checkout VM's (unix:path=RUN_DIR/dbus.sock, RUN_DIR default build), a library
 VM's with --dir (VM-DIR/run/dbus.sock, as host/scripts/vm-launcher --dir), or --bus ADDRESS.
@@ -28,6 +29,13 @@ surface (a8r8g8b8 in shared memory, top row first, alpha kept) is written, with 
 
 Uses only what Debian's python3-gi, python3-pil and the Mesa runtime provide (EGL/GLES through
 ctypes). Run it on the VM host, against a QEMU started with -display dbus,gl=on,addr=...
+
+--settle QUIET waits on the screen instead of collecting for WAIT_SECONDS
+(tests/regress/lib/screensettle.py): it ends once QUIET s pass without a new frame, WAIT_SECONDS
+at most. With --then COMMAND (a shell command: the remote's keys, HOME) the command runs once the
+current frame is in, and the wait ends once it has ended, a frame came after it started and QUIET s
+passed with none; a failed command fails the grab. A "screen: ..." line says how the wait ended. OUT
+"-" writes no picture: the wait alone.
 """
 
 import argparse
@@ -35,13 +43,19 @@ import ctypes as C
 import mmap
 import os
 import socket
+import subprocess
 import sys
+import time
 
 import gi
 
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 from PIL import Image  # noqa: E402
+
+TOP = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
+sys.path.insert(0, os.path.join(TOP, "tests", "regress", "lib"))
+import screensettle  # noqa: E402
 
 LISTENER_XML = """
 <node><interface name="org.qemu.Display1.Listener">
@@ -85,9 +99,13 @@ class Grabber:
         self.map = None  # (mmap, offset, width, height, stride, pixman format)
         self.counts = {}
         self.last_desc = None
+        self.on_frame = None  # called for each frame (screensettle.FRAMES)
+        self.ok = True  # False: --then's command failed
 
     def method_call(self, conn, sender, path, iface, method, params, invocation):
         self.counts[method] = self.counts.get(method, 0) + 1
+        if self.on_frame and method in screensettle.FRAMES:
+            self.on_frame()
         if method == "ScanoutDMABUF":
             h, w, hgt, stride, fcc, mod, y0 = params.unpack()
             fd = invocation.get_message().get_unix_fd_list().get(h)
@@ -217,12 +235,23 @@ def args():
         "--raw", action="store_true", help="the scanout's RGBA, not composited over black"
     )
     p.add_argument("--straight-alpha", action="store_true", help="composite as straight alpha")
-    p.add_argument("out", help="the PNG to write")
-    p.add_argument("wait", nargs="?", type=float, default=3, help="seconds to collect scanouts (3)")
-    a = p.parse_args()
-    top = os.path.dirname(
-        os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+    p.add_argument(
+        "--settle",
+        type=float,
+        metavar="QUIET",
+        help="end once QUIET s pass without a frame (WAIT_SECONDS at most)",
     )
+    p.add_argument(
+        "--then", metavar="COMMAND", help="with --settle: run COMMAND, then wait for its effect"
+    )
+    p.add_argument("out", help="the PNG to write (-: none, the wait alone)")
+    p.add_argument(
+        "wait", nargs="?", type=float, default=3, help="seconds to collect scanouts (3), or at most"
+    )
+    a = p.parse_args()
+    if a.then and a.settle is None:
+        p.error("--then needs --settle")
+    top = TOP
     sys.path.insert(0, os.path.join(top, "host", "core"))
     from beanjar import base
 
@@ -250,6 +279,43 @@ def save(im, out, a):
         im.save(out)
         return
     screen(im, a.straight_alpha).save(out)
+
+
+def settle(a, g, conn, loop):
+    """--settle: the loop run until the screen settles (screensettle.Settle), --then's command run
+    on the way; prints how it ended. False where there is no frame to write."""
+    s = screensettle.Settle(a.settle, a.wait, bool(a.then), time.monotonic())
+    g.on_frame = lambda: s.frame(time.monotonic())
+    proc, end = None, [screensettle.WAIT]
+
+    def tick():
+        nonlocal proc
+        now = time.monotonic()
+        if s.due(now):
+            proc = subprocess.Popen(a.then, shell=True, stdin=subprocess.DEVNULL)
+            s.started(now)
+        if proc is not None and s.ended is None and proc.poll() is not None:
+            s.finished(now)
+        end[0] = s.state(now)
+        if end[0] == screensettle.WAIT:
+            return True
+        loop.quit()
+        return False
+
+    GLib.timeout_add(50, tick)
+    conn.start_message_processing()
+    loop.run()
+    print(s.describe(end[0], time.monotonic()))
+    print("calls:", g.counts)
+    if proc is not None:
+        rc = proc.wait()
+        if rc:
+            print(f"the command failed (status {rc}): {a.then}")
+            g.ok = False
+    elif a.then:
+        print(f"the command did not run (no frame): {a.then}")
+        g.ok = False
+    return end[0] != screensettle.NO_FRAME
 
 
 def main():
@@ -288,11 +354,16 @@ def main():
         conn.register_object(
             "/org/qemu/Display1/Listener", info, g.method_call, g.get_property, None
         )
-    conn.start_message_processing()
     loop = GLib.MainLoop()
-    GLib.timeout_add(int(wait * 1000), loop.quit)
-    loop.run()
-    print("calls:", g.counts)
+    if a.settle is None:
+        conn.start_message_processing()
+        GLib.timeout_add(int(wait * 1000), loop.quit)
+        loop.run()
+        print("calls:", g.counts)
+    elif not settle(a, g, conn, loop):
+        sys.exit("no frame from the display")
+    elif out == "-":
+        return g
     if g.map and not g.dmabuf:
         m, offset, w, h, stride, fmt = g.map
         if fmt not in (0x20028888, 0x20020888):  # a8r8g8b8, x8r8g8b8: BGRA/BGRX in memory
@@ -306,7 +377,7 @@ def main():
         print(f"mapped surface -> {out}" + ("" if a.raw else " (over black)"))
         alpha = im.getchannel("A").getextrema()
         print(f"  alpha min/max {alpha}; centre RGBA = {im.getpixel((w // 2, h // 2))}")
-        return
+        return g
     if not g.dmabuf:
         sys.exit("no ScanoutDMABUF or ScanoutMap received")
 
@@ -331,6 +402,7 @@ def main():
         print(f"imported as {fourcc_str(f)} -> {name}" + ("" if a.raw else " (over black)"))
         for k, x in xs.items():
             print(f"  {k:12s} RGBA = {im.getpixel((x, h // 2))}")
+    return g
 
 
-main()
+sys.exit(0 if main().ok else 1)
