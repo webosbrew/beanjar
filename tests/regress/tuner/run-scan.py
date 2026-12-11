@@ -34,13 +34,9 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TOP = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
-sys.path.insert(0, os.path.join(TOP, "host", "core"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 import hostshell  # noqa: E402
-from beanjar.tuner import arib as arib
-from beanjar.tuner import band, mux
-from beanjar.tuner import dvb as dvb
+from tunerwant import SOURCE_AIR, SOURCE_CABLE, expected, label  # noqa: E402
 
 BEANJAR = os.environ.get("BEANJAR", "beanjar")
 
@@ -56,8 +52,6 @@ def shell(name, command, timeout):
     return hostshell.shell(BEANJAR, name, command, timeout, env()).stdout
 
 
-# a channelId starts with its source type: 1 digital terrestrial, 3 digital cable
-SOURCE_AIR, SOURCE_CABLE = "1", "3"
 # the channels watched for their guide: a Japanese set's digital terrestrial ones (its satellite
 # presets are not); a DVB set's digital ones, each service (no RF-first pattern of its ids)
 WATCH = {
@@ -67,35 +61,6 @@ WATCH = {
 # the scan passes kept (scan.sh's PASSES): the digital ones of the board's standard. A pass that is
 # skipped keeps the channels an earlier scan found in it.
 PASSES = {"atsc": "TERRESTRIAL_DIGITAL CABLE_DIGITAL", "dvb": "TERRESTRIAL_DIGITAL CABLE_DIGITAL"}
-
-
-def label(number, cable):
-    """A found or expected channel's name: its number as the set gives it, C before a cable one."""
-    return ("C" if cable else "") + number
-
-
-def expected(channels, now, lineup):
-    """{"major.minor": current title} of the lineup's services on the mapped channels (lineup: the
-    values of beanjar io tuner lineup show NAME --json), "C78.1" on cable; for ARIB {"NNN": title},
-    the three-digit number a Japanese set gives a service (remote control key times ten plus the
-    service's number within the TS); for DVB the logical channel number ("C10" on cable). The
-    channels of a stream of the user's are not the lineup's: not expected."""
-    out = {}
-    for rf in lineup["rf"]:
-        if rf["rf"] not in channels:
-            continue
-        cable = band.parse(rf["rf"])[0]
-        for s in rf["services"]:
-            if lineup["broadcast"] == "arib":
-                number = rf["remote_key"] * 10 + (s["service_id"] & 7) + 1
-                out[f"{number:03d}"] = arib.events(s, now)[0][2]
-            elif lineup["broadcast"] == "dvb":
-                on_air = dvb.present_following(s, now, lineup["timezone"])
-                out[label(str(s["lcn"]), cable)] = on_air[0][2] if on_air else None
-            else:
-                on_air = mux.events(s, now, now + 1, lineup["timezone"])
-                out[label(f"{s['major']}.{s['minor']}", cable)] = on_air[0][2] if on_air else None
-    return out
 
 
 # legacy-broadcast, set up on a just-booted VM, can exit and be respawned for a while (a scan then
