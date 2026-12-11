@@ -7,7 +7,8 @@
 # its broadcastId and follows it until its status says autoScanning false or TIMEOUT_S (default
 # 3600). Then asks iepg for the channel list and the current events in the forms utp and Live TV
 # use. Prints KEY=VALUE lines (scan_s, channels, events, channel=<number> <name> <id>,
-# event=<id> <title>) and the raw answers after "--- raw"; it judges nothing
+# event=<id> <title>, crashes_before and crashes: crashd's reports as <process>.<pid>, as
+# tests/regress/tv.sh lists them) and the raw answers after "--- raw"; it judges nothing
 # (tests/regress/tuner/run-scan.py does).
 #
 # The passes are fixed by the region (US: terrestrial digital, terrestrial analogue, cable digital,
@@ -41,6 +42,10 @@ U=luna://com.webos.service.utp.channel/scan
 OUT=/tmp/scan-open.out
 LOG=/tmp/scan-progress.log
 rm -f "$OUT" "$LOG"
+crash_list() {
+	ls /var/log/reports/librdx 2>/dev/null | sed -n 's/^RDXDErr[0-9]*_\([^_]*\)__.*\.\([0-9][0-9]*\)\.[^.]*\.gz$/\1.\2/p' | tr '\n' ' '
+}
+echo "crashes_before=$(crash_list)"
 # a broadcastId from utp.broadcast/open (purpose SCAN), kept subscribed in the background
 open_scan() {
 	ID=
@@ -75,7 +80,11 @@ source_type() {
 # The close answers before Live TV's broadcast is released: on W20H a start made at once was
 # stopped by that release a few milliseconds later ("State is changed during next scan", then
 # startAutoScan's "interface call error"), and the pass ended with no tune. So the start waits until
-# Live TV has gone, and a little more for its release.
+# Live TV has gone, and a little more for its release. A start that fails so is worse than lost:
+# utp keeps that start's getAutoScanStatus subscription after its broadcast is closed, and the next
+# scan's autoScanning true reaches it and aborts utp-dvb (W21P's DVB board: TVScanner::
+# onAutoScanStatusChanged asks TVResourceManager::watchRemove for the closed broadcast, which throws
+# "No resource", uncaught; docs/research/tuner-emulation.md). run-scan.py fails on such a crash.
 close_livetv() {
 	$L luna://com.webos.service.applicationmanager/closeByAppId '{"id":"com.webos.app.livetv"}' </dev/null >/dev/null 2>&1
 	n=0
@@ -98,7 +107,13 @@ $L $U/setDvbCableScanOption '{"scanOption":{"supportSkipScrambleProgram":true,"s
 tries=0
 START=
 while :; do
-	open_scan || { echo "ready_s=$(($(mono) - t0))"; echo "error=no broadcastId"; cat "$OUT"; exit 1; }
+	open_scan || {
+		echo "ready_s=$(($(mono) - t0))"
+		echo "crashes=$(crash_list)"
+		echo "error=no broadcastId"
+		cat "$OUT"
+		exit 1
+	}
 	B="{\"broadcastId\":\"$ID\"}"
 	# the pass in progress: pushed by a subscription when it changes (nowNextSourceInfo)
 	luna-send -i $U/getAutoScanSourceOrderStatus "{\"broadcastId\":\"$ID\",\"subscribe\":true}" \
@@ -121,6 +136,7 @@ while :; do
 	if [ $(($(mono) - t0)) -ge "$READY_WAIT" ]; then
 		echo "ready_s=$(($(mono) - t0))"
 		echo "start_tries=$tries"
+		echo "crashes=$(crash_list)"
 		echo "error=no scan pass started, or no tune, in $READY_WAIT s: $START"
 		exit 1
 	fi
@@ -191,6 +207,7 @@ echo "$EV" | grep -oE '"(channelId|signalChannelId|programName)":"[^"]*"' |
 		$2 == "channelId" { c = $4 } $2 == "signalChannelId" { s = $4 } $2 == "programName" { p = $4 }
 		END { flush() }'
 echo "events=$(echo "$EV" | sed -n 's/.*"programListCount":\([0-9]*\).*/\1/p')"
+echo "crashes=$(crash_list)"
 echo "--- raw"
 echo "channel_list=$(echo "$CH" | cut -c1-6000)"
 echo "event_list=$(echo "$EV" | cut -c1-6000)"

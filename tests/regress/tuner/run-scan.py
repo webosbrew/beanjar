@@ -21,8 +21,10 @@ channels in Live TV (a set reads only the tuned RF's guide). A channel is named 
 it, with C before a cable one's: ATSC 7.1 and C78.1, ARIB 011, DVB its logical channel number (1,
 C10). A Japanese set lists its satellite presets (BS, CS) beside what it found: only digital
 terrestrial and cable channels (channelId 1_... and 3_...) count. On a just-booted VM scan.sh
-waits, bounded, until the broadcast service opens and startAutoScan answers (ready_s). Prints the
-numbers and PASS or FAIL; the exit status is 0 only for PASS."""
+waits, bounded, until the broadcast service opens and startAutoScan answers (ready_s). A crash
+report made during the scan (crashd's, any process: utp-dvb's abort at a scan start, which passed
+before as a second start) fails it. Prints the numbers and PASS or FAIL; the exit status is 0 only
+for PASS."""
 
 import argparse
 import json
@@ -133,6 +135,12 @@ def steady(name, service, hold=STEADY_S, limit=STEADY_MAX_S):
     return None
 
 
+def new_crashes(r):
+    """The crash reports (process.pid) scan.sh's crashes lists and its crashes_before did not."""
+    before = set(" ".join(r.get("crashes_before", [])).split())
+    return [c for c in " ".join(r.get("crashes", [])).split() if c not in before]
+
+
 def parse(text):
     """KEY=VALUE lines before '--- raw': {key: [values]}."""
     out = {}
@@ -207,6 +215,7 @@ def main():
     # a user's stream's services are its own: found, not expected
     from_streams, extra = (extra, []) if streams else ([], extra)
     no_event = sorted(n for n, title in want.items() if title not in on_air.get(n, ()))
+    crashed = new_crashes(r)
     numbers = {
         "broadcast": broadcast,
         "mapped_rf": mapped,
@@ -224,6 +233,7 @@ def main():
         "stream_rf": streams,
         "from_streams": from_streams,
         "without_current_event": no_event,
+        "crashes": crashed,
     }
     print(json.dumps(numbers))
     if r.get("error"):
@@ -232,6 +242,9 @@ def main():
         return 1
     if r.get("timeout"):
         print("FAIL: the scan did not finish in time")
+        return 1
+    if crashed:
+        print(f"FAIL: crash reports from the scan: {' '.join(crashed)}")
         return 1
     if missing or extra or no_event:
         print("FAIL")
