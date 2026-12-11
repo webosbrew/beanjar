@@ -2197,23 +2197,54 @@ class DecodeTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("ffmpeg"), "no ffmpeg")
     def test_case_the_engine_cannot_play(self):
         """A case whose row says the firmware's own engine cannot play it (plays expected false):
-        its failure a SKIP citing the evidence with this run's failure, its playing a FAIL."""
-        exp = dict(present=True, source="x", plays=dict(expected=False, source="engine evidence"))
-        bad = tvsuite.page_facts(
-            PAGE.replace("page=event ended t=20.000\n", "page=event error t=2.000 code=4\n")
+        failing as its page sign says (no playing, no crash report) a SKIP citing the evidence,
+        whatever reached the viewer; another failure, or its playing, a FAIL. The pages are W15U's
+        VP9 cases' (file: stalled; MSE: media error 4)."""
+
+        def exp(sign):
+            return dict(
+                present=True,
+                source="x",
+                plays=dict(expected=False, page=sign, source="engine evidence"),
+            )
+
+        stalled = tvsuite.page_facts(
+            "page=start file media/file-vp9.webm\npage=event waiting t=0.000\n"
+            "page=event loadstart t=0.000\npage=event stalled t=0.000\n"
+            "page=end timeout top=0.000 t=0.000 paused=false ended=false error=none\n"
         )
-        item = tvsuite.judge_web("file.h264", "file", "h264", "aac", exp, bad, self.facts())
-        self.assertEqual(item[1], "SKIP")
-        self.assertIn("engine evidence", item[2])
-        self.assertIn("media error error(4)", item[2])
+        error4 = tvsuite.page_facts(
+            "page=mse api MediaSource\npage=start mse 1 track(s)\npage=event waiting t=0.000\n"
+            "page=event loadstart t=0.000\npage=event error t=0.000 code=4\n"
+            "page=end timeout top=0.000 t=0.000 paused=false ended=false error=4\n"
+        )
+        none = dict(error="the viewer logged nothing while the case played")
+        for case, path, page, sign in (
+            ("file.vp9", "file", stalled, "stalled"),
+            ("mse.vp9", "mse", error4, "error(4)"),
+        ):
+            item = tvsuite.judge_web(case, path, "vp9", None, exp(sign), page, none)
+            self.assertEqual(item[1], "SKIP", case)
+            self.assertIn("engine evidence", item[2])
+            self.assertIn(sign.split("(")[0], item[2])
+        # failing another way: no such page sign (the viewer broke, a wrong error code)
+        item = tvsuite.judge_web("file.vp9", "file", "vp9", None, exp("error(4)"), stalled, none)
+        self.assertEqual(item[1], "FAIL")
+        self.assertIn("not the failure expected (page error(4)): no viewer facts", item[2])
+        item = tvsuite.judge_web("mse.vp9", "mse", "vp9", None, exp("error(3)"), error4, none)
+        self.assertEqual(item[1], "FAIL")
+        # the sign, but a crash report came with it
+        crashed = dict(error4, crashes=["core.QtWebProcess.1"])
+        item = tvsuite.judge_web("mse.vp9", "mse", "vp9", None, exp("error(4)"), crashed, none)
+        self.assertEqual(item[1], "FAIL")
+        # it plays
         page = tvsuite.page_facts(PAGE)
-        item = tvsuite.judge_web("file.h264", "file", "h264", "aac", exp, page, self.facts())
+        item = tvsuite.judge_web(
+            "file.h264", "file", "h264", "aac", exp("stalled"), page, self.facts()
+        )
         self.assertEqual(item[1], "FAIL")
         self.assertIn("plays, but", item[2])
         self.assertIn("engine evidence", item[2])
-        # no viewer facts is the run's fault, not the engine's
-        item = tvsuite.judge_web("file.h264", "file", "h264", "aac", exp, page, dict(error="x"))
-        self.assertEqual(item[1], "FAIL")
 
     def test_audio_alone_is_judged_by_its_sound(self):
         """file.mp3 (<audio>): no picture to judge; its sound at the host, its end of stream and
@@ -2425,12 +2456,15 @@ class DecodeTest(unittest.TestCase):
         # an engine build seen not to play a case it claims: that case's row says so, by its hash
         engine = b"an engine build"
         o22.f["usr/lib/libQt5WebKit.so.5"] = engine
-        fails = {hashlib.sha256(engine).hexdigest(): {"file.av1": "seen", "mse.vp9-opus": "seen"}}
+        seen = ("stalled", "seen")
+        fails = {hashlib.sha256(engine).hexdigest(): {"file.av1": seen, "mse.vp9-opus": seen}}
         with mock.patch.dict(gen.WEB_ENGINE_FAILS, fails):
             row = gen.web_of(o22, {"mse.av1": (True, "engine")})
         self.assertEqual(
             row["file.av1"]["plays"],
-            dict(expected=False, source="rootfs.pak:/usr/lib/libQt5WebKit.so.5: seen"),
+            dict(
+                expected=False, page="stalled", source="rootfs.pak:/usr/lib/libQt5WebKit.so.5: seen"
+            ),
         )
         self.assertNotIn("plays", row["file.h264"])
         self.assertNotIn("plays", row["mse.vp9-opus"])  # absent: SKIPped, nothing to expect

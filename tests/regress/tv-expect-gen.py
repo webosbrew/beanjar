@@ -1476,47 +1476,50 @@ def mse_audio_eos_of(fw):
 # Web cases the firmware has (its decoders and engine claim the codecs) that its own web engine
 # cannot play, as a real set with that engine cannot: seen on the running firmware (PmLog's webkit,
 # webkit.media, webkit.mse and smp.* at debug), the same clip playing on our media path by other
-# means. {the engine library's sha256: {case: the evidence}}; the case's row gets plays = { expected
-# = false } citing it, which the suite's judge_web takes as a SKIP when the case fails and a FAIL
-# when it plays. Only for the engine build it was seen with: another build, even of the same
-# release, is not known to share it.
+# means. {the engine library's sha256: {case: (the page's sign of the failure, the evidence)}}: the
+# sign is a page event as tvsuite.page_facts records it ("stalled", "error(4)"). The case's row gets
+# plays = { expected = false, page, source }, which the suite's judge_web takes as a SKIP when the
+# page fails that way (no playing, no crash report) and a FAIL otherwise. Only for the engine build
+# it was seen with: another build, even of the same release, is not known to share it.
 WEB_ENGINE_FAILS = {
     # W15U (lm15u-beehive) 04.06.25.01: QtWebKit 5.2 with LG's MediaSourcePlayer
     "606950392abe7ebb32465db577f3d6b2ff2a1d7983d86f06c4cefaf722e68d57": {
         "file.vp9": (
+            "stalled",
             "the engine picks its media player by the board type: once the web process has it (its "
             "first video's DeviceInfo::callBoardType, answered LM15U_DVB_EU), 'MSP::supportsType "
             "video/webm <url> LM15U' sends every <video src> WebM to the MediaSourcePlayer, which "
             "serves Media Source only: its load logs 'load media source is not ready' and nothing "
             "more, no umediaserver load comes and the page gets stalled. The clip plays to its end "
-            "through umediaserver's load, and as the first video of a fresh web process"
+            "through umediaserver's load, and as the first video of a fresh web process",
         ),
         "mse.vp9": (
+            "error(4)",
             "the engine's WebM parser (Chromium's of 2013) rejects a current FFmpeg's init segment: "
             "'webkit.mse ReportError_Locked(12)' before DemuxerInitialized, then media error 4; its "
             "Video element carries Colour (0x55B0) and FlagInterlaced (0x9A), which that parser does "
             "not know. With them left out the demuxer initializes and gets the VP9 decoder "
-            "(vdecCoreType[VP9]), then a second error 12 of a cause not known"
+            "(vdecCoreType[VP9]), then a second error 12 of a cause not known",
         ),
     },
 }
 
 
 def engine_fails_of(fw):
-    """{case: source} of WEB_ENGINE_FAILS for the firmware's web engine (WEB_ENGINES), {} where
-    that build has none."""
+    """{case: (page sign, source)} of WEB_ENGINE_FAILS for the firmware's web engine (WEB_ENGINES),
+    {} where that build has none."""
     loc = next((fw.find(e) for e in WEB_ENGINES if fw.find(e)), None)
     if not loc:
         return {}
     fails = WEB_ENGINE_FAILS.get(hashlib.sha256(fw.read(*loc)).hexdigest(), {})
-    return {case: f"{loc[0]}:/{loc[1]}: {why}" for case, why in fails.items()}
+    return {case: (sign, f"{loc[0]}:/{loc[1]}: {why}") for case, (sign, why) in fails.items()}
 
 
 def web_of(fw, mse):
     """The web step's row: {case: {present, source}} per tvsuite.WEB_CASES, absent where the
     container's demuxer, the video or audio decoder's claim, or (MSE) the engine's is missing; mse is
     mse_of's claims. A case the engine build cannot play (WEB_ENGINE_FAILS) gets plays = { expected
-    = false, source }."""
+    = false, page, source }."""
     claims = codec_claims(fw)
     audio_eos = mse_audio_eos_of(fw)
     engine_fails = engine_fails_of(fw)
@@ -1540,7 +1543,8 @@ def web_of(fw, mse):
             # the page plays it to its end and gets no "ended" (nor does the host the stream's end)
             row[case]["ended"] = dict(expected=False, source=audio_eos)
         if not why and case in engine_fails:
-            row[case]["plays"] = dict(expected=False, source=engine_fails[case])
+            sign, why = engine_fails[case]
+            row[case]["plays"] = dict(expected=False, page=sign, source=why)
     return row
 
 
