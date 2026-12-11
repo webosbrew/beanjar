@@ -204,6 +204,15 @@ GUEST_KERNEL=x86-64 scripts/regress --headless --target kf23f-number1  # this PC
   `core-boot-done` by bootd's own timeout fails the target at once. Firmware with no TV service,
   and a tunerless legacy-broadcast, send no `tv-ready` as on the set and are ready at
   `core-boot-done`; webOS 5 has no tvservice, so ready waits for legacy-broadcast's `tv-ready`.
+- A graphics boot that reaches `boot-done` also needs `com.palm.webappmanager` on the bus
+  (`guest.sh wam`, on a firmware that has a `WebAppMgr` and an `ls-monitor`; headless has none).
+  Rarely the compositor blocks forever in `poll()` on a virtio-gpu fence that never completes,
+  WebAppMgr hangs behind it and `boot-done` comes only by bootd's timeout; the boot step then
+  FAILs with "WebAppMgr not on the bus at boot-done", the steps after it do not run, and before the
+  VM stops the fence state is kept in the target's directory: `fence.txt` (the guest's polls and
+  sync_file states, `tests/regress/fence/fence-state.sh` with `fenceprobe`) and, where the GPU is
+  a vhost-user-gpu process, `fence-host.txt` (its poll set, eventfds and sync_files,
+  `tests/regress/fence/host-backend.py`).
 - The NetCast-line targets (`lm14-netcast45`, `m2-simplesmart`) have no bootd, Luna or tvservice,
   so `scripts/regress` leaves them out and `tests/regress/netcast/run.py --firmware FW` checks them
   instead (its README).

@@ -15,6 +15,13 @@
 #   sh /host/tests/regress/guest.sh tv-ready SECONDS  graphics, after boot-done: bootd's log has
 #                                                     tvservice's tv-ready: "TVREADY <bootd's time>",
 #                                                     or "TVREADY SKIP <why>" where none is sent
+#   sh /host/tests/regress/guest.sh wam               graphics, after boot-done: WebAppMgr is on the bus
+#                                                     (ls-monitor): "WAM PASS", "WAM SKIP <why>" where
+#                                                     the firmware has none (or no ls-monitor), or
+#                                                     "WAM FAIL <WAM_REASON>" and exit 1
+#   sh /host/tests/regress/guest.sh fence             after a "WAM FAIL": the compositor's and
+#                                                     WebAppMgr's blocked polls and the GPU fences
+#                                                     (tests/regress/fence/fence-state.sh)
 #   sh /host/tests/regress/guest.sh tvservice PIDS    tvservice (RELEASE) still processes PIDS (as
 #                                                     ready printed them), answering
 #   sh /host/tests/regress/guest.sh check-m1 LOGNAME [WAIT]  guest/scripts/check-m1.sh (WAIT for boot-done,
@@ -139,6 +146,24 @@ boot() { # with the normal layer (LAYERS=normal,...) bootd ends at boot-done, it
 	done
 	s=$(wt $((10 * scale)) luna-send -n 1 luna://com.webos.bootManager/getBootStatus '{}' </dev/null 2>/dev/null)
 	echo "no boot-done within $1 s; last status: $s"
+	return 1
+}
+# Graphics, after boot-done (scripts/regress's boot step): bootd's boot-done can come by its timeout with
+# WebAppMgr hung behind a compositor that waits on a lost GPU fence, so check that the firmware's
+# WebAppMgr (if it has one) registered com.palm.webappmanager. A few looks a second apart: it registers
+# before the first app can launch, so a late one is only a slow set.
+wam() {
+	have=
+	for wf in /usr/sbin/WebAppMgr /usr/bin/WebAppMgr /sbin/WebAppMgr /bin/WebAppMgr; do
+		in_webos "test -x $wf" && { have=$wf; break; }
+	done
+	[ -n "$have" ] || { echo "WAM SKIP the firmware has no WebAppMgr"; return 0; }
+	in_webos "command -v ls-monitor" >/dev/null || { echo "WAM SKIP no ls-monitor to ask the bus"; return 0; }
+	for i in 1 2 3; do
+		in_webos "ls-monitor -l | grep -q com.palm.webappmanager" && { echo "WAM PASS $have"; return 0; }
+		sleep 1
+	done
+	echo "WAM FAIL WebAppMgr not on the bus at boot-done (processes: $(in_webos 'pidof WebAppMgr' || echo none))"
 	return 1
 }
 # Headless (scripts/regress --headless): Normal's boot-done comes only after the first app (the
@@ -734,6 +759,8 @@ case $step in
 boot) boot "${2:-300}" ;;
 ready) ready "${2:-300}" ;;
 tv-ready) tv_ready "${2:-60}" ;;
+wam) wam ;;
+fence) wt $((60 * scale)) sh /mnt/host/tests/regress/fence/fence-state.sh </dev/null ;;
 tvservice) tvservice "$2" ;;
 home-idle) home_idle "${2:-60}" ;;
 standby-prep) standby_prep ;;

@@ -99,6 +99,12 @@ mitmweb, slirp4netns or viewer runs on the VM host):
              ACCEL, PMLOG_DEBUG, MEM, SMP, KERNEL_ARGS, QEMU_EXTRA and GPU_DEVICE pass through; those of them not
              given are passed empty, the launcher's defaults, never what the VM's vm.toml kept)
   boot       tests/regress/guest.sh boot: bootd's boot-done, the guest's uptime at it
+             then (graphics, a webOS firmware with a WebAppMgr) tests/regress/guest.sh wam: com.palm.webappmanager
+             on the bus. Without it the boot FAILs with "WebAppMgr not on the bus at boot-done" (a compositor
+             stuck on a lost GPU fence, with every launch failing behind it), the steps that need apps do
+             not run, and the fence state is kept before the VM stops: fence.txt (the guest's polls, sync_file
+             states, build/tests/regress/fence/fenceprobe) and, where the GPU is a vhost-user-gpu process,
+             fence-host.txt (its poll set, eventfds, sync_files) in the target's directory
   tv-ready   tests/regress/guest.sh tv-ready: tvservice's tv-ready in bootd's log (/var/log/bootd.log)
              within TV_READY_WAIT s, as headless's ready requires; SKIP, saying why, on the same
              evidence as ready's (no TV service: N21D webOS 24; a tunerless legacy-broadcast's
@@ -364,6 +370,7 @@ sys.path.insert(0, os.path.join(TOP, "scripts"))
 import buildlock  # noqa: E402
 import checklist  # noqa: E402
 import device_census  # noqa: E402
+import fencecapture  # noqa: E402
 import hostsrc  # noqa: E402
 import idlecpu  # noqa: E402
 import lanemem  # noqa: E402
@@ -1599,6 +1606,9 @@ class Result:
             False  # the firmware restarts the set at its own defect (standby SKIP)
         )
         self.restart = ""  # a guest restart that failed the target, said
+        self.boot_reason = (
+            ""  # why a booted VM failed the boot step (fencecapture.WAM_REASON), said
+        )
         self.qemu_pid = None  # its QEMU's pid once started (an OOM kill's victim is told by it)
         # its memory: ram_mb, booked_mb and rule (lanemem.booking), peak_mb and rss_mb (its QEMU's
         # VmHWM and VmRSS before the stop), swap_start_mb and swap_end_mb (the host's)
@@ -1618,6 +1628,7 @@ class Result:
             )
             and not self.orphans
             and not self.restart
+            and not self.boot_reason
             and not self.oom
             and not self.interrupted
         )
@@ -1747,6 +1758,9 @@ def table(results, mode="graphics", tv=False, hosts=False):
     gaps = [tvsuite.gap_line(r.target, e) for r in results for e in r.gaps]
     if gaps:
         out += ["", "Gaps (capabilities not working yet; they never fail the run):"] + gaps
+    boots = [f"  {r.target}: {r.boot_reason}" for r in results if r.boot_reason]
+    if boots:
+        out += ["", "boot failed (the steps that need apps were not run):"] + boots
     unrun = [f"  {r.target}: {r.failed}" for r in results if r.failed]
     if unrun:
         out += ["", "not run:"] + unrun
@@ -4040,6 +4054,8 @@ def boot_and_check(h, a, r, out, rel, target, fw):
     else:
         r.boot_done = r.steps[boot] = "TIMEOUT" if rc == 124 else "FAIL"
         return
+    if not wam_check(h, a, r, out, target, boot):
+        return
     if a.tv:
         tv_suite(h, a, r, out, target, fw)
         return
@@ -4118,6 +4134,37 @@ def boot_and_check(h, a, r, out, rel, target, fw):
     with r.timeline.step("standby"):
         standby(h, a, r, out, rel, target)
     return
+
+
+def wam_check(h, a, r, out, target, boot):
+    """After the boot step's boot-done: com.palm.webappmanager is on the bus (guest.sh wam), where the
+    firmware has a WebAppMgr and the run has graphics (fencecapture.wam_expected). Rarely the compositor
+    waits forever on a GPU fence, WebAppMgr behind it, and boot-done comes by bootd's timeout with no
+    app able to launch: the boot step then FAILs with fencecapture.WAM_REASON, the fence state is kept
+    (fencecapture.capture, before the VM is stopped) and the steps that need apps do not run, rather
+    than failing one by one. True: go on with the steps."""
+    plat = targets.platform(target_of(target))
+    if a.dry_run or not fencecapture.wam_expected(plat, a.headless):
+        return True
+    with r.timeline.step("wam"):
+        rc = guest_step(h, a, r, "wam", "", out)
+    verdict, detail = fencecapture.judge_wam(rc, r.text)
+    if verdict == "SKIP":
+        say(f"{target}: WebAppMgr check SKIP ({detail})")
+    if not fencecapture.failed(verdict):
+        return True
+    r.steps[boot] = "FAIL"
+    r.boot_reason = fencecapture.WAM_REASON
+    say(f"{target}: {boot} FAIL: {r.boot_reason} ({detail}); keeping the fence state")
+    with r.timeline.step("fence-capture"):
+        kept = fencecapture.capture(
+            lambda step: guest_step(h, a, r, step, "", out),
+            lambda cmd: h.run(cmd, 120),
+            h.inst.run_dir,
+            out,
+        )
+    say(f"{target}: fence state kept: {', '.join(kept) or 'nothing'} (fence.txt, fence-host.txt)")
+    return False
 
 
 TV_READY_WAIT = (
@@ -4484,6 +4531,7 @@ def run_target(h, a, target, fw):
             + " ".join(f"{s}={v}" for s, v in r.steps.items())
             + (f" restarts={r.restarts}" if r.restarts else "")
             + (f" ({r.restart})" if r.restart else "")
+            + (f" ({r.boot_reason})" if r.boot_reason else "")
         )
 
 
@@ -6342,6 +6390,7 @@ def lanes(a, sel, run, skipped, hosts):
                         orphans=r.orphans,
                         restarts=r.restarts,
                         restart=r.restart,
+                        boot_reason=r.boot_reason,
                         interrupted=r.interrupted,
                         ok=r.ok,
                         skipped=r.skipped,
