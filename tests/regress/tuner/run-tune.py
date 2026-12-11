@@ -30,8 +30,10 @@ lineup in effect (beanjar io tuner lineup show NAME):
 
 Each ends with iepg's channel list holding every service the lineup has on the mapped channels, named
 as the set numbers it (tests/regress/lib/tunerwant.py), and no other; on DVB and ISDB-T a launch of Live
-TV with each RF's first stored id streaming; and getCurrentEventList answering a program for a stored
-channel (on DVB and ISDB-T the one the lineup has on air now, for each launched channel).
+TV with each RF's first stored id streaming from a new tune to that RF (each launch to another RF
+than the one Live TV comes back on: a channel of the RF it is tuned to plays with no tune); and
+getCurrentEventList answering a program for a stored channel (on DVB and ISDB-T the one the lineup
+has on air now, for each launched channel).
 
 Exit status 0 only for PASS, which is the last line. Exit status 3 and ABSENT as the last line when the
 firmware has not the calls (an "Unknown method" answer to the first call of the form, or a board of
@@ -134,6 +136,12 @@ def tunes(name):
     return int(m.group(1)) if m else None
 
 
+def fed_hz(name):
+    """The frequency (Hz) of the RF dtv_soc feeds now (its latest tune with a signal), or None."""
+    m = re.search(r"^tuned (\d+)", shell(name, "cat /proc/dtv_soc"), re.M)
+    return int(m.group(1)) if m else None
+
+
 def beanjar_json(*words):
     r = subprocess.run(
         [BEANJAR, *words, "--json"],
@@ -207,20 +215,34 @@ def rf_of(channel):
     return int(channel) if re.fullmatch(r"\d+", channel) else None
 
 
-def wait_stream(name, n0, limit):
-    """(decoder, seconds): the decoder streaming with the tunes counter above n0, or (None, ...)."""
+def wait_stream(name, n0, limit, hz=None):
+    """(decoder, seconds): the decoder streaming with the tunes counter above n0 (and, given hz, the
+    RF of hz fed), or (None, ...)."""
     t0 = time.monotonic()
     seen = None
     while time.monotonic() - t0 < limit:
         time.sleep(2)
         seen = vdec(name)
-        if seen and (tunes(name) or 0) > n0:
+        if seen and (tunes(name) or 0) > n0 and (hz is None or fed_hz(name) == hz):
             return seen, round(time.monotonic() - t0, 1)
     return None, round(time.monotonic() - t0, 1)
 
 
-def launch_channel(name, cid, limit):
-    """Live TV launched with channelId cid ({"id":"channelChange"}): (decoder, seconds, error)."""
+def launch_order(chans, centers, now_hz):
+    """chans in the order Live TV is launched with them: rotated so that the first is not on the RF
+    fed now. Closed, Live TV comes back on the channel it watched last, and a launch with a channel
+    of the RF it is tuned to plays it with no new tune (the tuner is there already), so the tunes
+    counter proves nothing: each launch must move to another RF. Consecutive channels are on
+    different RFs, as each mapped channel is an RF of its own."""
+    for i, ch in enumerate(chans):
+        if centers.get(ch) != now_hz:
+            return chans[i:] + chans[:i]
+    return list(chans)
+
+
+def launch_channel(name, cid, limit, hz=None):
+    """Live TV launched with channelId cid ({"id":"channelChange"}): (decoder, seconds, error); with
+    hz, the RF of hz must be fed then."""
     n0 = tunes(name) or 0
     ans, raw = luna(
         name,
@@ -230,12 +252,13 @@ def launch_channel(name, cid, limit):
     )
     if not ans.get("returnValue"):
         return None, 0, f"launch {LIVETV} channelChange {cid}: {raw[:200]}"
-    seen, s = wait_stream(name, n0, limit)
+    seen, s = wait_stream(name, n0, limit, hz)
     if not seen:
         return (
             None,
             s,
-            f"after {limit} s of a launch with {cid} the decoder is {vdec(name)}, tunes {n0} -> {tunes(name)}",
+            f"after {limit} s of a launch with {cid} the decoder is {vdec(name)}, tunes {n0} -> {tunes(name)}, "
+            f"fed {fed_hz(name)} Hz{f' (want {hz})' if hz else ''}",
         )
     return seen, s, ""
 
@@ -480,15 +503,17 @@ def main():
                         f"getCurrentEventList for {first} gave no program in {a.epg_wait} s"
                     )
         else:
-            # Live TV launched with each RF's first stored id (an unstored DVB id does not tune), and
-            # that channel's programme on air now (a set reads the guide of the RF it is tuned to)
-            for ch in chans:
+            # Live TV launched with each RF's first stored id (an unstored DVB id does not tune), each
+            # launch to another RF than the one fed (launch_order), and that channel's programme on
+            # air now (a set reads the guide of the RF it is tuned to)
+            close_livetv(name)
+            for ch in launch_order(chans, centers, fed_hz(name)):
                 names = sorted(tunerwant.expected([ch], time.time(), lineup))
                 n = next((x for x in names if x in have), None)
                 if n is None:
                     continue
                 close_livetv(name)
-                seen, s, err = launch_channel(name, have[n], a.lock_wait)
+                seen, s, err = launch_channel(name, have[n], a.lock_wait, centers.get(ch))
                 facts.append({"launched": have[n], "stream_s": s, "decoder": seen})
                 if err:
                     fails.append(f"{n}: {err}")
