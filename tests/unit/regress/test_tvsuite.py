@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -787,6 +788,73 @@ class HelpersTest(unittest.TestCase):
             self.assertIsNotNone(tvsuite.expected_crash(target, "browser", "headless", sig), target)
             self.assertIsNone(tvsuite.expected_crash(target, "browser", "graphics", sig), target)
         self.assertIsNone(tvsuite.expected_crash("lm21u-ombre", "browser", "headless", sig))
+
+    def test_selector_run(self):
+        """A configd selector script runs on the board's files moved under a directory of its own:
+        LG's top-level return and == work, the first match wins."""
+
+        script = (
+            "#!/bin/sh\n"
+            "t=`cat /var/run/tvconfig/lls/tv.model.toolType.selector`\n"
+            'tl=`cat /proc/cmdline | grep -w "tunerless"`\n'
+            'if [ $t == "ART10" ]\nthen\n    echo "stanbyme"\n    return 0\n'
+            'elif [ -n "$tl" ]\nthen\n'
+            '    if [ -d /etc/configd/layers/product/default/"$1"Tunerless ]\n    then\n'
+            '        echo "default/$1""Tunerless"\n        return 0\n    fi\n'
+            '    echo "default/defaultTunerless"\n    return 0\nfi\necho "default"\n'
+        )
+
+        class Fw:
+            def read(self, pak, path):
+                return script.encode()
+
+        def run(tool, cmdline, *args):
+            with tempfile.TemporaryDirectory() as root:
+                for rel, text in (
+                    ("var/run/tvconfig/lls/tv.model.toolType.selector", tool),
+                    ("proc/cmdline", cmdline),
+                ):
+                    os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+                    with open(os.path.join(root, rel), "w") as f:
+                        f.write(text + "\n")
+                os.makedirs(os.path.join(root, "etc/configd/layers/product/default/o24Tunerless"))
+                return gen._selector_run(Fw(), "check_product.sh", root, args)
+
+        self.assertEqual(run("ART10", "quiet tunerless"), "stanbyme")
+        self.assertEqual(run("C2", "quiet tunerless", "o24"), "default/o24Tunerless")
+        self.assertEqual(run("C2", "quiet tunerless", "k24"), "default/defaultTunerless")
+        self.assertEqual(run("C2", "quiet"), "default")
+
+    def test_blocked_apps_stanbyme(self):
+        """N21D's webOS 24 StanbyME board hides Live TV (configd's product/stanbyme blockedAppList,
+        the broadcast layer with no online policy); its webOS 6 firmware has no such list."""
+        sys.path.insert(
+            0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "host", "core")
+        )
+        from beanjar.firmware import probe
+
+        ombre = probe.find_firmware("23.22.86.01-HE_DTV_N21D_AFAAATAA") or ""
+        kisscurl = probe.find_firmware("04.44.16.01-HE_DTV_N21D_AFAAATAA") or ""
+        if not all(os.path.isfile(os.path.join(d, "rootfs.pak")) for d in (ombre, kisscurl)):
+            self.skipTest("no N21D firmware here")
+        b = gen.blocked_apps(gen.Firmware(ombre), "lm21u-ombre", ombre)
+        self.assertIn("com.webos.app.livetv", b["apps"])
+        self.assertIn("product/stanbyme/profile.json", b["source"])
+        self.assertIsNone(gen.blocked_apps(gen.Firmware(kisscurl), "lm21u-kisscurl", kisscurl))
+
+    def test_app_load_status_follows_table(self):
+        """getAppLoadStatus's Live TV probe wants exist false where the table has Live TV hidden."""
+        spec = tvsuite.catalogue()["sam.getAppLoadStatus"]
+        no = '{"returnValue": true, "exist": false}'
+        hidden = dict(apps=dict(livetv=dict(present=False, id="com.webos.app.livetv", source="x")))
+        self.assertTrue(
+            tvsuite._check_luna("sam.getAppLoadStatus", spec, no, dict(expect=hidden))[0]
+        )
+        shown = dict(apps=dict(livetv=dict(present=True, id="com.webos.app.livetv")))
+        self.assertFalse(
+            tvsuite._check_luna("sam.getAppLoadStatus", spec, no, dict(expect=shown))[0]
+        )
+        self.assertFalse(tvsuite._check_luna("sam.getAppLoadStatus", spec, no, dict(expect={}))[0])
 
     def test_ls_registrations(self):
         """W15M's connection manager: getStatus on the public bus only (a firmware where there is one)."""

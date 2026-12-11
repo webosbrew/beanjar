@@ -1972,7 +1972,133 @@ def standby_of(fw, pak_order=None):
     )
 
 
-def apps_of(fw, pak_order):
+# configd's profile.blockedAppList: sam hides each app of it (getAppInfo "Invalid appId"). webOS
+# 23 on, the product layer (check_product.sh: a StanbyME's toolType ART10 is "stanbyme"; a
+# tunerless board's "default/<device>Tunerless") lists a tunerless product's channel apps, Live TV
+# among them, and the broadcast layer above it (check_broadcast.sh) overrides that list on a
+# tunerless board only where pbs's country policy (getCountryPolicy, from LG's server:
+# checkVersionNPolicy) offers online channels or an STB's EPG. With LG's services mocked, as on a
+# set that never had the policy, both are false: "tunerless", a layer without the key.
+CONFIGD = "etc/configd/"
+BLOCKED_KEY = "blockedAppList"
+NO_POLICY = ("ipKey=false", "stbKey=false")
+
+
+def _selector_run(fw, script, root, args=()):
+    """What the firmware's configd selector script prints for the board whose files root holds
+    (its absolute paths moved under root), run with bash as a sourced file (LG's scripts end
+    with a top-level return, and compare with ==)."""
+    text = fw.read("rootfs.pak", CONFIGD + "scripts/" + script).decode(errors="replace")
+    text = re.sub(r"(?<![\w.$/])/(etc|var|proc)/", lambda m: f"{root}/{m.group(1)}/", text)
+    path = os.path.join(root, script)
+    with open(path, "w") as f:
+        f.write(text)
+    r = subprocess.run(
+        ["bash", "-c", '. "$0" "$@"', path, *args], capture_output=True, text=True, timeout=30
+    )
+    out = r.stdout.split()
+    return out[-1] if out else None
+
+
+def blocked_apps(fw, target, fw_dir):
+    """{"apps": [app id...], "source": text} of configd's profile.blockedAppList on the target's
+    board (each layer of layers.json by priority, the product and broadcast layers selected by the
+    firmware's own scripts, the broadcast one with no online policy: NO_POLICY); None where the
+    firmware has no such list, or a layer the board's selection cannot be had for has one."""
+    try:
+        layers = json.loads(fw.read("rootfs.pak", CONFIGD + "layers.json"))["layers"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    files = fw.files("rootfs.pak")
+    lists = {}
+    for path in files:
+        if path.startswith(CONFIGD + "layers/") and path.endswith("/profile.json"):
+            try:
+                doc = json.loads(fw.read("rootfs.pak", path))
+            except ValueError:
+                continue
+            if isinstance(doc, dict) and isinstance(doc.get(BLOCKED_KEY), list):
+                lists[os.path.dirname(path)] = doc[BLOCKED_KEY]
+    if not lists:
+        return None
+    import tempfile
+
+    from beanjar.board import lls
+
+    p = targets.by_name(target)
+    model = targets.board_model(p, fw_dir)
+    line = targets.board_broadcast(p, fw_dir, model=model)
+    cmdline = lls.board_cmdline(p, broadcast=line, model=model)
+    tool = lls.tool_type(fw_dir, p, broadcast=line, model=model) or ""
+    led = lls.tool_option(fw_dir, p, "commerLEDIndex", broadcast=line, model=model)
+    found = None
+    with tempfile.TemporaryDirectory() as root:
+        board = {
+            "proc/cmdline": cmdline + "\n",
+            "etc/prefs/properties/machineName": fw.read(
+                "rootfs.pak", "etc/prefs/properties/machineName"
+            ).decode(errors="replace"),
+            "var/run/tvconfig/lls/tv.model.toolType.selector": tool + "\n",
+            "var/run/tvconfig/lls/tv.model.commerLEDIndex.selector": f"{led or ''}\n",
+        }
+        for rel, text in board.items():
+            os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+            with open(os.path.join(root, rel), "w") as f:
+                f.write(text)
+        for path in files:  # the layers' directories, for the scripts' -d tests
+            if path.startswith(CONFIGD + "layers/"):
+                os.makedirs(os.path.join(root, os.path.dirname(path)), exist_ok=True)
+        for layer in sorted(layers, key=lambda x: x.get("priority", 0)):
+            base = layer.get("base_dir", "").lstrip("/")
+            mine = {d: v for d, v in lists.items() if d == base or d.startswith(base + "/")}
+            if not mine:
+                continue
+            sel = layer.get("selector")
+            if not sel:
+                pick = base
+            else:
+                script = os.path.basename(
+                    (sel.get("command") or sel.get("matcher") or "").split()[0]
+                )
+                if script == "check_product.sh":
+                    pick = _selector_run(fw, script, root)
+                elif script == "check_broadcast.sh":
+                    pick = _selector_run(fw, script, root, NO_POLICY)
+                else:
+                    return None  # a list in a layer whose selection is not had here
+                pick = pick and f"{base}/{pick}"
+            if pick in mine:
+                why = f"{layer.get('name', base)} layer {pick.removeprefix(CONFIGD + 'layers/')}"
+                if sel and "check_broadcast.sh" in json.dumps(sel):
+                    why += f" ({', '.join(NO_POLICY)}: no online policy, LG's services mocked)"
+                found = (mine[pick], why, pick)
+    if not found:
+        return None
+    apps, why, pick = found
+    return dict(
+        apps=sorted(apps),
+        source=f"rootfs.pak:/{pick}/profile.json {BLOCKED_KEY}, configd's {why} for the board "
+        f"(toolType {tool or 'none'}{', tunerless' if 'tunerless' in cmdline.split() else ''})",
+    )
+
+
+SAM_CONF = "etc/palm/sam-conf-tv.json"
+
+
+def terms_screen_of(fw):
+    """(app id, source note) of the terms screen sam opens in an app's place: sam-conf-tv.json's
+    DefaultEULAApp (webOS 6's com.webos.app.eula, webOS 22 on com.webos.app.firstuse-overlay),
+    else tvsuite.TERMS_SCREEN."""
+    try:
+        app = json.loads(fw.read("rootfs.pak", SAM_CONF)).get("DefaultEULAApp")
+    except (ValueError, AttributeError):
+        app = None
+    if isinstance(app, str) and app and app != tvsuite.TERMS_SCREEN:
+        return app, f" (sam's DefaultEULAApp, rootfs.pak:/{SAM_CONF})"
+    return tvsuite.TERMS_SCREEN, ""
+
+
+def apps_of(fw, pak_order, blocked=None):
     """{role: row} of the apps step (tvsuite.APP_ROLES): the first of the role's app ids with a
     usr/palm/applications/<id>/appinfo.json in the target's paks (its title, type and main), webOS 1
     and 2's launcher (the compositor's StarfishLauncher QML, opened by HOME) for a Home without an
@@ -1989,6 +2115,15 @@ def apps_of(fw, pak_order):
                 info = json.loads(fw.read(*loc))
             except ValueError:
                 info = {}
+            if blocked and app_id in blocked["apps"]:
+                # installed, but sam hides it on this board (configd's blockedAppList)
+                row = dict(
+                    present=False,
+                    id=app_id,
+                    what=what,
+                    source=f"{loc[0]}:/{loc[1]}, hidden by sam: {blocked['source']}",
+                )
+                break
             row = dict(
                 present=True,
                 id=app_id,
@@ -2009,17 +2144,16 @@ def apps_of(fw, pak_order):
             if info.get("requiredEULA"):
                 # sam's prelaunch stage: an app that needs terms the set's user has not agreed
                 # to opens LG's terms screen instead, which returns to the app once agreed
-                screen = fw.find(
-                    f"usr/palm/applications/{tvsuite.TERMS_SCREEN}/appinfo.json", pak_order
-                )
+                terms_id, named = terms_screen_of(fw)
+                screen = fw.find(f"usr/palm/applications/{terms_id}/appinfo.json", pak_order)
                 row["eula"] = dict(
                     terms=info["requiredEULA"],
-                    screen=tvsuite.TERMS_SCREEN if screen else None,
+                    screen=terms_id if screen else None,
                     source=f"{loc[0]}:/{path}: requiredEULA {info['requiredEULA']}; "
                     + (
-                        f"the terms screen {screen[0]}:/{screen[1]}"
+                        f"the terms screen {screen[0]}:/{screen[1]}{named}"
                         if screen
-                        else f"no {tvsuite.TERMS_SCREEN} in the paks"
+                        else f"no {terms_id} in the paks{named}"
                     ),
                 )
             if role == "home" and info.get("nativeLifeCycleInterfaceVersion") == 2:
@@ -2209,7 +2343,7 @@ def target_row(target, fw_name, fw_dir):
         broadcast=broadcast,
         online=online_of(fw),
         checks=checks,
-        apps=apps_of(fw, pak_order),
+        apps=apps_of(fw, pak_order, blocked_apps(fw, target, fw_dir)),
         tee=tee_of(fw, pak_order, target),
         audio=audio_of(fw, provs, tvpak),
         web=web_of(fw, mse_of(fw)),

@@ -141,7 +141,7 @@ source = "no usr/palm/applications/com.webos.app.inputpicker/appinfo.json or usr
 what = "the input picker (Input Hub)"
 
 [apps.livetv]
-eula = { source = "rootfs.pak:/usr/palm/applications/com.webos.app.livetv/appinfo.json: requiredEULA chp; no com.webos.app.firstuse-overlay in the paks", terms = "chp" }
+eula = { screen = "com.webos.app.eula", source = "rootfs.pak:/usr/palm/applications/com.webos.app.livetv/appinfo.json: requiredEULA chp; the terms screen rootfs.pak:/usr/palm/applications/com.webos.app.eula/appinfo.json (sam's DefaultEULAApp, rootfs.pak:/etc/palm/sam-conf-tv.json)", terms = "chp" }
 headless = { runs = false, source = "the headless layer's stand-in for its binary sends bootd's banner-ready and ends (guest/layers/headless/rootfs/usr/bin/com.webos.app.inputcommon)" }
 id = "com.webos.app.livetv"
 main = "file:///usr/bin/com.webos.app.inputcommon"
@@ -225,15 +225,24 @@ webaudio = { level_db = -8.08, level_source = "rootfs.pak:/usr/lib/libcbe.so's A
 present = true
 source = "rootfs.pak:/usr/lib/libplayerAPIs.so.1.0.0 exports all 8 StarfishMediaAPIs symbols the app looks up"
 
-[histogram]
-present = false
-source = "rootfs.pak:/usr/lib/libvtcapture.so.1.0.0 exports no vtCapture_initHistogram (screen-capture-webos 1.0.0-36-r5)"
-
 [ndl]
 esplayer = { present = false, source = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, sedata.pak, tzfw.pak" }
 lgnc = { present = false, source = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, boot.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, sedata.pak, tzfw.pak" }
 ndl1 = { missing = ["NDL_DirectVideoOpen", "NDL_DirectVideoSetCallback", "NDL_DirectVideoPlayWithCallback", "NDL_DirectVideoClose", "NDL_DirectAudioOpen", "NDL_DirectAudioClose"], present = false, source = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
 ndl2 = { present = true, source = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports all 9 NDL DirectMedia v2 symbols the app looks up" }
+
+[histogram]
+present = false
+source = "rootfs.pak:/usr/lib/libvtcapture.so.1.0.0 exports no vtCapture_initHistogram (screen-capture-webos 1.0.0-36-r5)"
+
+[screensaver]
+gate = true
+screenmanager = false
+source = "rootfs.pak:/usr/palm/applications/com.webos.app.inputcommon/qml/Model/DisplayVideoModel.qml: closeScreenSaver ends a saver with turnOnScreen unless isScreenSaverRequested() (requestScreenSaver, isHybridScreenSaver, isDmostScreenSaver)"
+
+[standby]
+lginput2_prepare_suspend = true
+source = "rootfs.pak:/usr/sbin/lginput2: xpa_power_registerPrepareSuspendSubscribe is called from 0x27b88, xpa_wbs_gap_responseBtPrepareSuspendDone is called from nowhere outside the callback"
 
 [media_files]
 default_sink = { audio = "omxaudiosink", video = "mvsink" }
@@ -244,15 +253,6 @@ stock = [
     { path = "usr/lib/gstreamer-1.0/libgstmvsink.so", ranks = { mvsink = 256 }, sinks = ["mvsink"] },
     { path = "usr/lib/gstreamer-1.0/libgstomx.so", ranks = { omxaudiosink = 256, omxflacdec = 290, omxlpcmdec = 290 }, sinks = ["omxaudiosink"] },
 ]
-
-[screensaver]
-gate = true
-screenmanager = false
-source = "rootfs.pak:/usr/palm/applications/com.webos.app.inputcommon/qml/Model/DisplayVideoModel.qml: closeScreenSaver ends a saver with turnOnScreen unless isScreenSaverRequested() (requestScreenSaver, isHybridScreenSaver, isDmostScreenSaver)"
-
-[standby]
-lginput2_prepare_suspend = true
-source = "rootfs.pak:/usr/sbin/lginput2: xpa_power_registerPrepareSuspendSubscribe is called from 0x27b88, xpa_wbs_gap_responseBtPrepareSuspendDone is called from nowhere outside the callback"
 
 [sources]
 absent-by-design-no-062d93 = "absent by design: no Bluetooth hardware (out of scope) (otycabi-global.pak:/usr/lib/nyx/modules/nyxDeviceInfoMain.module runs hcitool, which the firmware does not have)"

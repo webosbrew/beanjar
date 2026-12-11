@@ -142,14 +142,9 @@ source = "no usr/palm/applications/com.webos.app.inputpicker/appinfo.json or usr
 what = "the input picker (Input Hub)"
 
 [apps.livetv]
-eula = { screen = "com.webos.app.firstuse-overlay", source = "rootfs.pak:/usr/palm/applications/com.webos.app.livetv/appinfo.json: requiredEULA chp; the terms screen rootfs.pak:/usr/palm/applications/com.webos.app.firstuse-overlay/appinfo.json", terms = "chp" }
-headless = { runs = false, source = "the headless layer's stand-in for its binary sends bootd's banner-ready and ends (guest/layers/headless/rootfs/usr/bin/com.webos.app.inputcommon)" }
 id = "com.webos.app.livetv"
-main = "file:///usr/bin/com.webos.app.inputcommon"
-present = true
-source = "rootfs.pak:/usr/palm/applications/com.webos.app.livetv/appinfo.json"
-title = "LG Channels"
-type = "native"
+present = false
+source = "rootfs.pak:/usr/palm/applications/com.webos.app.livetv/appinfo.json, hidden by sam: rootfs.pak:/etc/configd/layers/product/stanbyme/profile.json blockedAppList, configd's Product Profile layer product/stanbyme for the board (toolType ART10, tunerless)"
 what = "Live TV"
 
 [apps.settings]
@@ -235,24 +230,15 @@ webaudio = { level_db = 0.0, level_source = "rootfs.pak:/usr/lib/libcbe.so names
 present = true
 source = "rootfs.pak:/usr/lib/libplayerAPIs.so.1.0.0 exports all 8 StarfishMediaAPIs symbols the app looks up"
 
-[histogram]
-present = false
-source = "rootfs.pak:/usr/lib/libvtcapture.so.1.0.0: VtHistogram::initHistogram is a stub returning 7 (screen-capture-webos 1.0.0-54.obr4tv.1-r7)"
-
 [ndl]
 esplayer = { present = false, source = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, boot.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
 lgnc = { present = false, source = "no usr/lib/liblgncopenapi.so.2 or lib/liblgncopenapi.so.2 in rootfs.pak, boot.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
 ndl1 = { missing = ["NDL_DirectVideoOpen", "NDL_DirectVideoSetCallback", "NDL_DirectVideoPlayWithCallback", "NDL_DirectVideoClose", "NDL_DirectAudioOpen", "NDL_DirectAudioClose"], present = false, source = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
 ndl2 = { present = true, source = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports all 9 NDL DirectMedia v2 symbols the app looks up" }
 
-[media_files]
-default_sink = { audio = "omxaudiopassthroughsink", video = "mvsink" }
-gstcool = "rootfs.pak:/etc/gst/gstcool.conf"
-picks = { audio_dec = "omxaacdec", audio_sink = "omxaudiopassthroughsink", video_dec = "omxh264dec", video_sink = "mvsink" }
-stock = [
-    { path = "usr/lib/gstreamer-1.0/libgstmvsink.so", ranks = { mvsink = 256 }, sinks = ["mvsink"] },
-    { path = "usr/lib/gstreamer-1.0/libgstomx.so", ranks = { omxaudiosink = 256, omxflacdec = 290, omxlpcmdec = 290 }, sinks = ["omxaudiopassthroughsink"] },
-]
+[histogram]
+present = false
+source = "rootfs.pak:/usr/lib/libvtcapture.so.1.0.0: VtHistogram::initHistogram is a stub returning 7 (screen-capture-webos 1.0.0-54.obr4tv.1-r7)"
 
 [screensaver]
 gate = false
@@ -262,6 +248,15 @@ source = "no usr/palm/applications/com.webos.app.inputcommon/qml/Model/DisplayVi
 [standby]
 lginput2_prepare_suspend = true
 source = "rootfs.pak:/usr/sbin/lginput2: xpa_power_registerPrepareSuspendSubscribe is called from nowhere, xpa_wbs_gap_responseBtPrepareSuspendDone is called from 0x2ff26"
+
+[media_files]
+default_sink = { audio = "omxaudiopassthroughsink", video = "mvsink" }
+gstcool = "rootfs.pak:/etc/gst/gstcool.conf"
+picks = { audio_dec = "omxaacdec", audio_sink = "omxaudiopassthroughsink", video_dec = "omxh264dec", video_sink = "mvsink" }
+stock = [
+    { path = "usr/lib/gstreamer-1.0/libgstmvsink.so", ranks = { mvsink = 256 }, sinks = ["mvsink"] },
+    { path = "usr/lib/gstreamer-1.0/libgstomx.so", ranks = { omxaudiosink = 256, omxflacdec = 290, omxlpcmdec = 290 }, sinks = ["omxaudiopassthroughsink"] },
+]
 
 [sources]
 absent-by-design-no-062d93 = "absent by design: no Bluetooth hardware (out of scope) (otycabi-global.pak:/usr/lib/nyx/modules/nyxDeviceInfoMain.module runs hcitool, which the firmware does not have)"

@@ -638,7 +638,12 @@ def _check_luna(cid, spec, raw, ctx):
             + (" (no returnValue, as LunaSysService of webOS 1 and 2 answers)" if bare else "")
         )
     if cid == "sam.getAppLoadStatus":
-        return a.get("exist") is True, f"exist {a.get('exist')} for com.webos.app.livetv"
+        # the probe's app is Live TV: exist false where the table has it absent (a board whose sam
+        # hides it: configd's blockedAppList)
+        app = ctx["expect"].get("apps", {}).get("livetv") or {}
+        want = app.get("present", True) or not app.get("id")
+        why = "" if want else f", as the table has it ({app.get('source', '')})"
+        return a.get("exist") is want, f"exist {a.get('exist')} for com.webos.app.livetv{why}"
     if cid == "mrcu.getAPIVersion":
         return "version" in a, f"version {a.get('version')}"
     if cid == "mrcu.getSensorState":
