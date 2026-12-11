@@ -65,7 +65,8 @@ which never fails the run (verdict: FAIL, then GAP, then PASS), or for a present
              sound) with <video> and with its Media Source player, MP3 with <audio>, while a viewer on the VM host
              decodes what the guest's sinks send (media_facts there, judge_web here): the clip's
              codes on screen in the captures, advancing to its end, its track heard every second; SKIP where the expected table's web row has no evidence that the
-             firmware's stack takes the codec on that path; headless SKIP (no web engine)
+             firmware's stack takes the codec on that path, or (run, a pass a FAIL) where its "plays"
+             says the firmware's own engine cannot play the case; headless SKIP (no web engine)
   smp        graphics: the SMP check app (tests/regress/smp: a StarfishMediaAPIs client as ss4s's player,
              a developer-mode native app) feeds an 8 s H.264 clip at 30 fps; its FRAMEREADY
              callbacks (the shown frame's PTS) must come while it plays, advance and reach the
@@ -3799,12 +3800,14 @@ def av_offset(media, number, fps):
 
 
 def judge_web(case, path, vcodec, acodec, exp, page, media, crashes_before=None):
-    """(web.CASE, PASS/FAIL, why) from what really happened: the page (playing, currentTime to
+    """(web.CASE, PASS/FAIL/SKIP, why) from what really happened: the page (playing, currentTime to
     the clip's end, ended unless the case's row says the firmware never ends it, no error), the viewer (the decoder of the case's codec, DECODE_SHOWN of
     the clip's pictures shown with their pts reaching its end, the video's end of stream, the audio
     decoded and recorded above DECODE_AUDIO_DB) and its captures (decoded pictures at the window,
     changing). A case of sound alone (no vcodec: <audio>) has no picture to judge: its audio's end
-    of stream at the host instead, and its DTMF heard."""
+    of stream at the host instead, and its DTMF heard. A case the row expects not to play (its
+    "plays": the firmware's own engine cannot) is a SKIP citing that when it fails, a FAIL when it
+    plays."""
     check = f"web.{case}"
     if not media or "error" in media:
         return check, "FAIL", f"no viewer facts ({(media or {}).get('error', 'none')})"
@@ -3916,9 +3919,27 @@ def judge_web(case, path, vcodec, acodec, exp, page, media, crashes_before=None)
     new = [c for c in page.get("crashes", []) if c not in (crashes_before or [])]
     if new:
         bad.append(f"crash reports: {' '.join(new)}")
+    # a case the firmware has that its own web engine cannot play, as a real set's cannot (the
+    # expected table's "plays"): its failure is no regression but a SKIP citing that evidence, and
+    # its playing a FAIL, for the table is then wrong or the engine has changed
+    fails = (exp or {}).get("plays", {}).get("expected") is False
     if bad:
         extra = "; ".join(page.get("media", [])[-2:])
-        return check, "FAIL", "; ".join(bad) + (f" | media log: {extra[:300]}" if extra else "")
+        why = "; ".join(bad) + (f" | media log: {extra[:300]}" if extra else "")
+        if fails:
+            return (
+                check,
+                "SKIP",
+                f"does not play, as expected ({exp['plays'].get('source', '')}): {why}",
+            )
+        return check, "FAIL", why
+    if fails:
+        return (
+            check,
+            "FAIL",
+            f"plays, but the expected table says the firmware's engine cannot "
+            f"({exp['plays'].get('source', '')}): " + "; ".join(good),
+        )
     if no_end:
         good.append(f"no ended by the firmware ({exp['ended'].get('source', '')[:200]})")
     return (

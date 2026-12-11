@@ -5,6 +5,7 @@
 (tests/regress/tv-expect-gen.py) without a VM or a firmware: facts as tests/regress/tv.sh prints
 them (`meson test -C build/host --suite regress`, or run directly)."""
 
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -2193,6 +2194,27 @@ class DecodeTest(unittest.TestCase):
         )
         self.assertEqual(item[1], "FAIL")
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "no ffmpeg")
+    def test_case_the_engine_cannot_play(self):
+        """A case whose row says the firmware's own engine cannot play it (plays expected false):
+        its failure a SKIP citing the evidence with this run's failure, its playing a FAIL."""
+        exp = dict(present=True, source="x", plays=dict(expected=False, source="engine evidence"))
+        bad = tvsuite.page_facts(
+            PAGE.replace("page=event ended t=20.000\n", "page=event error t=2.000 code=4\n")
+        )
+        item = tvsuite.judge_web("file.h264", "file", "h264", "aac", exp, bad, self.facts())
+        self.assertEqual(item[1], "SKIP")
+        self.assertIn("engine evidence", item[2])
+        self.assertIn("media error error(4)", item[2])
+        page = tvsuite.page_facts(PAGE)
+        item = tvsuite.judge_web("file.h264", "file", "h264", "aac", exp, page, self.facts())
+        self.assertEqual(item[1], "FAIL")
+        self.assertIn("plays, but", item[2])
+        self.assertIn("engine evidence", item[2])
+        # no viewer facts is the run's fault, not the engine's
+        item = tvsuite.judge_web("file.h264", "file", "h264", "aac", exp, page, dict(error="x"))
+        self.assertEqual(item[1], "FAIL")
+
     def test_audio_alone_is_judged_by_its_sound(self):
         """file.mp3 (<audio>): no picture to judge; its sound at the host, its end of stream and
         its DTMF decide. W22O queue's page said playing with currentTime at 0 and nothing reached
@@ -2400,6 +2422,19 @@ class DecodeTest(unittest.TestCase):
         self.assertTrue(row["file.av1"]["present"] and row["file.vp9-opus"]["present"])
         self.assertTrue(row["mse.av1"]["present"])
         self.assertFalse(row["mse.vp9-opus"]["present"])  # no MSE evidence given
+        # an engine build seen not to play a case it claims: that case's row says so, by its hash
+        engine = b"an engine build"
+        o22.f["usr/lib/libQt5WebKit.so.5"] = engine
+        fails = {hashlib.sha256(engine).hexdigest(): {"file.av1": "seen", "mse.vp9-opus": "seen"}}
+        with mock.patch.dict(gen.WEB_ENGINE_FAILS, fails):
+            row = gen.web_of(o22, {"mse.av1": (True, "engine")})
+        self.assertEqual(
+            row["file.av1"]["plays"],
+            dict(expected=False, source="rootfs.pak:/usr/lib/libQt5WebKit.so.5: seen"),
+        )
+        self.assertNotIn("plays", row["file.h264"])
+        self.assertNotIn("plays", row["mse.vp9-opus"])  # absent: SKIPped, nothing to expect
+        self.assertNotIn("plays", gen.web_of(o22, {})["file.av1"])  # another build
         m2 = Fw({gen.GSTOMX_CONF: b"[omxvp9dec]\n[omxaacdec]\n"})
         c = gen.codec_claims(m2)
         self.assertFalse(c["opus"][0])
