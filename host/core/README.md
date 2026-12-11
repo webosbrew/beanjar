@@ -595,6 +595,16 @@ webOS refuses the call). The launcher's `stop --power-off` exits 4 when QEMU sti
 timeout and 5 when webOS refused the call. `stop --unplug` is a TV losing its power: SIGKILL of
 everything in the VM's unit, no logs and no sync.
 
+Crash reports: LG's crash daemon writes `/var/log/reports/librdx/*.gz` in the guest's RAM. Before
+a stop ends the guest (whatever its kind, `--unplug` and `--force` included: a guest that does not
+answer within 15 s, 5 s for `--unplug`, is skipped and said so), beanjar runs a copy over the VM's
+shell port (`vm/crash.py`): when the guest has at least one report, the reports and
+`/var/log/messages*` go into `<vm>/crash/<boot start, UTC>/` (`reports/`, `messages`), and only
+the newest 10 such boots are kept. The stop prints `crash reports saved to <vm dir>/crash/<boot>`;
+`show` does not list them. The files hold the model secret like the VM's other logs and stay on the host. The
+regress runs only list the directory (`tests/regress/guest.sh`), so the two do not conflict; the
+stop's saved logs (`logs/saved/`) also hold a copy of `/var/log`, which an unplug does not save.
+
 ### Why a VM runs
 
 A running VM can carry a reason, one line of up to 300 characters saying why it runs, so that

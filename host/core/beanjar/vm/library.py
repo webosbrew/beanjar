@@ -71,7 +71,7 @@ from ..firmware import probe, targets
 from ..firmware.install import OWN_FW, vm_firmware
 from ..runtime import capacity, cpus, hostconfig, hostprocs, poweroff, vmunits
 from . import config as vm_config
-from . import identity, settings
+from . import crash, identity, settings
 
 
 def default_repo():
@@ -1298,6 +1298,12 @@ class Library:
             )
         if reason:
             say(f"{name}: stopping it although it runs for a reason: {vmunits.reason_line(reason)}")
+        # the guest's crash reports are in RAM: kept before anything ends the guest (crash.py)
+        if pid:
+            try:
+                crash.harvest(vm, say, unplug=how == UNPLUG)
+            except Exception as e:  # best effort: a stop goes on
+                say(f"{name}: crash reports not saved: {e}")
         # stopping: what follows, a guest that powers itself off included, is this stop's
         try:
             with open(vm.stopping_file, "w") as f:

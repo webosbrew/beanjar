@@ -3898,6 +3898,7 @@ class PowerOffTest(unittest.TestCase):
             mock.patch.object(vm_library.VM, "unit_up", return_value=False),
             mock.patch.object(vm_library.VM, "power_off_refusal", return_value=why) as refusal,
             mock.patch.object(vm_library.Library, "vm", return_value=self.vm),
+            mock.patch.object(vm_library.crash, "harvest") as harvest,
             mock.patch.object(os, "kill"),
             mock.patch.object(os, "getpgid", return_value=os.getpgid(0)),
         ):
@@ -3909,6 +3910,7 @@ class PowerOffTest(unittest.TestCase):
             refusal.assert_called_once_with()
         else:
             refusal.assert_not_called()
+        harvest.assert_called_once()  # the crash reports are taken before anything ends the guest
         self.assertFalse(os.path.exists(self.vm.stopping_file), "the stopping mark is removed")
         return calls, said, error
 
