@@ -115,8 +115,10 @@ mitmweb, slirp4netns or viewer runs on the VM host):
              tests/regress/lib/checklist.py judges each item PASS, WARN or FAIL here (a WARN does not
              fail the target); the items' verdicts go into the summary and summary.json
   shot       once no Home launcher shows by itself (guest.sh home-idle: webOS 3.5's Home Auto
-             Launch), HOME on the remote (tests/regress/ir-key.py), SETTLE s, tests/regress/virgl/dbus-grab.py (the
-             screen: the UI over a black video plane); a Home that stays (webOS 4.5) gets HOME twice
+             Launch), HOME on the remote (tests/regress/ir-key.py) and the screen once it has settled
+             after it (tests/regress/virgl/dbus-grab.py --settle: SCREEN_QUIET s without a new frame,
+             SETTLE+3 s at most; the screen: the UI over a black video plane); a Home that stays
+             (webOS 4.5) gets HOME twice
   idle-cpu   at Home after the screenshot: tests/regress/guest.sh idle-cpu, two 30 s windows of
              every guest process's CPU (/proc utime+stime) and every thread's context switches;
              tests/regress/lib/idlecpu.py flags a process over its limit (25 % of a core, surface-
@@ -143,7 +145,9 @@ mitmweb, slirp4netns or viewer runs on the VM host):
              (the host's micom part wakes and continues it) and waits for the wake;
              guest.sh resumed: tvpowerd Active and unchanged, every tvservice that ran before still running (none
              running is valid: legacy-broadcast stops itself when idle; one that starts after the wake is fine), the
-             resume's time; then HOME as for shot and tests/regress/virgl/dbus-grab.py (<target>-resume.png).
+             resume's time; then, once the screen has settled (RESUME_SETTLE s at most), HOME as for shot,
+             again where the screen shows nothing of it (the last app not back yet), and
+             tests/regress/virgl/dbus-grab.py (<target>-resume.png).
              A power-off that does not suspend is judged from the guest's own log, which tests/regress/standby-watch.sh
              copies to the host share while the step waits: where tv-expect's standby fact says lginput2 never
              answers btmngr's Prepare Suspend (lginput2_prepare_suspend false) and tvpowerd's timeout shows, the step
@@ -376,6 +380,7 @@ import hostsrc  # noqa: E402
 import idlecpu  # noqa: E402
 import lanemem  # noqa: E402
 import mediafiles  # noqa: E402
+import screensettle  # noqa: E402
 import timing  # noqa: E402
 import tvsuite  # noqa: E402
 from beanjar.board import nvm  # noqa: E402
@@ -485,7 +490,9 @@ TV_NET = {
 # Pi: up in 2.1 to 5.4 s, down in 2.0 to 2.8 s
 SOUNDBAR_WAIT = 30
 STANDBY_CPU = 10.0  # QEMU's CPU in standby, % of one host CPU, at most
-RESUME_SETTLE = 12  # s from the resume to HOME for its screenshot
+# s at most from the resume to HOME for its screenshot, for the screen to settle (the last app
+# back: W18R ignored a HOME 3.5 s after the resume, showed one 15 s after it)
+RESUME_SETTLE = 12
 SCREENSAVER_WAIT = 60  # s for each screen-saver transition (guest.sh screensaver), times the scale
 # s from POWER to the standby, times the scale: the set's own pre-suspend work comes first (an
 # OLED's eplmanager keeps it in Active Standby 60 s for its Off-RS before tvpowerd may suspend:
@@ -934,7 +941,11 @@ def parser():
         "--timeout", type=int, default=300, metavar="S", help="each step's limit (default 300)"
     )
     p.add_argument(
-        "--settle", type=int, default=8, metavar="S", help="HOME to screenshot (default 8)"
+        "--settle",
+        type=int,
+        default=8,
+        metavar="S",
+        help="a key to its screenshot, at most S+3 s for the screen to settle (default 8)",
     )
     p.add_argument("--run", help="the run's name (default: UTC time, YYYYmmddTHHMMSSZ)")
     p.add_argument(
@@ -2001,20 +2012,56 @@ def media_checklist(target, fw):
     return mediafiles.without_kept(target, row["media_files"]), works
 
 
-def home_shot(h, a, r, out, png, name):
-    """HOME once no Home launcher shows by itself, SETTLE s, the screen to png; the exit status."""
-    guest_step(h, a, r, "home-idle", 60 * a.scale, out)  # not a step of its own: its text is kept
-    # a Home that stays up by itself (webOS 4.5, "HOMESHOWN"): HOME hides it, a second shows it
-    home = "python3 tests/regress/ir-key.py && "
-    if "HOMESHOWN" in r.text:
-        home += f"sleep {a.settle} && " + home
-    rc, _ = h.run(
-        f"{{ {home}sleep {a.settle} && "
-        f"timeout {a.timeout} python3 tests/regress/virgl/dbus-grab.py {png} 3; }} > {out}/{name}.txt 2>&1 "
-        f"&& test -s {png}",
-        a.timeout + a.settle + 30,
+# s without a new frame for the screen to count as settled after a key or a launch, times the
+# scale (dbus-grab.py --settle, tests/regress/lib/screensettle.py); SETTLE+3 s bounds the wait (the
+# old fixed SETTLE s and the grab's 3 s), past which the screen is taken as it is (an animation)
+SCREEN_QUIET = 1.5
+
+
+def grab_cmd(a, png=None, then=None, limit=None):
+    """Shell: tests/regress/virgl/dbus-grab.py --settle: then (a shell command: the remote's keys)
+    run and its effect waited for, the screen once it has settled (SCREEN_QUIET s, times the scale,
+    without a new frame; limit s at most, default SETTLE+3) to png (None: the wait alone). Its
+    "screen: ..." line says how the wait ended."""
+    limit = a.settle + 3 if limit is None else limit
+    quiet = min(SCREEN_QUIET * a.scale, limit)
+    return (
+        f"timeout {a.timeout} python3 tests/regress/virgl/dbus-grab.py --settle {quiet:g}"
+        + (f" --then {shlex.quote(then)}" if then else "")
+        + f" {png or '-'} {limit:g}"
     )
-    return rc
+
+
+def screen_wait(h, a, log, png=None, then=None, limit=None):
+    """grab_cmd's wait, its output appended to log: (its status, its "screen: ..." line)."""
+    rc, text = h.run(
+        f"{grab_cmd(a, png, then, limit)} >> {log} 2>&1; s=$?; "
+        f"tail -n 30 {log} | grep '^screen:' | tail -n 1; exit $s",
+        a.timeout + 30,
+    )
+    return rc, next((ln for ln in text.splitlines() if ln.startswith("screen:")), "")
+
+
+HOME_CMD = "python3 tests/regress/ir-key.py"  # the remote's HOME
+
+
+def home_shot(h, a, r, out, png, name, tries=1):
+    """HOME once no Home launcher shows by itself, the screen once it has settled after it
+    (screen_wait) to png; the exit status. A HOME the screen shows nothing of is pressed again, up
+    to tries times in all (a set just resumed whose last app is not back yet ignores it)."""
+    guest_step(h, a, r, "home-idle", 60 * a.scale, out)  # not a step of its own: its text is kept
+    log = f"{out}/{name}.txt"
+    h.run(f": > {log}", 30)
+    # a Home that stays up by itself (webOS 4.5, "HOMESHOWN"): HOME hides it, a second shows it
+    if "HOMESHOWN" in r.text:
+        rc, _ = screen_wait(h, a, log, then=HOME_CMD)
+        if rc:
+            return rc
+    for _ in range(tries):
+        rc, line = screen_wait(h, a, log, png, then=HOME_CMD)
+        if rc or not line.startswith(screensettle.UNCHANGED_LINE):
+            break
+    return rc or h.run(f"test -s {png}", 30)[0]
 
 
 def idle_cpu(h, a, r, out, target):
@@ -2292,9 +2339,10 @@ def standby_attempt(h, a, r, out, rel, target, pids, tvpowerd, saver, retry):
     if not a.headless:
         # the last app is back (Live TV, black without a signal): HOME shows the UI drawn again,
         # once that app is in front (W18R: a HOME 3.5 s after the resume stayed hidden, one 15 s
-        # after it showed)
-        h.run(f"sleep {RESUME_SETTLE}", RESUME_SETTLE + 30)
-        rc = home_shot(h, a, r, out, f"{rel}/{target}-resume.png", "shot-resume")
+        # after it showed). The screen settled first (the app's return drawn), then HOME, again
+        # where the screen shows nothing of it
+        screen_wait(h, a, f"{out}/shot-resume-settle.txt", limit=RESUME_SETTLE)
+        rc = home_shot(h, a, r, out, f"{rel}/{target}-resume.png", "shot-resume", tries=3)
         if rc and not a.dry_run:
             r.steps["standby"] = "FAIL"
             return
@@ -2553,15 +2601,16 @@ def gstep(h, a, r, out, step, *args, save=None, until=None):
     return rc
 
 
-def keys(h, codes):
-    """The remote's buttons (ir-key.py, the micom's IR path)."""
-    h.run("python3 tests/regress/ir-key.py " + " ".join(hex(c) for c in codes), 60)
+def keys_cmd(codes):
+    """Shell: the remote's buttons (ir-key.py, the micom's IR path)."""
+    return "python3 tests/regress/ir-key.py " + " ".join(hex(c) for c in codes)
 
 
-def grab(h, a, png):
-    """The screen (dbus-grab.py) to png; image_facts of it, judged here."""
+def grab(h, a, png, then=None):
+    """The screen once it has settled (grab_cmd; then, a shell command such as keys_cmd's, run
+    first and its effect waited for) to png; image_facts of it, judged here."""
     rc, text = h.run(
-        f"timeout {a.timeout} python3 tests/regress/virgl/dbus-grab.py {png} 3 > {png[:-4]}.grab.txt 2>&1 && "
+        f"{grab_cmd(a, png, then)} > {png[:-4]}.grab.txt 2>&1 && "
         f"python3 tests/regress/lib/tvsuite.py image {png}",
         a.timeout + 60,
     )
@@ -2591,17 +2640,16 @@ def tv_app(h, a, r, out, role, row, state, params="{}"):
         return item
 
     if row.get("kind") == "key":
-        # webOS 1 and 2's launcher, the compositor's: HOME shows it, HOME again hides it
-        keys(h, [tvsuite.HOME_KEY])
-        h.run(f"sleep {a.settle}", a.settle + 30)
+        # webOS 1 and 2's launcher, the compositor's: HOME shows it, HOME again hides it, each
+        # once the screen has settled after it
+        log = f"{out}/apps/{role}.screen.txt"
+        screen_wait(h, a, log, then=keys_cmd([tvsuite.HOME_KEY]))
         gstep(h, a, r, out, "app-state", lane, save=f"apps/{role}.launch")
         launch = r.text
-        keys(h, tvsuite.NAV_KEYS)
+        img = grab(h, a, png, then=keys_cmd(tvsuite.NAV_KEYS))
         gstep(h, a, r, out, "app-state", lane, save=f"apps/{role}.keys")
         after = r.text
-        img = grab(h, a, png)
-        keys(h, [tvsuite.HOME_KEY])
-        h.run(f"sleep {a.settle}", a.settle + 30)
+        screen_wait(h, a, log, then=keys_cmd([tvsuite.HOME_KEY]))
         gstep(h, a, r, out, "app-state", lane, save=f"apps/{role}.close")
         return judged(launch, after, r.text)
     if not app_id:
@@ -2629,11 +2677,10 @@ def tv_app(h, a, r, out, role, row, state, params="{}"):
     app_id = tvsuite.terms_first(row, launch) or app_id
     up = "front_wait=none" not in launch and "TV FACTS END" in launch
     if up and lane == "graphics":
-        keys(h, tvsuite.NAV_KEYS)
-        h.run(f"sleep {a.settle}", a.settle + 30)
+        # the keys, the screen once it has settled after them, then the facts
+        img = grab(h, a, png, then=keys_cmd(tvsuite.NAV_KEYS))
         gstep(h, a, r, out, "app-state", lane, save=f"apps/{role}.keys")
         after = r.text
-        img = grab(h, a, png)
     elif up or design:
         # an app that cannot run headless is looked at again until sam no longer lists it (up to 6
         # times): one that ends by crashing stays listed while crashd writes its report, which
@@ -2782,7 +2829,7 @@ def tv_draw(h, a, r, out, target, state):
                 (f"draw.{mode}", "FAIL", f"the test app is not in front: {r.text.strip()[-160:]}")
             )
         else:
-            h.run(f"sleep {a.settle}", a.settle + 30)
+            # the pattern once the screen has settled (grab: no new frame for a while)
             facts = tvsuite.parse(r.text)
             item = tvsuite.judge_draw(mode, grab(h, a, f"{out}/apps/draw-{mode}.png"))
             if item[1] == "FAIL" and facts.get("console"):
@@ -2850,8 +2897,7 @@ def tv_histogram(h, a, r, out, target, ctx, state):
                 )
             )
         else:
-            h.run(f"sleep {a.settle}", a.settle + 30)
-            grab(h, a, f"{out}/apps/histogram.png")
+            grab(h, a, f"{out}/apps/histogram.png")  # once the screen has settled
             gstep(h, a, r, out, "histogram", suite)
             items += tvsuite.judge_histogram(r.text)
         gstep(
@@ -2906,7 +2952,7 @@ def capture_step(h, a, r, out, target, ctx, state, step, run):
             why = f"the test app is not in front: {r.text.strip()[-160:]}"
             items.append((f"{key}.blended", "FAIL", why))
         else:
-            h.run(f"sleep {a.settle}", a.settle + 30)
+            screen_wait(h, a, f"{out}/capture/{step}-settle.txt")  # the pattern drawn
             run(items)
             if any(s == "FAIL" for n, s, _ in items if n == f"{key}.blended"):
                 # what the screen showed, for the failure's reader (not judged here)

@@ -1499,10 +1499,12 @@ class DryRunTest(unittest.TestCase):
                 "guest.sh app-install /mnt/host/out/regress/tvsuite.ipk com.example.tvsuite",
                 "guest.sh app-launch com.palm.app.settings '\"'\"'{}'\"'\"' graphics 40",
                 "guest.sh app-close com.palm.app.settings 20",
-                "ir-key.py 0x7c",
+                # webOS 1's launcher: HOME, the screen settled after it, its facts; the keys, the
+                # screen settled after them and taken
+                "dbus-grab.py --settle 1.5 --then 'python3 tests/regress/ir-key.py 0x7c' - 11",
                 "guest.sh app-state",
-                "ir-key.py 0x41 0x41 0x6 0x7 0x40",
-                "dbus-grab.py",
+                "--then 'python3 tests/regress/ir-key.py 0x41 0x41 0x6 0x7 0x40' "
+                "build/regress/t7/h13-afro/apps/",
                 "h13-afro: web",
                 "host/scripts/vm-launcher stop",
             ],
@@ -2919,6 +2921,93 @@ class ReadyLineTest(unittest.TestCase):
         finally:
             regress.guest_step = real
         self.assertEqual((r.steps["ready"], r.boot_done, r.tvservice), ("PASS", "79.9 s", "229"))
+
+
+class ScreenWaitTest(unittest.TestCase):
+    """The shot's and the TV suite's waits on the screen (dbus-grab.py --settle) instead of a
+    fixed SETTLE, and home_shot's HOME presses."""
+
+    def setUp(self):
+        self.a, _ = regress.parse([NO_HOST, "--run", "t8"], found=FOUND, env={})
+        self.a.scale = 1  # KVM's, whatever this machine would boot with
+
+    def test_grab_cmd(self):
+        cmd = regress.grab_cmd(self.a, "x/s.png", "python3 tests/regress/ir-key.py 0x40")
+        self.assertIn(
+            "dbus-grab.py --settle 1.5 --then 'python3 tests/regress/ir-key.py 0x40'", cmd
+        )
+        self.assertTrue(cmd.endswith(" x/s.png 11"), cmd)  # SETTLE+3 at most: the old worst case
+        self.a.scale = 4  # TCG: a slower guest's frames come further apart
+        self.assertIn("--settle 6 - 20", regress.grab_cmd(self.a, limit=20))
+        self.a.settle = 0
+        self.assertIn("--settle 3 - 3", regress.grab_cmd(self.a))
+
+    def shot(self, idle, lines, tries=1):
+        """home_shot with home-idle answering idle and each dbus-grab.py its line of lines: the
+        commands run on the VM host."""
+        cmds, lines = [], list(lines)
+
+        class FakeHost:
+            def run(self, cmd, timeout, protected=False, abort=False):
+                cmds.append(cmd)
+                return (0, lines.pop(0) + "\n") if "dbus-grab.py" in cmd else (0, "")
+
+        def step(h, a, r, name, arg, out, save=None):
+            self.assertEqual(name, "home-idle")
+            r.text = idle
+            return 0
+
+        real = regress.guest_step
+        regress.guest_step = step
+        try:
+            rc = regress.home_shot(
+                FakeHost(),
+                self.a,
+                regress.Result("t", "fw", "graphics"),
+                "o",
+                "o/s.png",
+                "shot",
+                tries,
+            )
+        finally:
+            regress.guest_step = real
+        return rc, [c for c in cmds if "dbus-grab.py" in c], cmds
+
+    def test_home_once(self):
+        rc, grabs, cmds = self.shot(
+            "HOMEIDLE 99.3 none",
+            ["screen: settled in 2.1 s (9 frames after the command, then 1.5 s without one)"],
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(grabs), 1)
+        self.assertIn(f"--then '{regress.HOME_CMD}' o/s.png", grabs[0])
+        self.assertIn(">> o/shot.txt", grabs[0])
+        self.assertEqual(cmds[-1], "test -s o/s.png")
+        self.assertNotIn("sleep", " ".join(cmds))
+
+    def test_home_shown_hidden_then_shown(self):
+        # webOS 4.5: HOME hides the Home that stays, a second HOME shows it (and is the shot)
+        _, grabs, _ = self.shot(
+            "HOMESHOWN 99.3 home-window", ["screen: settled in 1.9 s", "screen: settled in 2.4 s"]
+        )
+        self.assertEqual(len(grabs), 2)
+        self.assertIn(" - 11", grabs[0])  # the wait alone
+        self.assertIn(" o/s.png 11", grabs[1])
+
+    def test_unseen_home_pressed_again(self):
+        unseen = "screen: no frame after the command in 11 s"
+        _, grabs, _ = self.shot("HOMEIDLE 1 none", [unseen, "screen: settled in 3 s"], tries=3)
+        self.assertEqual(len(grabs), 2)
+        # once only for the boot's shot: the picture as it is
+        _, grabs, _ = self.shot("HOMEIDLE 1 none", [unseen])
+        self.assertEqual(len(grabs), 1)
+
+    def test_moving_screen_not_pressed_again(self):
+        # an animation keeps the screen changing: HOME did show, a second one would hide it
+        _, grabs, _ = self.shot(
+            "HOMEIDLE 1 none", ["screen: still changing at 11 s (300 frames)"], tries=3
+        )
+        self.assertEqual(len(grabs), 1)
 
 
 class TvReadyTest(unittest.TestCase):
