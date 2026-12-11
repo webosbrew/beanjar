@@ -10,7 +10,7 @@ media.lgnc = { state = "unsupported", evidence = "no usr/lib/liblgncopenapi.so.2
 soundbar.cec = "works"
 soundbar.earc = "works"
 tuner.atsc = "works"
-tuner.dvb = { state = "unimplemented", reason = "the DVB watch does not hear the cable service's audio" }
+tuner.dvb = "works"
 media.audio = "works"
 media.web = "works"
 media.smp = "works"
