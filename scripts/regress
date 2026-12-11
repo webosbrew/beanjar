@@ -5269,15 +5269,15 @@ class HostReason:
     @staticmethod
     def existing(out):
         """The `host status show --json` object when it carries a reason, else None. beanjar prints
-        it indented over several lines; a line of its own is taken too (after other output)."""
-        lines = out.strip().splitlines()
-        for text in [out.strip()] + lines[::-1]:
+        it indented over several lines, possibly after warning lines: the last object starting a line."""
+        dec = json.JSONDecoder()
+        found = None
+        for m in re.finditer(r"^\{", out, re.M):  # each object starting a line, last one wins
             try:
-                o = json.loads(text)
+                found = dec.raw_decode(out, m.start())[0]
             except ValueError:
                 continue
-            return o if isinstance(o, dict) and o.get("reason") else None
-        return None
+        return found if isinstance(found, dict) and found.get("reason") else None
 
     def __enter__(self):
         for host in self.hosts:

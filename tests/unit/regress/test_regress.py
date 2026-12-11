@@ -4560,6 +4560,10 @@ class HostReasonTests(unittest.TestCase):
         held = {"host": "local", "reason": "agent claims the board", "vms": []}
         self.assertEqual(regress.HostReason.existing(json.dumps(held, indent=2)), held)
         self.assertEqual(regress.HostReason.existing("a warning\n" + json.dumps(held)), held)
+        # indented after a warning line, as a forwarded command prints it
+        self.assertEqual(
+            regress.HostReason.existing("a warning\n" + json.dumps(held, indent=2) + "\n"), held
+        )
         self.assertIsNone(
             regress.HostReason.existing(json.dumps(dict(held, reason=None), indent=2))
         )
