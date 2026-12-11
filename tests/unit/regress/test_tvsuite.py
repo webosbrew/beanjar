@@ -772,6 +772,22 @@ class HelpersTest(unittest.TestCase):
             tvsuite.expected_crash("k6hp-jhericurl", "browser", "graphics", ("6", frames[:1]))
         )
 
+    def test_expected_crash_headless_kisscurl(self):
+        """kisscurl's browser segfault without a compositor is expected headless on W21P and N21D,
+        never in the graphics lane."""
+        top = (
+            "_ZNSt6vectorIN2gl16GLImplementationESaIS1_EE17_M_realloc_insertIJS1_EEEvN9__gnu_cxx17"
+            "__normal_iteratorIPS1_S3_EEDpOT_+0xf19"
+        )
+        sig = (
+            "11",
+            [top, "_ZNSt6vectorIxSaIxEE15_M_range_insertISt23_Rb_tree_const_iteratorIxEE+0x488"],
+        )
+        for target in ("k7lp-kisscurl", "lm21u-kisscurl"):
+            self.assertIsNotNone(tvsuite.expected_crash(target, "browser", "headless", sig), target)
+            self.assertIsNone(tvsuite.expected_crash(target, "browser", "graphics", sig), target)
+        self.assertIsNone(tvsuite.expected_crash("lm21u-ombre", "browser", "headless", sig))
+
     def test_ls_registrations(self):
         """W15M's connection manager: getStatus on the public bus only (a firmware where there is one)."""
         sys.path.insert(

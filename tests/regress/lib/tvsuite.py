@@ -1129,14 +1129,17 @@ EXPECTED_CRASHES = (
         "release build, which copies a display that is not there (libcbe+0x1f876b6, from NULL)",
     ),
     dict(
-        targets=("k7lp-kisscurl",),
+        # kisscurl's browser (Rockhopper 6.4.2 on N21D, its own libcbe build): the same copy at
+        # the same symbol+offset; 3 of 3 headless launches on lm21u-kisscurl, none graphics.
+        targets=("k7lp-kisscurl", "lm21u-kisscurl"),
         role="browser",
         lane="headless",
         signal="11",
         top="_ZNSt6vectorIN2gl16GLImplementationESaIS1_EE17_M_realloc_insertIJS1_EEEvN9__gnu_cxx17"
         "__normal_iteratorIPS1_S3_EEDpOT_+0xf19",
         why='no compositor: Ozone\'s FATAL "failed to initialize display hardware" does not end the '
-        "release build, which copies a display that is not there (libcbe+0x2896aba, from NULL)",
+        "release build, which copies a display that is not there (libcbe+0x2896aba on W21P, "
+        "+0x288f2aa on N21D, from NULL)",
     ),
 )
 
