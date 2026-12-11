@@ -269,6 +269,62 @@ class Snapshots(unittest.TestCase):
         self.assertEqual(t["legacy-broadcas"]["syscall"], "running (3/3)")
 
 
+class Windows(unittest.TestCase):
+    """The windows one at a time (scripts/regress's idle_cpu): a second only where the first has
+    something over a limit, joined to the first."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.proc = Proc(os.path.join(cls.tmp.name, "proc"))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def run_text(self, snaps):
+        """idle-cpu's output of one window over snaps [(uptime, procs)]."""
+        text = "IDLECPU aarch64 30 1\n"
+        for i, (uptime, procs) in enumerate(snaps):
+            self.proc.write(uptime, procs)
+            text += sh(f"idle_snap {i}", self.proc.root)
+        return idlecpu.parse(text + "IDLECPU END\n")
+
+    def test_clean_first_window_is_enough(self):
+        calm = [
+            (up, {p: v for p, v in procs.items() if p not in (400, 500)}) for up, procs in scenes()
+        ]
+        data = self.run_text(calm[:2])
+        self.assertFalse(idlecpu.more_windows(data, "kvm"))
+        status, why = idlecpu.judge(idlecpu.measure(data, "kvm"))
+        self.assertEqual(status, "PASS")
+        self.assertIn("[30 s]", why)
+
+    def test_flag_takes_a_second_window(self):
+        first = self.run_text(scenes()[:2])
+        self.assertTrue(idlecpu.more_windows(first, "kvm"))
+        # the second run starts 2 s after the first ended: its first snapshot is dropped, so its
+        # window runs from the first run's last one
+        s1, s2 = scenes()[1:]
+        data = idlecpu.join(first, self.run_text([(s1[0] + 2, s1[1]), s2]))
+        self.assertEqual([s[0] for s in data["snaps"]], [1000.0, 1030.0, 1060.0])
+        self.assertFalse(idlecpu.more_windows(data, "kvm"))  # WINDOWS reached
+        r = idlecpu.measure(data, "kvm")
+        self.assertEqual(r["windows"], [30.0, 30.0])
+        self.assertEqual({p["comm"] for p in r["flagged"]}, {"legacy-broadcas", "hawk poll"})
+
+    def test_burst_in_the_first_window_passes(self):
+        first = self.run_text(scenes()[:2])
+        _, p1 = scenes()[1]
+        # the spin and the poll stop: their numbers in the second run stay at the first's end
+        again = [(1032.0, p1), (1062.0, p1)]
+        r = idlecpu.measure(idlecpu.join(first, self.run_text(again)), "kvm")
+        self.assertEqual(r["flagged"], [])
+
+    def test_unfinished_second_run(self):
+        self.assertIsNone(idlecpu.join(self.run_text(scenes()[:2]), None))
+
+
 class Flood(unittest.TestCase):
     """The system UI manager's refused events in webOS's log: counted by idle-cpu.sh, named by
     idlecpu.py (the stock boot logo race, else unexplained)."""

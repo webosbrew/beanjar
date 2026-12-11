@@ -119,8 +119,9 @@ mitmweb, slirp4netns or viewer runs on the VM host):
              after it (tests/regress/virgl/dbus-grab.py --settle: SCREEN_QUIET s without a new frame,
              SETTLE+3 s at most; the screen: the UI over a black video plane); a Home that stays
              (webOS 4.5) gets HOME twice
-  idle-cpu   at Home after the screenshot: tests/regress/guest.sh idle-cpu, two 30 s windows of
-             every guest process's CPU (/proc utime+stime) and every thread's context switches;
+  idle-cpu   at Home after the screenshot: tests/regress/guest.sh idle-cpu, a 30 s window of
+             every guest process's CPU (/proc utime+stime) and every thread's context switches, and a
+             second one where something is over a limit in the first;
              tests/regress/lib/idlecpu.py flags a process over its limit (25 % of a core, surface-
              manager 50; x4 under qemu-user or TCG) or with a thread over 500 wakeups/s (TCG 250) in
              both windows: WARN, with its busiest threads (guest.sh idle-threads: wchan, syscall); also
@@ -2070,12 +2071,17 @@ def idle_cpu(h, a, r, out, target):
     and syscall, idlecpu.SAMPLES times); judged by idlecpu.judge. r.idle (written to idle-cpu.json
     once the results are here) and r.idle_item; r.steps["idle-cpu"] the item's status, or FAIL or
     TIMEOUT where the sampling did not finish."""
-    say(f"{target}: idle cpu ({idlecpu.WINDOWS} x {idlecpu.WINDOW} s)")
-    rc = guest_step(h, a, r, "idle-cpu", f"{idlecpu.WINDOW} {idlecpu.WINDOWS}", out)
+    say(f"{target}: idle cpu ({idlecpu.WINDOW} s, up to {idlecpu.WINDOWS} windows)")
+    rc = guest_step(h, a, r, "idle-cpu", f"{idlecpu.WINDOW} 1", out, save="idle-cpu-1")
     if a.dry_run:
         r.steps["idle-cpu"] = "dry"
         return
     data = idlecpu.parse(r.text) if rc == 0 else None
+    # another window only where the ones so far have something over a limit: a flag needs every
+    # window (idlecpu.more_windows)
+    while data is not None and idlecpu.more_windows(data, a.accel):
+        rc = guest_step(h, a, r, "idle-cpu", f"{idlecpu.WINDOW} 1", out)
+        data = idlecpu.join(data, idlecpu.parse(r.text)) if rc == 0 else None
     if data is None:
         r.steps["idle-cpu"] = "TIMEOUT" if rc == 124 else "FAIL"
         r.idle_item = (r.steps["idle-cpu"], f"the sampler did not finish (status {rc})")

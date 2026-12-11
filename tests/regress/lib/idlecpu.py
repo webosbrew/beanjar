@@ -5,7 +5,9 @@ host (docs/dev/guides/build.md, "Bring-up checklist"). tests/regress/guest.sh id
 snapshots of every process's and thread's utime+stime and context switches, SECONDS apart; its
 idle-threads step samples the flagged processes' threads (state, wchan, syscall). This module parses
 both and judges: a process that holds above its limit in every window, or that has a thread waking
-more than WAKEUPS times a second in every window, is flagged.
+more than WAKEUPS times a second in every window, is flagged. The windows come one at a time
+(scripts/regress's idle_cpu): a second, up to WINDOWS, only where the first already has something
+over a limit (more_windows), which a flag needs in every window; a burst in one window passes.
 
 Why per process and not the load average: real LG sets sit at load 15 to 34 while 76 to 90 % idle
 (their many sleep-and-poll threads count in it), so the load says nothing about a spin.
@@ -34,8 +36,8 @@ import collections
 import re
 
 HZ = 100  # USER_HZ, the unit of /proc's utime and stime on every Linux architecture
-WINDOW = 30  # s a window (two of them): a spin is steady, the second window rules out a burst
-WINDOWS = 2
+WINDOW = 30  # s a window: a spin is steady, a second window rules out a burst
+WINDOWS = 2  # at most, a second only where the first has something over a limit
 FLOOR = 0.5  # % of a core in some window, for a process to be recorded
 LIMIT = 25.0  # % of one core, a process's limit under KVM (module docstring)
 ALLOWANCE = {"surface-manager": 50.0}  # comm: its own limit (real sets: 15-20 %)
@@ -163,6 +165,21 @@ def parse(text):
         except ValueError:
             continue
     return {"arch": arch, "window": window, "snaps": snaps, "floods": floods}
+
+
+def join(data, more):
+    """parse()'s data of a later idle-cpu run (more, None when it did not finish: None) after data's:
+    its snapshots but its first follow data's last, so its first window runs from data's last
+    snapshot (the time between the two runs counted in it); its floods (the whole log again)."""
+    if more is None or not more["snaps"]:
+        return None
+    return dict(data, snaps=data["snaps"] + more["snaps"][1:], floods=more["floods"])
+
+
+def more_windows(data, accel="kvm"):
+    """Whether parse()'s data needs another window: something is over a limit in every window so
+    far (measure's flagged), and there are fewer than WINDOWS."""
+    return len(windows(data)) < WINDOWS and bool(measure(data, accel)["flagged"])
 
 
 def floods(data):

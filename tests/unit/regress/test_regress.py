@@ -989,7 +989,7 @@ class DryRunTest(unittest.TestCase):
                 "guest.sh checklist 0 ",
                 "ir-key.py",
                 "t1/h13-afro.png",
-                "guest.sh idle-cpu 30 2",
+                "guest.sh idle-cpu 30 1",
                 "guest.sh standby-prep",
                 "ir-key.py 0x08",
                 "standby.py wait 120",
@@ -1213,7 +1213,7 @@ class DryRunTest(unittest.TestCase):
                 "guest.sh app-calls",
                 "guest.sh tvservice",
                 "guest.sh checklist 0x1bc8 ",
-                "guest.sh idle-cpu 30 2",
+                "guest.sh idle-cpu 30 1",
                 "guest.sh standby-prep",
                 "guest.sh power-off",
                 "standby.py wait 480",
@@ -3008,6 +3008,60 @@ class ScreenWaitTest(unittest.TestCase):
             "HOMEIDLE 1 none", ["screen: still changing at 11 s (300 frames)"], tries=3
         )
         self.assertEqual(len(grabs), 1)
+
+
+class IdleCpuStepTest(unittest.TestCase):
+    """idle_cpu's windows: one, and a second only where the first has something over a limit."""
+
+    SNAP = "SNAP {i} {up}\nP 400 {t} 0 R legacy-broadcas\nT 400 400 {t} 0 R tFEMain\n"
+
+    def text(self, *snaps):
+        """idle-cpu's output of one window: snaps (uptime, the process's CPU ticks), HZ 100."""
+        body = "".join(self.SNAP.format(i=i, up=u, t=t) for i, (u, t) in enumerate(snaps))
+        return f"IDLECPU aarch64 30 1\n{body}IDLECPU END\n"
+
+    def steps(self, texts):
+        calls = []
+
+        def step(h, a, r, name, arg, out, save=None):
+            calls.append((name, arg, save))
+            r.text = texts.pop(0)
+            return 0
+
+        a, _ = regress.parse([NO_HOST, "--run", "t9"], found=FOUND, env={})
+        a.accel = "kvm"  # the limits unscaled, whatever this machine would boot with
+        r = regress.Result("k25lp-queue", W19P, "graphics")
+        real = regress.guest_step
+        regress.guest_step = step
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                regress.idle_cpu(None, a, r, "o", "k25lp-queue")
+        finally:
+            regress.guest_step = real
+        return calls, r
+
+    def test_quiet_one_window(self):
+        calls, r = self.steps([self.text((100, 0), (130, 30))])  # 1 %
+        self.assertEqual(calls, [("idle-cpu", "30 1", "idle-cpu-1")])
+        self.assertEqual(r.steps["idle-cpu"], "PASS")
+        self.assertEqual(r.idle["windows"], [30.0])
+
+    def test_spin_two_windows(self):
+        # 90 % of a core in both windows; the second run starts a second after the first ended
+        texts = [self.text((100, 0), (130, 2700)), self.text((131, 2790), (161, 5490)), "X"]
+        calls, r = self.steps(texts)
+        self.assertEqual([c[:2] for c in calls[:2]], [("idle-cpu", "30 1")] * 2)
+        self.assertEqual(calls[2][0], "idle-threads")
+        self.assertEqual(r.idle["windows"], [30.0, 31.0])
+        self.assertEqual(r.steps["idle-cpu"], regress.idlecpu.FLAG)
+
+    def test_burst_passes_after_the_second(self):
+        # 90 % in the first window, 1 % in the second
+        calls, r = self.steps(
+            [self.text((100, 0), (130, 2700)), self.text((131, 2700), (161, 2730))]
+        )
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(r.steps["idle-cpu"], "PASS")
 
 
 class TvReadyTest(unittest.TestCase):
