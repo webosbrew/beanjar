@@ -24,8 +24,8 @@
 #                                                     launcher: "HOMEIDLE <guest uptime> <state>",
 #                                                     or "HOMESHOWN ..." if it stays (webOS 4.5)
 #   sh /host/tests/regress/guest.sh standby-prep      Quick Start+ on, out of factory state:
-#                                                     "STANDBY READY <tvservice's pids> <tvpowerd's
-#                                                     pid>", or "STANDBY SKIP ..." where the
+#                                                     "STANDBY READY <tvservice's pids, or - for
+#                                                     none> <tvpowerd's pid>", or "STANDBY SKIP ..." where the
 #                                                     firmware or the model has no Quick Start+
 #   sh /host/tests/regress/guest.sh screensaver [S [GATE [SM]]]  graphics, before the standby: two rounds
 #                                                     of tvpower's turnOnScreenSaver, each until the
@@ -56,8 +56,9 @@
 #   sh /host/tests/regress/guest.sh power-off         tvpower's powerOff (reason remoteKey), a
 #                                                     second later, in the background (headless)
 #   sh /host/tests/regress/guest.sh resumed PIDS PID [SECONDS]  after the wake: tvpowerd Active
-#                                                     again (within SECONDS, default 30), the same
-#                                                     tvservice (PIDS) and tvpowerd (PID) answering:
+#                                                     again (within SECONDS, default 30), tvpowerd
+#                                                     (PID) unchanged, every tvservice in PIDS (- for
+#                                                     none: always satisfied) still running:
 #                                                     "RESUMED <s from the wake line to Active>"
 #   sh /host/tests/regress/guest.sh luna-info         scripts/regress --tv: tests/regress/tv.sh luna-info
 #                                                     (put with this file), its facts
@@ -365,7 +366,9 @@ standby_prep() {
 	echo "checkFactoryState: $f"
 	echo "$r" | tr -d ' ' | grep -q '"returnValue":true' || { echo "STANDBY FAIL: quickStartMode not set"; return 1; }
 	echo "$f" | tr -d ' ' | grep -q '"checkFactoryState":"false"' || { echo "STANDBY FAIL: factory state"; return 1; }
-	echo "STANDBY READY $(release_pids) $(in_webos 'pidof tvpowerd')"
+	# no tvservice process running is valid (webOS 6's legacy-broadcast stops itself when idle): "-"
+	p=$(release_pids)
+	echo "STANDBY READY ${p:--} $(in_webos 'pidof tvpowerd')"
 }
 # tvpower's power state as the changes come, not as a poll sees them: luna-watch.sh keeps a
 # subscription's replies, each with the guest's uptime, in PW (a Screen Saver that lasts a fraction
@@ -546,6 +549,14 @@ power_off() {
 # The resume: from the micom's wake line (lgemu's "power key on the wake line", dmesg) to tvpowerd's
 # Suspend -> Active (PmLog's NL_POWER_STATE, or its POWER_STATE "current(Active)" line on webOS 3;
 # the last one is the resume's; its [seconds] are the same monotonic clock).
+# every pid of the comma-joined set $1 ("-" or empty: none) is in the set $2; pids that came up
+# since do not matter (a tvservice that stops itself when idle starts again on the next call)
+pids_kept() {
+	[ -n "$1" ] && [ "$1" != - ] || return 0
+	for p in $(echo "$1" | tr , ' '); do
+		case ",$2," in *",$p,"*) ;; *) return 1 ;; esac
+	done
+}
 resumed() {
 	limit=${3:-30}
 	end=$(($(up | cut -d. -f1) + limit))
@@ -572,7 +583,7 @@ resumed() {
 	echo "wake line at ${wake:-?} s, Active at ${active:-?} s (guest clock)"
 	echo "tvservice (RELEASE): pids before ${1:-?}, now ${now:-none}; tvpowerd before ${2:-?}, now ${pd:-none}"
 	echo "tv.systemproperty getSystemInfo: $r"
-	if [ -n "$now" ] && [ "$now" = "$1" ] && [ "$pd" = "$2" ] && echo "$r" | tr -d ' ' | grep -q '"returnValue":true'; then
+	if pids_kept "$1" "$now" && [ -n "$pd" ] && [ "$pd" = "$2" ] && echo "$r" | tr -d ' ' | grep -q '"returnValue":true'; then
 		echo "RESUMED $(awk -v a="$active" -v w="$wake" 'BEGIN { if (a != "" && w != "") printf "%.2f", a - w; else print "?" }')"
 	else
 		echo "RESUME FAIL"; return 1

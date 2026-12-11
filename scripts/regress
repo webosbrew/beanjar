@@ -134,7 +134,8 @@ mitmweb, slirp4netns or viewer runs on the VM host):
              webos.standby port), measures QEMU's CPU in it from STANDBY_SETTLE s on (the vCPUs
              idle in s2idle, then the VM stopped by the host: under STANDBY_CPU %), presses POWER on ir.sock
              (the host's micom part wakes and continues it) and waits for the wake;
-             guest.sh resumed: tvpowerd Active, the same tvservice and tvpowerd answering, the
+             guest.sh resumed: tvpowerd Active and unchanged, every tvservice that ran before still running (none
+             running is valid: legacy-broadcast stops itself when idle; one that starts after the wake is fine), the
              resume's time; then HOME as for shot and tests/regress/virgl/dbus-grab.py (<target>-resume.png).
              A power-off that does not suspend is judged from the guest's own log, which tests/regress/standby-watch.sh
              copies to the host share while the step waits: where tv-expect's standby fact says lginput2 never
@@ -2034,8 +2035,13 @@ def idle_cpu(h, a, r, out, target):
             )
 
 
+STANDBY_READY = re.compile(
+    r"STANDBY READY (\S+) (\S+)"
+)  # tvservice's pids, "-" for none; tvpowerd's pid
+
+
 def standby_prep(h, a, r, out, target):
-    """guest.sh standby-prep: (tvservice's pids, tvpowerd's pid) when the set is ready for the standby
+    """guest.sh standby-prep: (tvservice's pids, "-" if none run, tvpowerd's pid) when the set is ready for the standby
     test, else None with r.steps["standby"] set (SKIP, FAIL, TIMEOUT)."""
     rc = guest_step(h, a, r, "standby-prep", "", out)
     if a.dry_run:
@@ -2044,7 +2050,7 @@ def standby_prep(h, a, r, out, target):
         r.steps["standby"], r.standby = "SKIP", "SKIP"
         say(f"{target}:   {r.text.strip()}")
         return None
-    m = re.search(r"STANDBY READY (\S+) (\S+)", r.text)
+    m = STANDBY_READY.search(r.text)
     if not a.dry_run and (rc or not m):
         r.steps["standby"] = "TIMEOUT" if rc == 124 else "FAIL"
         return None

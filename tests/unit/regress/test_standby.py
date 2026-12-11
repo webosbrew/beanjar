@@ -8,6 +8,7 @@ import argparse
 import importlib.machinery
 import importlib.util
 import os
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -115,6 +116,67 @@ class StepTest(unittest.TestCase):
         got, r, h = self.attempt([(3, text)], {}, retry=True)
         self.assertIsNone(got)
         self.assertEqual(r.steps["standby"], "FAIL")
+
+
+class PrepParseTest(unittest.TestCase):
+    def prep(self, text):
+        a = argparse.Namespace(headless=True, scale=1, dry_run=False)
+        r = regress.Result("t-x", "fw", "headless", True)
+
+        def guest_step(h, a, r, step, args, out):
+            r.text = text
+            return 0
+
+        with (
+            mock.patch.object(regress, "guest_step", guest_step),
+            mock.patch.object(regress, "say", lambda *x: None),
+        ):
+            return regress.standby_prep(None, a, r, "out", "t-x")
+
+    def test_pids(self):
+        self.assertEqual(self.prep("STANDBY READY 129,131 400\n"), ("129,131", "400"))
+
+    def test_no_tvservice(self):
+        # legacy-broadcast stopped itself: no pids, and the line still parses
+        self.assertEqual(self.prep("STANDBY READY - 400\n"), ("-", "400"))
+
+    def test_old_empty_form_is_not_ready(self):
+        self.assertIsNone(self.prep("STANDBY READY  400\n"))
+
+
+class ResumeCompareTest(unittest.TestCase):
+    """guest.sh's pids_kept: what ran before the suspend must still run after it."""
+
+    SRC = os.path.join(TOP, "tests", "regress", "guest.sh")
+
+    def kept(self, before, now):
+        body = subprocess.run(
+            ["sed", "-n", "/^pids_kept() {/,/^}/p", self.SRC],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        r = subprocess.run(
+            ["sh", "-c", body + '\npids_kept "$1" "$2"', "sh", before, now], check=False
+        )
+        return r.returncode == 0
+
+    def test_same(self):
+        self.assertTrue(self.kept("129,131", "129,131"))
+
+    def test_none_before_satisfied(self):
+        self.assertTrue(self.kept("-", ""))
+        self.assertTrue(self.kept("-", "200"))
+        self.assertTrue(self.kept("", ""))
+
+    def test_started_on_demand_after_resume(self):
+        self.assertTrue(self.kept("-", "300"))
+        self.assertTrue(self.kept("129", "129,300"))
+
+    def test_one_died(self):
+        self.assertFalse(self.kept("129,131", "129"))
+        self.assertFalse(self.kept("129", ""))
+        self.assertFalse(self.kept("129", "1290"))
 
 
 class RetryTest(unittest.TestCase):
