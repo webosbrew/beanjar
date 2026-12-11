@@ -17,6 +17,12 @@ from beanjar.tuner import lineup  # noqa: E402
 with open(lineup.default_path("atsc"), encoding="utf-8") as f:
     LU = lineup.parse("codes = true\n" + f.read(), "atsc.toml", lineup.DEFAULTS_DIR, "atsc")
 CODES = mw.codes_of(lineup.public(LU))
+with open(lineup.default_path("dvb"), encoding="utf-8") as f:
+    DVB = mw.codes_of(
+        lineup.public(
+            lineup.parse("codes = true\n" + f.read(), "dvb.toml", lineup.DEFAULTS_DIR, "dvb")
+        )
+    )
 
 
 def pictures(stream, frames, t0=100.0):
@@ -34,6 +40,18 @@ class Codes(unittest.TestCase):
         self.assertEqual(mw.tracks_of(CODES, "7.1"), [1, 2])
         self.assertEqual(mw.first_track(CODES, "14.1"), 4)
         self.assertIsNone(mw.codes_of(lineup.public(lineup.default("atsc"))))
+
+    def test_heard_track(self):
+        # channel 1 lists deu first, then eng: an en-GB set plays eng, a de-DE one deu
+        self.assertEqual(mw.tracks_of(DVB, "1"), [1, 2])
+        self.assertEqual(DVB["tracks"][2], ("1", "eng"))
+        self.assertEqual(mw.heard_track(DVB, "1", "en-GB"), 2)
+        self.assertEqual(mw.heard_track(DVB, "1", "de-DE"), 1)
+        # no track in the language, or no locale: the first
+        self.assertEqual(mw.heard_track(DVB, "1", "it-IT"), 1)
+        self.assertEqual(mw.heard_track(DVB, "1", None), 1)
+        self.assertEqual(mw.heard_track(CODES, "7.1", "en-US"), 1)
+        self.assertIsNone(mw.heard_track(DVB, "9", "en-GB"))
 
 
 class Picture(unittest.TestCase):

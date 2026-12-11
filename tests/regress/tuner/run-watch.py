@@ -13,8 +13,8 @@ watches S seconds (default 20) through a headless viewer of its own (tests/regre
 - the picture: the QR code in each capture (one a second) names the channel shown, a channel of
   the lineup (with --channel, that one: 7.1, c78.1, 1, 011 as mediacode names them), and its frame
   numbers must advance, at least MIN_FPS a second;
-- the sound: the DTMF marks in the media audio recorded name the track heard, the channel's first,
-  every second of it;
+- the sound: the DTMF marks in the media audio recorded name the track heard, every second of it:
+  the channel's first in the set's audio language (settings' localeInfo AUD), else its first;
 - the guest's decoder must read the pictures' headers (/proc/dtv_soc), which no code shows.
 
 The host media decoder's counts of the tuner's sessions (run/media/media-sessions.log names
@@ -58,6 +58,17 @@ def env():
 def shell(name, command, timeout=60):
     """The guest's stdout; a failed beanjar call is a HostCommandError (a FAIL), never an empty answer."""
     return hostshell.shell(BEANJAR, name, command, timeout, env()).stdout
+
+
+def audio_locale(name):
+    """The set's audio language as a locale ("en-GB": settings' localeInfo locales.AUD), or None."""
+    out = shell(
+        name,
+        "luna-send -n 1 -w 10000 luna://com.webos.settingsservice/getSystemSettings "
+        '\'{"keys":["localeInfo"]}\' </dev/null',
+    )
+    m = re.search(r'"AUD": *"([^"]*)"', out)
+    return m.group(1) if m else None
 
 
 def foreground(name):
@@ -215,8 +226,10 @@ def main():
     picture, fails = mediawatch.judge_picture(seen, codes, a.channel, places)
     shown = [c[0][0] for _t, c in seen if c]
     stream = max(set(shown), key=shown.count) if shown else None
-    track = mediawatch.first_track(codes, stream) if stream else None
+    locale = audio_locale(a.name)
+    track = mediawatch.heard_track(codes, stream, locale) if stream else None
     numbers = {"start_s": start_s, **numbers, "relaunched": relaunched, "picture": picture}
+    numbers["audio_locale"] = locale
     if watch.refused:
         numbers["sound"] = {"not_recorded": watch.refused}
         # no recording of the media audio (another viewer holds it): the host's decoded frames

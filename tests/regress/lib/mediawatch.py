@@ -333,6 +333,31 @@ def first_track(codes, stream):
     return None
 
 
+# ISO 639-1 (a webOS locale's language) to the ISO 639-2/B codes the lineups' tracks carry
+ISO639_2 = {
+    "en": "eng",
+    "de": "deu",
+    "es": "spa",
+    "it": "ita",
+    "fr": "fra",
+    "ja": "jpn",
+    "ko": "kor",
+}
+
+
+def heard_track(codes, stream, locale=None):
+    """The track a set plays first on the stream: the first in the language of locale (the set's
+    audio locale, "en-GB"), where the stream has one; else its first (its main one); None for a
+    stream without tracks. W22O's DVB set (en-GB) plays a service's eng track over a deu one listed
+    first."""
+    lang = ISO639_2.get((locale or "").split("-")[0].lower())
+    tracks = [(n, lg) for n, (s, lg) in sorted(codes["tracks"].items()) if s == stream]
+    for n, lg in tracks:
+        if lang and lg == lang:
+            return n
+    return tracks[0][0] if tracks else None
+
+
 def tracks_of(codes, stream):
     """The stream's track numbers, in order."""
     return [n for n, (s, _l) in sorted(codes["tracks"].items()) if s == stream]
