@@ -7,7 +7,8 @@ Around them the SI (EN 300 468) a European set scans and fills its guide from:
 
 - NIT actual: the network's name and, for the TS, its service list, its delivery descriptor
   (terrestrial: centre frequency, 8 MHz; cable: frequency, modulation, symbol rate) and each
-  service's logical channel number (the EACEM descriptor, after its private data specifier);
+  service's logical channel number (after the private data specifier of the lineup's country:
+  LCN_SPECIFIER);
 - SDT actual: each service's name and provider, with EIT schedule and present/following;
 - EIT actual present/following and schedule: the lineup's programme cycle from now to a day
   ahead, normalized by TSDuck into the sections and segments of TS 101 211 (a W21P DVB board fills
@@ -42,11 +43,18 @@ from .mux import (
 )
 
 MUX_RATE = 5_000_000  # bits a second
-VERSION = 1  # of the generator: part of a stream's key (stream_key)
+VERSION = 2  # of the generator: part of a stream's key (stream_key)
 SECONDS = 10  # of a made stream, looped
 SCHEDULE_HOURS = 24  # of the EIT schedule, from now
 
 PAT_PID, NIT_PID, SDT_PID, EIT_PID = 0x00, 0x10, 0x11, 0x12
+# The private data specifier each service's logical channel number (descriptor 0x83) goes under, by
+# the lineup's country: a UK set reads it only after the UK DTG's (0x233A), and on DVB-T only for a
+# network whose original_network_id is the UK's (0x233A), numbering services from 800 otherwise;
+# EACEM's (0x28) elsewhere, where W21P's legacy-broadcast-dvb takes the descriptor after any
+# specifier (docs/research/tuner-emulation.md, "LCNs per country").
+LCN_SPECIFIER = {"GBR": ("0x233A", "dtg_logical_channel_descriptor")}
+EACEM = ("eacem", "eacem_logical_channel_number_descriptor")
 PMT_PID, VIDEO_PID, AUDIO_PID = 0x1F0, 0x111, 0x112  # the first service's
 
 
@@ -138,6 +146,12 @@ def _tables(lu, rf, now):
                 "</ISO_639_language_descriptor>\n  </component>\n"
             )
         t[f"pmt{i}"] = pmt + "</PMT>\n"
+    pds, tag = LCN_SPECIFIER.get(lu["country"], EACEM)
+    lcns = "".join(
+        f'<service service_id="{s["service_id"]}" logical_channel_number="{s["lcn"]}" '
+        'visible_service="true"/>'
+        for s in services
+    )
     t["nit"] = (
         f'<NIT version="0" network_id="{rf["network_id"]}">\n'
         f"  <network_name_descriptor network_name={_q(rf['network_name'])}/>\n"
@@ -148,14 +162,8 @@ def _tables(lu, rf, now):
         )
         + "</service_list_descriptor>\n"
         f"    {_delivery(rf)}\n"
-        '    <private_data_specifier_descriptor private_data_specifier="eacem"/>\n'
-        "    <eacem_logical_channel_number_descriptor>"
-        + "".join(
-            f'<service service_id="{s["service_id"]}" logical_channel_number="{s["lcn"]}" '
-            'visible_service="true"/>'
-            for s in services
-        )
-        + "</eacem_logical_channel_number_descriptor>\n"
+        f'    <private_data_specifier_descriptor private_data_specifier="{pds}"/>\n'
+        f"    <{tag}>{lcns}</{tag}>\n"
         "  </transport_stream>\n</NIT>\n"
     )
     t["sdt"] = (

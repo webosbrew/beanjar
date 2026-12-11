@@ -208,8 +208,14 @@ symbol_rate = 6900000          # the default
 - A service: `service_id`, `name` and `lcn` are needed; `provider` (default the network name),
   `picture`, `sound`, `label` and `events`. A logical channel number is given once among the
   DVB-T services and once among the DVB-C ones.
+- Whether the set numbers services by `lcn` depends on its country (`beanjar config set NAME
+  country=`): a UK set (GBR, the DVB boards' default) does so for DVB-T only where `country` is
+  `"GBR"` and the `onid` is the UK's, 0x233A, and numbers them from 800 otherwise; a German set
+  numbers DVB-T services in scan order whatever they carry; cable services keep their `lcn` on
+  both. The built-in lineup's DVB-T network is therefore a UK one (`onid = 0x233A`, UK time).
 - The tables are the ones a European set scans and fills its guide from: NIT with the delivery
-  descriptor (terrestrial or cable) and the logical channel numbers, SDT, EIT present/following
+  descriptor (terrestrial or cable) and the logical channel numbers (under the UK DTG's private
+  data specifier for `country = "GBR"`, else EACEM's), SDT, EIT present/following
   and the schedule of the next day, TDT and TOT (a W21P DVB board fills its guide only from the
   schedule).
 

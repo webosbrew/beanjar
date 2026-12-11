@@ -110,7 +110,8 @@ class FormatTest(unittest.TestCase):
                 (0x3001, 10, "Beanjar Kabel"),
             ],
         )
-        self.assertEqual((dvb["timezone"], dvb["country"]), ("Europe/Berlin", "DEU"))
+        self.assertEqual((dvb["timezone"], dvb["country"]), ("Europe/London", "GBR"))
+        self.assertEqual([rf["onid"] for rf in dvb["rf"]], [0x233A, 0xFF02])
         self.assertEqual(
             (dvb["rf"][1]["modulation"], dvb["rf"][1]["symbol_rate"]), ("qam256", 6900000)
         )

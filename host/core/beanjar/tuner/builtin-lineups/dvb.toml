@@ -3,13 +3,18 @@
 #
 # The built-in European DVB lineup: the antenna of a VM on a DVB board unless `beanjar io tuner
 # lineup set` gave it another. A DVB-T multiplex on UHF 21 (474 MHz) with two services and a DVB-C
-# one on cable channel C38 (346 MHz) with one. The network, TS and service numbers are picked from
-# the ranges for private and temporary use, not taken from a broadcaster. docs/user/tuner.md
-# describes the format; host/core/beanjar/tuner/lineup.py reads it.
+# one on cable channel C38 (346 MHz) with one. The terrestrial network is a UK one, as the DVB
+# boards' default country (GBR, the EU group's) expects: its original_network_id is the UK's
+# national one (0x233A), its logical channel numbers come under the UK DTG's private data specifier
+# (dvb.py, from the country), and its TOT gives UK time. A UK set numbers a DVB-T service by its LCN
+# only with both, and from 800 otherwise; a German set numbers DVB-T services in scan order whatever
+# they carry (docs/research/tuner-emulation.md, "LCNs per country"). The TS and service numbers and
+# the cable network's are picked from the ranges for private and temporary use, not taken from a
+# broadcaster. docs/user/tuner.md describes the format; host/core/beanjar/tuner/lineup.py reads it.
 
 broadcast = "dvb"
-timezone = "Europe/Berlin"  # each service's programme cycle repeats from local midnight
-country = "DEU"             # the TOT's local time offset is this country's
+timezone = "Europe/London"  # each service's programme cycle repeats from local midnight
+country = "GBR"             # the TOT's local time offset is this country's
 loop_seconds = 10           # of the picture and sound, looped
 
 [video]
@@ -23,7 +28,7 @@ bitrate = 192000
 [[rf]]
 channel = 21
 system = "t"
-onid = 0xFF01
+onid = 0x233A  # the UK national network id (ETSI TS 101 162: 0x2000 + ISO 3166 826)
 tsid = 0x0101
 network_name = "Beanjar DVB-T"
 

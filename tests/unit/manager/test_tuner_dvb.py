@@ -194,12 +194,20 @@ class TablesTest(unittest.TestCase):
         t = dvb._tables(DVB, mux.channel(DVB, "21"), self.NOW)
         (d,) = attrs(t["nit"], "terrestrial_delivery_system_descriptor")
         self.assertEqual((d["centre_frequency"], d["bandwidth"]), ("474000000", "8MHz"))
-        self.assertEqual(attrs(t["nit"], "private_data_specifier_descriptor")[0]["private_data_specifier"],
-                         "eacem")  # fmt: skip
+        # the built-in lineup's network is a UK one: the UK's network id and the LCNs under the UK
+        # DTG's specifier (a GBR set reads them only so); a lineup of another country's has EACEM's
         root = ET.fromstring(f"<tsduck>{t['nit']}</tsduck>")
-        got = [(s.get("service_id"), s.get("logical_channel_number"))
-               for s in root.find(".//eacem_logical_channel_number_descriptor")]  # fmt: skip
-        self.assertEqual(got, [("8193", "1"), ("8194", "2")])
+        self.assertEqual(root.find(".//transport_stream").get("original_network_id"), str(0x233A))
+        for country, pds, tag in (
+            ("GBR", "0x233A", "dtg_logical_channel_descriptor"),
+            ("DEU", "eacem", "eacem_logical_channel_number_descriptor"),
+        ):
+            nit = dvb._tables(dict(DVB, country=country), mux.channel(DVB, "21"), self.NOW)["nit"]
+            loop = ET.fromstring(f"<tsduck>{nit}</tsduck>").find(".//transport_stream")
+            got = [(d.tag, d.get("private_data_specifier")) for d in loop][2:]
+            self.assertEqual(got, [("private_data_specifier_descriptor", pds), (tag, None)])
+            got = [(s.get("service_id"), s.get("logical_channel_number")) for s in loop.find(tag)]
+            self.assertEqual(got, [("8193", "1"), ("8194", "2")])
         self.assertIn('network_PID="0x10"', t["pat"])
         sdt = attrs(t["sdt"], "service")
         self.assertEqual(
@@ -222,15 +230,15 @@ class TablesTest(unittest.TestCase):
             self.assertGreaterEqual(starts[-1], self.NOW + 22 * 3600)
             running = [e for e in eit.iter("event") if e.get("running_status") == "running"]
             self.assertEqual(len(running), 1)
-        # 09:00 in Berlin: Testbild (60), Nachrichten (30), Spielfilm (90) from midnight, so 09:00
-        # starts the cycle's fifth hour: Testbild again
+        # 08:00 in London: Testbild (60), Nachrichten (30), Spielfilm (90) from midnight, so 08:00
+        # is two hours into the cycle's third run: Spielfilm, from 07:30
         first = root.find("EIT").find("event").find("short_event_descriptor")
-        self.assertEqual(first.find("event_name").text, "Testbild")
+        self.assertEqual(first.find("event_name").text, "Spielfilm")
         self.assertEqual(first.get("language_code"), "deu")
-        # the TOT: Berlin is UTC+1 in January, +2 from the last Sunday of March
+        # the TOT: London is UTC in January, +1 from the last Sunday of March
         (r,) = attrs(t["tot"], "region")
         self.assertEqual((r["country_code"], r["local_time_offset"], r["next_time_offset"]),
-                         ("DEU", "60", "120"))  # fmt: skip
+                         ("GBR", "0", "60"))  # fmt: skip
         self.assertEqual(r["time_of_change"], "2027-03-28 01:00:00")
         self.assertEqual(attrs(t["tdt"], "TDT")[0]["UTC_time"], "2027-01-15 08:00:00")
 
