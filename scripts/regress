@@ -3241,6 +3241,8 @@ def tv_audio(h, a, r, out, target, ctx, state):
                 save="audio/webaudio.launch",
             )
             launch = r.text
+            # a recording, not a wait: the card's sound for the tone's AUDIO_SECONDS and a margin
+            # (the page starts it as it loads, and nothing tells of its end)
             h.run(f"sleep {tvsuite.AUDIO_SECONDS + 3 * a.scale}", 60 * a.scale)
             record(h, a, wav, False)
             gstep(
@@ -3919,6 +3921,7 @@ def smp_run(h, a, r, out, d, save):
     _, mark = h.run(f"echo $PWD/{d}/shot.ppm > {ctl} && {{ {sizes(log, helper_log)}; }}", 30)
     gstep(h, a, r, out, "smp", tvsuite.SMP_APP, 60, save=save)
     text = r.text
+    # the viewer's captures a little past the app's end (its last pictures, the close's reports)
     h.run(f"sleep {2 * a.scale}; rm -f {ctl}", 30 * a.scale)
     start = (mark.split() + ["0", "0"])[:2]
     h.run(
@@ -3993,6 +3996,7 @@ def tv_ndl(h, a, r, out, target, ctx, state):
                 save=f"ndl/{tag}.run",
             )
             text = r.text
+            # the viewer's captures a little past the app's end (as smp_run)
             h.run(f"sleep {2 * a.scale}; rm -f {ctl}", 30 * a.scale)
             record(h, a, None, False)
             start = (mark.split() + ["0", "0", "0", "0"])[:4]

@@ -583,6 +583,8 @@ audio_step() {
 	# the TV's volume lgemu.ko reports while a tone plays (the line the players read from
 	# sound-status; the card plays at full scale, the judge applies it as a player would)
 	sound() { echo "sound.$1=$(dd if=/dev/lgemu-sound bs=128 count=1 2>/dev/null | tr -d '\n')"; }
+	# a second of silence before and after each tone: the gaps that part the tones in the host's
+	# recording (not a wait on the guest)
 	play() {
 		sleep 1
 		sound "$1"
