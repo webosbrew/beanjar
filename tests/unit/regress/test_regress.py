@@ -4345,15 +4345,25 @@ class ClaimsTests(unittest.TestCase):
 class HostReasonTests(unittest.TestCase):
     """The run's host status reason: set on each VM host after the claim, cleared at the end."""
 
-    def reasons(self, hosts, fail=()):
+    def reasons(self, hosts, fail=(), held=None):
+        """The set/unset calls (the `show` probes left out); held maps a host to its reason."""
         calls = []
+        held = held or {}
+        self.said = io.StringIO()
 
         def run(host, cmd, timeout, protected=False, abort=False):
+            if host.host in fail:
+                return 1, "no such command"
+            if " show " in cmd:
+                r = held.get(host.host)
+                return 0, json.dumps(
+                    {"reason": r, "since": "2026-12-11T01:00:00Z" if r else None, "by": "agent"}
+                )
             calls.append((host.host, cmd, protected))
-            return (1, "no such command") if host.host in fail else (0, "")
+            return 0, ""
 
         a = argparse.Namespace(hosts=hosts, dry_run=False, run="media-m2")
-        with mock.patch.object(regress.Host, "run", run), contextlib.redirect_stdout(io.StringIO()):
+        with mock.patch.object(regress.Host, "run", run), contextlib.redirect_stdout(self.said):
             with regress.HostReason(a):
                 pass
         return calls
@@ -4379,7 +4389,8 @@ class HostReasonTests(unittest.TestCase):
         calls = []
 
         def run(host, cmd, timeout, protected=False, abort=False):
-            calls.append(cmd)
+            if " show " not in cmd:
+                calls.append(cmd)
             return 0, ""
 
         a = argparse.Namespace(hosts=["pi"], dry_run=False, run="r")
@@ -4395,8 +4406,17 @@ class HostReasonTests(unittest.TestCase):
         calls = self.reasons(["old", "pi"], fail=("old",))
         self.assertEqual(
             [(h, "unset" in c) for h, c, _p in calls],
-            [("old", False), ("pi", False), ("pi", True)],
+            [("pi", False), ("pi", True)],
         )
+
+    def test_an_existing_reason_is_kept_and_not_cleared(self):
+        calls = self.reasons(["pi", "rock"], held={"pi": "agent claims the board"})
+        self.assertEqual(
+            [(h, "unset" in c) for h, c, _p in calls], [("rock", False), ("rock", True)]
+        )
+        out = self.said.getvalue()
+        self.assertIn("pi: host status reason kept: 'agent claims the board'", out)
+        self.assertIn("2026-12-11T01:00:00Z", out)
 
 
 if __name__ == "__main__":

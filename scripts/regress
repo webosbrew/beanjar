@@ -5139,9 +5139,11 @@ class HostReason:
     run: `beanjar host status set local reason="regress run NAME"` on entering, `unset` on leaving,
     the end by an error, Ctrl-C or SIGTERM included (main turns them into KeyboardInterrupt), so that
     `beanjar host status show` says who is using the host. The host's installed beanjar does it, at
-    the point the labgrid claim and the host lock are taken (the checkout is not sent yet). Only a
-    host that took it is cleared. A host whose beanjar cannot (an older one without host status) is
-    said, and the run goes on: this is a note to others, not a lock."""
+    the point the labgrid claim and the host lock are taken (the checkout is not sent yet). A host
+    that already has a reason (someone claimed it, an agent running regress itself included) keeps
+    it: the run neither sets its own nor clears it, and says the existing reason and its time. Only
+    a host where the run set the reason is cleared. A host whose beanjar cannot (an older one
+    without host status) is said, and the run goes on: this is a note to others, not a lock."""
 
     def __init__(self, a, run=None):
         self.a = a
@@ -5157,10 +5159,29 @@ class HostReason:
     def host(self, host):
         return Host(host, ".", self.a.dry_run)
 
+    @staticmethod
+    def existing(out):
+        """The `host status show --json` object when it carries a reason, else None."""
+        for line in reversed(out.strip().splitlines()):
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            return o if isinstance(o, dict) and o.get("reason") else None
+        return None
+
     def __enter__(self):
         for host in self.hosts:
-            rc, out = self.host(host).run(self.command("set"), 30)
             where = host or "this machine"
+            rc, out = self.host(host).run("beanjar host status show local --json", 30)
+            held = None if rc else self.existing(out)
+            if held:
+                say(
+                    f"{where}: host status reason kept: {held.get('reason')!r}"
+                    f" since {held.get('since')} (by {held.get('by') or held.get('user')})"
+                )
+                continue
+            rc, out = self.host(host).run(self.command("set"), 30)
             if rc:
                 say(f"{where}: host status reason not set: {out.strip() or f'status {rc}'}")
             else:
