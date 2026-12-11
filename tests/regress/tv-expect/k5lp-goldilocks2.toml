@@ -243,9 +243,10 @@ stock = [
 unplaced = ["dvovideosink"]
 
 [screensaver]
+acb = true
 gate = true
 screenmanager = false
-source = "rootfs.pak:/usr/palm/applications/com.webos.app.inputcommon/qml/Model/DisplayVideoModel.qml: closeScreenSaver ends a saver with turnOnScreen unless isScreenSaverRequested() (requestScreenSaver, isHybridScreenSaver, isDmostScreenSaver, isIbbScreenSaver, isDcsjpScreenSaver)"
+source = "rootfs.pak:/usr/palm/applications/com.webos.app.inputcommon/qml/Model/DisplayVideoModel.qml: closeScreenSaver ends a saver with turnOnScreen unless isScreenSaverRequested() (requestScreenSaver, isHybridScreenSaver, isDmostScreenSaver, isIbbScreenSaver, isDcsjpScreenSaver); rootfs.pak:/usr/sbin/AcbService ScreenSaverMgr::turnOnScreen ends a Screen Saver with tvpower's turnOnScreen once Live TV plays again"
 
 [standby]
 lginput2_prepare_suspend = true

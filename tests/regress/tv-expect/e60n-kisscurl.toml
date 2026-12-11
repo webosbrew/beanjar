@@ -224,6 +224,7 @@ stock = [
 ]
 
 [screensaver]
+acb = false
 gate = true
 screenmanager = true
 source = "rootfs.pak:/usr/palm/applications/com.webos.app.inputcommon/qml/Model/DisplayVideoModel.qml: closeScreenSaver ends a saver with turnOnScreen unless isScreenSaverRequested() (requestScreenSaver, isHybridScreenSaver, isDmostScreenSaver); rootfs.pak:/usr/sbin/screenmanager ends a Screen Saver with tvpower's turnOnScreen when a full-screen window plays (\"full screen playing\")"

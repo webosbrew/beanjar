@@ -242,6 +242,7 @@ stock = [
 ]
 
 [screensaver]
+acb = false
 gate = false
 screenmanager = false
 source = "no usr/palm/applications/com.webos.app.inputcommon/qml/Model/DisplayVideoModel.qml in rootfs.pak, boot.pak, bspfw.pak, bsppart.pak, fonts.pak, intmicom.pak, kernel.pak, license.pak, otncabi-arib.pak, otycabi-arib.pak, tzfw.pak"

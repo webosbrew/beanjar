@@ -3057,6 +3057,35 @@ class SmpTest(unittest.TestCase):
         other = {"usr/sbin/screenmanager": b"luna://com.webos.service.tvpower/power/turnOnScreen"}
         self.assertFalse(gen.screensaver_of(fw(other))["screenmanager"])
 
+    def test_screensaver_acb(self):
+        """The screensaver fact's acb: true, with its evidence, where AcbService has
+        ScreenSaverMgr::turnOnScreen and calls tvpower's turnOnScreen."""
+        files = {
+            "usr/sbin/AcbService": b"\0_ZN14ScreenSaverMgr12turnOnScreenEb\0/power/turnOnScreen\0"
+        }
+
+        class Fw:
+            paks = ["rootfs.pak"]
+
+            def __init__(self, files):
+                self.files = files
+
+            def find(self, path, paks=None):
+                return ("rootfs.pak", path) if path in self.files else None
+
+            def read(self, pak, path):
+                return self.files[path]
+
+        row = gen.screensaver_of(Fw(files))
+        self.assertTrue(row["acb"])
+        self.assertFalse(row["screenmanager"])
+        self.assertIn("rootfs.pak:/usr/sbin/AcbService ScreenSaverMgr::turnOnScreen", row["source"])
+        self.assertFalse(gen.screensaver_of(Fw({}))["acb"])
+        no_call = {"usr/sbin/AcbService": b"_ZN14ScreenSaverMgr12turnOnScreenEb"}
+        self.assertFalse(gen.screensaver_of(Fw(no_call))["acb"])
+        no_sym = {"usr/sbin/AcbService": b"/power/turnOnScreen\0"}
+        self.assertFalse(gen.screensaver_of(Fw(no_sym))["acb"])
+
 
 class StandbyFactTest(unittest.TestCase):
     """The standby fact: lginput2_prepare_suspend is false where this lginput2 never answers
@@ -3440,3 +3469,94 @@ class NdlTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SAVER_SRC = os.path.join(REGRESS, "guest.sh")
+
+
+def run_screensaver(tmp_path, sender, windows, args, played=True):
+    """guest.sh's screensaver function with the guest mocked: a Screen Saver at uptime 10.2 that
+    the firmware ends 0.5 s later, tvpowerd naming `sender` (or none), `windows` the window
+    playing_at finds, AcbService's log with utp.broadcast's setPlayState playing if `played`.
+    Returns (exit status, output)."""
+    import subprocess
+
+    funcs = subprocess.run(
+        ["sed", "-n", "/^screensaver() {/,/^}/p;/^state_at() /p", SAVER_SRC],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert "screensaver()" in funcs and "state_at()" in funcs
+    sender_line = f"[ 10.7] tvpowerd TURNON_SENDER {{}} sender: {sender}" if sender else ""
+    play_line = (
+        "[ 10.6] AcbService [] acb-svc.info INFO {} [AcbService::setPlayState] is called by "
+        '"com.webos.service.utp.broadcast". (payload : {"appId":"com.webos.app.livetv",'
+        '"pipelineId":"C5a","playState":"playing"})'
+        if played
+        else ""
+    )
+    script = f"""
+scale=1
+CLOCK={tmp_path}/clock
+echo 10.0 > $CLOCK
+up() {{ cat $CLOCK; }}
+sleep() {{ awk -v c=$(cat $CLOCK) 'BEGIN {{ printf "%.1f\\n", c + 1 }}' > $CLOCK; }}
+in_webos() {{ case "$1" in *turnOnScreenSaver*) echo '{{"returnValue":true}}' ;; esac; }}
+power_watch() {{ :; }}
+power_unwatch() {{ :; }}
+saver_watch() {{ :; }}
+power_states() {{ printf '10.2 ScreenSaver idle\\n10.7 Active idle\\n'; }}
+log_since() {{ case "$1" in *setPlayState*) echo '{play_line}' ;; *) echo '{sender_line}' ;; esac; }}
+playing_at() {{ echo '{windows}'; }}
+last_reply() {{ echo; }}
+{funcs}
+screensaver 60 {args}
+"""
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60)
+    return r.returncode, r.stdout
+
+
+ACB = "com.webos.service.acb.client"
+
+
+def test_screensaver_acb_ends(tmp_path):
+    """The firmware's AcbService ends the saver after Live TV plays again: SKIP with the sender
+    and the setPlayState, only where tv-expect's screensaver acb is set, tvpowerd names the ACB
+    service and AcbService's log has utp.broadcast playing."""
+    rc, out = run_screensaver(tmp_path, ACB, "", "0 0 1")
+    assert rc == 0 and "SCREENSAVER SKIP: the firmware's AcbService ends" in out, out
+    assert f"TURNON_SENDER {ACB}" in out and '"playState":"playing"' in out
+    # no fact: the same end is a failure naming the sender
+    rc, out = run_screensaver(tmp_path, ACB, "", "0 0 0")
+    assert rc == 1 and f"(by {ACB})" in out, out
+    # the screenmanager fact alone does not accept the ACB service
+    rc, out = run_screensaver(tmp_path, ACB, "window1", "0 1 0")
+    assert rc == 1 and "SKIP" not in out, out
+    # nothing played again, another sender or none: failures
+    rc, out = run_screensaver(tmp_path, ACB, "", "0 0 1", played=False)
+    assert rc == 1 and "SKIP" not in out, out
+    rc, out = run_screensaver(tmp_path, "com.webos.app.livetv", "", "0 0 1")
+    assert rc == 1 and "SKIP" not in out, out
+    rc, out = run_screensaver(tmp_path, "", "", "0 0 1")
+    assert rc == 1 and "SKIP" not in out, out
+
+
+def test_screensaver_manager_still_ends(tmp_path):
+    """The screenmanager case keeps its SKIP, with or without a sender line."""
+    sm = "com.webos.service.screenmanager"
+    for sender in (sm, ""):
+        rc, out = run_screensaver(tmp_path, sender, "window1", "0 1 0")
+        assert rc == 0 and "the firmware's screenmanager ends" in out, out
+    rc, out = run_screensaver(tmp_path, ACB, "window1", "0 1 0", played=False)
+    assert rc == 1, out
+    # a firmware with both facts: the manager's case still needs its window
+    rc, out = run_screensaver(tmp_path, "", "", "0 1 1")
+    assert rc == 1, out
+
+
+def test_screensaver_dispatch_passes_acb():
+    """guest.sh's screensaver command hands every tv-expect fact (gate, screenmanager, acb) on."""
+    with open(SAVER_SRC) as f:
+        line = next(x for x in f if x.startswith("screensaver) "))
+    assert all(f'"${{{n}:-0}}"' in line for n in (3, 4, 5)), line

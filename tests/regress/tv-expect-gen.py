@@ -1835,6 +1835,11 @@ SAVER_MODEL = "usr/palm/applications/com.webos.app.inputcommon/qml/Model/Display
 # not ask who started the saver. The saver closes Home (the compositor's userActivityExpired), Live
 # TV under it comes back full screen and re-tunes, and its window is unblocked again.
 SAVER_MANAGER = "usr/sbin/screenmanager"
+# The ACB service (webOS 4): its ScreenSaverMgr ends a Screen Saver with tvpower's turnOnScreen
+# (ScreenSaverMgr::turnOnScreen(bool), "/power/turnOnScreen") once Live TV plays again behind it
+# (AcbService::setPlayState "playing"); tvpowerd's TURNON_SENDER is com.webos.service.acb.client.
+SAVER_ACB = "usr/sbin/AcbService"
+SAVER_ACB_SYMBOL = b"_ZN14ScreenSaverMgr12turnOnScreenEb"
 
 
 def screensaver_of(fw, pak_order=None):
@@ -1842,13 +1847,32 @@ def screensaver_of(fw, pak_order=None):
     its own (closeScreenSaver calls turnOnScreen unless isScreenSaverRequested; the cases that
     function accepts are in the evidence), else false with the reason; screenmanager true where
     the OLED screen saver manager ends any saver over a full-screen playing window
-    (screenmanager_ends)."""
+    (screenmanager_ends); acb true where the ACB service's ScreenSaverMgr ends one (acb_ends)."""
     row = saver_gate(fw, pak_order)
     sm = screenmanager_ends(fw, pak_order)
     row["screenmanager"] = bool(sm)
     if sm:
         row["source"] += f"; {sm}"
+    acb = acb_ends(fw, pak_order)
+    row["acb"] = bool(acb)
+    if acb:
+        row["source"] += f"; {acb}"
     return row
+
+
+def acb_ends(fw, pak_order=None):
+    """The evidence that the firmware's AcbService ends a Screen Saver (ScreenSaverMgr::turnOnScreen
+    in its binary, which calls tvpower's turnOnScreen), or None."""
+    loc = fw.find(SAVER_ACB, pak_order)
+    if not loc:
+        return None
+    data = fw.read(*loc)
+    if SAVER_ACB_SYMBOL not in data or b"/power/turnOnScreen\0" not in data:
+        return None
+    return (
+        f"{loc[0]}:/{loc[1]} ScreenSaverMgr::turnOnScreen ends a Screen Saver with tvpower's "
+        "turnOnScreen once Live TV plays again"
+    )
 
 
 def screenmanager_ends(fw, pak_order=None):

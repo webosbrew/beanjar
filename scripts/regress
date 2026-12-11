@@ -135,7 +135,8 @@ mitmweb, slirp4netns or viewer runs on the VM host):
              (tv-expect's screensaver gate) and tvpowerd's log shows its NACK, or where the firmware's
              screenmanager ends the saver over a full-screen playing window (tv-expect's screensaver
              screenmanager; Live TV back once the saver closes Home, its window unblocked and full
-             screen by then)); the remote's POWER
+             screen by then), or where the firmware's AcbService ends it that way and tvpowerd's log names
+             com.webos.service.acb.client as the sender (tv-expect's screensaver acb)); the remote's POWER
              (ir-key.py 0x08); tests/regress/standby.py waits up to STANDBY_WAIT s for the standby (the guest's
              webos.standby port), measures QEMU's CPU in it from STANDBY_SETTLE s on (the vCPUs
              idle in s2idle, then the VM stopped by the host: under STANDBY_CPU %), presses POWER on ir.sock
@@ -2089,7 +2090,8 @@ def standby(h, a, r, out, rel, target):
     if not a.headless:
         fact = tvsuite.load_expect(target).get("screensaver") or {}
         gate, manager = int(bool(fact.get("gate"))), int(bool(fact.get("screenmanager")))
-        rc = guest_step(h, a, r, "screensaver", f"{SCREENSAVER_WAIT} {gate} {manager}", out)
+        acb = int(bool(fact.get("acb")))
+        rc = guest_step(h, a, r, "screensaver", f"{SCREENSAVER_WAIT} {gate} {manager} {acb}", out)
         rounds = re.findall(r"^SCREENSAVER [0-9]+ ([0-9.]+) ([0-9.]+)$", r.text, re.M)
         if a.dry_run:
             pass

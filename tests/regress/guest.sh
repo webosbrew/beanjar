@@ -34,7 +34,7 @@
 #                                                     "STANDBY READY <tvservice's pids, or - for
 #                                                     none> <tvpowerd's pid>", or "STANDBY SKIP ..." where the
 #                                                     firmware or the model has no Quick Start+
-#   sh /host/tests/regress/guest.sh screensaver [S [GATE [SM]]]  graphics, before the standby: two rounds
+#   sh /host/tests/regress/guest.sh screensaver [S [GATE [SM [ACB]]]]  graphics, before the standby: two rounds
 #                                                     of tvpower's turnOnScreenSaver, each until the
 #                                                     power state subscription shows Screen Saver
 #                                                     (tests/regress/luna-watch.sh: a short one
@@ -49,7 +49,10 @@
 #                                                     (tv-expect's screensaver screenmanager) and
 #                                                     the firmware ends the saver while a window
 #                                                     is unblocked and full screen, as its
-#                                                     screenmanager does; a
+#                                                     screenmanager does, or ACB is 1 (tv-expect's
+#                                                     screensaver acb) and tvpowerd's TURNON_SENDER is
+#                                                     com.webos.service.acb.client after AcbService's log
+#                                                     of utp.broadcast's setPlayState playing; a
 #                                                     state that stays (Screen Saver Ready, busy)
 #                                                     past S s (default 60), or a Screen Saver the
 #                                                     firmware otherwise ends first: "SCREENSAVER FAIL"
@@ -465,11 +468,16 @@ log_since() {
 # whenever a full-screen window plays) and that is what ended it: then SKIP, naming the window
 # utp.broadcast had unblocked and the compositor full screen by then (saver_watch; at Home over
 # Live TV the saver closes Home, Live TV comes back full screen and re-tunes, and its window is
-# unblocked, signal or not) and, where PmLog keeps it, tvpowerd's TURNON_SENDER.
+# unblocked, signal or not) and, where PmLog keeps it, tvpowerd's TURNON_SENDER. $4 is 1 where
+# the firmware's AcbService ends it (tv-expect's screensaver acb: its ScreenSaverMgr calls
+# turnOnScreen once Live TV plays again behind the saver): tvpowerd's TURNON_SENDER is
+# com.webos.service.acb.client and AcbService's own log has utp.broadcast's setPlayState "playing"
+# since the request (webOS 4's utp.broadcast has no getScreenSaverStatus to read windows from).
 screensaver() {
 	limit=${1:-60}
 	gate=${2:-0}
 	manager=${3:-0}
+	acb=${4:-0}
 	# tvpowerd's CLIENT_RESPONSE and TURNON_SENDER, which the gate and the sender check read, reach
 	# /var/log/messages on webOS 5 and later only with libPmLogLib's dev mode on (as standby_watch)
 	in_webos "/usr/libexec/beanjar/pmlog-devmode" >/dev/null 2>&1
@@ -518,6 +526,17 @@ screensaver() {
 			lasted=$(awk -v a="$gone" -v b="$saver" 'BEGIN { printf "%.2f", a - b }')
 			# tvpowerd's TURNON_SENDER (webOS 5) names who ended it, where PmLog keeps it (a full log)
 			by=$(log_since 'tvpowerd TURNON_SENDER .*sender: ' "$t0" | head -n 1 | sed 's/^.*sender: *//' | tr -d ' \r')
+			# AcbService (webOS 4, where utp.broadcast has no window states to watch) ends it when a
+			# broadcast pipeline plays again: its own log has the setPlayState that says so, and
+			# tvpowerd names it as the sender
+			if [ "$acb" = 1 ] && [ "$by" = com.webos.service.acb.client ]; then
+				play=$(log_since 'AcbService::setPlayState\] is called by "com.webos.service.utp.broadcast".*"playState":"playing"' "$t0" | head -n 1 | sed 's/^.*payload : //' | cut -c1-120)
+				if [ -n "$play" ]; then
+					power_unwatch
+					echo "SCREENSAVER SKIP: the firmware's AcbService ends a screen saver once Live TV plays again behind it (ScreenSaverMgr::turnOnScreen after utp.broadcast's setPlayState playing): ended after $lasted s, tvpowerd TURNON_SENDER $by, $play"
+					return 0
+				fi
+			fi
 			if [ "$manager" = 1 ]; then
 				# the window states by a second after the end, once the watches (still running) have
 				# them: a watch's time is when it read the reply, not when the reply was sent
@@ -764,7 +783,7 @@ fence) wt $((60 * scale)) sh /mnt/host/tests/regress/fence/fence-state.sh </dev/
 tvservice) tvservice "$2" ;;
 home-idle) home_idle "${2:-60}" ;;
 standby-prep) standby_prep ;;
-screensaver) screensaver "$((${2:-60} * scale))" "${3:-0}" "${4:-0}" ;;
+screensaver) screensaver "$((${2:-60} * scale))" "${3:-0}" "${4:-0}" "${5:-0}" ;;
 power-off) power_off ;;
 standby-watch) standby_watch "$((${2:-150} * scale))" "$3" ;;
 reboot) guest_reboot ;;

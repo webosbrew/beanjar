@@ -225,6 +225,7 @@ stock = [
 ]
 
 [screensaver]
+acb = false
 gate = true
 screenmanager = false
 source = "rootfs.pak:/usr/palm/applications/com.webos.app.inputcommon/qml/Model/DisplayVideoModel.qml: closeScreenSaver ends a saver with turnOnScreen unless isScreenSaverRequested() (requestScreenSaver, isDmostScreenSaver)"

@@ -236,6 +236,7 @@ present = false
 source = "rootfs.pak:/usr/lib/libvtcapture.so.1.0.0 exports no vtCapture_initHistogram (screen-capture-webos 1.0.0-36-r5)"
 
 [screensaver]
+acb = false
 gate = true
 screenmanager = false
 source = "rootfs.pak:/usr/palm/applications/com.webos.app.inputcommon/qml/Model/DisplayVideoModel.qml: closeScreenSaver ends a saver with turnOnScreen unless isScreenSaverRequested() (requestScreenSaver, isHybridScreenSaver, isDmostScreenSaver)"
