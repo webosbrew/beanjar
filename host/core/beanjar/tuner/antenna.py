@@ -72,6 +72,11 @@ SOCK = "tuner.sock"
 FEED_SOCK = "tuner-feed.sock"  # in RUN_DIR: where a generator elsewhere connects
 STATE_RECORD = "tuner-state"  # in RUN_DIR: the state directory the running feeder reads (map_state)
 TICK = 0.02  # seconds between sends
+# the longest stall a sender makes up at once: a shorter one is sent whole on the next tick, so the
+# stream keeps its mux rate (dtv_soc's 2 MiB AV_FIFO holds about 8 s of it); the rest of a longer
+# one (a paused VM, a suspended host) is not sent. With 0.2 s, a host that stalled the feed half
+# of each second played the channel at 68 % of its rate: picture and sound fell behind
+CATCH_UP_S = 1.0
 TOLERANCE_HZ = 1_000_000  # dtv_soc.c's LOCK_TOLERANCE_HZ
 SYS_ISDBT, SYS_ATSC = band.SYS_ISDBT, band.SYS_ATSC
 CHUNK_PACKETS = 512  # include/webos-tuner.h's WEBOS_TUNER_TS_MAX
@@ -852,7 +857,9 @@ class Sender:
                 self.log(f"map: {freqs}")
         s = find(self.player.streams, tuned, delsys)
         if s is not None and self.last is not None:
-            packets = s.next(min(now - self.last, 0.2))
+            # a broadcast keeps its mux rate whatever the receiver does: the time a slow tick took
+            # (a busy host, a send the guest held up) is made up, up to CATCH_UP_S
+            packets = s.next(min(now - self.last, CATCH_UP_S))
             if packets:
                 self.send(ts_frames(tuned, packets))
                 self.counted(len(packets) // mux.PACKET)

@@ -110,6 +110,27 @@ class StreamTest(unittest.TestCase):
             self.assertEqual(s.next(0.005), b"")  # half a packet owed
             self.assertEqual(len(s.next(0.005)), 188)
 
+    def test_sender_makes_up_a_stall(self):
+        """A tick late by up to CATCH_UP_S sends the whole time since the last (the stream keeps its
+        mux rate on a host that stalls); a longer pause sends CATCH_UP_S of it."""
+
+        class Played:
+            def __init__(self):
+                self.asked = []
+
+            def next(self, seconds, now=None):
+                self.asked.append(round(seconds, 3))
+                return packet(0x100)
+
+        s = Played()
+        player = mock.Mock(streams={(177000000, 11): s})
+        player.ready.return_value = {}
+        sent = []
+        sender = antenna.Sender(player, sent.append, lambda _t: None)
+        for now in (100.0, 100.02, 100.52, 101.02, 105.02):
+            sender.tick([], 177000000, 11, now)
+        self.assertEqual(s.asked, [0.02, 0.5, 0.5, antenna.CATCH_UP_S])
+
     def test_validate(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "s.ts")
