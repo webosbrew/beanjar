@@ -2013,18 +2013,19 @@ def media_checklist(target, fw):
     return mediafiles.without_kept(target, row["media_files"]), works
 
 
-# s without a new frame for the screen to count as settled after a key or a launch, times the
-# scale (dbus-grab.py --settle, tests/regress/lib/screensettle.py); SETTLE+3 s bounds the wait (the
-# old fixed SETTLE s and the grab's 3 s), past which the screen is taken as it is (an animation)
+# s without a change of the picture for the screen to count as settled after a key or a launch,
+# times the scale (dbus-grab.py --settle, tests/regress/lib/screensettle.py). The wait is bounded
+# as the fixed one was, past which the screen is taken as it is (an animation): SETTLE+3 s with a
+# screenshot (the old SETTLE s and the grab's 3 s), SETTLE s without one, at least 1 s
 SCREEN_QUIET = 1.5
 
 
 def grab_cmd(a, png=None, then=None, limit=None):
     """Shell: tests/regress/virgl/dbus-grab.py --settle: then (a shell command: the remote's keys)
     run and its effect waited for, the screen once it has settled (SCREEN_QUIET s, times the scale,
-    without a new frame; limit s at most, default SETTLE+3) to png (None: the wait alone). Its
-    "screen: ..." line says how the wait ended."""
-    limit = a.settle + 3 if limit is None else limit
+    without a change; limit s at most, default SETTLE+3, or SETTLE without png) to png (None: the
+    wait alone). Its "screen: ..." line says how the wait ended."""
+    limit = max(1, (a.settle + (3 if png else 0)) if limit is None else limit)
     quiet = min(SCREEN_QUIET * a.scale, limit)
     return (
         f"timeout {a.timeout} python3 tests/regress/virgl/dbus-grab.py --settle {quiet:g}"

@@ -1501,7 +1501,7 @@ class DryRunTest(unittest.TestCase):
                 "guest.sh app-close com.palm.app.settings 20",
                 # webOS 1's launcher: HOME, the screen settled after it, its facts; the keys, the
                 # screen settled after them and taken
-                "dbus-grab.py --settle 1.5 --then 'python3 tests/regress/ir-key.py 0x7c' - 11",
+                "dbus-grab.py --settle 1.5 --then 'python3 tests/regress/ir-key.py 0x7c' - 8",
                 "guest.sh app-state",
                 "--then 'python3 tests/regress/ir-key.py 0x41 0x41 0x6 0x7 0x40' "
                 "build/regress/t7/h13-afro/apps/",
@@ -2937,10 +2937,12 @@ class ScreenWaitTest(unittest.TestCase):
             "dbus-grab.py --settle 1.5 --then 'python3 tests/regress/ir-key.py 0x40'", cmd
         )
         self.assertTrue(cmd.endswith(" x/s.png 11"), cmd)  # SETTLE+3 at most: the old worst case
+        self.assertTrue(regress.grab_cmd(self.a).endswith(" - 8"))  # no grab: the old sleep's
         self.a.scale = 4  # TCG: a slower guest's frames come further apart
         self.assertIn("--settle 6 - 20", regress.grab_cmd(self.a, limit=20))
         self.a.settle = 0
-        self.assertIn("--settle 3 - 3", regress.grab_cmd(self.a))
+        self.assertIn("--settle 3 p.png 3", regress.grab_cmd(self.a, "p.png"))
+        self.assertIn("--settle 1 - 1", regress.grab_cmd(self.a))  # at least a look
 
     def shot(self, idle, lines, tries=1):
         """home_shot with home-idle answering idle and each dbus-grab.py its line of lines: the
@@ -2991,7 +2993,7 @@ class ScreenWaitTest(unittest.TestCase):
             "HOMESHOWN 99.3 home-window", ["screen: settled in 1.9 s", "screen: settled in 2.4 s"]
         )
         self.assertEqual(len(grabs), 2)
-        self.assertIn(" - 11", grabs[0])  # the wait alone
+        self.assertIn(" - 8", grabs[0])  # the wait alone, SETTLE at most
         self.assertIn(" o/s.png 11", grabs[1])
 
     def test_unseen_home_pressed_again(self):
