@@ -46,9 +46,9 @@ _tasFeedData in its trigger_thinq, which is how the check tells the two apart):
    nothing is posted without one (silence and noise post nothing).
 3. tas/endTest. Test 2 has no off: assemble mode lasts until trigger_thinq restarts.
 
-PASS there when the subscription says triggered. Prints the numbers: the phrase's length, the
-feed's progress, the detections (and their length in seconds at 16 kHz). The exit status is 0 only
-for PASS."""
+PASS there when the subscription says triggered (the log lines are printed, not judged). Prints
+the numbers: the phrase's length, the feed's progress, the detections (and their length in seconds
+at 16 kHz). The exit status is 0 only for PASS."""
 
 import argparse
 import json
@@ -68,6 +68,7 @@ PCM = "/tmp/hey-lg.5ch.pcm"
 ASSEMBLE = ("[TAS] assemble mode : ON", "Assemble mode is running. SNSR DB path is changed.")
 ASSEMBLE_OLD = ("[TAS] assemble mode ready!!!", ASSEMBLE[1])  # 33.31.68's test 2 logs its own
 BINARY = "/usr/sbin/trigger_thinq"
+PRELOAD = "/mnt/lg/appstore/preload/voiceinput/thinq/snsr"  # a set's own, from LG's server
 FEED = "_tasFeedData"  # CThinqManager's test 5 feed, which 33.31.68 does not have
 RATE = 16000
 CHANNELS = 5  # the far-field front end's, which tas/runTest 5 takes apart (its channel 1)
@@ -262,12 +263,13 @@ def older_hook(a, mono, frames):
         return 1
     time.sleep(2)  # the engine loads the model on its own thread
     seen = [n - b for n, b in zip(log_counts(a.name, ASSEMBLE_OLD), before)]
+    # what the log shows, not judged: on one boot PmLog had no line of trigger_thinq's after the
+    # first minutes (the detection came all the same); the engine detects only with a model, and the
+    # VM's only one is the firmware's, which it reads in assemble mode
     for line, n in zip(ASSEMBLE_OLD, seen):
         print(f"log: {n} x {line!r}")
-    if not seen[0]:
-        fails.append("no assemble-mode switch in trigger_thinq's log")
-    if not log_counts(a.name, ASSEMBLE_OLD[1:])[0]:  # this run's, or an earlier one's this boot
-        fails.append("no assemble-mode model load in trigger_thinq's log")
+    _, listing = shell(a.name, f"ls {PRELOAD} 2>/dev/null")
+    print(f"set's own model ({PRELOAD}): {', '.join(listing.split()) or 'none'}")
 
     status, _ = shell(a.name, f"cat > {PCM}", data=mono)
     if status:
