@@ -102,7 +102,7 @@ one run directory here; the summary of a run over ssh has a host column, the slo
 are several, and summary.json each target's host and its host's slots.
 Then, strictly one target at a time, the checkout's development VM of the target (INSTANCE=<target>: a
 development VM is bound to one firmware; never a library VM, and nothing starts while any VM,
-mitmweb, slirp4netns or viewer runs on the VM host):
+mitmweb, slirp4netns, beanjar-slirp or viewer runs on the VM host):
   start      FW=<fw> STATE=none LAYERS=normal,gl DISPLAY_BACKEND=dbus BUILD=0 host/scripts/vm-launcher start
              (NET_LINK and NET_MODE as the environment gives them, nat and direct by default; LAYERS,
              DISPLAY_BACKEND, NET_LINK, NET_MODE, AUDIO,
@@ -169,7 +169,7 @@ mitmweb, slirp4netns or viewer runs on the VM host):
              second boot, whose verdict is the step's. Without that evidence the wait's timeout fails as before.
   stop       host/scripts/vm-launcher stop, the guest's logs saved; device-census.json summarizes one
              completed snapshot's request counters and explicit failed opens (evidence, not a verdict);
-             then no qemu, mitmweb, slirp4netns, viewer
+             then no qemu, mitmweb, slirp4netns, beanjar-slirp, viewer
              or regress unit (beanjar-vm-regress-*, in beanjar-regress.slice) may be left (a leftover
              ends the run whatever --keep-going says)
   capture    NET_LINK=off only: after stop, validate this target's fresh NIC pcap and check it for LG
@@ -202,7 +202,7 @@ MemAvailable, read at the start, less HEADROOM_MB = 1 GiB), and by the targets),
 (launch.instance_env: build/instances/<target>/ for its runtime files, logs, shares and state, a link to
 the target's development VM's own run/ (tests/regress/instance.py, before each start), the unit
 beanjar-vm-regress-<target> in beanjar-regress.slice, its own slot and so its own host address, 127.0.1.<slot>, where its ports are at
-their stock numbers: `host/scripts/vm-launcher config ADDRESS`), with NET_MODE=direct by default (QEMU's private slirp;
+their stock numbers: `host/scripts/vm-launcher config ADDRESS`), with NET_MODE=direct by default (the user-mode network, beanjar-slirp;
 NET_MODE=mitm too, its inspector on the instance's address) and each target's model's RAM (nvm.board_ram; MEM overrides it). A failure (without --keep-going) or a leftover starts no further target; each target's leftover
 check is its instance's, and the host as a whole is checked after the run. Every target's host/ has
 meminfo-{start,ready,end}.txt (the host's free -m and /proc/meminfo).
@@ -223,8 +223,8 @@ boot checks, in either mode, with NET_LINK=nat NET_MODE=direct (another network 
              nyx-cmd OSInfo and DeviceInfo, read-only; tvsuite.judge_luna checks each answer's
              documented fields and its value against the target's board (board.cmdline's model,
              serial, MAC, chip, RAM), firmware (name: version, OTA id; release) and broadcast standard
-  network    tests/regress/http-token.py serves a random token for the step in the VM's own network
-             namespace (vm-launcher netns-exec), at 10.0.2.254 there; guest.sh network: eth0's lease and routes, the connection
+  network    tests/regress/http-token.py serves a random token for the step as a service for the VM's
+             guest alone (vm-launcher guest-service), at 10.0.2.254; guest.sh network: eth0's lease and routes, the connection
              manager's status, a name through the guest's resolver, the token fetched with wget;
              tvsuite.judge_network: dhcp-lease, connman-wired, dns (against the VM host's own
              answer), http (the token, and the server's log of the request), online (connman's
@@ -512,7 +512,7 @@ TV_IPK = (
 TV_NET = {
     "NET_LINK": "nat",
     "NET_MODE": "direct",
-}  # the suite's server runs in the VM's namespace (netns-exec), its network judged as direct's
+}  # the suite's server is the guest's alone (guest-service), its network judged as direct's
 # s each wait of the sound bar check may take (activation, then drop), times the scale; measured on the
 # Pi: up in 2.1 to 5.4 s, down in 2.0 to 2.8 s
 SOUNDBAR_WAIT = 30
@@ -586,7 +586,7 @@ LAUNCHER_DEFAULTED = (
 # A viewer of another host's VM (--vm HOST/NAME, HOST not local) holds nothing on this one: someone
 # watching the Pi's VM from this desktop does not make it busy. The run's own viewers take a D-Bus address.
 ORPHANS = (
-    'for p in qemu-system-aar qemu-system-x86 vhost-user-gpu mitmweb slirp4netns beanjar-viewer beanjar-mediahu; do pgrep -u "$(id -u)" -ax $p; done '
+    'for p in qemu-system-aar qemu-system-x86 vhost-user-gpu mitmweb slirp4netns beanjar-slirp beanjar-viewer beanjar-mediahu; do pgrep -u "$(id -u)" -ax $p; done '
     "| awk '{for (i = 2; i < NF; i++) if ($i == \"--vm\" && $(i+1) ~ /\\// && $(i+1) !~ /^local\\//) next} 1'; "
     "systemctl --user list-units --no-legend --plain --state=active,activating,deactivating "
     "'beanjar-vm-regress-*' 2>/dev/null; true"
@@ -1350,7 +1350,7 @@ def parse(argv, found=None, env=None):
     if a.tv:
         if any(env.get(k, v) != v for k, v in TV_NET.items()):
             raise Usage(
-                "--tv needs NET_LINK=nat NET_MODE=direct: its server runs in the VM's network namespace, and its network checks are direct's"
+                "--tv needs NET_LINK=nat NET_MODE=direct: its server is the guest's alone (guest-service), and its network checks are direct's"
             )
         a.vm_env.update(TV_NET)
         if not a.headless and not env.get("LAYERS"):
@@ -2542,18 +2542,18 @@ def tv_luna(h, a, r, out, target, ctx):
 
 
 def test_server(portfile, token, life):
-    """The command of the suite's test server (tests/regress/http-token.py) for life s in the VM's
-    own network namespace (vm-launcher netns-exec), at tvsuite.TEST_SERVER there: only this VM's
-    guest reaches it, and it sees the guest's own address."""
+    """The command of the suite's test server (tests/regress/http-token.py) for life s as a service
+    for the VM's guest alone (vm-launcher guest-service), at tvsuite.TEST_SERVER: only this VM's
+    guest reaches it, and it logs the guest's own address (verified on the user-mode network)."""
     return (
-        f"timeout {life} host/scripts/vm-launcher netns-exec python3 tests/regress/http-token.py "
+        f"timeout {life} host/scripts/vm-launcher guest-service python3 tests/regress/http-token.py "
         f"{tvsuite.TEST_SERVER} {portfile} {token} {life}"
     )
 
 
 def tv_network(h, a, r, out, target, ctx):
     say(f"{target}: network")
-    # the server in the VM's own network namespace, at tvsuite.TEST_SERVER there, for the step only
+    # the guest's own server (guest-service), at tvsuite.TEST_SERVER, for the step only
     # (its own timeout ends it in any case); the host's own view of the name and of connman's
     # online check
     token = os.urandom(8).hex()
@@ -2579,7 +2579,7 @@ def tv_network(h, a, r, out, target, ctx):
     if not a.dry_run and (rc or not port.isdigit()):
         r.steps["network"] = "FAIL"
         r.items["network"] = [
-            ("http-server", "FAIL", f"the server in the VM's namespace did not start: {port or rc}")
+            ("http-server", "FAIL", f"the guest's test server did not start: {port or rc}")
         ]
     else:
         url = f"http://{tvsuite.TEST_SERVER}:{port or 0}/{token}"

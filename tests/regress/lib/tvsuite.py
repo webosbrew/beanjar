@@ -920,7 +920,7 @@ def judge_network(text, ctx, token="", served="", host=""):
                 f"{DNS_NAME}: guest {sorted(got) or dns[:120]}, VM host {sorted(host_ips)}",
             )
         )
-    # HTTP from the server in the VM's namespace, which sees the guest's own address
+    # HTTP from the guest's own test server, which logs the guest's address (verified on the user-mode network)
     http = facts.get("http", "")
     seen = re.search(
         rf"REQUEST {re.escape(NET_GUEST)} \"GET /{token} HTTP/1\.[01]\" 200", served or ""

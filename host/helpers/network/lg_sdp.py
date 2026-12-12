@@ -369,9 +369,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = do_PATCH = do_OPTIONS = _answer
 
 
-class Server(socketserver.ThreadingTCPServer):
+class _Serving:
+    """The answers on a listening socket: HTTP, or HTTPS with certs."""
+
     daemon_threads = True
-    allow_reuse_address = True
 
     def __init__(self, address, note, online, certs=None):
         self.note, self.online, self.certs = note, online, certs
@@ -397,3 +398,12 @@ class Server(socketserver.ThreadingTCPServer):
         finally:
             if self.tls:  # wrap_socket detached the socket socketserver closes after this
                 request.close()
+
+
+class Server(_Serving, socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+
+
+class UnixServer(_Serving, socketserver.ThreadingUnixStreamServer):
+    """The same on a Unix socket (lg_mock.py --unix: beanjar-slirp joins the guest's connections
+    to it)."""

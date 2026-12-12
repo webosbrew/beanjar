@@ -27,7 +27,7 @@ from beanjar import base, paths, tomlfile
 from beanjar.board import lls, nvm, partmap
 from beanjar.firmware import probe, targets
 from beanjar.guestside import share
-from beanjar.network import netns
+from beanjar.network import netns, usernet
 from beanjar.runtime import hostswap, qemu
 from beanjar.vm import keys, settings
 from launchkit import (
@@ -1273,15 +1273,15 @@ class ArgvTest(unittest.TestCase):
             )
             self.assertTrue(lan.env["NET_LAN_HELPER"].endswith("network/beanjar-lan-helper"))
             self.assertEqual(lan.env["NET_LAN_ACCESS"], "on")  # on the LAN by definition
-        # mode=direct: the same namespace, the same guest NIC and forwards, without the inspector
+        # mode=direct: the user-mode network (usernet.py, beanjar-slirp on QEMU's stream netdev), the
+        # same forwards, without the inspector
         direct = plan(**net("direct"), NET_LG_SERVICES="real")
         self.assertEqual(
             (direct.wrap, direct.env["NET_MODE"], direct.env["NETNS_FWD"], direct.ca),
-            ("netns", "direct", nat.env["NETNS_FWD"], None),
+            ("usernet", "direct", nat.env["NETNS_FWD"], None),
         )
-        self.assertEqual(
-            direct.argv[direct.argv.index("-netdev") + 1], nat.argv[nat.argv.index("-netdev") + 1]
-        )
+        self.assertEqual(direct.argv[direct.argv.index("-netdev") + 1], usernet.NETDEV)
+        self.assertNotIn("NETNS_TAP", direct.env)
         self.assertNotIn("MITM_FLOWS", direct.env)
         # LAN access: off unless NET_LAN_ACCESS=on, for both modes; a bad value is refused
         for mode in ("mitm", "direct"):

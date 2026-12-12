@@ -6,7 +6,11 @@
 
 host/core/beanjar/network/netns.py runs this inside the VM's network namespace, on --listen (the TAP's own
 address, netns.MOCK_DNS, which its DHCP server then hands out as the guest's name server), in
-mode=mitm and mode=direct alike and whether mitmweb runs or not:
+mode=mitm and mode=direct alike and whether mitmweb runs or not. On the user-mode network
+(host/core/beanjar/network/usernet.py) it runs on the host with --unix DIR instead: the same
+answers on Unix sockets (UNIX_SOCKETS), which beanjar-slirp joins the guest's connections to
+--listen's ports to and passes its UDP queries to, forwarded to the host's resolver
+(/etc/resolv.conf) when no --upstream is given:
 
 - DNS on UDP and TCP port 53. A name of a refused class in lg_hosts.py (LG's telemetry and cloud
   hosts) is answered NXDOMAIN; LG's online check (the "online" class, lgtvonline.lge.com) and the
@@ -110,8 +114,12 @@ def reply(msg, end, rcode, answer=None):
 
 
 class Mock:
-    def __init__(self, listen, upstream, upstream_port=53):
+    """listen: the address the online check and the answered names resolve to, and, with bind,
+    the source of the forwarded queries; upstream: the resolver (an address) they go to."""
+
+    def __init__(self, listen, upstream, upstream_port=53, bind=True):
         self.listen, self.upstream = listen, (upstream, upstream_port)
+        self.source = (listen, 0) if bind else None
         self.logged, self.lock = {}, threading.Lock()
 
     def note(self, what, name, cls):
@@ -156,15 +164,17 @@ class Mock:
         return reply(msg, q[3], SERVFAIL)
 
     def forward_udp(self, msg):
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.bind((self.listen, 0))  # from this address: netns.py's rules route it into mitmweb
+        family = socket.AF_INET6 if ":" in self.upstream[0] else socket.AF_INET
+        with socket.socket(family, socket.SOCK_DGRAM) as s:
+            if self.source:
+                s.bind(self.source)  # from this address: netns.py's rules route it into mitmweb
             s.settimeout(UPSTREAM_TIMEOUT)
             for _ in range(2):
                 s.sendto(msg, self.upstream)
                 try:
                     while True:
                         data, peer = s.recvfrom(65535)
-                        if peer == self.upstream and data[:2] == msg[:2]:
+                        if peer[:2] == self.upstream and data[:2] == msg[:2]:
                             return data
                 except TimeoutError:
                     continue
@@ -173,7 +183,7 @@ class Mock:
     def forward_tcp(self, msg):
         try:
             with socket.create_connection(
-                self.upstream, UPSTREAM_TIMEOUT, source_address=(self.listen, 0)
+                self.upstream, UPSTREAM_TIMEOUT, source_address=self.source
             ) as s:
                 s.sendall(struct.pack(">H", len(msg)) + msg)
                 f = s.makefile("rb")
@@ -210,7 +220,10 @@ class Mock:
                 pass
 
 
-def tcp_dns_handler(mock):
+def tcp_dns_handler(mock, tcp=True):
+    """DNS over a stream, each message after its 2-byte length (RFC 1035 4.2.2). tcp=False: the
+    guest's UDP queries, which beanjar-slirp passes on so framed (forwarded upstream over UDP)."""
+
     class Handler(socketserver.StreamRequestHandler):
         timeout = 30
 
@@ -220,7 +233,7 @@ def tcp_dns_handler(mock):
                 if len(head) < 2:
                     return
                 msg = self.rfile.read(struct.unpack(">H", head)[0])
-                out = mock.answer(msg, tcp=True)
+                out = mock.answer(msg, tcp=tcp)
                 if not out:
                     return
                 self.wfile.write(struct.pack(">H", len(out)) + out)
@@ -233,10 +246,50 @@ class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
 
 
+class UnixServer(socketserver.ThreadingUnixStreamServer):
+    daemon_threads = True
+
+
+# --unix DIR: the sockets beanjar-slirp (host/helpers/network/slirp.c) joins the guest's
+# connections to MOCK_DNS's ports to, and the one it passes the guest's UDP queries on (framed)
+UNIX_SOCKETS = {
+    "dns": "dns.sock",
+    "dns-udp": "dns-udp.sock",
+    "http": "http.sock",
+    "https": "https.sock",
+}
+
+
+def resolv_conf(path="/etc/resolv.conf"):
+    """The first name server of path (the host's resolver), else None."""
+    try:
+        with open(path) as f:
+            for line in f:
+                words = line.split()
+                if len(words) >= 2 and words[0] == "nameserver":
+                    return words[1].split("%", 1)[0]
+    except OSError:
+        pass
+    return None
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    p.add_argument("--listen", required=True, help="the address to serve on (the TAP's)")
-    p.add_argument("--upstream", required=True, help="the resolver to forward to (slirp's)")
+    p.add_argument(
+        "--listen",
+        required=True,
+        help="the address to serve on (the TAP's), and the one the answered names resolve to",
+    )
+    p.add_argument(
+        "--upstream",
+        help="the resolver to forward to (slirp's); default the host's (/etc/resolv.conf)",
+    )
+    p.add_argument(
+        "--unix",
+        metavar="DIR",
+        help="serve on Unix sockets in DIR (UNIX_SOCKETS) instead of --listen's ports, for "
+        "beanjar-slirp, which joins the guest's connections to --listen to them",
+    )
     p.add_argument("--dns-port", type=int, default=53)
     p.add_argument("--http-port", type=int, default=80)
     p.add_argument("--https-port", type=int, default=443)
@@ -255,23 +308,48 @@ def main(argv=None):
             lg_sdp.LOCATION = lg_sdp.location(a.country)
         except ValueError as e:
             p.error(str(e))
-    mock = Mock(a.listen, a.upstream)
-    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    udp.bind((a.listen, a.dns_port))
-    tcp = Server((a.listen, a.dns_port), tcp_dns_handler(mock))
-    servers = [tcp, lg_sdp.Server((a.listen, a.http_port), mock.line, ONLINE_RESPONSE)]
-    if a.ca:
-        certs = lg_sdp.Certs(a.ca, a.certs)
-        servers.append(lg_sdp.Server((a.listen, a.https_port), mock.line, None, certs))
-    threading.Thread(target=lambda: mock.serve_udp(udp), daemon=True).start()
+    upstream = a.upstream or resolv_conf()
+    if not upstream:
+        p.error("no --upstream, and /etc/resolv.conf names no name server")
+    mock = Mock(a.listen, upstream, bind=not a.unix)
+    if a.unix:
+        # the host's side of beanjar-slirp: no address of the guest's network is local here
+        def where(key):
+            path = os.path.join(a.unix, UNIX_SOCKETS[key])
+            if os.path.exists(path):
+                os.unlink(path)
+            return path
+
+        servers = [
+            UnixServer(where("dns"), tcp_dns_handler(mock)),
+            UnixServer(where("dns-udp"), tcp_dns_handler(mock, tcp=False)),
+            lg_sdp.UnixServer(where("http"), mock.line, ONLINE_RESPONSE),
+        ]
+        if a.ca:
+            certs = lg_sdp.Certs(a.ca, a.certs)
+            servers.append(lg_sdp.UnixServer(where("https"), mock.line, None, certs))
+        on = f"Unix sockets in {a.unix} for {a.listen}"
+    else:
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        udp.bind((a.listen, a.dns_port))
+        servers = [
+            Server((a.listen, a.dns_port), tcp_dns_handler(mock)),
+            lg_sdp.Server((a.listen, a.http_port), mock.line, ONLINE_RESPONSE),
+        ]
+        if a.ca:
+            certs = lg_sdp.Certs(a.ca, a.certs)
+            servers.append(lg_sdp.Server((a.listen, a.https_port), mock.line, None, certs))
+        threading.Thread(target=lambda: mock.serve_udp(udp), daemon=True).start()
+        on = f"{a.listen}, ports {a.dns_port}, {a.http_port}" + (
+            f", {a.https_port}" if a.ca else ""
+        )
     for server in servers:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     sys.stdout.write("ready\n")
     sys.stdout.flush()
     print(
-        f"lg_mock: DNS on {a.listen}:{a.dns_port} (upstream {a.upstream}), online check and LG's "
-        f"web hosts on {a.listen}:{a.http_port}"
-        + (f", LG's HTTPS hosts on {a.listen}:{a.https_port}" if a.ca else ", no HTTPS (no --ca)"),
+        f"lg_mock: DNS (upstream {upstream}), the online check and LG's web hosts on {on}"
+        + ("" if a.ca else "; no HTTPS (no --ca)"),
         file=sys.stderr,
         flush=True,
     )

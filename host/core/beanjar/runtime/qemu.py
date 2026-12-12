@@ -89,11 +89,12 @@ Environment (both):
                       VM_ADDRESS for the host itself
               off     no network, like a TV with no cable: the NIC is present with its link down and
                       nothing behind it (netns.net_off). No port forwards. NET_MODE is ignored.
-  NET_MODE  mitm (default) or direct (vm.toml's network.mode), with NET_LINK=nat. Both run in a
-            rootless network namespace (netns.py; needs unshare, ip, slirp4netns and unprivileged
-            user namespaces) with slirp4netns's NAT as its uplink: DHCP (10.0.2.15), real DNS at
-            10.0.2.3, the router 10.0.2.2, and the host's loopback out of reach in either mode:
-              mitm    every TCP and UDP connection is routed into mitmweb's TUN device (tun
+  NET_MODE  mitm (default) or direct (vm.toml's network.mode), with NET_LINK=nat. Either way DHCP
+            (10.0.2.15), DNS at 10.0.2.3 (10.0.2.254 with LG's services mocked), the router
+            10.0.2.2, and the host's loopback out of reach:
+              mitm    in a rootless network namespace (netns.py; needs unshare, ip, slirp4netns
+                      and unprivileged user namespaces; without them the user-mode network below,
+                      no proxy) with slirp4netns's NAT as its uplink. Every TCP and UDP connection is routed into mitmweb's TUN device (tun
                       mode; the user's own mitmproxy 12.0.1 or newer, mitmtool.py, NETNS_MITMWEB),
                       which records it and forwards it live (host/helpers/network/mitm_addon.py);
                       without a usable mitmweb the guest goes out directly. Inspector
@@ -103,11 +104,13 @@ Environment (both):
                       layer, and the guest adds it to the firmware's trust stores at boot. The
                       proxy does not verify upstream servers (ssl_insecure); a TLS failure has
                       later connections to that endpoint passed through undecrypted (mitm_addon.py).
-              direct  the same namespace without mitmweb: nothing is inspected
+              direct  the user-mode network (usernet.py): beanjar-slirp, libslirp behind a filter
+                      of the guest's frames, on QEMU's -netdev stream; no namespace, nothing
+                      inspected
   NET_LAN_ACCESS  on or off (default; vm.toml's network.lan_access), with NET_LINK=nat: on lets
             the guest reach the LAN (the private ranges, shared address space, link-local and
             multicast) and the host's own non-loopback addresses, which off refuses (netns.py's
-            BLOCK_PREF and HOST_PREF rules). NET_LINK=lan is always on. The internet is reached
+            BLOCK_PREF and HOST_PREF rules, beanjar-slirp's --refuse and --refuse-host). NET_LINK=lan is always on. The internet is reached
             either way, the host's loopback never
   NET_LG_SERVICES  mock (default; vm.toml's network.lg_services) or real, with NET_LINK=nat or
             lan: mock refuses LG's telemetry and cloud hosts (host/helpers/network/lg_hosts.py) by
@@ -209,6 +212,7 @@ from ..display import capture_relay
 from ..firmware import cache as firmware_cache
 from ..firmware import capability, lz4p, probe, targets
 from ..guestside import layerimage, layermeta, layersources, share
+from ..network import usernet
 from ..tuner import antenna
 from ..vm import keys, settings
 from . import hostswap
@@ -340,8 +344,8 @@ size_bytes = targets.size_bytes
 
 
 class Plan:
-    """A launch: argv (QEMU and its arguments), wrap ("netns" or "off": what netns.py puts in
-    front of QEMU, netns.run or netns.off), env (the environment to run it in), disks ([(image, size, seed)] to create;
+    """A launch: argv (QEMU and its arguments), wrap ("netns", "usernet" or "off": what runs QEMU,
+    netns.run, usernet.run or netns.off), env (the environment to run it in), disks ([(image, size, seed)] to create;
     seed, the file a new one starts with, or None; images to remove first in remove), partmap (the
     firmware's partinfo disk image in the cache; None in a dry plan), identity_dir, layer_dir and ca (the per-VM layer
     that guest_layer() makes; ca, the proxy CA's certificate, None
@@ -892,16 +896,27 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
         if not lan_direct:
             p.env["NET_ADDRESS"] = address
     fwd = []  # hostport:guestport
-    if net in ("mitm", "direct"):
-        # both in netns.py's rootless namespace, slirp4netns its uplink with the host's loopback
-        # refused (QEMU's own slirp, -netdev user, maps 10.0.2.2 to it); direct without mitmweb
+    # nat+direct, and nat+mitm on a host without unprivileged network namespaces: the user-mode
+    # network (usernet.py, beanjar-slirp: libslirp with the host's loopback and the namespace's
+    # rules applied to the guest's frames; QEMU's own -netdev user maps 10.0.2.2 to the host's
+    # loopback). mitm otherwise, and lan: netns.py's rootless namespace.
+    usernet_wrap = link == "nat" and (
+        net == "direct" or (net == "mitm" and not dry and not usernet.available(env))
+    )
+    if net in ("mitm", "direct") and usernet_wrap:
+        p.wrap = "usernet"
+        if not dry and not os.access(tree.slirp(), os.X_OK):
+            raise Error(f"NET_LINK=nat needs {tree.slirp()} (scripts/build.sh host)")
+    elif net in ("mitm", "direct"):
         p.wrap = "netns"
         if not lan_direct and not dry and not os.access(tree.relay(), os.X_OK):
             raise Error(f"NET_LINK={link} needs {tree.relay()} (scripts/build.sh host)")
+    if net in ("mitm", "direct"):
         p.env["NET_MODE"] = net
         p.env["NET_LAN_ACCESS"] = lan_access
         p.env["NET_LG_SERVICES"] = lg_services
-        p.env["NETNS_TAP"] = _get(env, "NETNS_TAP", "tap0")
+        if p.wrap == "netns":
+            p.env["NETNS_TAP"] = _get(env, "NETNS_TAP", "tap0")
         if net == "mitm":
             flows = _get(env, "MITM_FLOWS", str(settings.MITM_FLOWS))
             if not flows.isdigit():
@@ -914,7 +929,10 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
             p.env["NETSTUB_LOG"] = _get(
                 env, "NETSTUB_LOG", os.path.join(top, _get(env, "LOG_DIR", "build"), "netstub.log")
             )
-        netdev = f"tap,id=net0,ifname={p.env['NETNS_TAP']},script=no,downscript=no"
+        if p.wrap == "usernet":
+            netdev = usernet.NETDEV  # usernet.run fills in beanjar-slirp's socket
+        else:
+            netdev = f"tap,id=net0,ifname={p.env['NETNS_TAP']},script=no,downscript=no"
     else:
         p.wrap = "off"
         netdev = "hubport,id=net0,hubid=0"

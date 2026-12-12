@@ -253,3 +253,54 @@ def test_servers_answer_dns_over_udp_and_tcp_and_the_online_check(resolver):
             s.shutdown()
             s.server_close()
         udp.close()
+
+
+def test_unix_sockets_for_beanjar_slirp(tmp_path):
+    """lg_mock.py --unix: the same resolver and online check on Unix sockets, the answered names
+    still resolving to --listen (10.0.2.254), and the framed UDP socket's queries forwarded upstream
+    over UDP from no address of the guest's network."""
+    up = Upstream()
+    m = lg_mock.Mock("10.0.2.254", "127.0.0.1", up.port, bind=False)
+    servers = [
+        lg_mock.UnixServer(str(tmp_path / "dns-udp.sock"), lg_mock.tcp_dns_handler(m, tcp=False)),
+        lg_sdp.UnixServer(str(tmp_path / "http.sock"), lambda line: None, lg_mock.ONLINE_RESPONSE),
+    ]
+    for s in servers:
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+
+    def ask(name):
+        with socket.socket(socket.AF_UNIX) as c:
+            c.settimeout(5)
+            c.connect(str(tmp_path / "dns-udp.sock"))
+            q = query(name)
+            c.sendall(struct.pack(">H", len(q)) + q)
+            f = c.makefile("rb")
+            return f.read(struct.unpack(">H", f.read(2))[0])
+
+    try:
+        assert rcode(ask("snu.lge.com")) == lg_mock.NXDOMAIN
+        assert ask("us.lgtvsdp.com")[-4:] == socket.inet_aton("10.0.2.254")
+        assert ask("www.youtube.com")[-4:] == socket.inet_aton("192.0.2.7")
+        assert up.asked == [("www.youtube.com", "127.0.0.1")]
+        with socket.socket(socket.AF_UNIX) as c:
+            c.settimeout(5)
+            c.connect(str(tmp_path / "http.sock"))
+            c.sendall(b"GET / HTTP/1.1\r\nHost: lgtvonline.lge.com\r\n\r\n")
+            got = b""
+            while chunk := c.recv(4096):
+                got += chunk
+        assert got == lg_mock.ONLINE_RESPONSE
+    finally:
+        for s in servers:
+            s.shutdown()
+            s.server_close()
+        up.sock.close()
+
+
+def test_resolv_conf(tmp_path):
+    p = tmp_path / "resolv.conf"
+    p.write_text("# x\nsearch lan\nnameserver 127.0.0.53\nnameserver 1.1.1.1\n")
+    assert lg_mock.resolv_conf(str(p)) == "127.0.0.53"
+    p.write_text("search lan\n")
+    assert lg_mock.resolv_conf(str(p)) is None
+    assert lg_mock.resolv_conf(str(tmp_path / "none")) is None

@@ -55,6 +55,7 @@ def fake_tree(root):
     sestore.set_model(os.path.join(top, "identity"), KEY)
     for f in (
         "build/network/beanjar-relay",
+        "build/network/beanjar-slirp",
         "build/qemu/bin/qemu-system-aarch64",
         "build/qemu/libexec/vhost-user-gpu",
     ):

@@ -281,7 +281,7 @@ def test_direct_relays_have_no_inspector():
 
 
 def test_enter_argv_joins_the_vms_namespace(monkeypatch):
-    """vm-launcher netns-exec: nsenter into QEMU's user and network namespaces (inner()'s), where
+    """vm-launcher guest-service in mode=mitm's namespace: nsenter into QEMU's user and network namespaces (inner()'s), where
     the guest reaches what listens on the TAP's address and the host does not."""
     links = {"/proc/42/ns/net": "net:[2]", "/proc/self/ns/net": "net:[1]"}
     monkeypatch.setattr(netns.os, "readlink", links.__getitem__)
@@ -305,11 +305,11 @@ def test_enter_argv_refuses_the_hosts_namespace():
         netns.enter_argv(os.getpid(), ["true"])
 
 
-def test_netns_exec_needs_a_running_vm(tmp_path):
+def test_guest_service_needs_a_running_vm(tmp_path):
     from beanjar.runtime import launch
 
     (tmp_path / "run").mkdir()
     with pytest.raises(launch.Error, match="not running"):
-        launch.netns_exec(str(tmp_path), ["--", "true"])
+        launch.guest_service(str(tmp_path), ["--", "true"])
     with pytest.raises(launch.Error, match="no command"):
-        launch.netns_exec(str(tmp_path), ["--"])
+        launch.guest_service(str(tmp_path), ["--"])

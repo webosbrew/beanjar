@@ -236,6 +236,11 @@ class Tree:
         """mode=mitm's port relay (host/helpers/network/relay.c; BEANJAR_RELAY: another build's)."""
         return os.environ.get("BEANJAR_RELAY") or self.build("network", "beanjar-relay")
 
+    def slirp(self):
+        """The user-mode network's helper (host/helpers/network/slirp.c; BEANJAR_SLIRP: another
+        build's)."""
+        return os.environ.get("BEANJAR_SLIRP") or self.build("network", "beanjar-slirp")
+
     def virtcam(self):
         """The virtual USB camera (host/helpers/virtcam; BEANJAR_VIRTCAM: another build's)."""
         return os.environ.get("BEANJAR_VIRTCAM") or self.build("virtcam", "beanjar-virtcam")

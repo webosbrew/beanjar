@@ -142,6 +142,8 @@ interface's download (File, Save), which goes to the browser.
 - `build/netns-relay-inner.log`: the namespace-side relay (connections to mitmweb and the guest).
 - `build/netns-helper.log`: DHCP helper output.
 - `build/netns-uplink.log`: the slirp4netns uplink.
+- `build/netns-slirp.log`: with `mode=direct`, `beanjar-slirp`, the user-mode network: each
+  refused destination, once a minute.
 - `build/netstub.log`: TLS handshake failures (`tls-failed`).
 - `build/qemu.out`: VM launcher output, including the inspector bind address and the password
   file's path.

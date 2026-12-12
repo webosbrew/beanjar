@@ -1434,7 +1434,7 @@ class DryRunTest(unittest.TestCase):
                 "tests/regress/tv.sh",
                 "guest.sh ready 1200",
                 "guest.sh luna-info",
-                "host/scripts/vm-launcher netns-exec python3 tests/regress/http-token.py 10.0.2.254 ",
+                "host/scripts/vm-launcher guest-service python3 tests/regress/http-token.py 10.0.2.254 ",
                 "getent ahostsv4 example.com",
                 "guest.sh network http://10.0.2.254:",
                 "kill $(cat build/regress/t6/m3-goldilocks/http-server.pid)",

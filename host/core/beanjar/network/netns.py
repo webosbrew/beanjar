@@ -4,7 +4,8 @@
 off() with QEMU's argv in place of running QEMU itself.
 
 run(): a rootless network namespace, no sudo and no persistent host state, for mode=mitm and
-mode=direct alike; direct is the same without mitmweb (no inspector, its relay or password). It makes a directory for
+mode=direct alike (qemu.py runs link=nat's mode=direct on the user-mode network instead,
+usernet.py, and mode=mitm there too on a host without user namespaces); direct is the same without mitmweb (no inspector, its relay or password). It makes a directory for
 the port-bridge unix sockets (NETNS_SOCK_DIR, which the VM's unit sets to its RuntimeDirectory, or a
 new webos-netns-* in TMPDIR), bridges the mitmweb inspector and the loopback-forwarded ports
 (NETNS_FWD: layermeta.forwards, e.g. SSAP 3000/3001, root SSH 6622, devmode 9922/9991), all on the VM's own address VM_ADDRESS (127.0.1.<slot>,

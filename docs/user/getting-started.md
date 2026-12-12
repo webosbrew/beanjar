@@ -187,7 +187,7 @@ pipx ensurepath
 ```
 
 Without it the VM still starts, uninspected, and says so. A VM with `mode=direct` (see
-[network](vms.md#network)) does not need it. Every networked VM needs `slirp4netns`
+[network](vms.md#network)) does not need it. A `mode=mitm` VM also needs `slirp4netns`
 (`sudo apt install slirp4netns`).
 
 ### Check the install

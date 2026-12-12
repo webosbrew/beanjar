@@ -11,8 +11,8 @@ historical.
 
 | `link` | `mode` | Guest connection | Host implementation |
 |---|---|---|---|
-| `nat` | `mitm` | NAT to the internet, every TCP and UDP connection passing through mitmweb (tun mode); ICMP direct | Rootless network namespace, TAP, routing into mitmweb's TUN device and slirp4netns uplink |
-| `nat` | `direct` | NAT without the proxy | The same rootless namespace and slirp4netns uplink, without mitmweb |
+| `nat` | `mitm` | NAT to the internet, every TCP and UDP connection passing through mitmweb (tun mode); ICMP direct | Rootless network namespace, TAP, routing into mitmweb's TUN device and slirp4netns uplink (Linux); where a host has no namespaces, the user-mode network without the proxy |
+| `nat` | `direct` | NAT without the proxy | [The user-mode network](#the-user-mode-network): `beanjar-slirp`, libslirp behind a filter of the guest's frames, on QEMU's `-netdev stream`; no namespace, on every host |
 | `lan` | `direct` | The guest itself on the host's wired LAN as a TV of its own: its own DHCP lease, every port at that address, SSDP and mDNS natively, nothing intercepted, relayed or mocked; this host cannot reach it | A macvlan on `lan_parent` with the VM's MAC, joined to the guest's TAP by tc in a rootless namespace that has no address of its own (below) |
 | `lan` | `mitm` | On the LAN at its own address and MAC, with SSDP/mDNS discovery and best-effort web capture | A LAN namespace gets a macvlan on `lan_parent` with the VM's MAC and its DHCP lease or static `address`; the guest has that address too, behind it, with service and discovery relays (below) |
 | `off` | ignored | NIC present with link down and no uplink | Isolated QEMU hub port; QMP sets link down before execution resumes |
@@ -43,20 +43,22 @@ the host is attack surface. Rules, in every mode:
 - **The host's loopback, never.** No setting reaches `127.0.0.0/8` or `::1` of the host. QEMU's own
   user networking (`-netdev user`) maps the router address `10.0.2.2` to the host's `127.0.0.1`
   and has no switch against it, which on one PC let a guest drive an unauthenticated Docker API;
-  so no mode uses it. `nat` in both modes runs in the rootless namespace below, whose uplink is
-  slirp4netns with `--disable-host-loopback`: `10.0.2.2` is refused. `lan` is in a namespace of its
+  so no mode uses it. `nat` with `mitm` runs in the rootless namespace below, whose uplink is
+  slirp4netns with `--disable-host-loopback`: `10.0.2.2` is refused. `nat` with `direct` runs on [the
+  user-mode network](#the-user-mode-network), whose helper refuses the same addresses itself before
+  libslirp sees the guest's packets. `lan` is in a namespace of its
   own, where the host's loopback does not exist; with `direct` the guest's frames do not even enter
   that namespace's IP stack, and go out on the LAN only.
 - **The LAN and the host's own addresses, only with `lan_access = "on"`** (`link = "nat"`; `link =
   "lan"` is on the LAN by definition, and with `direct` reaches the host as any other LAN device
-  would, below). slirp4netns opens its sockets in the host's namespace, where
+  would, below). slirp4netns and beanjar-slirp open their sockets in the host's namespace, where
   the host's LAN, bridge (`docker0`, `virbr0`) and VPN addresses are local, so a wildcard service
   there is reachable unless refused. Without LAN access the guest reaches neither the LAN nor them.
 - **The internet** as each mode has it: through mitmweb (`mitm`) or straight out (`direct`). DNS is
-  slirp4netns's resolver at `10.0.2.3`, which asks the host's own resolver, LAN or loopback, from
+  slirp's resolver at `10.0.2.3`, which asks the host's own resolver, LAN or loopback, from
   the host side.
 
-They are policy rules of the inner namespace (`netns.block_rules`, `host_rules`; routing, no
+In the namespace they are policy rules of the inner namespace (`netns.block_rules`, `host_rules`; routing, no
 netfilter, as the interception), `prohibit` so a refused connection fails at once:
 
 | Pref | To | When |
@@ -78,19 +80,108 @@ the old go. A start whose rules cannot be added stops rather than run the guest 
 IPv6 needs no rule: slirp4netns runs without `--enable-ipv6` and the namespace forwards no IPv6,
 so the guest has link-local IPv6 on the TAP at most.
 
-A service for one guest alone therefore runs in its namespace, not on the host: there the TAP's
-own address, `10.0.2.254` (`netns.DHCP_SERVER`), is local, so the guest reaches whatever listens
-on it, as it reaches the LG services mock below, and nothing else does. `host/scripts/vm-launcher
-netns-exec [--dir VM-DIR] COMMAND...` runs a command there (`nsenter` into the running QEMU's
-user and network namespaces, `netns.enter_argv`; refused for `link = "off"`). The TV suite's test
-server (`tests/regress/http-token.py`, `scripts/regress --tv`) runs so on a port of its own at
-`10.0.2.254`, and sees each request from the guest's own `10.0.2.15`: no host address, no LAN
-access.
+A service for one guest alone is reached by the guest at `10.0.2.254` and by nothing else, as the
+LG services mock below. `host/scripts/vm-launcher guest-service [--dir VM-DIR] COMMAND...` runs a
+command so for the running VM (`launch.guest_service`; refused for `link = "off"`): in the
+namespace (`nsenter` into the running QEMU's user and network namespaces, `netns.enter_argv`),
+where the TAP's own address, `10.0.2.254` (`netns.DHCP_SERVER`), is local and it listens there; on
+the user-mode network with `BEANJAR_GUEST_SERVICES` and `BEANJAR_GUEST_SLIRP_PID` set
+([below](#the-user-mode-network)). The TV suite's test server (`tests/regress/http-token.py`,
+`scripts/regress --tv`) runs so on a port of its own at `10.0.2.254`, and logs each request from
+the guest's own `10.0.2.15`: no host address, no LAN access.
 
-The cost is that every networked VM needs `unshare`, `ip`, slirp4netns and unprivileged user
-namespaces, `mode = "direct"` too, which once needed none of them. Debian 13 on amd64 and arm64
-(the PC under WSL2, the Raspberry Pi, the RK3399 boards) has them all; the Debian package depends on
-slirp4netns and iproute2. A host without user namespaces has `link = "off"` only.
+The namespace needs `unshare`, `ip`, slirp4netns and unprivileged user namespaces. Debian 13 on
+amd64 and arm64 (the PC, the Raspberry Pis, the RK3399 boards) has them all; the Debian package
+depends on slirp4netns and iproute2. A host without user namespaces runs `mitm` on the user-mode
+network without the proxy; `lan` needs them.
+
+## The user-mode network
+
+`link = "nat"` with `mode = "direct"` runs without a network namespace, on Linux as on a host that
+has none (a Flatpak, macOS, Windows): the guest's network is our own helper,
+`beanjar-slirp` (`host/helpers/network/slirp.c`), libslirp behind a filter of the guest's frames,
+which QEMU joins through `-netdev stream` on a Unix socket, the way Lima's usernet and Podman's
+gvproxy attach. `mode = "mitm"` keeps the namespace where the host has one: mitmweb's tun mode
+needs it. A host without unprivileged network namespaces runs a `mitm` VM on the user-mode network
+without the proxy, the reason recorded in `run/mitmweb.json` as for a missing mitmweb. `link = "lan"`
+stays Linux-only (a macvlan in a namespace), `link = "off"` needs neither.
+
+```
+QEMU (virtio-net) ── -netdev stream, unix: SOCK_DIR/net.sock
+ └─ beanjar-slirp: the guest's frames judged, then libslirp (10.0.2.0/24, sockets of the host's)
+     ├─ 10.0.2.254:53/udp ── framed ── lg_mock.py --unix (dns-udp.sock)
+     ├─ 10.0.2.254:53, 80, 443/tcp ── lg_mock.py's dns.sock, http.sock, https.sock (libslirp's guest forwards)
+     ├─ 10.0.2.254:PORT/tcp ── SOCK_DIR/guest-services/PORT.sock, when it exists
+     └─ VM_ADDRESS:PORT (or LISTEN_ADDRESS) ── the guest's forwarded ports (libslirp's host forwards)
+```
+
+- **Process.** `beanjar.network.usernet.run` (the launcher's `wrap = "usernet"`) makes the socket
+  directory (`NETNS_SOCK_DIR`, else a new one in `TMPDIR`), starts `lg_mock.py --unix` when LG's
+  services are mocked and `beanjar-slirp`, waits for each one's `ready`, then runs QEMU with the
+  stream netdev, and stops the helpers when QEMU exits. `beanjar-slirp` is single-threaded C on
+  poll(2), POSIX and libslirp only (Debian's `libslirp0`, Homebrew's `libslirp`); it ends when QEMU's
+  connection closes. It holds no privilege, opens no namespace and needs no `unshare`, `ip` or
+  slirp4netns.
+- **Addresses.** libslirp's own: the guest `10.0.2.15` by its DHCP, the router `10.0.2.2`, slirp's
+  DNS `10.0.2.3`. No IPv6, twice over: libslirp runs with `in6_enabled` off, and the helper passes
+  it only ARP and IPv4 frames, so no IPv6 packet reaches it and none gets around the IPv4 rules. The service address
+  `10.0.2.254` is the helper's: it answers ARP for it and passes TCP to it to the sockets above.
+  With LG's services mocked the guest's resolver is `10.0.2.254`, as in the namespace: libslirp's
+  DHCP hands out its `vnameserver`, which must stay `10.0.2.3` (libslirp refuses a guest forward at
+  its vnameserver), so the helper sets the DNS option of its offers and acks to `10.0.2.254` on the
+  way to the guest. The lease, the router and the resolver are what `tvsuite.judge_network` expects
+  of the namespace's.
+- **The rules, without nftables or policy routing.** Every IPv4 packet of the guest is judged
+  before libslirp sees it (`judge` in `slirp.c`), from the same lists the namespace's rules are made
+  of (`netns.block_nets`, `lg_hosts.refused_addresses`, `--refuse`): `127.0.0.0/8` and `0.0.0.0/8`
+  always (libslirp's `disable_host_loopback` covers only `10.0.2.2`: a guest addressing
+  `127.0.0.1` itself would reach it); without LAN access the LAN's ranges and every address of the
+  host (getifaddrs, read again at most once a second); with it, the addresses of the host's loopback
+  interfaces only. With LG's services mocked, LG's literal addresses and the guest's DNS (UDP and TCP
+  53, TCP 853) to any address but `10.0.2.254`. Inside `10.0.2.0/24`: `10.0.2.2` only for DHCP,
+  ping and the guest's side of the forwarded connections (a TCP segment that is not a new
+  connection; libslirp refuses a connection the guest opens there anyway), `10.0.2.3` only on port
+  53 and only when it is the guest's resolver (`real`), `10.0.2.254` only from the lease's own
+  `10.0.2.15` and only on its service ports, nothing else (libslirp would try any other address of
+  it, a guest forward's included, on the host's real network). Multicast is dropped without an
+  answer where it is refused (no ICMP error about a multicast packet). A refused
+  packet is answered with ICMP "administratively prohibited" from `10.0.2.2`, so a connection fails
+  at once with "No route to host", as the namespace's `prohibit`; a service port with nothing behind
+  it with "port unreachable" (connection refused). Each refused destination is logged once a minute
+  (`netns-slirp.log`). The judgement is per packet, so a rule that changes (a host address added)
+  holds for connections already open, as the namespace's rules do.
+- **LG's services.** `lg_mock.py --unix DIR` is the same resolver and the same answers on Unix
+  sockets instead of ports of `10.0.2.254`: a name of a refused class NXDOMAIN, the online check and
+  the answered classes resolved to `10.0.2.254`, the rest forwarded to the host's own resolver (the
+  first `nameserver` of `/etc/resolv.conf`, as libslirp's DNS does on Linux); HTTP and HTTPS by
+  `Host` and SNI with the library's CA. The guest's UDP queries reach it through the helper, each
+  after its 2-byte length as over TCP (`dns-udp.sock`, forwarded upstream over UDP), and its TCP
+  connections to ports 53, 80 and 443 through libslirp's guest forwards (`slirp_add_unix`: one
+  new Unix connection per guest connection). An answer too long for one frame goes back truncated
+  (TC), and the guest asks again over TCP. Telemetry refused, SDP answered and content hosts refused
+  by name and by address, as in the namespace, whatever the mode.
+- **Forwards.** The forwarded ports (`layermeta.forwards`, the VM's `forward=`) are libslirp's host
+  forwards, bound by the helper on `LISTEN_ADDRESS` (by default `VM_ADDRESS`) as QEMU's `hostfwd`
+  was: no relay. A connection from the host's loopback reaches the guest from `10.0.2.2`. A port
+  that cannot be bound stops the start with its reason.
+- **A service for one guest alone.** In the namespace it listens on `10.0.2.254` inside it; here it
+  listens on `SOCK_DIR/guest-services/PORT.sock`, and the guest reaches it at `10.0.2.254:PORT`
+  (the helper joins it on the guest's first connection after the socket appears, and drops it when
+  the socket is gone). `vm-launcher guest-service` runs a command with `BEANJAR_GUEST_SERVICES`
+  naming that directory and `BEANJAR_GUEST_SLIRP_PID` the helper's pid (from `RUN_DIR/usernet.json`,
+  written while the VM runs). The server sees a Unix connection, not an address. The socket
+  directory is the owner's alone (0700), the helper passes on only the lease's `10.0.2.15`, and
+  `http-token.py` logs a request as the guest's `10.0.2.15` only when the peer's credentials name
+  that pid (`SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS), else `unverified`, so the TV suite's
+  `http` check still proves the request came from this VM's guest.
+- **Discovery.** None, as with `nat` in the namespace: SSDP and mDNS are carried only for `lan`.
+- **What differs from the namespace.** No mitmweb (`mode = "direct"`), ICMP refusals come from
+  `10.0.2.2` rather than `10.0.2.254`, the forwarded ports' connections from `10.0.2.2`, and a
+  guest service sees the helper as its peer, not the guest's address. As in the namespace, `10.0.2.3:53` with `real` reaches the
+  host's resolver whatever its address, a loopback one (`127.0.0.53`) included, on port 53 only.
+- **Other hosts.** The helper is POSIX and libslirp; macOS's build and a Windows one (whose
+  `AF_UNIX` is stream only, which is all the helper uses) are still to be done, and so is binding
+  `VM_ADDRESS` where the loopback has `127.0.0.1` only (macOS).
 
 ## WiFi
 

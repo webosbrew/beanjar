@@ -31,10 +31,12 @@ beanjar.runtime.launch with host/core on PYTHONPATH).
                                    (share.take); exit 1 if it is missing or not a regular file
   host/scripts/vm-launcher rm-out [--dir VM-DIR] PATH...   remove files of the VM's out share,
                                    never through a link the guest made there (share.remove)
-  host/scripts/vm-launcher netns-exec [--dir VM-DIR] COMMAND...   run COMMAND in the running VM's
-                                   network namespace (link nat: netns.enter_argv), the guest's
-                                   neighbour there; the guest reaches what it serves at 10.0.2.254
-                                   (netns.DHCP_SERVER), the host never (scripts/regress --tv's server)
+  host/scripts/vm-launcher guest-service [--dir VM-DIR] COMMAND...   run COMMAND as a service for the
+                                   running VM's guest alone, which reaches it at 10.0.2.254, the
+                                   host never (scripts/regress --tv's server): on the user-mode
+                                   network with BEANJAR_GUEST_SERVICES (listen on DIR/PORT.sock)
+                                   and BEANJAR_GUEST_SLIRP_PID (the one peer, usernet.service_env);
+                                   in mode=mitm's namespace inside it (netns.enter_argv)
   host/scripts/vm-launcher logs [--dir VM-DIR]   save the guest's finished logs (check-m1.sh's) to SAVED_LOG_DIR now
   host/scripts/vm-launcher prepare [--dir VM-DIR] [--force]   work out the VM's board data from its
                                    firmware (prepare.py: partition map, new EEPROM chip, local key,
@@ -141,7 +143,7 @@ from ..board import nvm, prepare
 from ..devices import rotation
 from ..firmware import cache, capability, facts, probe, targets
 from ..guestside import compat, share
-from ..network import netns
+from ..network import netns, usernet
 from ..tuner import antenna
 from ..vm import config as vm_config
 from ..vm import identity, keys, library, settings
@@ -601,6 +603,8 @@ def run(words, env=None):
         return netns.off(p.argv, p.env)
     if p.wrap == "netns":
         return netns.run(p.argv, p.env)
+    if p.wrap == "usernet":
+        return usernet.run(p.argv, p.env)
     sys.stdout.flush()
     hostswap.open_fds(p.argv)  # its swap disk's memfd, inherited, if it has one
     os.execvpe(p.argv[0], p.argv, p.env)
@@ -1114,21 +1118,26 @@ def vm(cmd, vm_dir, words, env=None, power_off=None):
     return 0
 
 
-# ------------------------------------------------------------------ netns-exec
-def netns_exec(vm_dir, command):
-    """Run command (argv) in the network namespace of the VM's running QEMU (vm_dir's, else the
-    checkout VM's RUN_DIR/qemu.pid): it replaces this process (netns.enter_argv)."""
+# ------------------------------------------------------------------ guest-service
+def guest_service(vm_dir, command):
+    """Run command (argv) as a service for the guest of the VM's running QEMU (vm_dir's, else the
+    checkout VM's RUN_DIR/qemu.pid) alone, at 10.0.2.254: on the user-mode network with
+    usernet.service_env, in the namespace (netns.enter_argv) otherwise. It replaces this process."""
     if command[:1] == ["--"]:
         command = command[1:]
     if not command:
-        raise Error("netns-exec: no command")
+        raise Error("guest-service: no command")
     if vm_dir:
         run_dir = os.path.join(os.path.abspath(vm_dir), "run")
     else:
         run_dir = os.path.join(TREE.top, os.environ.get("RUN_DIR") or "build")
     pid = base.read_pid(os.path.join(run_dir, "qemu.pid"))
     if not unit.alive(pid) or not unit.comm(pid).startswith("qemu-system"):
-        raise Error(f"netns-exec: the VM of {run_dir} is not running")
+        raise Error(f"guest-service: the VM of {run_dir} is not running")
+    env = usernet.service_env(run_dir)
+    if env is not None:
+        sys.stdout.flush()
+        os.execvpe(command[0], command, dict(os.environ, **env))
     try:
         argv = netns.enter_argv(pid, command)
     except netns.Error as e:
@@ -1215,7 +1224,8 @@ def parser():
     s.add_argument("--dir", help="a VM directory: its run/share")
     s.add_argument("paths", nargs="+")
     s = sub.add_parser(
-        "netns-exec", help="run a command in the running VM's network namespace (link nat)"
+        "guest-service",
+        help="run a command as a service for the running VM's guest alone, at 10.0.2.254 (link nat)",
     )
     s.add_argument("--dir", help="a VM directory: its run/qemu.pid")
     s.add_argument("command", nargs=argparse.REMAINDER, help="the command and its arguments")
@@ -1324,8 +1334,8 @@ def main(argv_=None):
             r = qmp(sock, a.command)
             print(json.dumps(r))
             return 1 if "error" in r else 0
-        if a.cmd == "netns-exec":
-            return netns_exec(a.dir, a.command)
+        if a.cmd == "guest-service":
+            return guest_service(a.dir, a.command)
         if a.cmd in ("put", "logs"):
             if a.dir:
                 vm_dir = os.path.abspath(a.dir)

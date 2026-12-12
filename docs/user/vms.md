@@ -279,8 +279,10 @@ These settings decide a VM's network ([guest networking](../dev/architecture/net
 
 The guest never reaches this host's loopback (`127.0.0.1` and the rest of `127.0.0.0/8`), whatever
 the settings: a service that listens only there (a development server, Docker's API, a local mail
-server) is out of its reach. Every `nat` and `lan` VM needs `unshare`, `ip` and `slirp4netns` and
-unprivileged user namespaces, `mode=direct` too (`sudo apt install slirp4netns`); `link=lan` with
+server) is out of its reach. `link=nat` with `mode=direct` needs nothing of the host's but its
+libslirp (Beanjar's own `beanjar-slirp`, no network namespace). `mode=mitm` and `link=lan` need
+`unshare`, `ip` and `slirp4netns` and unprivileged user namespaces (`sudo apt install
+slirp4netns`); without them a `mitm` VM runs as `direct` and says why. `link=lan` with
 `mode=direct` needs `tc` (iproute2) instead of `slirp4netns`.
 
 Each VM has its own loopback address, `127.0.1.N`, and its services are on the TV's own port
