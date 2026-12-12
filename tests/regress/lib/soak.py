@@ -70,7 +70,7 @@ LIMITS = {
 #   media-helper    video -6.9 / -6.9 (local 0.0 / -6.6), Home 0.0   (shrinking from its peak)
 #   pipe, video-pipe, audio-pipe  0.0 to +0.4 in both runs (16 to 18 MB each)
 # A segment's slope is the growth of a few MB over 7.5 minutes scaled to an hour, so the limits are
-# several times the noise seen; a leak that matters (#416: a front end's memory growing for hours)
+# several times the noise seen; a leak that matters (a front end's memory growing for hours)
 # is tens of MB an hour or more. Without the 240 s pre-roll the first video segment showed QEMU at
 # +2460 MB/h: the guest's first touch of its memory, not a leak.
 MEASURED = "soak8, soak9: rockpi4a-2, k7lp-kisscurl, 40 min each"
