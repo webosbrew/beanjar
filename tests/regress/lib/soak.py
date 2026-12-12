@@ -16,8 +16,8 @@ MB/hour. A role passes when its slope is at most its limit (LIMITS, else DEFAULT
 is reported (its fall as a slope too) but not judged: the page cache moves it with no process
 growing.
 
-The limits below come from measured runs (see LIMITS' comment); they are what clean runs show plus
-margin, not a guess.
+The limits below come from measured runs (the comment above LIMITS has the numbers); they are what
+clean runs show plus margin, not a guess.
 """
 
 import os
@@ -46,11 +46,34 @@ ROLES = {
     "audio-pipe": ("cmd", r"(^|\s)vnc audio-pipe\s"),
 }
 
-# The pass limit of a role's PSS slope, MB/hour. Measured runs (docs: build.md, "Soak"): filled in
-# from them, see MEASURED.
+# The pass limit of a role's PSS slope, MB/hour, from clean runs (MEASURED) plus margin. A role
+# not named has DEFAULT_LIMIT.
 DEFAULT_LIMIT = 30.0
-LIMITS = {}
-MEASURED = ""
+LIMITS = {
+    "qemu": 100.0,  # the guest's own use; 2.3 times the worst clean slope, +43
+    "beanjar-vnc": 150.0,  # 1.8 times the worst clean slope, +84
+    "vhost-user-gpu": 40.0,
+    "viewer": 40.0,
+    "media-helper": 40.0,
+    "pipe": 20.0,
+    "video-pipe": 20.0,
+    "audio-pipe": 20.0,
+}
+# Two 40 minute runs (four 10 minute segments each, the video played 240 s before the first sample,
+# the first 25 % of each segment dropped) on a ROCK Pi 4 (rockpi4a-2, KVM, 1536 MB guest),
+# target k7lp-kisscurl (webOS 6, W21P), runs soak8 and soak9, PSS slopes in MB/hour (run 1 / run 2):
+#   qemu            video -0.7 / +42.8   Home +0.1 / 0.0   (1897 to 1908 MB: a fill of 11 MB at most)
+#   beanjar-vnc     video +84.3 / +1.3   Home +17.8 / 0.0  (67 to 75 MB: 7 MB in the first run's first
+#                   video segment, none in the second; the one slope that is not near 0 in both runs)
+#   vhost-user-gpu  remote video +12.7 / +1.0, local video 0.0 / 0.0, Home 0.0
+#   viewer (headless)  local video +1.9 / +12.1, Home 0.0   (43 to 44 MB)
+#   media-helper    video -6.9 / -6.9 (local 0.0 / -6.6), Home 0.0   (shrinking from its peak)
+#   pipe, video-pipe, audio-pipe  0.0 to +0.4 in both runs (16 to 18 MB each)
+# A segment's slope is the growth of a few MB over 7.5 minutes scaled to an hour, so the limits are
+# several times the noise seen; a leak that matters (#416: a front end's memory growing for hours)
+# is tens of MB an hour or more. Without the 240 s pre-roll the first video segment showed QEMU at
+# +2460 MB/h: the guest's first touch of its memory, not a leak.
+MEASURED = "soak8, soak9: rockpi4a-2, k7lp-kisscurl, 40 min each"
 
 
 def read_pss_kb(pid, proc="/proc"):

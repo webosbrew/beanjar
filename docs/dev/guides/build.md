@@ -332,6 +332,22 @@ What the code does not say:
 - Each target's screenshots are in its result directory's `apps/`, and `gallery.html` in the run
   directory shows them all; `summary.json` has every check under `tv`.
 
+### Memory soak
+
+`scripts/regress --tv --tv-steps soak [--soak-minutes M]` (graphics, not in the default suite) measures
+whether a host's memory grows under a front end, which nothing else sees until a host runs out. It
+plays the test app's H.264 clip in a loop for 240 s unsampled, then runs four segments of M/4
+minutes (M is 30 by default): the remote front end (beanjar-vnc with the three pipes a web viewer
+holds) with the looping video and then idle at Home, and the same with the local headless viewer. Every 10 s
+`tests/regress/soak/run-soak.py` samples the host's MemAvailable and the PSS of QEMU, vhost-user-gpu, the
+media helper, beanjar-vnc, the viewer and the pipe processes. The first quarter of a segment is the warm-up; the
+least-squares slope of each process's PSS after it is printed in MB/hour against its limit, and a FAIL names the
+process that grows and its slope. MemAvailable is printed, not judged (the page cache moves it). The step takes
+M plus about 10 minutes and the board for that time: set the host's reason first. The sampling and the
+judgement are `tests/regress/lib/soak.py`, whose comment has the limits and the runs they come from
+(`tests/unit/regress/test_soak.py` runs them on recorded samples). Keep segments at several minutes or more: the
+slope of a short one is noise.
+
 ## Incremental builds
 
 - Compiled code: Meson/Ninja as usual. Layers, `build/ssh/bin` and the test programs are
