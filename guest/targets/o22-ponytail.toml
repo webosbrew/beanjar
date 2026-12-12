@@ -3,9 +3,14 @@ lg_scaler = true
 v4l2_capture = true
 de_histogram = true
 
-# What scripts/regress --tv has seen this target do on the Raspberry Pi (KVM): a sound bar over CEC (up in 2.3 to 2.6 s; eARC came up in 3.3 s once and did not come up within 30 s in one of three runs, so it is not claimed), and ES 3.0 on the Pi's V3D under the TV's 3.2, and the ATSC tuner; not the microphone (its Hey LG check fails) nor the DVB tuner.
+# What scripts/regress --tv has seen this target do on the Raspberry Pi (KVM): a sound bar over CEC
+# (ARC) and over eARC, each held past arccontroller's settling window (10 of 10 runs on the Pi 4),
+# the wake word through this release's older TAS hook (tests 2 and 1; 10 of 10), ES 3.0 on the Pi's
+# V3D under the TV's 3.2, and the ATSC tuner; not the DVB tuner.
 [capabilities]
 soundbar.cec = "works"
+soundbar.earc = "works"
+mic = "works"
 gles = { state = "works", version = "3.2" }
 media.ndl1 = { state = "unsupported", evidence = "rootfs.pak:/usr/lib/libNDL_directmedia.so.1.0.0 exports no NDL_DirectVideoOpen, NDL_DirectVideoSetCallback, NDL_DirectVideoPlayWithCallback, NDL_DirectVideoClose, NDL_DirectAudioOpen, NDL_DirectAudioClose" }
 media.esplayer = { state = "unsupported", evidence = "no usr/lib/libndl-directmedia2.so.1 or lib/libndl-directmedia2.so.1 in rootfs.pak, bsppart.pak, fonts-global.pak, intmicom.pak, kernel.pak, license.pak, lxboot.pak, otncabi-global.pak, otycabi-global.pak, tzfw.pak" }
