@@ -43,14 +43,14 @@ def recv_all(s):
 class Server:
     """A server on a unix path or a tcp port; handler(conn) runs in a thread per connection."""
 
-    def __init__(self, handler, path=None):
+    def __init__(self, handler, path=None, port=0):
         if path:
             self.sock = socket.socket(socket.AF_UNIX)
             self.sock.bind(path)
         else:
             self.sock = socket.socket()
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            self.sock.bind(("127.0.0.1", 0))
+            self.sock.bind(("127.0.0.1", port))
             self.port = self.sock.getsockname()[1]
         self.sock.listen(128)
         self.handler = handler
@@ -118,8 +118,8 @@ class Harness:
         for s in self.servers:
             s.close()
 
-    def server(self, handler, path=None):
-        s = Server(handler, path)
+    def server(self, handler, path=None, port=0):
+        s = Server(handler, path, port)
         self.servers.append(s)
         return s
 
@@ -422,3 +422,112 @@ def test_sigterm(h):
         assert recv_all(open_conn) == b"", "open connections are closed"
     with pytest.raises(ConnectionRefusedError):
         socket.create_connection(("127.0.0.1", port), 5)
+
+
+def stop(p):
+    """SIGTERM, then what the relay said on stderr."""
+    p.terminate()
+    assert p.wait(10) == 0
+    return p.stderr.read().decode()
+
+
+def test_target_that_goes_away_resets_the_connection_and_closes_the_listener(h):
+    """The service behind a tcp port stops: the connection that finds it gone is reset (not
+    closed as if it had been served), the listener closes so later clients are refused, and
+    it opens again once the service is back."""
+    target = h.server(echo)
+    port = free_port()
+    p, _ = h.relay(f"tcp:127.0.0.1:{port}=tcp:127.0.0.1:{target.port}")
+    assert h.roundtrip(lambda: socket.create_connection(("127.0.0.1", port), 5)) == b"hello relay\n"
+    target.close()
+    with socket.create_connection(("127.0.0.1", port), 5) as s:
+        s.settimeout(5)
+        with pytest.raises(ConnectionResetError):
+            s.recv(10)  # an orderly close (b"") is not what a refused service looks like
+    wait_listening(port, False)
+    back = socket.socket()
+    back.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    back.bind(("127.0.0.1", target.port))
+    back.listen(5)
+    try:
+        wait_listening(port, True)
+    finally:
+        back.close()
+    assert p.poll() is None
+    assert f"connect tcp:127.0.0.1:{target.port}: Connection refused" in stop(p)
+
+
+def test_target_that_never_answers_keeps_the_listener_closed_until_it_does(h):
+    """A target whose accept queue is full does not answer a connect (the SYN is dropped): the
+    listener stays closed and the relay stays up, and it opens once the target takes
+    connections again. (The relay's own abandoning of a probe after two seconds cannot be told
+    from the kernel's SYN retransmission on loopback; this runs that path, it does not pin it.)"""
+    wedged = socket.socket()
+    wedged.bind(("127.0.0.1", 0))
+    wedged.listen(0)
+    port = wedged.getsockname()[1]
+    first = socket.create_connection(("127.0.0.1", port), 5)  # fills the queue
+    path = os.path.join(h.dir, "gate.sock")
+    p, _ = h.relay(f"unix:{path}=tcp:127.0.0.1:{port}")
+    try:
+        time.sleep(2.5)  # past the two seconds after which a probe is made again
+        assert not os.path.exists(path), "closed while the target answers nothing"
+        assert p.poll() is None
+        first.close()
+        accepted, _ = wedged.accept()
+        accepted.close()  # the queue is empty now
+        end = time.monotonic() + 10
+        while not os.path.exists(path):
+            assert time.monotonic() < end, "the listener never opened"
+            time.sleep(0.05)
+    finally:
+        wedged.close()
+    stop(p)
+
+
+def test_listener_that_cannot_be_bound_when_it_opens_is_retried(h):
+    """The port is taken by someone else when the service appears: the relay reports it, stays
+    up, keeps trying, and serves once the port is free."""
+    path = os.path.join(h.dir, "svc.sock")
+    port = free_port()
+    p, _ = h.relay(f"tcp:127.0.0.1:{port}=unix:{path}")
+    squatter = socket.socket()
+    squatter.bind(("127.0.0.1", port))
+    squatter.listen(1)
+    h.server(echo, path)  # the service is there; the port is not free
+    try:
+        time.sleep(1.5)  # about six probes
+        assert p.poll() is None
+    finally:
+        squatter.close()
+    wait_listening(port, True)
+    assert h.roundtrip(lambda: socket.create_connection(("127.0.0.1", port), 5)) == b"hello relay\n"
+    said = stop(p).count(f"cannot listen on tcp:127.0.0.1:{port}: Address already in use")
+    assert 2 <= said <= 12, f"tried {said} times in 1.5 s: more than once, at the probe interval"
+
+
+def test_unix_listener_path_taken_by_a_file_is_retried_and_the_file_is_left_alone(h):
+    port = free_port()
+    path = os.path.join(h.dir, "gate.sock")
+    p, _ = h.relay(f"unix:{path}=tcp:127.0.0.1:{port}")
+    open(path, "w").write("not a socket")
+    h.server(echo, port=port)  # the service appears; the path is not free
+    time.sleep(1.0)
+    assert p.poll() is None
+    assert open(path).read() == "not a socket", "only a socket is replaced"
+    os.unlink(path)
+    end = time.monotonic() + 10
+    while True:
+        try:
+            s = socket.socket(socket.AF_UNIX)
+            s.connect(path)
+            break
+        except OSError:
+            s.close()
+            assert time.monotonic() < end, "never rebound"
+            time.sleep(0.05)
+    with s:
+        s.sendall(b"x")
+        s.shutdown(socket.SHUT_WR)
+        assert recv_all(s) == b"x"
+    assert f"cannot listen on unix:{path}: Address already in use" in stop(p)
