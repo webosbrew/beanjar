@@ -28,6 +28,11 @@ HEADLESS = (
 def main():
     args = sys.argv[1:]
     if any(a in HEADLESS for a in args):
+        if "--vm" in args:
+            sys.exit(
+                "beanjar-viewer: the headless viewer opens only a VM on this machine; "
+                "run it on the VM's host, or drop the headless options for --vm HOST/NAME"
+            )
         exe = os.path.join(HERE, "viewer-headless")
         os.execv(exe, [exe] + args)
     sys.dont_write_bytecode = True  # the published tree stays as published

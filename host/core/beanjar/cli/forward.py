@@ -397,12 +397,31 @@ def remote_viewer_pid(host, name):
     return pid if pid and proc_alive(pid, f"--vm {host}/{name}") else None
 
 
+# the options that make beanjar-viewer run viewer-headless (host/ui/bin/beanjar-viewer), which has
+# no --vm: the remote VM's pipes are set up by the GTK viewer's Python
+HEADLESS_OPTIONS = (
+    "--headless",
+    "--replay",
+    "--screenshot",
+    "--screenshot-every",
+    "--osd-alpha",
+    "--no-osd",
+    "--capture-sink",
+)
+
+
 def remote_viewer_open(a, host, name):
     """viewer open HOST/NAME: the viewer on this machine, for a VM that runs on host
     (docs/dev/architecture/viewer.md, "A VM on another host"): its picture, sound and input through
     that host's pipes over the shared ssh connection; it starts the host's beanjar-vnc if needed."""
     from .. import paths
 
+    if any(w in a.args for w in HEADLESS_OPTIONS):
+        raise Error(
+            f"the headless viewer opens only a VM on this machine, not {host}/{name}: "
+            f"run `beanjar viewer open --headless ... {name}` on {host}, "
+            "or drop the headless options for the window"
+        )
     pid = remote_viewer_pid(host, name)
     if pid:
         raise Error(f"a viewer is already open for {host}/{name} (pid {pid})")

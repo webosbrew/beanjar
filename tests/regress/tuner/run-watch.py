@@ -208,6 +208,7 @@ def main():
         watch.open()
         time.sleep(5)  # past the first sequence header and the host's first pictures
         numbers, seen, heard, span, shots, places = measure(a.name, watch, a.seconds)
+        watch.check()
         relaunched = False
         # Home may come over Live TV once after a boot, even after the watch started: bring Live
         # TV back to the front and watch again, once
@@ -215,12 +216,16 @@ def main():
             relaunched = True
             time.sleep(10)
             numbers, seen, heard, span, shots, places = measure(a.name, watch, a.seconds)
+            watch.check()
         if a.shot and shots:
             last = shots[-1][1]
             if last.endswith(".ppm"):
                 mediawatch.ppm_to_png(last, a.shot)
             else:
                 shutil.copyfile(last, a.shot)
+    except mediawatch.ViewerExited as e:
+        print(f"FAIL: {e}")
+        return 1
     finally:
         watch.close()
     picture, fails = mediawatch.judge_picture(seen, codes, a.channel, places)

@@ -115,6 +115,10 @@ def codes_of(values):
 # ---- the viewer ----
 
 
+class ViewerExited(RuntimeError):
+    """The viewer process ended: what it recorded is not a watch."""
+
+
 class Watch:
     """A headless viewer on the VM for the check, recording into a folder of its own."""
 
@@ -128,6 +132,8 @@ class Watch:
         self.polls = []  # (time, frames in the WAV)
         self.refused = None  # why the viewer hears nothing, or None
         self.opened = False
+        self.pid = None
+        self.exited = False  # the viewer process ended while it was being read
         self._stop = threading.Event()
         self._thread = None
 
@@ -135,7 +141,7 @@ class Watch:
         """Opens the viewer; False (and refused says why) when it cannot have the media."""
         before = log(self.name, "run/media/media-sessions.log").count(REFUSED)
         r = beanjar(
-            "viewer", "open", self.name, "--headless", "--no-audio", "--media-silent",
+            "viewer", "open", self.name, "--json", "--headless", "--no-audio", "--media-silent",
             "--tv-volume", "follow", "--size", CAPTURE_SIZE, "--media-wav", self.wav,
             "--screenshot", self.capture, "--screenshot-every", str(CAPTURE_MS),
         )  # fmt: skip
@@ -143,17 +149,50 @@ class Watch:
             self.refused = f"viewer open: {(r.stderr or r.stdout).strip()[-300:]}"
             return False
         self.opened = True
+        try:
+            self.pid = int(json.loads(r.stdout)["viewer"])
+        except (ValueError, KeyError, TypeError):
+            self.pid = None
         self._thread = threading.Thread(target=self._poll, daemon=True)
         self._thread.start()
         time.sleep(3)  # connected, the session replayed
+        if not self.alive():
+            self.close()
+            raise ViewerExited(
+                "the viewer exited right after it started (its usage or error is in the VM's "
+                "run/viewer log)"
+            )
         if log(self.name, "run/media/media-sessions.log").count(REFUSED) > before:
             self.refused = "another viewer holds the media (the media helper refused ours)"
             self.close()
             return False
         return True
 
+    def check(self):
+        """Raises ViewerExited when the viewer ended since open()."""
+        if self.exited or not self.alive():
+            raise ViewerExited("the viewer exited while it was being read")
+
+    def alive(self):
+        """False once the viewer process has ended (it opened, so a missing one is a failure)."""
+        if not self.pid:
+            return True
+        try:
+            os.kill(self.pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            return True
+        try:
+            with open(f"/proc/{self.pid}/stat") as f:
+                return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+        except OSError:
+            return True
+
     def _poll(self):
         while not self._stop.is_set():
+            if not self.alive():
+                self.exited = True
             try:
                 size = os.stat(self.wav).st_size
             except OSError:

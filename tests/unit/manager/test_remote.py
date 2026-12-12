@@ -527,6 +527,14 @@ class CommandsTest(Base):
         self.assertFalse(json.loads(out)["closed"])
         self.assertFalse([c for c in self.fake.calls if "viewer" in c[1] or "vnc" in c[1]])
 
+    def test_viewer_headless_refused(self):
+        """The headless viewer takes no --vm: viewer open --headless HOST/NAME says so."""
+        self.add(pi={"vms": ["tv"]})
+        rc, _out, err = self.beanjar("viewer", "open", "pi/tv", "--headless")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("headless viewer opens only a VM on this machine", err)
+        self.assertIn("on pi", err)
+
     def test_info(self):
         self.add(pi={"vms": ["tv"]})
         data = {"name": "tv", "state": "Off", "dir": "/pi/vms/tv", "gpu": {"enabled": False}}

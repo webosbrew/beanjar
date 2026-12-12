@@ -140,3 +140,26 @@ class Sound(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ViewerProcess(unittest.TestCase):
+    def watch(self, pid):
+        w = mw.Watch("vm")
+        self.addCleanup(w.cleanup)
+        w.pid = pid
+        return w
+
+    def test_alive_and_gone(self):
+        self.assertTrue(self.watch(os.getpid()).alive())
+        import subprocess
+
+        p = subprocess.Popen(["true"])
+        p.wait()
+        self.assertFalse(self.watch(p.pid).alive())
+
+    def test_check_names_an_exit(self):
+        w = self.watch(os.getpid())
+        w.check()
+        w.exited = True
+        with self.assertRaises(mw.ViewerExited):
+            w.check()
