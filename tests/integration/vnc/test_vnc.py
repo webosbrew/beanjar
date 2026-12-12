@@ -21,6 +21,9 @@ CHECKS = {
     "check-vnc-idle": ("check-idle.py", [], 90),
     # the picture's rate from a steady GL source (fake-qemu --dmabuf): skipped without a render node
     "check-vnc-rate": ("check-rate.py", ["--seconds", "4"], 60),
+    # --frames gbm end to end (frames.c, main.c's and video.c's GBM paths) against --frames
+    # memory: skipped without a render node; about 70 s on a Pi 4
+    "check-vnc-gbm": ("check-gbm.py", [], 240),
     # Display1.Screenshot thumbnails, cached while nothing changes, and the headless fallback
     "check-vnc-thumbnail": ("check-thumbnail.py", ["viewer_headless"], 90),
     # the guest's capture answered while idle (fake-qemu --dmabuf): skipped without a render node
