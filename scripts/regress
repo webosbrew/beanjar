@@ -104,7 +104,8 @@ mitmweb, slirp4netns or viewer runs on the VM host):
              stuck on a lost GPU fence, with every launch failing behind it), the steps that need apps do
              not run, and the fence state is kept before the VM stops: fence.txt (the guest's polls, sync_file
              states, build/tests/regress/fence/fenceprobe) and, where the GPU is a vhost-user-gpu process,
-             fence-host.txt (its poll set, eventfds, sync_files) in the target's directory
+             fence-host.txt (its poll set, eventfds, sync_files), and first fence-vring.txt (the GPU's virtqueue
+             indices in guest RAM, tests/regress/fence/host-vring.py) in the target's directory
   tv-ready   tests/regress/guest.sh tv-ready: tvservice's tv-ready in bootd's log (/var/log/bootd.log)
              within TV_READY_WAIT s, as headless's ready requires; SKIP, saying why, on the same
              evidence as ready's (no TV service: N21D webOS 24; a tunerless legacy-broadcast's
@@ -4267,7 +4268,9 @@ def wam_check(h, a, r, out, target, boot):
             h.inst.run_dir,
             out,
         )
-    say(f"{target}: fence state kept: {', '.join(kept) or 'nothing'} (fence.txt, fence-host.txt)")
+    say(
+        f"{target}: fence state kept: {', '.join(kept) or 'nothing'} (fence-vring.txt, fence.txt, fence-host.txt)"
+    )
     return False
 
 

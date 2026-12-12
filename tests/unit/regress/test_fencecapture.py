@@ -80,6 +80,8 @@ class CaptureTest(unittest.TestCase):
 
         def host(cmd):
             calls.append(("host", cmd))
+            if "host-vring.py" in cmd:
+                return 0, "kept\n"
             return 0, backend + "\n" if "pgrep" in cmd else ""
 
         kept = fencecapture.capture(guest, host, "build/instances/x", "build/regress/r/t")
@@ -87,9 +89,11 @@ class CaptureTest(unittest.TestCase):
 
     def test_both_halves(self):
         kept, calls = self.run_capture()
-        self.assertEqual(kept, ["guest", "host"])
-        self.assertEqual(calls[0][0], "host")
-        self.assertIn("vm-launcher put tests/regress/fence build/tests/regress/fence", calls[0][1])
+        self.assertEqual(kept, ["vring", "guest", "host"])
+        # the virtqueues before anything in the guest submits GPU work
+        self.assertIn("host-vring.py build/instances/x", calls[0][1])
+        self.assertIn("build/regress/r/t/fence-vring.txt", calls[0][1])
+        self.assertIn("vm-launcher put tests/regress/fence build/tests/regress/fence", calls[1][1])
         self.assertIn(("guest", "fence"), calls)
         self.assertIn("build/regress/r/t/fence-host.txt", calls[-1][1])
         self.assertIn("host-backend.py", calls[-1][1])
@@ -97,11 +101,11 @@ class CaptureTest(unittest.TestCase):
     def test_no_backend_elsewhere(self):
         """Where the VM's GPU is not a vhost-user-gpu process, only the guest's half is kept."""
         kept, _ = self.run_capture(backend="no vhost-user-gpu backend under QEMU 5")
-        self.assertEqual(kept, ["guest"])
+        self.assertEqual(kept, ["vring", "guest"])
 
     def test_wedged_guest_keeps_the_host_half(self):
         kept, calls = self.run_capture(guest_rc=124)
-        self.assertEqual(kept, ["host"])
+        self.assertEqual(kept, ["vring", "host"])
         self.assertIn(("guest", "fence"), calls)
 
     def test_backend_found_through_qemu(self):

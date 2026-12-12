@@ -57,13 +57,26 @@ def backend_command(run_dir, out):
     )
 
 
+def vring_command(run_dir, out):
+    """The shell command on the VM host that writes out/fence-vring.txt: the GPU's virtqueue indices
+    in the guest's RAM, read through QEMU's QMP (host-vring.py)."""
+    return (
+        f"python3 tests/regress/fence/host-vring.py {run_dir} > {out}/fence-vring.txt 2>&1 "
+        f"&& echo kept"
+    )
+
+
 def capture(guest, host, run_dir, out):
-    """Keep the fence state in out (the target's directory on the VM host): out/fence.txt, the
-    guest's (the fence step's own output), and out/fence-host.txt, the backend's. guest(step) runs a
+    """Keep the fence state in out (the target's directory on the VM host): out/fence-vring.txt, the
+    GPU's virtqueues (first: the guest's fenceprobe submits work that moves them), out/fence.txt,
+    the guest's (the fence step's own output), and out/fence-host.txt, the backend's. guest(step) runs a
     guest.sh step and returns its status (124: timed out), host(command) a shell command on the VM host and returns
     (status, output). Each part is tried whatever the other did; the parts that produced something,
     by name."""
     kept = []
+    rc, text = host(vring_command(run_dir, out))
+    if rc == 0 and text.strip() == "kept":
+        kept.append("vring")
     host(f"host/scripts/vm-launcher put {' '.join(PUT)} >/dev/null 2>&1; true")
     if (
         guest("fence") != 124
