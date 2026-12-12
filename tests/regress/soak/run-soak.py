@@ -44,6 +44,7 @@ import soak  # noqa: E402
 BEANJAR = os.environ.get("BEANJAR", "beanjar")
 APP = "com.example.tvsuite"
 CASE = "file.h264"
+PREROLL = 240  # s of video before the first sample
 AM = "luna://com.webos.service.applicationmanager/"
 # noVNC's encodings without Open H.264 (the web viewer's, as tests/lib/rfbclient has them)
 ENCODINGS = rfbclient.NOVNC
@@ -267,6 +268,13 @@ def main():
         for kind, cls in (("remote", Remote), ("local", Local)):
             front = cls(a.name)
             front.open()
+            if kind == "remote":
+                # the guest's first video touches memory it has not touched since boot: play before
+                # the first sample, so that the first segment is not a fill
+                print(f"pre-roll: {PREROLL} s of the looping video, not sampled", flush=True)
+                play(a.name, seg_s + PREROLL)
+                hold(front, PREROLL, lambda: bool(stopped))
+                close_app(a.name)
             for what in ("video", "home"):
                 seg = f"{kind}-{what}"
                 if what == "video":
