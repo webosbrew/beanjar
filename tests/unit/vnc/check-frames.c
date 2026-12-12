@@ -173,8 +173,8 @@ static void geometry(void)
 {
     /* 100 x 50: neither a multiple of 16; the buffer has 64 rows, the view 50 */
     int before = open_fds();
-    struct frames *p = frames_new(100, 50, 3);
-    CHECK(p != NULL, "frames_new(100, 50, 3)");
+    struct frames *p = frames_new(100, 50, 3, NULL);
+    CHECK(p != NULL, "frames_new(100, 50, 3, NULL)");
     if (!p)
         return;
     CHECK(!strncmp(frames_node(p), "/dev/dri/renderD", 16), "node %s", frames_node(p));
@@ -231,8 +231,8 @@ static void geometry(void)
     CHECK(open_fds() == before, "descriptors: %d before, %d after the pool", before, open_fds());
 
     /* a height of a multiple of 16: the view is the allocation itself */
-    p = frames_new(64, 32, 1);
-    CHECK(p != NULL, "frames_new(64, 32, 1)");
+    p = frames_new(64, 32, 1, NULL);
+    CHECK(p != NULL, "frames_new(64, 32, 1, NULL)");
     if (p) {
         struct frame *g = frames_acquire(p);
         CHECK(g && g->view == g->bo && gbm_bo_get_height(g->bo) == 32,
@@ -245,7 +245,7 @@ static void geometry(void)
 
 static void drawing(void)
 {
-    struct frames *p = frames_new(100, 50, 2);
+    struct frames *p = frames_new(100, 50, 2, NULL);
     CHECK(p != NULL, "frames_new for drawing");
     if (!p)
         return;
@@ -283,7 +283,7 @@ static void drawing(void)
 
 static void tiles(void)
 {
-    struct frames *p = frames_new(100, 50, 2);
+    struct frames *p = frames_new(100, 50, 2, NULL);
     CHECK(p != NULL, "frames_new for the comparison");
     if (!p)
         return;
@@ -343,8 +343,8 @@ static void tiles(void)
     frames_free(p);
 
     /* a picture of exactly one tile, and one just over it: 1 x 1 and 2 x 2 tiles */
-    p = frames_new(16, 16, 2);
-    CHECK(p != NULL, "frames_new(16, 16)");
+    p = frames_new(16, 16, 2, NULL);
+    CHECK(p != NULL, "frames_new(16, 16, NULL)");
     if (p) {
         a = frames_acquire(p);
         b = frames_acquire(p);
@@ -357,8 +357,8 @@ static void tiles(void)
         vnc_frame_unref(&b->v);
         frames_free(p);
     }
-    p = frames_new(17, 17, 2);
-    CHECK(p != NULL, "frames_new(17, 17)");
+    p = frames_new(17, 17, 2, NULL);
+    CHECK(p != NULL, "frames_new(17, 17, NULL)");
     if (p) {
         a = frames_acquire(p);
         b = frames_acquire(p);
@@ -380,9 +380,9 @@ static void leaks(void)
 {
     int fds = 0, maps = 0;
     for (int round = 0; round < 3; round++) {
-        struct frames *p = frames_new(128, 72, 4);
+        struct frames *p = frames_new(128, 72, 4, NULL);
         if (!p) {
-            CHECK(0, "frames_new(128, 72, 4) in round %d", round);
+            CHECK(0, "frames_new(128, 72, 4, NULL) in round %d", round);
             return;
         }
         struct frame *a = frames_acquire(p), *b = frames_acquire(p);
@@ -408,9 +408,9 @@ static void leaks(void)
 /* A size no buffer object can have: no pool, and nothing left open. */
 static void refusal(void)
 {
-    frames_free(frames_new(65535, 65535, 2)); /* the first may start the driver's own */
+    frames_free(frames_new(65535, 65535, 2, NULL)); /* the first may start the driver's own */
     int fds = open_fds(), maps = mappings();
-    struct frames *p = frames_new(65535, 65535, 2);
+    struct frames *p = frames_new(65535, 65535, 2, NULL);
     CHECK(p == NULL, "a pool of 65535 x 65535 buffers");
     if (p)
         frames_free(p);
@@ -423,7 +423,7 @@ int main(void)
     const char *why;
     if (egl(&why))
         return skip(why);
-    struct frames *p = frames_new(64, 64, 1);
+    struct frames *p = frames_new(64, 64, 1, NULL);
     if (!p)
         return skip("no GBM buffers on any render node");
     frames_free(p);

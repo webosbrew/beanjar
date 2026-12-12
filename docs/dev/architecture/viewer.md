@@ -79,6 +79,18 @@ GTK 4.18, PyGObject 3.50 and libadwaita 1.7 on Debian 13 (the PC and the Pi); th
   its cache texture as before. Keeping this copy means QEMU can reuse its buffer as soon as the reply is
   sent, whatever GTK does with its own frame. On 4.14+ the OSD could be handed to GTK as a
   `GdkDmabufTexture` and offloaded, but the OSD is composited over video, so there is no gain yet.
+  NVIDIA's EGL imports a linear dma-buf only as an external texture (`GL_INVALID_OPERATION` when
+  bound to `GL_TEXTURE_2D`; QEMU's own on NVIDIA are block-linear and bind as 2D): the core then
+  binds it to a `samplerExternalOES` texture of its own and copies from that.
+- **Another GPU's scanout.** QEMU renders on one render node, the launch's (`RENDERNODE`, else the
+  boot GPU's), which it writes to `vm-info.toml` as `render_node`. A front end whose GL is on
+  another GPU (the window on the display GPU, `viewer-headless` on EGL's default) cannot import a
+  tiled buffer from it (measured on the PC: QEMU on the UHD 770, the viewer on the RTX 4070 Ti,
+  `EGL import error 0x300c, format XB24, modifier 0x100000000000002`). The core no longer exits
+  there: it logs a warning once and from then on reads each scanout back through memory
+  (`core/readback.c`) with an EGL context of its own on `render_node`'s EGL device, else the first
+  EGL device that imports it, and uploads the rows as a 2D scanout. A copy each frame, so
+  beanjar-vnc avoids it by making its GL on `render_node` in the first place ([vnc](vnc.md#gl)).
 - **The GL context from D-Bus callbacks.** `ScanoutDMABUF`, `UpdateDMABUF`, `ScanoutMap`,
   `UpdateMap`, `Scanout` and `Update` arrive outside GTK's render. Before any GL call the core
   calls a make-current callback, and Python implements it as `GLArea.make_current()`. This keeps

@@ -68,6 +68,11 @@ int wv_tv_volume(struct wv *v, int mode);
 /* Whether the sink has listeners: without, the clock skips the guest's conversion, the mix and
  * the call (the media mix is still consumed). Any thread; starts as 0. */
 void wv_audio_wanted(struct wv *v, int wanted);
+/* The render node QEMU renders the VM's picture on (its launch's vm-info.toml, render_node,
+ * beside the bus socket of a unix:path= address), malloc'd; NULL: not known. A front end that
+ * makes its own GL context makes it there, so the scanouts import without a copy; any other
+ * front end's core reads a scanout it cannot import back through memory on that GPU. */
+char *wv_render_node(const char *address);
 /* With the GL context current: GL objects, the display connection (dies on failure, as QEMU's
  * listener must be registered to show anything), the cursor, video and media sources, audio. */
 void wv_start(struct wv *v);

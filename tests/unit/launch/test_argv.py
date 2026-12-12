@@ -1368,6 +1368,21 @@ class ArgvTest(unittest.TestCase):
             with self.subTest(env=env), self.assertRaisesRegex(qemu.Error, message):
                 self.qemu_plan("tcg", **env)
 
+    def test_render_node_for_front_ends(self):
+        """The dbus display's render node is the plan's render_node (vm-info.toml's, where the
+        front ends import QEMU's dma-bufs); none without a dbus display or on surfaceless."""
+        node = "/dev/dri/renderD129"
+        for accel, env, want in (
+            ("tcg", dict(DISPLAY_BACKEND="dbus", RENDERNODE=node), node),
+            ("kvm", dict(DISPLAY_BACKEND="dbus", RENDERNODE=node), node),
+            ("tcg", dict(DISPLAY_BACKEND="dbus", RENDERNODE="surfaceless"), None),
+            ("tcg", dict(DISPLAY_BACKEND="egl-headless", RENDERNODE=node), None),
+            ("tcg", dict(DISPLAY_BACKEND="none"), None),
+        ):
+            with self.subTest(accel=accel, **env):
+                argv, _ = self.qemu_plan(accel, **env)
+                self.assertEqual(self.plans[id(argv)].render_node, want)
+
     def test_vendored_qemu_preferred(self):
         """The vendored QEMU for every accel and display while it is there, else the system's from
         PATH; QEMU= always wins, and surfaceless notes only a QEMU that is not the vendored one."""

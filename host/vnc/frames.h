@@ -20,9 +20,10 @@ struct frame {
 };
 struct frames;
 /* A pool of count buffers of width x height on the first render node whose buffers the current
- * EGL context renders into; NULL with the reason printed when there is none (no GBM, no dma-buf
- * import, an incomplete framebuffer). The GL context must be current. */
-struct frames *frames_new(int width, int height, int count);
+ * EGL context renders into, node (the context's own, NULL: not known) tried before the others;
+ * NULL with the reason printed when there is none (no GBM, no dma-buf import, an incomplete
+ * framebuffer). The GL context must be current. */
+struct frames *frames_new(int width, int height, int count, const char *node);
 /* A buffer nobody holds (one reference, the caller's), or NULL: all are in use. Main thread. */
 struct frame *frames_acquire(struct frames *p);
 /* The render node it runs on, for the log. */

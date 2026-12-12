@@ -1258,7 +1258,9 @@ static gboolean aml_ready(gint fd, GIOCondition condition, gpointer data)
  * Windows GPU for a sixth of the CPU (docs/dev/architecture/vnc.md, "GL"); so it is set there,
  * unless GALLIUM_DRIVER or LIBGL_ALWAYS_SOFTWARE is set already. adapter (NULL: none given): d3d12
  * on the GPU whose name contains it (MESA_D3D12_DEFAULT_ADAPTER_NAME), whatever the environment
- * says; without one, d3d12's default adapter (QEMU's too). "software": llvmpipe, anywhere. */
+ * says; without one, d3d12's default adapter (QEMU's too). "software": llvmpipe, anywhere (egl
+ * takes Mesa's software EGL device, which these variables alone do not choose beside NVIDIA's
+ * EGL). */
 static void gl_driver(const char *adapter)
 {
     int wsl = !access("/dev/dxg", F_OK);
@@ -1288,16 +1290,76 @@ static void gl_driver(const char *adapter)
             adapter ? "adapter " : "the default adapter", adapter ? adapter : "");
 }
 
-/* A GLES 2 context on Mesa's surfaceless platform: a render node, no window system. */
-static void egl(void)
+/* The EGL device that is Mesa's software renderer (EGL_MESA_device_software), for
+ * --gl-adapter software: GALLIUM_DRIVER and LIBGL_ALWAYS_SOFTWARE reach Mesa only, and glvnd
+ * hands the surfaceless platform to the first vendor that takes it, NVIDIA's where it is
+ * installed. EGL_NO_DEVICE_EXT: none. */
+#ifndef EGL_DRM_RENDER_NODE_FILE_EXT
+#define EGL_DRM_RENDER_NODE_FILE_EXT 0x3377
+#endif
+/* node NULL: the EGL device that is Mesa's software renderer; else the one of that render node */
+static EGLDeviceEXT egl_device(const char *node)
+{
+    PFNEGLQUERYDEVICESEXTPROC query_devices =
+        (PFNEGLQUERYDEVICESEXTPROC)eglGetProcAddress("eglQueryDevicesEXT");
+    PFNEGLQUERYDEVICESTRINGEXTPROC device_string =
+        (PFNEGLQUERYDEVICESTRINGEXTPROC)eglGetProcAddress("eglQueryDeviceStringEXT");
+    EGLDeviceEXT devices[16];
+    EGLint n = 0;
+    struct stat want, st; /* the same device file: the same device number */
+    if (!query_devices || !device_string || !query_devices(16, devices, &n) ||
+        (node && stat(node, &want)))
+        return EGL_NO_DEVICE_EXT;
+    for (EGLint i = 0; i < n; i++) {
+        const char *ext = device_string(devices[i], EGL_EXTENSIONS);
+        if (!node && ext && strstr(ext, "EGL_MESA_device_software"))
+            return devices[i];
+        if (!node || !ext || !strstr(ext, "EGL_EXT_device_drm_render_node"))
+            continue;
+        const char *file = device_string(devices[i], EGL_DRM_RENDER_NODE_FILE_EXT);
+        if (file && !stat(file, &st) && st.st_rdev == want.st_rdev)
+            return devices[i];
+    }
+    return EGL_NO_DEVICE_EXT;
+}
+
+/* A GLES 2 context without a window system: with software on Mesa's software EGL device
+ * (llvmpipe); else on the EGL device of node, the render node QEMU renders on (wv_render_node),
+ * so its scanouts import without a copy; else (none known, or no EGL device of it) on Mesa's
+ * surfaceless platform, whichever GPU that is. */
+static void egl(int software, const char *node)
 {
     PFNEGLGETPLATFORMDISPLAYEXTPROC platform_display =
         (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
-    EGLDisplay display = platform_display ? platform_display(EGL_PLATFORM_SURFACELESS_MESA,
-                                                             EGL_DEFAULT_DISPLAY, NULL)
-                                          : EGL_NO_DISPLAY;
-    if (display == EGL_NO_DISPLAY || !eglInitialize(display, NULL, NULL))
-        die("no surfaceless EGL display (EGL_MESA_platform_surfaceless)");
+    EGLDisplay display = EGL_NO_DISPLAY;
+    if (software) {
+        EGLDeviceEXT device = egl_device(NULL);
+        if (device == EGL_NO_DEVICE_EXT || !platform_display)
+            die("--gl-adapter software: no software EGL device (EGL_MESA_device_software)");
+        display = platform_display(EGL_PLATFORM_DEVICE_EXT, device, NULL);
+        if (display == EGL_NO_DISPLAY || !eglInitialize(display, NULL, NULL))
+            die("--gl-adapter software: the software EGL device does not initialise");
+    }
+    if (!software && node) {
+        EGLDeviceEXT device = egl_device(node);
+        if (device != EGL_NO_DEVICE_EXT && platform_display)
+            display = platform_display(EGL_PLATFORM_DEVICE_EXT, device, NULL);
+        if (display != EGL_NO_DISPLAY && !eglInitialize(display, NULL, NULL))
+            display = EGL_NO_DISPLAY;
+        if (display != EGL_NO_DISPLAY)
+            fprintf(stderr, "beanjar-vnc: GL: on %s, QEMU's render node\n", node);
+        else
+            fprintf(stderr,
+                    "beanjar-vnc: GL: no EGL device of %s, QEMU's render node: the "
+                    "surfaceless platform's GPU instead\n",
+                    node);
+    }
+    if (display == EGL_NO_DISPLAY) {
+        if (platform_display)
+            display = platform_display(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
+        if (display == EGL_NO_DISPLAY || !eglInitialize(display, NULL, NULL))
+            die("no surfaceless EGL display (EGL_MESA_platform_surfaceless)");
+    }
     if (!eglBindAPI(EGL_OPENGL_ES_API))
         die("no OpenGL ES");
     const char *ext = eglQueryString(display, EGL_EXTENSIONS);
@@ -1652,7 +1714,9 @@ int main(int argc, char **argv)
         }
     }
 
-    egl();
+    /* the GL on QEMU's GPU, which its launch wrote down */
+    char *render_node = wv_render_node(addr);
+    egl(gl_adapter && !strcmp(gl_adapter, "software"), render_node);
     struct vnc_frame *gbm = NULL; /* a GBM frame, for its geometry; NULL: read back into memory */
 #ifdef HAVE_GBM
     if (!strcmp(frames_mode, "auto")) {
@@ -1668,7 +1732,7 @@ int main(int argc, char **argv)
     }
     if (!strcmp(frames_mode, "gbm")) {
         /* the display's, each encoder's slot and work, neatvnc's encoders, one being composed */
-        s.gbm = frames_new(s.width, s.height, 8);
+        s.gbm = frames_new(s.width, s.height, 8, render_node);
         if (s.gbm) {
             struct frame *f = frames_acquire(s.gbm);
             gbm = &f->v;

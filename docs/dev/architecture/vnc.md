@@ -89,9 +89,19 @@ EGL and any thread (`main.c` `gl_driver`), unless `GALLIUM_DRIVER` or `LIBGL_ALW
 already, and logs the choice (`beanjar-vnc: GL: ...`) before the core's `GL` line.
 `--gl-adapter NAME` picks the GPU whose name contains NAME (`MESA_D3D12_DEFAULT_ADAPTER_NAME`, e.g.
 `NVIDIA`, `Intel`) whatever the environment says; without it, d3d12's default adapter, which is also
-QEMU's (the integrated GPU here). `--gl-adapter software` is llvmpipe, on any host. Through the
-manager: `beanjar vnc start NAME --gl-adapter NVIDIA`. Elsewhere (the Pi, a Linux host with a
-render node) nothing is set.
+QEMU's (the integrated GPU here). `--gl-adapter software` is llvmpipe, on any host: Mesa's
+software EGL device (`EGL_MESA_device_software`), since `GALLIUM_DRIVER` and
+`LIBGL_ALWAYS_SOFTWARE` reach Mesa only and glvnd gives the surfaceless platform to NVIDIA's EGL
+where it is installed (the PC). Through the manager: `beanjar vnc start NAME --gl-adapter NVIDIA`.
+
+Elsewhere (the Pi, a Linux host with a render node) the GL is made on the EGL device of the render
+node QEMU renders on, the launch's `vm-info.toml` `render_node` (`beanjar-vnc: GL: on NODE, QEMU's
+render node`), so its dma-bufs import without a copy, and the GBM frames try that node first.
+Without one (a VM started before, a stand-in display) it is Mesa's surfaceless platform, whichever
+GPU glvnd picks; a scanout that does not import there is read back through memory on QEMU's GPU,
+with a warning ([viewer](viewer.md#versions-and-backends), "Another GPU's scanout"). On the PC a
+VM on the UHD 770 (`RENDERNODE=/dev/dri/renderD128`) composes on the UHD 770 this way; before,
+beanjar-vnc composed on the RTX 4070 Ti and exited at the first scanout.
 
 The core's GL is GLES 2 with `GL_EXT_texture_format_BGRA8888`, which d3d12 has (GLES 3.1 on the
 RTX 4070 Ti, 3.0 on the UHD 770). d3d12 has no `EGL_EXT_image_dma_buf_import`, so the media's

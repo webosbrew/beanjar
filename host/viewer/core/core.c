@@ -17,6 +17,7 @@
 #include "disable.h"
 #include "sound-status.h"
 #include "remote.h"
+#include "readback.h"
 #include <errno.h>
 #include "../../../include/webos-ir.h"
 #include <EGL/egl.h>
@@ -102,6 +103,23 @@ struct wv {
     unsigned dmabuf_updates;
     gint64 reply_us, reply_max_us;
     GLuint source_tex, cache, fbo, program;
+    /* a scanout the driver imports only as an external texture (NVIDIA's EGL takes a linear
+     * dma-buf so, GL_INVALID_OPERATION for GL_TEXTURE_2D): ext_tex holds it, drawn with
+     * ext_program (samplerExternalOES) while external is set; 0 without
+     * GL_OES_EGL_image_external */
+    GLuint ext_tex, ext_program;
+    GLint ext_flip, ext_turn;
+    int external;
+    /* the GPU QEMU renders on (vm-info.toml's render_node; NULL: not known), and, once a scanout
+     * did not import into this context, each one read back through memory on that GPU
+     * (readback.h): readback set, rb its context (NULL until then), rb_pixels its frame */
+    char *render_node;
+    int readback;
+    struct readback *rb;
+    unsigned char *rb_pixels;
+    size_t rb_size;
+    unsigned readbacks, readback_errors;
+    char *rb_device;                   /* the EGL device they are read back on, as last logged */
     GLuint frame_tex[2], frame_fbo[2]; /* wv_frame's targets: the scene, then it turned upright */
     int frame_w, frame_h;
     GLint flip, target; /* target: the framebuffer the scene is drawn into */
@@ -111,6 +129,7 @@ struct wv {
     int cache_w, cache_h, out_w, out_h, recopy;
     unsigned recopies;
     unsigned gl_errors; /* GL errors found at a capture: logged, never fatal */
+    unsigned externals; /* scanouts imported as an external texture */
     /* the scene changed (what dirty marks, and updates skipped while idle): wv_counter changes */
     unsigned long changes;
     int width, height, y0_top, valid, dma, dirty, straight, osd_dump, bgra, no_osd;
@@ -458,6 +477,30 @@ static void texture(GLuint tex)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
+/* A program drawing the picture (sampler "frame", texture unit 0) on a quad, flipped (uniform
+ * flip) and turned (uniform turn) on the way; left in use. */
+static GLuint program(const char *fs_source)
+{
+    GLuint vs = shader(GL_VERTEX_SHADER,
+                       "attribute vec2 pos; varying vec2 uv; uniform float flip; uniform mat2 turn;"
+                       "void main(){gl_Position=vec4(pos,0.,1.); uv=(pos+1.)*.5;"
+                       "uv.y=mix(uv.y,1.-uv.y,flip); uv=turn*(uv-.5)+.5;}");
+    GLuint fs = shader(GL_FRAGMENT_SHADER, fs_source);
+    GLuint p = glCreateProgram();
+    glAttachShader(p, vs);
+    glAttachShader(p, fs);
+    glBindAttribLocation(p, 0, "pos");
+    glLinkProgram(p);
+    GLint ok;
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok)
+        die("shader link failed");
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    glUseProgram(p);
+    glUniform1i(glGetUniformLocation(p, "frame"), 0);
+    return p;
+}
 static void graphics(struct wv *v)
 {
     v->display = eglGetCurrentDisplay();
@@ -478,28 +521,20 @@ static void graphics(struct wv *v)
         if (!v->create_sync || !v->destroy_sync)
             v->dup_fence = NULL;
     }
-    GLuint vs = shader(GL_VERTEX_SHADER,
-                       "attribute vec2 pos; varying vec2 uv; uniform float flip; uniform mat2 turn;"
-                       "void main(){gl_Position=vec4(pos,0.,1.); uv=(pos+1.)*.5;"
-                       "uv.y=mix(uv.y,1.-uv.y,flip); uv=turn*(uv-.5)+.5;}");
-    GLuint fs = shader(GL_FRAGMENT_SHADER,
-                       "precision mediump float; varying vec2 uv; uniform sampler2D frame;"
-                       "void main(){gl_FragColor=texture2D(frame,uv);}");
-    v->program = glCreateProgram();
-    glAttachShader(v->program, vs);
-    glAttachShader(v->program, fs);
-    glBindAttribLocation(v->program, 0, "pos");
-    glLinkProgram(v->program);
-    GLint ok;
-    glGetProgramiv(v->program, GL_LINK_STATUS, &ok);
-    if (!ok)
-        die("shader link failed");
-    glDeleteShader(vs);
-    glDeleteShader(fs);
-    glUseProgram(v->program);
+    const char *gl_ext = (const char *)glGetString(GL_EXTENSIONS);
+    if (gl_ext && strstr(gl_ext, "GL_OES_EGL_image_external")) {
+        v->ext_program = program("#extension GL_OES_EGL_image_external : require\n"
+                                 "precision mediump float; varying vec2 uv;"
+                                 "uniform samplerExternalOES frame;"
+                                 "void main(){gl_FragColor=texture2D(frame,uv);}");
+        v->ext_flip = glGetUniformLocation(v->ext_program, "flip");
+        v->ext_turn = glGetUniformLocation(v->ext_program, "turn");
+        glGenTextures(1, &v->ext_tex);
+    }
+    v->program = program("precision mediump float; varying vec2 uv; uniform sampler2D frame;"
+                         "void main(){gl_FragColor=texture2D(frame,uv);}");
     v->flip = glGetUniformLocation(v->program, "flip");
     v->turn_matrix = glGetUniformLocation(v->program, "turn");
-    glUniform1i(glGetUniformLocation(v->program, "frame"), 0);
     glGenTextures(1, &v->source_tex);
     texture(v->source_tex);
     glGenTextures(1, &v->cache);
@@ -540,6 +575,20 @@ static void quad_turned(struct wv *v, GLuint tex, int flip, int turn)
 static void quad(struct wv *v, GLuint tex, int flip)
 {
     quad_turned(v, tex, flip, 0);
+}
+/* quad for a scanout imported as an external texture (ext_tex) */
+static void quad_external(struct wv *v, int flip)
+{
+    static const GLfloat xy[] = {-1, -1, 1, -1, -1, 1, 1, 1};
+    glUseProgram(v->ext_program);
+    glUniform1f(v->ext_flip, flip);
+    glUniformMatrix2fv(v->ext_turn, 1, GL_FALSE, TURNS[0]);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, v->ext_tex);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, xy);
+    glEnableVertexAttribArray(0);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 static struct rect fit(int w, int h, int sw, int sh)
 {
@@ -846,15 +895,41 @@ static int fence_fd(struct wv *v)
  * copy's fence as a sync file, returned (-1: none, the copy finished already); otherwise, or
  * without fences, glFinish: the source is free again when this returns. Leaves the framebuffer
  * binding as it was: the front end draws into whatever is bound. */
+static void tex_upload(struct wv *v, int full, int x, int y, int w, int h, GLenum format,
+                       const void *data);
+/* A scanout read back (v->readback): the dma-buf as it is now into the source texture, through
+ * memory; left as it was if that fails (counted, the first logged). */
+static void readback_upload(struct wv *v)
+{
+    size_t size = (size_t)v->width * v->height * 4;
+    if (v->rb_size < size) {
+        g_free(v->rb_pixels);
+        v->rb_pixels = g_malloc(size);
+        v->rb_size = size;
+    }
+    if (readback_read(v->rb, v->rb_pixels)) {
+        if (!v->readback_errors++)
+            fprintf(stderr, "viewer: the scanout could not be read back (frame %u)\n", v->frames);
+        return;
+    }
+    texture(v->source_tex);
+    tex_upload(v, 1, 0, 0, v->width, v->height, GL_RGBA, v->rb_pixels);
+    v->readbacks++;
+}
 static int capture_fenced(struct wv *v, int fenced)
 {
     GLint previous;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
+    if (v->dma && v->readback)
+        readback_upload(v);
     glBindFramebuffer(GL_FRAMEBUFFER, v->fbo);
     glViewport(0, 0, v->cache_w, v->cache_h); /* the downscale to the output, if any */
     glDisable(GL_BLEND);
     glDisable(GL_SCISSOR_TEST);
-    quad(v, v->source_tex, !v->y0_top);
+    if (v->dma && v->external)
+        quad_external(v, !v->y0_top);
+    else
+        quad(v, v->source_tex, !v->y0_top);
     /* QEMU's dmabuf must be read before its update is answered: after a glFinish, or once the
      * fence signals. The local GPU copy also allows safe redraws on resize/expose after QEMU
      * reuses it; later draws from the cache follow the copy in this context. */
@@ -886,6 +961,7 @@ static void drop_image(struct wv *v)
         v->destroy_image(v->display, v->image);
         v->image = EGL_NO_IMAGE_KHR;
     }
+    v->external = 0;
     glDeleteTextures(1, &v->source_tex);
     glGenTextures(1, &v->source_tex);
     texture(v->source_tex);
@@ -939,15 +1015,64 @@ static int scanout_dma(struct wv *v, GVariant *params, GDBusMethodInvocation *ca
         attrs[n++] = (EGLint)(mod >> 32);
     }
     attrs[n] = EGL_NONE;
-    v->image = v->create_image(v->display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attrs);
-    close(fd);
-    if (v->image == EGL_NO_IMAGE_KHR) {
-        fprintf(stderr, "EGL import error 0x%x, format %.4s, modifier 0x%llx\n", eglGetError(),
-                (char *)&format, (unsigned long long)mod);
-        die("dmabuf import failed (viewer must use QEMU's GPU on the same host)");
+    if (!v->readback) {
+        v->image = v->create_image(v->display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attrs);
+        if (v->image == EGL_NO_IMAGE_KHR) {
+            /* QEMU renders on another GPU than this context's, and the buffer does not cross
+             * (a tiled one): read back through memory on QEMU's GPU from now on */
+            fprintf(stderr,
+                    "viewer: warning: the scanout does not import into this GL (EGL error 0x%x, "
+                    "format %.4s, modifier 0x%llx; QEMU renders on %s): read back through "
+                    "memory instead, a copy each frame\n",
+                    eglGetError(), (char *)&format, (unsigned long long)mod,
+                    v->render_node ? v->render_node : "a render node not known here");
+            v->readback = 1;
+            v->rb = readback_new();
+        }
     }
+    if (v->readback) {
+        int failed = readback_import(v->rb, attrs, (int)w, (int)h, v->render_node);
+        close(fd);
+        if (failed) {
+            if (!v->readback_errors++)
+                fprintf(stderr,
+                        "viewer: warning: no EGL device imports the scanout (format "
+                        "%.4s, modifier 0x%llx): the picture stays as it was\n",
+                        (char *)&format, (unsigned long long)mod);
+        } else if (g_strcmp0(v->rb_device, readback_device(v->rb))) {
+            g_free(v->rb_device);
+            v->rb_device = g_strdup(readback_device(v->rb));
+            fprintf(stderr, "viewer: scanouts read back on %s\n", v->rb_device);
+        }
+        v->y0_top = y0;
+        v->dma = 1;
+        v->imports++;
+        v->stale = 1;
+        v->awaiting = 1;
+        v->scanout_at = g_get_monotonic_time();
+        if (!v->scanout_timer)
+            v->scanout_timer = g_timeout_add(SCANOUT_WAIT_US / 1000, scanout_late, v);
+        return -1;
+    }
+    close(fd);
     texture(v->source_tex);
+    while (glGetError() != GL_NO_ERROR) /* an earlier draw's, not this import's */
+        ;
     v->image_target(GL_TEXTURE_2D, v->image);
+    if (glGetError() == GL_INVALID_OPERATION && v->ext_tex) {
+        /* an image the driver samples only as an external texture (NVIDIA's EGL, a linear
+         * dma-buf): drawn with ext_program instead */
+        glBindTexture(GL_TEXTURE_EXTERNAL_OES, v->ext_tex);
+        glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        v->image_target(GL_TEXTURE_EXTERNAL_OES, v->image);
+        v->external = 1;
+        if (!v->externals++)
+            fprintf(stderr,
+                    "viewer: the scanout (format %.4s, modifier 0x%llx) is imported as an "
+                    "external texture\n",
+                    (char *)&format, (unsigned long long)mod);
+    }
     v->y0_top = y0;
     v->dma = 1;
     v->imports++;
@@ -1524,6 +1649,46 @@ static int vm_info_media_off(const char *dir)
     g_strfreev(lines);
     return off;
 }
+/* vm-info.toml's string key (key = "VALUE", no escapes), or NULL */
+static char *vm_info_string(const char *dir, const char *key)
+{
+    char **lines = vm_info_lines(dir);
+    char *value = NULL;
+    size_t n = strlen(key);
+    for (char **l = lines; l && *l; l++) {
+        const char *q = *l + n;
+        if (strncmp(*l, key, n) || strncmp(q, " = \"", 4))
+            continue;
+        const char *end = strchr(q + 4, '"');
+        if (end && !end[1] && !memchr(q + 4, '\\', (size_t)(end - q - 4))) {
+            g_free(value);
+            value = g_strndup(q + 4, (size_t)(end - q - 4));
+        }
+    }
+    g_strfreev(lines);
+    return value;
+}
+char *wv_render_node(const char *address)
+{
+    const char *prefix = "unix:path=";
+    if (!address || strncmp(address, prefix, strlen(prefix)))
+        return NULL;
+    char *buspath = g_uri_unescape_string(address + strlen(prefix), NULL);
+    if (!buspath)
+        return NULL;
+    char *comma = strchr(buspath, ',');
+    if (comma)
+        *comma = 0;
+    char *dir = g_path_get_dirname(buspath);
+    char *run = run_files_dir(dir);
+    char *node = vm_info_string(run, "render_node");
+    g_free(run);
+    g_free(dir);
+    g_free(buspath);
+    char *copy = node ? strdup(node) : NULL;
+    g_free(node);
+    return copy;
+}
 /* vm-info.toml's integer key (key = N), or -1 */
 static int vm_info_int(const char *dir, const char *key)
 {
@@ -1585,6 +1750,9 @@ void wv_start(struct wv *v)
         die("supply a bus address");
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     graphics(v);
+    char *node = wv_render_node(v->addr);
+    v->render_node = node ? g_strdup(node) : NULL;
+    free(node);
     /* The launcher's sockets sit next to the D-Bus socket (build/). Another bus address needs
      * the required ones given; the capture socket is optional (none: no capture). */
     char *default_cursor = NULL, *default_video = NULL, *default_ir = NULL, *default_media = NULL,
@@ -2365,6 +2533,7 @@ long wv_counter(struct wv *v, const char *name)
         {"standby", v->standby},
         {"hidden", v->hidden},
         {"dmabuf_updates", v->dmabuf_updates},
+        {"readbacks", v->readbacks},
         {"reply_us", (long)v->reply_us},
         {"reply_max_us", (long)v->reply_max_us},
         {"panel_hz", v->panel_hz},
@@ -2685,6 +2854,14 @@ int wv_finish(struct wv *v, const char *extra)
     if (v->pbo)
         glDeleteBuffers(1, &v->pbo);
     glDeleteProgram(v->program);
+    if (v->ext_tex) {
+        glDeleteTextures(1, &v->ext_tex);
+        glDeleteProgram(v->ext_program);
+    }
+    readback_free(v->rb);
+    g_free(v->rb_pixels);
+    g_free(v->rb_device);
+    g_free(v->render_node);
     g_free(v->capture_path);
     g_free(v->restarting);
     g_free(v->qemu_owner);

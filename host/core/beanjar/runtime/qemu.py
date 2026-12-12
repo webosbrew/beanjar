@@ -378,6 +378,9 @@ class Plan:
         self.layers, self.ssh_port, self.partmap = [], keys.ROOTSSH_PORT, None
         self.guest_layers = []  # share.resolve_layers': each a read-only disk, layerimage.py
         self.service_host = None
+        # the render node of the dbus display's GL (None: no such display), for the front ends
+        # (vm-info.toml's render_node: they import QEMU's dma-bufs on the same GPU)
+        self.render_node = None
         self.address = None  # the VM's host address (SLOT: keys.address), its ports' own
         self.hub_argv = None  # the media hub's command (its --pid filled in by the launcher)
         # the hub's own directories (MEDIA_DIR: created by the launcher, its sandbox's only
@@ -1481,6 +1484,7 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
                 p.env["GALLIUM_DRIVER"] = "d3d12"
             if display_backend == "dbus":
                 display = ["-display", f"dbus,gl=on,rendernode={node},addr={dbus_addr}"]
+                p.render_node = node if node != "surfaceless" else None
             else:
                 display = ["-display", f"egl-headless,rendernode={node}"]
             gd = p.env.get("GALLIUM_DRIVER")
@@ -1498,6 +1502,7 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
             display = ["-display", f"egl-headless,rendernode={node}"]
         elif display_backend == "dbus":
             display = ["-display", f"dbus,gl=on,rendernode={node},addr={dbus_addr}"]
+            p.render_node = node
         else:
             raise Error(f"unknown DISPLAY_BACKEND={display_backend} (none, egl-headless or dbus)")
     if display_backend != "none" and not dry:

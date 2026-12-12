@@ -186,13 +186,19 @@ static void pool_close(struct frames *p)
     p->drm = -1;
 }
 
-struct frames *frames_new(int width, int height, int count)
+struct frames *frames_new(int width, int height, int count, const char *node)
 {
     glob_t g;
     if (glob("/dev/dri/renderD*", 0, NULL, &g)) {
         fprintf(stderr, "beanjar-vnc: frames: no render node: read back on the CPU\n");
         return NULL;
     }
+    for (size_t n = 1; node && n < g.gl_pathc; n++)
+        if (!strcmp(g.gl_pathv[n], node)) { /* the context's own first */
+            char *first = g.gl_pathv[n];
+            memmove(&g.gl_pathv[1], &g.gl_pathv[0], n * sizeof *g.gl_pathv);
+            g.gl_pathv[0] = first;
+        }
     struct frames *p = calloc(1, sizeof *p);
     p->drm = -1;
     p->width = width;

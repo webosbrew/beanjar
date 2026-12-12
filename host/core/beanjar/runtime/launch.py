@@ -491,6 +491,10 @@ def materialize(words, env=None):
         info["portrait"] = True
     if p.prepared.local_key:
         info["local_key"] = p.prepared.local_key  # the viewer's local key, prepared
+    if p.render_node:
+        # the GPU QEMU's dma-bufs come from: beanjar-vnc's GL goes there, a viewer on another
+        # GPU reads them back through it (host/viewer/core/readback.h)
+        info["render_node"] = p.render_node
     # the panel's refresh in Hz, prepared: the viewer's and beanjar-vnc's output rate
     info["panel_hz"] = p.prepared.panel_hz
     if not p.hub_argv:
