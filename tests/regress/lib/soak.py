@@ -38,7 +38,7 @@ SEGMENTS = (
 ROLES = {
     "qemu": ("comm", r"qemu-system.*"),
     "vhost-user-gpu": ("comm", r"vhost-user-gpu"),
-    "media-helper": ("comm", r"beanjar-mediahu.*"),
+    "media-helper": ("comm", r"media-helper"),
     "beanjar-vnc": ("comm", r"beanjar-vnc"),
     "viewer": ("comm", r"beanjar-viewer|viewer-headless"),
     "pipe": ("cmd", r"(^|\s)vnc pipe\s"),

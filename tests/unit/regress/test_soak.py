@@ -44,7 +44,9 @@ class Sampling(unittest.TestCase):
         c = soak.classify
         self.assertEqual(c("qemu-system-aar", "qemu-system-aarch64 -m 2G"), "qemu")
         self.assertEqual(c("vhost-user-gpu", "/usr/libexec/vhost-user-gpu"), "vhost-user-gpu")
-        self.assertEqual(c("beanjar-mediahu", "beanjar-media-helper"), "media-helper")
+        self.assertEqual(
+            c("media-helper", "build/media-helper/media-helper --log x"), "media-helper"
+        )
         self.assertEqual(c("beanjar-vnc", "beanjar-vnc --size 1920x1080"), "beanjar-vnc")
         self.assertEqual(c("python3", "python3 -m beanjar vnc pipe tv"), "pipe")
         self.assertEqual(c("python3", "python3 -m beanjar vnc video-pipe tv"), "video-pipe")
