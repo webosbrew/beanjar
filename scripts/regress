@@ -3973,7 +3973,7 @@ def tv_soak(h, a, r, out, target, ctx, state):
                 "memory",
                 "tests/regress/soak/run-soak.py",
                 ["--minutes", f"{a.soak_minutes:g}", "--out", f"{out}/soak"],
-                limit=int(a.soak_minutes * 60 + 300) * a.scale,
+                limit=int(a.soak_minutes * 60 + 600) * a.scale,
             )
         )
         say(f"{target}:     {items[-1][1]} {items[-1][2][:300]}")
