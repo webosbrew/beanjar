@@ -174,6 +174,18 @@ modules' code compiled on the host), `gl`, `packaging`, and so on. A test goes i
 - A check that is a program of its own (it starts and ends servers and stand-ins, needs a display or
   another Python) stays `check-*.py` beside the test that runs it with `run_check`: its exit status
   77 is a skip, with its last output line as the reason.
+- beanjar-vnc's GBM frames need a render node with GBM that the GPU can render into, which the
+  x86 PC's fake-GPU setups often lack: `check-vnc-frames` (the C unit check of `frames.c` and
+  `tilediff.c`) and `check-vnc-gbm` (`--frames gbm` against `memory`) skip there and run on a board.
+  A board has no compiler packages for them, so build the arm64 host side on the PC
+  (`meson setup build/host-arm64 --cross-file meson/cross/debian-arm64.ini`, then
+  `ninja -C build/host-arm64 host/vnc/beanjar-vnc tests/unit/check-vnc-frames`) and copy the two
+  programs as `build/vnc/beanjar-vnc` and `build/check-vnc-frames`, `libbeanjar-viewer-core.so` as
+  `build/viewer/libbeanjar-viewer-core.so`, and `tests/{fakes,lib,integration}` and
+  `packaging/VERSION` at their places, all under one directory on the board (the installed
+  neatvnc and FFmpeg are found through the program's RUNPATH). Then there, with the board's `python3` and `ffmpeg`:
+  `build/check-vnc-frames` and `python3 tests/integration/vnc/check-gbm.py build/vnc/beanjar-vnc`
+  (`check-capture.py` and `check-rate.py` take the same argument and use the same stand-in).
 - Compiled checks (`check-*.c`) are Meson's: `executable()` and `test()` in the tier's `meson.build`.
 - A new area needs its line in `tests/meson.build`'s list of areas (with a timeout), so that Meson
   runs it; pytest finds it by itself.

@@ -22,7 +22,10 @@ the GPU's compose blends a box's edge pixels a little):
    one of the three pictures, never a mixture; it sees all three, with updates at the frame rate
    and some frames unchanged between flips; the video client's decoded frames below the bar's
    eighth are the picture.
-3. SIGTERM ends it with status 0 and, in gbm, the "put off" line; nothing but the picture's
+3. gbm with BEANJAR_VNC_SWSCALE=1 (the still picture only): the video socket reads the GBM frame's
+   mapping and swscale converts it, which the GPU's NV12 of 1 and 2 never does; its decoded frame
+   is the picture.
+4. SIGTERM ends it with status 0 and, in gbm, the "put off" line; nothing but the picture's
    buffers: no error line in the log.
 
 Skipped (exit 77) without a render node or libgbm, or without ffmpeg.
@@ -121,6 +124,8 @@ def stats(vnc, log):
 
 
 def run(mode, buffers, seconds):
+    swscale = mode.endswith("-swscale")
+    mode = mode.split("-")[0]
     """beanjar-vnc --frames mode against fake-qemu --dmabuf --buffers buffers: (the RFB pictures,
     the first and the last, and every distinct one seen; the video's decoded frames; the counters
     before and after; the log; the exit status)."""
@@ -150,7 +155,8 @@ def run(mode, buffers, seconds):
                 [VNC, f"unix:path={d}/dbus.sock", "--listen", loopback.ADDRESS, "--port",
                  str(loopback.port()), "--size", f"{W}x{H}", "--fps", "30", "--no-media",
                  "--native-cursor", "--frames", mode, "--local", local, "--video-local", video,
-                 "--video-encoder", "x264"], stdout=out, stderr=subprocess.STDOUT)  # fmt: skip
+                 "--video-encoder", "x264"], stdout=out, stderr=subprocess.STDOUT,
+                env=dict(os.environ, **({"BEANJAR_VNC_SWSCALE": "1"} if swscale else {})))  # fmt: skip
         procs.append(vnc)
         for _ in range(200):
             if "beanjar-vnc: ready" in open(log).read():
@@ -226,11 +232,12 @@ def main():
         print("check-gbm: skipped: no ffmpeg")
         sys.exit(77)
     problems = []
-    for mode in ("gbm", "memory"):
+    for mode in ("gbm", "memory", "gbm-swscale"):  # the last: video.c's mapping of a GBM frame
         # 1. a still picture
         first, pictures, frames, b, a, log, status = run(mode, 1, 2.5)
         want = expected(0, 1)
         named = "GBM buffers on /dev/dri/renderD" in log
+        gbm = mode.startswith("gbm")
         updates = a["client_updates"]
         renders, unchanged = a["renders"] - b["renders"], a["unchanged"] - b["unchanged"]
         bad_first = off(pictures[-1][0], planes(want)) if pictures else -1
@@ -238,20 +245,24 @@ def main():
         print(f"{mode}, still: log names the node {named}; last picture {bad_first} pixels off; "
               f"{len(frames)} video frames, last {bad_video[-1:]} of {SAMPLES} samples off; "
               f"{renders} renders, {unchanged} unchanged, {updates} client updates")  # fmt: skip
-        if named != (mode == "gbm"):
-            problems.append(
-                f"{mode}: the log {'does not name' if mode == 'gbm' else 'names'} GBM buffers"
-            )
+        if named != gbm:
+            problems.append(f"{mode}: the log {'does not name' if gbm else 'names'} GBM buffers")
         if bad_first != 0:
             problems.append(f"{mode}: the last RFB picture has {bad_first} pixels off")
         if not frames or bad_video[-1] > SAMPLES // 100:
             problems.append(
                 f"{mode}: the video's pictures {bad_video[:1]}..{bad_video[-1:]} samples off"
             )
-        if mode == "gbm" and (unchanged < renders // 2 or renders < 20 or updates > 8):
+        if gbm and (unchanged < renders // 2 or renders < 20 or updates > 8):
             problems.append(
                 f"{mode}: still picture: {renders} renders, {unchanged} unchanged, {updates} updates"
             )
+        if mode.endswith("-swscale"):
+            if "swscale converts" not in log:
+                problems.append(f"{mode}: the log does not say swscale converts")
+            if status != 0:
+                problems.append(f"{mode}: exit status {status}")
+            continue
         # 2. a moving bar
         first, pictures, frames, b, a, log, status = run(mode, 3, 3)
         wants = [expected(i, 3) for i in range(3)]
@@ -289,7 +300,7 @@ def main():
         bad_lines = [x for x in log.splitlines() if "failed" in x or "cannot" in x or "Error" in x]
         if bad_lines:
             problems.append(f"{mode}: log: {bad_lines[:3]}")
-        if mode == "gbm" and "renders put off with every buffer in use" not in log:
+        if gbm and "renders put off with every buffer in use" not in log:
             problems.append("gbm: no 'put off' line at the end")
     if problems:
         fail("; ".join(problems))
