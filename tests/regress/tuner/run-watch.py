@@ -134,6 +134,18 @@ def helper_counts(name, s):
     return decoded(text, "video", s.get("video")), decoded(text, "audio", s.get("audio"))
 
 
+def wait_pictures(name, limit):
+    """Until the decoder's picture count rises (its first pictures are out), at most limit s."""
+    t0 = time.monotonic()
+    first = vdec(name)
+    while time.monotonic() - t0 < limit:
+        now = vdec(name)
+        if first and now and now[0] > first[0]:
+            return
+        first = first or now
+        time.sleep(0.5)
+
+
 def relaunch(name):
     """Live TV to the front again (Home may come over it once after a boot)."""
     if foreground(name) != LIVETV:
@@ -190,7 +202,11 @@ def main():
     shell(
         a.name,
         AM
-        + f'closeByAppId \'{{"id":"{LIVETV}"}}\'; sleep 5; '
+        + f'closeByAppId \'{{"id":"{LIVETV}"}}\'; '
+        # Live TV gone (at most 15 s) before it is launched again
+        + "for i in $(seq 15); do "
+        + AM
+        + "running '{}' | grep -q '\"com.webos.app.livetv\"' || break; sleep 1; done; "
         + AM
         + f'launch \'{{"id":"{LIVETV}"}}\'',
         120,
@@ -206,7 +222,7 @@ def main():
     watch = mediawatch.Watch(a.name)
     try:
         watch.open()
-        time.sleep(5)  # past the first sequence header and the host's first pictures
+        wait_pictures(a.name, 5)  # past the first sequence header and the host's first pictures
         numbers, seen, heard, span, shots, places = measure(a.name, watch, a.seconds)
         watch.check()
         relaunched = False
@@ -214,7 +230,7 @@ def main():
         # TV back to the front and watch again, once
         if not any(c for _t, c in seen) and relaunch(a.name):
             relaunched = True
-            time.sleep(10)
+            wait_pictures(a.name, 10)  # Live TV tuned again, its pictures out
             numbers, seen, heard, span, shots, places = measure(a.name, watch, a.seconds)
             watch.check()
         if a.shot and shots:

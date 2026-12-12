@@ -54,8 +54,12 @@ open_scan() {
 			'{"subscribe":true,"options":{"appId":"com.webos.app.channelsetting","windowId":"","purpose":"SCAN"}}' \
 			</dev/null > "$OUT" 2>&1 &
 		OPEN=$!
-		sleep 3
-		ID=$(sed -n 's/.*"broadcastId": *"\([^"]*\)".*/\1/p' "$OUT" | head -1)
+		# its answer, for up to 3 s (the open of a service just started takes its time or fails)
+		for _ in 1 2 3; do
+			ID=$(sed -n 's/.*"broadcastId": *"\([^"]*\)".*/\1/p' "$OUT" | head -1)
+			[ -n "$ID" ] && break
+			sleep 1
+		done
 		[ -n "$ID" ] && return 0
 		kill $OPEN 2>/dev/null
 		sleep 2
@@ -93,6 +97,7 @@ close_livetv() {
 		sleep 1
 		n=$((n + 1))
 	done
+	# a duration: the release of Live TV's broadcast by the services has no answer to wait for
 	sleep 3
 }
 # a DVB set scans the media its scan channel type names (terrestrial by default, as the first-use
@@ -165,9 +170,16 @@ done
 echo "scan_s=$(( $(mono) - scan_start ))"
 echo "status=$A"
 kill $SOURCE $OPEN 2>/dev/null
-sleep 5
 I=luna://com.webos.service.iepg
-CH=$($L $I/getChannelList '{"channelGroup":"All","channelMode":"Tuner","dataType":0,"sort":0}' </dev/null | tr -d '\n')
+# the list as iepg has it once the scan has ended: read until two reads (1 s apart) agree, for at
+# most 30 s (the scan's last channels reach iepg a moment after autoScanning goes false)
+CH=
+for _ in $(seq 30); do
+	prev=$CH
+	CH=$($L $I/getChannelList '{"channelGroup":"All","channelMode":"Tuner","dataType":0,"sort":0}' </dev/null | tr -d '\n')
+	[ -n "$prev" ] && [ "$CH" = "$prev" ] && echo "$CH" | grep -q '"channelId"' && break
+	sleep 1
+done
 # channelNumber, channelName and channelId of each entry, in the order iepg gives them
 echo "$CH" | sed 's/},{"channelNumber"/}\n{"channelNumber"/g' | sed -n \
 	's/.*"channelNumber":"\([^"]*\)".*"channelName":"\([^"]*\)".*"channelId":"\([^"]*\)".*/channel=\1 \2 \3/p'
@@ -178,13 +190,21 @@ echo "channels=$(echo "$CH" | grep -o '"channelId":"[^"]*"' | sort -u | wc -l)"
 # iepg has its current event (legacy-broadcast puts them into com.webos.epgdb). A watch needs
 # Live TV in the foreground (tvrm grants the resources to the foreground app only).
 $L luna://com.webos.service.applicationmanager/launch '{"id":"com.webos.app.livetv"}' </dev/null >/dev/null
-sleep 10
+# Live TV in front (at most 10 s), as the watch below needs
+for _ in $(seq 10); do
+	$L luna://com.webos.service.applicationmanager/getForegroundAppInfo '{}' </dev/null 2>/dev/null |
+		grep -q '"appId": *"com.webos.app.livetv"' && break
+	sleep 1
+done
 luna-send -i luna://com.webos.service.utp.broadcast/open \
 	'{"subscribe":true,"options":{"appId":"com.webos.app.livetv","windowId":"","purpose":"WATCH"}}' \
 	</dev/null > /tmp/scan-watch.out 2>&1 &
 WATCH=$!
-sleep 5
-WID=$(sed -n 's/.*"broadcastId": *"\([^"]*\)".*/\1/p' /tmp/scan-watch.out | head -1)
+for _ in 1 2 3 4 5; do
+	WID=$(sed -n 's/.*"broadcastId": *"\([^"]*\)".*/\1/p' /tmp/scan-watch.out | head -1)
+	[ -n "$WID" ] && break
+	sleep 1
+done
 for cid in $(echo "$CH" | grep -oE "$WATCH_IDS" | sed 's/"channelId":"\(.*\)"/\1/' | sort -u); do
 	w0=$(mono)
 	r=$($L luna://com.webos.service.utp.broadcast/changeChannel "{\"broadcastId\":\"$WID\",\"channelId\":\"$cid\"}" </dev/null | tr -d '\n ')

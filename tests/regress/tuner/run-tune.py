@@ -90,6 +90,16 @@ def kept_out(name, tag):
     return shell(name, f"cat /tmp/{tag}.out 2>/dev/null; true").replace("\n", " ")
 
 
+def wait_kept(name, tag, pattern, limit):
+    """The kept subscription's output once it matches pattern, within limit s (else what it has)."""
+    t0 = time.monotonic()
+    while True:
+        out = kept_out(name, tag)
+        if re.search(pattern, out) or time.monotonic() - t0 >= limit:
+            return out
+        time.sleep(0.5)
+
+
 END_ALL = "; ".join(kept(t) for t in ("tune-open", "tune-status", "tune-scan")) + "; true"
 
 
@@ -205,8 +215,10 @@ def open_broadcast(name, app=LIVETV, purpose="WATCH", wait=90, relaunch=True):
             f"{UTP}.broadcast/open",
             {"subscribe": True, "options": {"appId": app, "windowId": "", "purpose": purpose}},
         )
-        time.sleep(3)
-        m = re.search(r'"broadcastId": *"([^"]*)"', kept_out(name, "tune-open"))
+        m = re.search(
+            r'"broadcastId": *"([^"]*)"',
+            wait_kept(name, "tune-open", r'"broadcastId": *"[^"]', 3),
+        )
         if m:
             return m.group(1), ""
         time.sleep(3)
@@ -382,7 +394,7 @@ def tune_dvb(name, a, chans, lineup, centers, fails, facts):
             f"{UTP}.channel/scan/{status}",
             {"broadcastId": B, "subscribe": True},
         )
-        time.sleep(2)
+        wait_kept(name, "tune-status", r"returnValue", 2)  # the subscription answered
         t0 = time.monotonic()
         ans, raw = luna(name, f"{UTP}.channel/scan/{setter}", {"broadcastId": B, "tune": tune})
         if not ans.get("returnValue"):
@@ -422,7 +434,7 @@ def tune_arib(name, a, fails, facts):
         fails.append(why)
         return True
     keep(name, "tune-status", f"{UTP}.channel/scan/getAutoScanStatus", {"subscribe": True})
-    time.sleep(2)
+    wait_kept(name, "tune-status", r"returnValue", 2)  # the subscription answered
     t0 = time.monotonic()
     ans, raw = luna(name, f"{UTP}.channel/scan/startAutoScan", {"broadcastId": B})
     if not ans.get("returnValue"):
@@ -486,9 +498,14 @@ def main():
         if rc == 3:
             return 3
         # what the lineup has on the mapped channels, in iepg's list
-        time.sleep(5)
-        want = tunerwant.expected(chans, time.time(), lineup)
-        have = tunerwant.stored(channel_list(name))
+        # (iepg lists the stored channels a moment after the last save: at most 5 s for all of them)
+        t0 = time.monotonic()
+        while True:
+            want = tunerwant.expected(chans, time.time(), lineup)
+            have = tunerwant.stored(channel_list(name))
+            if set(want) <= set(have) or time.monotonic() - t0 >= 5:
+                break
+            time.sleep(0.5)
         missing = sorted(set(want) - set(have))
         extra = sorted(set(have) - set(want))
         facts.append({"channels": sorted(have), "missing": missing, "extra": extra})

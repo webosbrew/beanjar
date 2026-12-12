@@ -77,7 +77,11 @@ echo "channel_id=$CID"
 [ -n "$CID" ] || { echo "error=no channel @NAME@"; exit 1; }
 AM=luna://com.webos.service.applicationmanager
 $L $AM/closeByAppId '{"id":"com.webos.app.livetv"}' </dev/null >/dev/null
-sleep 5
+# Live TV gone (at most 15 s) before it is launched again
+for i in $(seq 15); do
+	$L $AM/running '{}' </dev/null 2>/dev/null | grep -q '"com.webos.app.livetv"' || break
+	sleep 1
+done
 $L $AM/launch '{"id":"com.webos.app.livetv"}' </dev/null >/dev/null
 # wait for the relaunched Live TV's own broadcast: the subtitle service names its pipeline
 # (activePipelineId). A WATCH pipeline opened before that waits ~100 s for its resources and its
@@ -92,11 +96,19 @@ echo "livetv_broadcast_s=$(($(mono) - t))"
 luna-send -i $U/open '{"subscribe":true,"options":{"appId":"com.webos.app.livetv","windowId":"","purpose":"WATCH"}}' \
 	</dev/null > /tmp/tracks-watch.out 2>&1 &
 WATCH=$!
-sleep 5
-W=$(sed -n 's/.*"broadcastId": *"\([^"]*\)".*/\1/p' /tmp/tracks-watch.out | head -1)
+for i in 1 2 3 4 5; do
+	W=$(sed -n 's/.*"broadcastId": *"\([^"]*\)".*/\1/p' /tmp/tracks-watch.out | head -1)
+	[ -n "$W" ] && break
+	sleep 1
+done
 echo "broadcast_id=$W"
 echo "change=$($L $U/changeChannel "{\"broadcastId\":\"$W\",\"channelId\":\"$CID\"}" </dev/null | tr -d '\n ')"
-sleep 15
+# the channel playing: the decoder streaming and its first pictures out (at most 15 s: the old wait)
+for i in $(seq 15); do
+	sed -n 's/.*vdec channel .* streaming .* pictures \([0-9]*\) .*/\1/p' /proc/dtv_soc | head -1 |
+		grep -q '^[1-9]' && break
+	sleep 1
+done
 LB=luna://com.webos.service.legacybroadcast
 # Live TV's own pipeline, which plays the channel, by legacy-broadcast's id (the subtitle service
 # names it when asked of another); utp's audio methods are Live TV's only
@@ -104,6 +116,13 @@ P=$($L $LB.subtitle/getSubtitleState '{"broadcastId":"-"}' </dev/null |
 	sed -n 's/.*"activePipelineId": *"\([^"]*\)".*/\1/p')
 echo "pipeline_id=$P"
 B="{\"broadcastId\":\"$P\"}"
+# the service has the channel's captions (what the old 15 s were for), at most 15 s more: the check
+# below judges what it then says
+for i in $(seq 15); do
+	$L $LB.subtitle/getSubtitleState "$B" </dev/null | tr -d '\n ' |
+		grep -qE '"(isClosedCaptionExist|closedCaptionExist)":true' && break
+	sleep 1
+done
 ud0=$(sed -n 's/.*vdec channel .* streaming .* userdata \([0-9]*\).*/\1/p' /proc/dtv_soc | head -1)
 LIST=$($L $LB.broadcast/getAudioLanguageList "$B" </dev/null | tr -d '\n')
 echo "audio_list=$LIST"

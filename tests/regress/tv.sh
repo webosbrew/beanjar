@@ -288,7 +288,8 @@ close_alerts() {
 	# an alert whose id PmLog does not have (webOS 23 Home's EU energy-saving notice: notificationmgr
 	# logs no alertId) cannot be closed by id: wait for it to go (that one times out after 120 s), as
 	# surface-manager's last visibility line for the alert window says (getCurrentState says
-	# alertView only once an app is in front of Home)
+	# alertView only once an app is in front of Home). The wait ends when the alert has gone; its cap,
+	# 150 s, is the firmware's 120 s timeout and 30 s more.
 	i=0
 	while alert_shown; do
 		[ $i -ge $((150 * scale)) ] && break

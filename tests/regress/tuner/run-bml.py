@@ -252,7 +252,9 @@ def main():
             time.sleep(5)
         numbers = {"page_s": page_s, "launches": launches}
         if page_s is not None:
-            time.sleep(5)  # the video behind the page settles
+            time.sleep(
+                5
+            )  # a duration: the video behind the page settles (the picture is measured after it)
             shot(a.name, path)
             panel, text, above = measure(path)
             if a.shot:
@@ -265,7 +267,9 @@ def main():
             press(a.name, "BLUE")
             numbers["menu_s"] = wait_menu(a.name, path, 60)
             if numbers["menu_s"] is not None:
-                time.sleep(5)  # the video settles in its window
+                time.sleep(
+                    5
+                )  # a duration: the video settles in its window (the picture is measured after it)
                 shot(a.name, path)
                 numbers.update(measure_menu(path))
                 if a.menu_shot:

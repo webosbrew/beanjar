@@ -2584,6 +2584,17 @@ def sizes(*paths):
     return "; ".join(f"stat -c %s {p} 2>/dev/null || echo 0" for p in paths)
 
 
+def quiet(seconds, *paths):
+    """Shell that waits until none of the files has grown for 1 s (the stream's end and the close
+    report to the viewer's log, the media WAV and the media helper's log, then they stop), at most
+    for seconds."""
+    return (
+        f"p=; q=0; n=0; while [ $n -lt {int(seconds * 4)} ]; do c=$({{ {'; '.join(f'wc -c < {x} 2>/dev/null || echo 0' for x in paths)}; }} | tr '\\n' ' '); "
+        '[ "$c" = "$p" ] && { q=$((q + 1)); [ $q -ge 4 ] && break; } || q=0; p=$c; '
+        "sleep 0.25; n=$((n + 1)); done"
+    )
+
+
 def wav_watch(wav, d):
     """Shell that, when the viewer has not made its media WAV yet (it does at the first media
     audio), watches for it in the background and writes the time it came to d/wav-born
@@ -3478,7 +3489,8 @@ def tv_web(h, a, r, out, target, ctx, state):
         # the page logs its end at "ended" (the clip's 10 s) or after DECODE_PAGE s
         lines = web_wait(h, served, token, case, (tvsuite.DECODE_PAGE + 20) * a.scale)
         stuck = not any(ln.startswith("end ") for ln in lines)
-        h.run(f"sleep {2 * a.scale}", 30 * a.scale)  # the stream's end reports
+        # the stream's end reports: the logs and the WAV quiet for 1 s (at most the old 2 s)
+        h.run(quiet(2 * a.scale, log, wav, helper_log) + "; true", 30 * a.scale)
         record(h, a, None, False)
         gstep(h, a, r, out, "web-log", case, save=f"web/{case}.page")
         # the beacons' lines where they came, else the console's from PmLog
@@ -3522,7 +3534,9 @@ def tv_web(h, a, r, out, target, ctx, state):
             a.mode,
             save="web/close",
         )
-        h.run(f"sleep {2 * a.scale}", 30 * a.scale)  # the close's reports
+        h.run(
+            quiet(2 * a.scale, log, wav, helper_log) + "; true", 30 * a.scale
+        )  # the close's reports
     facts = media_facts(h, [d for _, d, _, _ in judge]) if not a.dry_run else []
     for n, ((case, path, vc, ac, exp), d, page, before) in enumerate(judge):
         item = None

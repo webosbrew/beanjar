@@ -294,7 +294,8 @@ int main(int argc, char **argv)
     }
     const char *appid = getenv("APPID") ? getenv("APPID") : "com.example.smpcheck";
     wlw_open(appid, "SMP Check", 1920, 1080, 1, say);
-    sleep(1); /* sam and ACB learn the app is in front */
+    sleep(
+        1); /* a duration: sam and ACB learn the app is in front, and nothing tells the app when */
     void *a = dlopen("libAcbAPI.so.1", RTLD_NOW | RTLD_GLOBAL);
     if (a) {
         *(void **)&acb_create = dlsym(a, "AcbAPI_create");

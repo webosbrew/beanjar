@@ -226,7 +226,8 @@ int main(int argc, char **argv)
 
     const char *appid = getenv("APPID") ? getenv("APPID") : "com.example.ndlcheck";
     wlw_open(appid, "NDL Check", 1920, 1080, api->exported, say);
-    sleep(1); /* sam and ACB learn the app is in front */
+    sleep(
+        1); /* a duration: sam and ACB learn the app is in front, and nothing tells the app when */
     say("api %s (%s), %d video units, %d %s units", api->name, api->lib, frames, chunks,
         api->aac ? "AAC" : "PCM");
     if (api->init(lib, appid) || api->open(1280, 720, RATE, CHANNELS)) {

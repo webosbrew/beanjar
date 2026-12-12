@@ -192,7 +192,9 @@ def main():
         "tas/runTest",
         {"testNumber": 4, "triggerWord": "hiLG", "sensoryPoint": a.sensitivity, "subscribe": True},
     )
-    time.sleep(2)  # the engine applies the operating point on its own thread
+    time.sleep(
+        2
+    )  # a duration: the engine applies the operating point on its own thread, no answer tells
 
     status, _ = shell(a.name, f"cat > {PCM}", data=pcm)
     if status:
@@ -261,7 +263,7 @@ def older_hook(a, mono, frames):
         print(f"FAIL: the engine's activation did not turn on ({act.get('systemReason')})")
         luna(a.name, "tas/endTest", {})
         return 1
-    time.sleep(2)  # the engine loads the model on its own thread
+    time.sleep(2)  # a duration: the engine loads the model on its own thread, no answer tells
     seen = [n - b for n, b in zip(log_counts(a.name, ASSEMBLE_OLD), before)]
     # what the log shows, not judged: on one boot PmLog had no line of trigger_thinq's after the
     # first minutes (the detection came all the same); the engine detects only with a model, and the
