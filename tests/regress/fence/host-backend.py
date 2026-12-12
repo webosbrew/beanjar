@@ -75,6 +75,16 @@ def main(argv):
     else:
         for fd, ev, t in polled:
             print(fd, hex(ev), t)
+        # the vhost-user socket is --fd=N; another socket in the set is the display socket to QEMU,
+        # polled only while the backend waits for QEMU's answer (vg_wait_ok, wait_in) and pops nothing
+        args = open(f"/proc/{pid}/cmdline").read().split("\0")
+        own = [a.split("=", 1)[1] for a in args if a.startswith("--fd=")]
+        waits = [fd for fd, _, t in polled if t.startswith("socket:") and str(fd) not in own]
+        print(
+            f"waiting for QEMU's answer on fd {waits[0]} (pops nothing until it comes)"
+            if waits
+            else "not waiting for QEMU (no display socket polled)"
+        )
     print("== eventfds and sync_files")
     print("\n".join(fd_states(pid)))
     print("== all fds")

@@ -9,8 +9,10 @@ import argparse
 import importlib.machinery
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -108,11 +110,39 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(kept, ["vring", "host"])
         self.assertIn(("guest", "fence"), calls)
 
-    def test_backend_found_through_qemu(self):
-        cmd = fencecapture.backend_command("build/instances/x", "out")
-        self.assertIn("build/instances/x/qemu.pid", cmd)
-        self.assertIn("pgrep -P", cmd)
-        self.assertIn(fencecapture.NO_BACKEND, cmd)
+    def backend_run(self, log_name):
+        """backend_command run for real on a stand-in backend: a process named vhost-user-gpu, not a
+        child of any QEMU, whose stdout is TMP/run/LOG_NAME. (status, output, out dir)."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        run, out = os.path.join(tmp, "run"), os.path.join(tmp, "out")
+        os.makedirs(run)
+        os.makedirs(out)
+        exe = os.path.join(tmp, "vhost-user-gpu")
+        shutil.copy(shutil.which("sleep"), exe)
+        with open(os.path.join(run, log_name), "w") as log:
+            proc = subprocess.Popen([exe, "30"], stdout=log)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        r = subprocess.run(
+            ["sh", "-c", fencecapture.backend_command(run, out)],
+            cwd=TOP,
+            capture_output=True,
+            text=True,
+        )
+        return r.returncode, r.stdout, out
+
+    def test_backend_found_by_its_log(self):
+        rc, text, out = self.backend_run("gpu-backend.out")
+        self.assertEqual((rc, text.strip()), (0, "kept"))
+        with open(os.path.join(out, "fence-host.txt")) as f:
+            self.assertIn("== eventfds and sync_files", f.read())
+
+    def test_another_vms_backend_is_not_taken(self):
+        rc, text, out = self.backend_run("other.out")
+        self.assertEqual(rc, 0)
+        self.assertIn(fencecapture.NO_BACKEND, text)
+        self.assertFalse(os.path.exists(os.path.join(out, "fence-host.txt")))
 
 
 class WamCheckTest(unittest.TestCase):

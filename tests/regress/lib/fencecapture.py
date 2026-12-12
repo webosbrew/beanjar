@@ -44,13 +44,15 @@ def failed(verdict):
 
 def backend_command(run_dir, out):
     """The shell command on the VM host that writes out/fence-host.txt from host-backend.py run on the
-    instance's vhost-user-gpu process, a child of its QEMU (the launcher starts it from QEMU's own
-    process), and the backend's own log; with none (this host's VM has another GPU: software, or a
-    board's) it writes nothing and says so."""
+    instance's vhost-user-gpu process and the backend's own log; with none (this host's VM has another
+    GPU: software, or a board's) it writes nothing and says so. The backend is QEMU's sibling, not its
+    child (the launcher execs it through beanjar.display.gpu_backend), so it is found by its stdout,
+    the instance's own gpu-backend.out."""
     return (
-        f"q=$(cat {run_dir}/qemu.pid 2>/dev/null); "
-        f'b=$(pgrep -P "$q" -f vhost-user-gpu | head -n 1); '
-        f'if [ -z "$b" ]; then echo "{NO_BACKEND} under QEMU $q"; exit 0; fi; '
+        f"log=$(readlink -f {run_dir}/gpu-backend.out 2>/dev/null); b=; "
+        f"for p in $(pgrep -x vhost-user-gpu); do "
+        f'[ -n "$log" ] && [ "$(readlink /proc/$p/fd/1 2>/dev/null)" = "$log" ] && b=$p; done; '
+        f'if [ -z "$b" ]; then echo "{NO_BACKEND} writing {run_dir}/gpu-backend.out"; exit 0; fi; '
         f'{{ python3 tests/regress/fence/host-backend.py "$b"; echo "== gpu-backend.out"; '
         f"cat {run_dir}/gpu-backend.out 2>/dev/null; }} > {out}/fence-host.txt 2>&1; "
         f"echo kept"
