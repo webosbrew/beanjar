@@ -1060,6 +1060,14 @@ def terms_first(row, launch):
     return None
 
 
+def terms_wait(row, launch):
+    """Seconds to wait before the terms screen's screenshot where it is in front (terms_first) and
+    waits for LG's terms download until its own timeout (the expected table's eula.wait), else 0."""
+    if not terms_first(row, launch):
+        return 0
+    return int((row["eula"].get("wait") or {}).get("s") or 0)
+
+
 def running_entry(value, app_id):
     """sam's running list's entry for app_id, or None."""
     for e in answer(value).get("running") or []:
@@ -1399,13 +1407,19 @@ def judge_app(role, row, launch, after, close, img=None, lane="graphics", before
             + (f" (other crash reports meanwhile: {', '.join(others)})" if others else ""),
         )
     if terms:
+        wait = row["eula"].get("wait")
         return (
             check,
             "PASS",
             f"{row['eula'].get('app', name)}: the terms first, {name} ({row['eula']['source']}, "
             "not agreed on this set): "
             f"in front after {L.get('front_wait')} s, still after the keys, same process; "
-            f"{shot_ok(img, row)[1]}; closed in {C.get('gone_wait')} s",
+            + (
+                f"looked at after its {wait['s']} s download timeout ({wait['source']}); "
+                if wait
+                else ""
+            )
+            + f"{shot_ok(img, row)[1]}; closed in {C.get('gone_wait')} s",
         )
     back = running_entry(C.get("running"), app_id) if kind == "app" else None
     how = (

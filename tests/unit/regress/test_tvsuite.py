@@ -1033,6 +1033,32 @@ class AppsTest(unittest.TestCase):
         c, s, why = tvsuite.judge_app("browser", row, L2, A2, C, SHOT)
         self.assertEqual(s, "PASS", why)
         self.assertNotIn("terms", why)
+        # a terms screen that waits for LG's download: looked at after its timeout, only in front
+        self.assertEqual(tvsuite.terms_wait(row, L), 0)
+        timed = dict(row, eula=dict(row["eula"], wait=dict(s=30, source="main.js: this.timeout")))
+        self.assertEqual(tvsuite.terms_wait(timed, L), 30)
+        self.assertEqual(tvsuite.terms_wait(timed, L2), 0)
+        c, s, why = tvsuite.judge_app("browser", timed, L, A, C, SHOT)
+        self.assertEqual(s, "PASS", why)
+        self.assertIn("after its 30 s download timeout", why)
+
+    def test_terms_wait_of(self):
+        """The generator's eula.wait: a terms screen's main.js that asks sdx for the terms and shows
+        its server error after this.timeout; none without those."""
+
+        class Fw:
+            def __init__(self, js):
+                self.js = js
+
+            def read(self, pak, path):
+                return self.js
+
+        js = b'getEulaDownloadStatus,this.timer=null,this.timeout=3e4,"A server error has occurred'
+        w = gen.terms_wait_of(Fw(js), "rootfs.pak", "usr/palm/applications/com.webos.app.eula")
+        self.assertEqual(w["s"], 30)
+        self.assertIn("rootfs.pak:/usr/palm/applications/com.webos.app.eula/main.js", w["source"])
+        self.assertIsNone(gen.terms_wait_of(Fw(b"this.timeout=3e4,"), "rootfs.pak", "x"))
+        self.assertIsNone(gen.terms_wait_of(Fw(b""), "rootfs.pak", "x"))
 
     def test_not_present(self):
         """An app the table has but sam does not know at run time: not launched, its own FAIL."""

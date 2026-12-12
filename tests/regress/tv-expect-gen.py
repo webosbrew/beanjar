@@ -2169,6 +2169,34 @@ def terms_screen_of(fw):
     return tvsuite.TERMS_SCREEN, ""
 
 
+# webOS 6's terms screen (com.webos.app.eula, an Enact app): it asks sdx for LG's terms
+# (getEulaDownloadStatus, requestEulaDownload) and shows a spinner until sdx reports them
+# downloaded; after its own timeout (the component's this.timeout, ms) it shows "Unable to Load User
+# Agreements: A server error has occurred while downloading the User Agreements" with a retry
+TERMS_DOWNLOAD = b"getEulaDownloadStatus"
+TERMS_ERROR = b"A server error has occurred"
+TERMS_TIMEOUT = re.compile(rb"this\.timeout=(\d+(?:e\d+)?),")
+
+
+def terms_wait_of(fw, pak, app_dir):
+    """{s, source} of a terms screen that waits for LG's terms download and shows its own server
+    error after a timeout (TERMS_*), read from its main.js; else None."""
+    path = f"{app_dir}/main.js"
+    js = fw.read(pak, path)
+    m = TERMS_TIMEOUT.search(js)
+    if not m or TERMS_DOWNLOAD not in js or TERMS_ERROR not in js:
+        return None
+    s = int(float(m.group(1)) / 1000)
+    return dict(
+        s=s,
+        source=f"{pak}:/{path}: the terms come from LG's server (sdx getEulaDownloadStatus, "
+        f"requestEulaDownload); a spinner until sdx has them, then after this.timeout ({s} s) its "
+        '"A server error has occurred while downloading the User Agreements" dialog. LG\'s '
+        "services mocked (host/helpers/network/lg_answers.py) list no terms, as no LG answer with "
+        'terms is recorded: sdx logs "eula is not downloaded" and the dialog is what shows',
+    )
+
+
 def apps_of(fw, pak_order, blocked=None):
     """{role: row} of the apps step (tvsuite.APP_ROLES): the first of the role's app ids with a
     usr/palm/applications/<id>/appinfo.json in the target's paks (its title, type and main), webOS 1
@@ -2227,6 +2255,9 @@ def apps_of(fw, pak_order, blocked=None):
                         else f"no {terms_id} in the paks{named}"
                     ),
                 )
+                wait = screen and terms_wait_of(fw, screen[0], os.path.dirname(screen[1]))
+                if wait:
+                    row["eula"]["wait"] = wait
             if role == "home" and info.get("nativeLifeCycleInterfaceVersion") == 2:
                 # sam's native life cycle 2: closeByAppId asks the app, and the Home app (webOS 4.5
                 # on) keeps its process; judge_app then wants it still up, same pid
