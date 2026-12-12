@@ -9,9 +9,9 @@ media.audio = "works"
 media.web = "works"
 media.smp = "works"
 media.ndl2 = "works"
-# tuner.arib: map, scan and watch pass on the ROCK Pi (KVM) in runs fix481-2 (watch judged on
-# screenshots only) and fix481-3; the BML engine starts (BML ON) but no page shows in 300 s
-tuner.arib = { state = "unimplemented", reason = "the ARIB board scans and plays its channel, but run-bml sees no data broadcast page in 300 s though the BML engine starts" }
+# tuner.arib: map, tune, scan, watch and the BML page (d and the blue key) pass on raspberrypi4-1
+# (KVM) in board run bml481-c; tracks is not an ARIB item
+tuner.arib = "works"
 format.ac4 = { state = "unimplemented", reason = "omxac4dec, omxac4dec1, omxautoaudiodec and 1 more declare audio/x-ac4 as stock does; the host's FFmpeg has no AC-4 decoder" }
 format.mpegh = { state = "unimplemented", reason = "omxmpeghdec, omxmpeghdec1 declare audio/mpeg-h as stock does; the host's FFmpeg has no MPEG-H decoder" }
 format.iamf = { state = "unimplemented", reason = "omxiamfdec, omxiamfdec1 declare audio/x-iamf as stock does; the host's FFmpeg has no IAMF decoder" }
