@@ -10,12 +10,22 @@
 [[host]]
 renderer = "D3D12 (Intel(R) UHD Graphics 770)"
 es = "3.0"
-source = "measured 2026-11-18: a k8hp-ombre guest (TV version 3.2) under TCG on WSL's d3d12, its default adapter, gave ES 3.0"
+source = "measured 2026-11-18: a k8hp-ombre guest (TV version 3.2) under TCG on WSL's d3d12, its default adapter, gave ES 3.0: the host's own d3d12 gave ES 3.0 there (docs/research/data/gpu-color-2026-10-27-probes.txt)"
 
 [[host]]
 renderer = "D3D12 (NVIDIA GeForce RTX 4070 Ti)"
 es = "3.1"
 source = "measured 2026-11-18: a k8hp-ombre guest (before the TV-version cap; its TV version is 3.2) on WSL's d3d12 with MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA advertised ES 3.1"
+
+[[host]]
+renderer = "Mesa Intel(R) UHD Graphics 770 (ADL-S GT1)"
+es = "3.2"
+source = "measured 2026-12-12: an o22-ponytail guest (TV version 3.2, x86-64 guest kernel) on native Debian 13's iris (Mesa 25.0.7, RENDERNODE=/dev/dri/renderD128), virglrenderer 1.1.0, gave ES 3.2 at every request, 148 extensions"
+
+[[host]]
+renderer = "NVIDIA GeForce RTX 4070 Ti/PCIe/SSE2"
+es = "3.2"
+source = "measured 2026-12-12: an o22-ponytail guest (TV version 3.2, x86-64 guest kernel) on native Debian 13's NVIDIA 620.70.10 (the boot GPU's renderD129, the default node), virglrenderer 1.1.0, gave ES 3.2 at every request, 148 extensions"
 
 [[host]]
 renderer = "LLVMPIPE (LLVM 19.1.7, 256 bits)"
