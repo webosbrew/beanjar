@@ -8,8 +8,11 @@ CVCT gives each virtual channel the RF's modulation (QAM-256 unless the lineup s
 
 Made with TSDuck (tsp, tstabcomp; upstream's Debian 13 package) and ffmpeg: ffmpeg encodes the
 A/V loop (MPEG-2 video, AC-3 audio) once per lineup and channel, tsp injects the tables at their usual
-repetition rates (PAT and PMT every 100 ms, MGT 120 ms, TVCT 340 ms, STT 850 ms, EIT-0 500 ms,
-ETT-0 1 s, the later blocks 3 s). A stream holds the guide of the four 3-hour blocks from the one
+repetition rates (PAT and PMT every 100 ms, MGT 90 ms, TVCT 250 ms, STT 700 ms, EIT-0 500 ms,
+ETT-0 1 s, the later blocks 3 s). tsp steals null packets for them and its real rates run off
+the asked ones, so the MGT, TVCT and STT are asked for less than A/65's 150 ms, 400 ms and 1 s
+and the measured gaps (the tests) stay within those limits; the loop's encoder starts with a
+small rate-control buffer (-rc_init_occupancy) so the first picture's burst leaves nulls to steal. A stream holds the guide of the four 3-hour blocks from the one
 it is made in, so it is made again when a new block starts or the lineup changes (stream_path's
 key). The tuner
 (antenna.py) loops the file and rewrites the STT's time as it sends it (stt_rewrite), so the set's
@@ -390,6 +393,8 @@ def _make_loop(lu, rf, path):
                 str(FF_PID0),
                 "-pcr_period",
                 "40",
+                "-rc_init_occupancy",
+                "400000",
                 "-muxrate",
                 str(MUX_RATE),
                 path,
@@ -421,7 +426,7 @@ def _tsp(lu, rf, d, loop, out):
     a += inject(0, [("pat", 100)])
     for i in range(len(rf["services"])):
         a += inject(pmt_pid(i), [(f"pmt{i}", 100)])
-    a += inject(BASE_PID, [("mgt", 120), ("tvct", 340), ("rrt", 60000), ("stt", 850)])
+    a += inject(BASE_PID, [("mgt", 90), ("tvct", 250), ("rrt", 60000), ("stt", 700)])
     for k in range(4):
         a += inject(eit_pid(k), [(f"eit{k}", 500 if k == 0 else 3000)])
         a += inject(ett_pid(k), [(f"ett{k}", 1000 if k == 0 else 3000)])

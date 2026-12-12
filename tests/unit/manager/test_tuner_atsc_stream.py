@@ -230,15 +230,16 @@ class ColdAndWarmTest(unittest.TestCase):
 
     def test_repetition_rates(self):
         """A/53 part 3 and A/65 set how often a scanning receiver finds each table; the mean is
-        what the generator controls, a single gap may stretch where a picture frame is large."""
+        what the generator controls, a single gap may stretch where a picture frame is large; the
+        STT's every gap is within A/65's once a second and the TVCT's or CVCT's within its 400 ms."""
         limits = {  # table: (pids, nominal seconds, largest mean, largest single gap)
             "PAT": ((0,), 0.1, 0.105, 0.2),
             "PMT": ((atsc.pmt_pid(0),), 0.1, 0.105, 0.2),
-            "MGT": ((atsc.BASE_PID,), 0.12, 0.15, 0.6),
-            "STT": ((atsc.BASE_PID,), 1.0, 1.1, 1.6),
+            "MGT": ((atsc.BASE_PID,), 0.09, 0.15, 0.6),
+            "STT": ((atsc.BASE_PID,), 0.85, 1.0, 1.0),
         }
         for ch, made, vct in (("7", self.path, "TVCT"), ("C78", self.cable, "CVCT")):
-            per = dict(limits, **{vct: ((atsc.BASE_PID,), 0.4, 0.44, 0.8)})
+            per = dict(limits, **{vct: ((atsc.BASE_PID,), 0.3, 0.4, 0.4)})
             for name, (pids, _nominal, mean_max, gap_max) in per.items():
                 index = tables(made["cold"], *pids)[name]
                 g = gaps(index)
