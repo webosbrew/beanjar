@@ -58,6 +58,9 @@ SETTING = "com.webos.app.channelsetting"
 L = "luna-send -n 1 -w 30000"
 UTP = "luna://com.webos.service.utp"
 AM = "luna://com.webos.service.applicationmanager"
+# dtv_soc's LOCK_TOLERANCE_HZ: a tune within it of a mapped RF's centre is that RF; the set rounds
+# (an ISDB-T set asks 557143000 Hz for UHF 27's 557142857)
+RF_TOLERANCE_HZ = 1000000
 SOURCE = {False: "INPUTSOURCE_TERRESTRIAL_DIGITAL", True: "INPUTSOURCE_CABLE_DIGITAL"}
 # DVB's calls per medium: the tuning status subscribed, the set and the save
 DVB_CALLS = {
@@ -215,6 +218,11 @@ def rf_of(channel):
     return int(channel) if re.fullmatch(r"\d+", channel) else None
 
 
+def same_rf(a, b):
+    """Whether the frequencies a and b (Hz, or None) are one RF, as dtv_soc locks."""
+    return a is not None and b is not None and abs(a - b) < RF_TOLERANCE_HZ
+
+
 def wait_stream(name, n0, limit, hz=None):
     """(decoder, seconds): the decoder streaming with the tunes counter above n0 (and, given hz, the
     RF of hz fed), or (None, ...)."""
@@ -223,7 +231,7 @@ def wait_stream(name, n0, limit, hz=None):
     while time.monotonic() - t0 < limit:
         time.sleep(2)
         seen = vdec(name)
-        if seen and (tunes(name) or 0) > n0 and (hz is None or fed_hz(name) == hz):
+        if seen and (tunes(name) or 0) > n0 and (hz is None or same_rf(fed_hz(name), hz)):
             return seen, round(time.monotonic() - t0, 1)
     return None, round(time.monotonic() - t0, 1)
 
@@ -235,7 +243,7 @@ def launch_order(chans, centers, now_hz):
     counter proves nothing: each launch must move to another RF. Consecutive channels are on
     different RFs, as each mapped channel is an RF of its own."""
     for i, ch in enumerate(chans):
-        if centers.get(ch) != now_hz:
+        if not same_rf(centers.get(ch), now_hz):
             return chans[i:] + chans[:i]
     return list(chans)
 
