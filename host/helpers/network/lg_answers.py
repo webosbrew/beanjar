@@ -136,6 +136,99 @@ COOKIES = (
 # rest/appstore/v10.0/, or the token layout's <service>/<x.y.z>/ (auth/9.0.0/, init/6.5.0/, ...)
 SDP = r"^/(rest/(sdp|appstore|apps)/(v|webos)[0-9.]+|[a-z-]+/[0-9]+\.[0-9]+\.[0-9]+)/"
 
+# sdx's smartConfig (LG's "all" answer, docs/research/voice-recognition-path.md, "The configuration
+# answer from LG"): a list of one-key items, one per requester; sdx answers every getConfig
+# {"requester": X} with item X's value, "Not supported requester" for a requester without one.
+# Only the items a service needs are here. The language maps are LG's shape narrowed to what is
+# recorded: of `stt`'s 103 locales, the 38 languages that serve them, each served by itself, and of
+# `nlp` and `longDistance`, en-US.
+VOICE_LANGUAGES_STT = {
+    "ar-AE": "ar-AE",
+    "ar-SA": "ar-SA",
+    "cs-CZ": "cs-CZ",
+    "da-DK": "da-DK",
+    "de-DE": "de-DE",
+    "el-GR": "el-GR",
+    "en-AU": "en-AU",
+    "en-CA": "en-CA",
+    "en-GB": "en-GB",
+    "en-US": "en-US",
+    "es-ES": "es-ES",
+    "es-MX": "es-MX",
+    "fi-FI": "fi-FI",
+    "fr-CA": "fr-CA",
+    "fr-FR": "fr-FR",
+    "he-IL": "he-IL",
+    "hr-HR": "hr-HR",
+    "hu-HU": "hu-HU",
+    "id-ID": "id-ID",
+    "it-IT": "it-IT",
+    "ja-JP": "ja-JP",
+    "ms-MY": "ms-MY",
+    "nb-NO": "nb-NO",
+    "nl-NL": "nl-NL",
+    "pl-PL": "pl-PL",
+    "pt-BR": "pt-BR",
+    "pt-PT": "pt-PT",
+    "ro-RO": "ro-RO",
+    "ru-RU": "ru-RU",
+    "sk-SK": "sk-SK",
+    "sv-SE": "sv-SE",
+    "th-TH": "th-TH",
+    "tr-TR": "tr-TR",
+    "uk-UA": "uk-UA",
+    "vi-VN": "vi-VN",
+    "zh-Hans-CN": "zh-Hans-CN",
+    "zh-Hant-HK": "zh-Hant-HK",
+    "zh-Hant-TW": "zh-Hant-TW",
+}
+SMART_CONFIG = [
+    {
+        "nlp": {
+            "aiAssistant": {"switch": False},
+            "voiceFramework": {
+                "voiceKeyBindings": {"webOSVoice": ["thinQtv"], "webOSAmazon": ["amazonAlexa"]},
+                "voiceModels": {
+                    "thinQtv": {
+                        "default": True,
+                        "requiredPackages": [
+                            "lg.thinqai",
+                            "com.webos.service.voice.performer",
+                            "com.webos.app.voice",
+                        ],
+                        "components": {
+                            "sttEngine": "lg.thinqai.adapter",
+                            "textNlpEngine": "lg.thinqai.adapter",
+                            "voiceNlpEngine": "lg.thinqai.adapter",
+                            "voicePerformer": "com.webos.service.voice.performer.plugin",
+                            "allInOneVoiceUi": "@SYSTEM_VOICE_UI@",
+                        },
+                        "supportedLanguages": {
+                            "stt": VOICE_LANGUAGES_STT,
+                            "nlp": {"en-US": "en-US"},
+                            "longDistance": {"en-US": "en-US"},
+                        },
+                    },
+                },
+            },
+        }
+    },
+    {
+        "services_info": {
+            "itemList": [
+                {"name": "airplay", "switch": "on"},
+                {"name": "nudge_service", "switch": "on"},
+                {"name": "matter_service", "switch": "on"},
+                {"name": "get_now", "switch": "off"},
+                {"name": "freeview_play", "switch": "off"},
+            ],
+            "blockedAppList": {"appList": [], "appCount": 0},
+            "AdIdWhiteList": [],
+            "NewAdIdWhiteList": [],
+        }
+    },
+]
+
 ROUTES = (
     # --- WT1H, SDP v5.1 (sdx's own parsers, docs/research/appdrm-sdp.md "Endpoints") ---
     # SDX_DeviceAuth: 200, X-Server-Time and Set-Cookie read; SDX_GetDeviceAuthJson the three keys.
@@ -287,11 +380,11 @@ ROUTES = (
     # response")
     {"name": "acrconfig refused", "path": SDP + r"acrconfig$", "status": 404, "body": {}},
     # --- LG's other hosts (the "lg" class) ---
-    # sdx's smartConfig (wiseconfig.lgtvcommon.com, service.lgtvcommon.com): its own default
+    # sdx's smartConfig (wiseconfig.lgtvcommon.com, service.lgtvcommon.com): SMART_CONFIG
     {
         "name": "smartConfig",
         "path": r"/getConfig$",
         "classes": ("lg",),
-        "body": {"smartConfigVer": "0.0", "smartConfig": []},
+        "body": {"smartConfigVer": "0" * 32, "smartConfig": SMART_CONFIG},
     },
 )
