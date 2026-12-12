@@ -14,7 +14,9 @@ gl_vendor_gl = 'mali'
 gl_vendor_gl_soname = 'libmali.so.0'
 gl_vendor_gl_needs = ['EGL', 'GLESv2', 'GLESv1_CM', 'wayland-egl', 'gbm']
 gl_standard_abi = false
-# K8LP's libEGL stand-in for libgm-wayland's Mali pixmaps is for the standard ABI; this vendor
-# library stays the empty one (not checked here whether libgm-wayland needs it on this chip)
-gl_vendor_mali_pixmap = false
+# libgm-wayland (hybridtv-manager's data-broadcast window, the broadcast services' captions) NEEDs
+# libmali.so.0 and makes an EGLImage of a Mali native pixmap on each update, as on o22: every K24
+# and K24N firmware in the collection (W24H 23.23.30 to W25H 43.22.66) ships it with the same call.
+# So the vendor library is o22's pixmap one (guest/layers/gl/src/mali-pixmap.c).
+gl_vendor_mali_pixmap = true
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
