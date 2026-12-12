@@ -52,5 +52,5 @@ def test_services_info_has_switches_and_the_block_list():
     by = {k: v for i in smart_config()["smartConfig"] for k, v in i.items()}
     info = by["services_info"]
     assert info["itemList"] and all(set(i) == {"name", "switch"} for i in info["itemList"])
-    assert {i["switch"] for i in info["itemList"]} <= {"on", "off"}
+    assert all(isinstance(i["switch"], bool) for i in info["itemList"])
     assert info["blockedAppList"] == {"appList": [], "appCount": 0}

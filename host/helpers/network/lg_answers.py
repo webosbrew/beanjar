@@ -213,14 +213,16 @@ SMART_CONFIG = [
             },
         }
     },
+    # services_info's switch type (a boolean) is inferred from nlp's aiAssistant `switch` false in the
+    # same capture; the doc records only the names and whether each is on
     {
         "services_info": {
             "itemList": [
-                {"name": "airplay", "switch": "on"},
-                {"name": "nudge_service", "switch": "on"},
-                {"name": "matter_service", "switch": "on"},
-                {"name": "get_now", "switch": "off"},
-                {"name": "freeview_play", "switch": "off"},
+                {"name": "airplay", "switch": True},
+                {"name": "nudge_service", "switch": True},
+                {"name": "matter_service", "switch": True},
+                {"name": "get_now", "switch": False},
+                {"name": "freeview_play", "switch": False},
             ],
             "blockedAppList": {"appList": [], "appCount": 0},
             "AdIdWhiteList": [],
