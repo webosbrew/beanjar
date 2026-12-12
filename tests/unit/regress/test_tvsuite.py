@@ -3228,11 +3228,11 @@ class NdlAreaTest(unittest.TestCase):
     """judge_ndl_area: an ACB timeout is no result; else MAIN must leave the stale full screen."""
 
     LOG = (
-        "video: #4 connect, 2 context(s)\n"
+        "video: n4 connect, 2 context(s)\n"
         "video:   MAIN SHOWN registered=1 connected=1 mute=0 window=0,0 3840x2160 (full screen)"
         " stream=1216x684@30.000 input=3:0\n"
         "video:   SUB registered=1 connected=0 mute=0 window=0,0 0x0 stream=0x0@0.000 input=0:0\n"
-        "video: #10 rect, 2 context(s)\n"
+        "video: n10 rect, 2 context(s)\n"
         "video:   MAIN SHOWN registered=1 connected=1 mute=0 window=0,0 7680x4320"
         " stream=1280x720@30.000 input=3:0\n"
     )
