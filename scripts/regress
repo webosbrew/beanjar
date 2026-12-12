@@ -6386,7 +6386,7 @@ def lanes(a, sel, run, skipped, hosts):
     files = []
     if (
         a.tv
-        and {"apps", "draw", "audio", "histogram", "capture-screen", "capture-vt", "web"}
+        and {"apps", "draw", "audio", "histogram", "capture-screen", "capture-vt", "web", "soak"}
         & set(a.tv_steps)
         and a.mode == "graphics"
     ):
