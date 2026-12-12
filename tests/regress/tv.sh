@@ -755,6 +755,12 @@ unmute) ap unmute "$2/setMuted" '{"muted":false}'; ap down "$2/volumeDown" '{}';
 web-log) web_log "$2" ;;
 smp) smp "$2" "$3" ;;
 ndl) ndl "$2" "$3" "$4" ;;
-acb) sh /mnt/host/tests/regress/video/acb-timeout.sh "$2"; echo "acb_rc=$?"; echo "TV FACTS END" ;;
+acb)
+	sh /mnt/host/tests/regress/video/acb-timeout.sh "$2"
+	echo "acb_rc=$?"
+	# the area's own lines (ACB's setCustomDisplayWindow reaching tv.display, the scaler's window)
+	[ -n "$2" ] && tail -n +"$2" /var/log/messages | grep -a -E 'cal OSD|setForceWin|setCustomDisplayWindow|setDisplayWindow' | tail -n 12 | cut -c1-300 | sed 's/^/acbwin=/'
+	echo "TV FACTS END"
+	;;
 *) echo "unknown step $1"; exit 1 ;;
 esac
