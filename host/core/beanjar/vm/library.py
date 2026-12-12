@@ -479,6 +479,16 @@ class VM:
         except (keys.Error, OSError) as e:
             raise Error(f"{self.name}: VNC password: {e}") from None
 
+    def ensure_vnc_rsa_key(self):
+        """The VM's RSA-AES key file for beanjar-vnc (identity/vnc.rsa.pem), made the first time it
+        is needed (keys.ensure_vnc_rsa_key); its path. It is never printed."""
+        from . import keys
+
+        try:
+            return keys.ensure_vnc_rsa_key(identity.make_identity_dir(self.dir))
+        except (keys.Error, OSError) as e:
+            raise Error(f"{self.name}: VNC RSA key: {e}") from None
+
     def _frontend_pid(self, pidfile, *names):
         """A display front end's pid if it runs; a stale pidfile is removed."""
         pid = read_pid(pidfile)
@@ -1657,6 +1667,7 @@ class Library:
         if vm.touch():
             argv.append("--remote-touch")
         argv += ["--password-file", vm.ensure_vnc_password()]
+        argv += ["--rsa-key-file", vm.ensure_vnc_rsa_key()]
         with open(vm.vnc_file, "w") as f:
             json.dump({"listen": address, "port": port, "lan": lan}, f)
         log = os.path.join(vm.logs_dir, "vnc.log")

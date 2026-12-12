@@ -287,6 +287,7 @@ class RFB:
         server = RSA.construct(
             (int.from_bytes(server_key[:n], "big"), int.from_bytes(server_key[n:], "big"))
         )
+        self.server_n = server.n
         if not RSA_KEY:
             RSA_KEY.append(RSA.generate(2048))
         key = RSA_KEY[0]
@@ -743,9 +744,26 @@ def check_password(bus, core, input_log, tmp):
     print("refused: --websocket with a password")
     unix = os.path.join(tmp, "vnc.sock")
     local = os.path.join(tmp, "rfb-local.sock")
-    vnc, log = start(bus, tmp, port, extra=(*extra, "--unix", unix, "--local", local))
+    # the server's own key, kept across starts: the client sees that key, not a new one
+    rsa_file = os.path.join(tmp, "vnc.rsa.pem")
+    made = subprocess.run(
+        ["openssl", "genrsa", "-traditional", "-out", rsa_file, "2048"],
+        capture_output=True,
+        check=False,
+    )
+    if made.returncode:
+        fail(f"openssl genrsa: {made.stderr.decode()}")
+    from Cryptodome.PublicKey import RSA
+
+    with open(rsa_file) as f:
+        file_n = RSA.import_key(f.read()).n
+    vnc, log = start(
+        bus, tmp, port, extra=(*extra, "--rsa-key-file", rsa_file, "--unix", unix, "--local", local)
+    )
     try:
         text = wait_ready(vnc, log)
+        if "key kept" not in text:
+            fail(f"beanjar-vnc's start lines do not say the key is kept: {text}")
         if (
             f"listening vnc://{ADDRESS}:{port}" not in text
             or "listening ws://" in text
@@ -761,6 +779,8 @@ def check_password(bus, core, input_log, tmp):
                 fail(f"a wrong password was accepted over security type {security}")
         for security in (RSA_AES256, RSA_AES):
             client = RFB(port, password=password, security=security)
+            if client.server_n != file_n:
+                fail("the server's RSA-AES key is not the one in --rsa-key-file")
             if sorted(client.types) != [RSA_AES, RSA_AES256]:
                 fail(f"with a password the server offers {client.types}, not RSA-AES alone")
             if (client.w, client.h, client.name) != (W, H, "check-vnc"):

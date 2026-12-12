@@ -1321,6 +1321,9 @@ static const char usage[] =
     "only\nwhile a frame's work fits in its time, else what it allows for the session.\n"
     "--websocket N: also RFB over WebSocket on ADDRESS:N, for noVNC in a browser (0: none).\n"
     "--password-file PATH: clients authenticate with the password on its first line (RSA-AES).\n"
+    "--rsa-key-file PATH: the RSA-AES server key (PKCS#1 PEM), kept across starts so a client can\n"
+    "pin its fingerprint; without it neatvnc makes a new key at each start. Needs "
+    "--password-file.\n"
     "Required unless ADDRESS is loopback (127.0.0.0/8, ::1), and with --unix. Not with "
     "--websocket.\n"
     "--unix PATH: also RFB on a unix socket at PATH, for a relay to serve elsewhere (beanjar vnc\n"
@@ -1381,9 +1384,10 @@ int main(int argc, char **argv)
 {
     struct server s = {.width = 1280, .height = 720, .local = -1};
     const char *addr = NULL, *listen = NULL, *name = "Beanjar", *password_file = NULL,
-               *unix_path = NULL, *local_path = NULL, *audio_path = NULL, *video_path = NULL,
-               *remote_path = NULL, *rotation_file = NULL, *video_encoder = "auto",
-               *vaapi_adapter = NULL, *gl_adapter = NULL, *frames_mode = "auto";
+               *rsa_key_file = NULL, *unix_path = NULL, *local_path = NULL, *audio_path = NULL,
+               *video_path = NULL, *remote_path = NULL, *rotation_file = NULL,
+               *video_encoder = "auto", *vaapi_adapter = NULL, *gl_adapter = NULL,
+               *frames_mode = "auto";
     int port = 5900, fps = 0 /* the panel's */, websocket = 0, remote_touch = 0;
     wv_signals();
     signal(SIGPIPE, SIG_IGN);
@@ -1416,6 +1420,11 @@ int main(int argc, char **argv)
         }
         if (!strcmp(option, "password-file") && value) {
             password_file = value;
+            i++;
+            continue;
+        }
+        if (!strcmp(option, "rsa-key-file") && value) {
+            rsa_key_file = value;
             i++;
             continue;
         }
@@ -1525,6 +1534,8 @@ int main(int argc, char **argv)
         die(usage);
     if (websocket == port)
         die("--port and --websocket are the same port");
+    if (rsa_key_file && !password_file)
+        die("--rsa-key-file needs a --password-file: the key is for RSA-AES");
     if (password_file) {
         password = read_password(password_file);
         if (strlen(password) > 255)
@@ -1732,6 +1743,12 @@ int main(int argc, char **argv)
             nvnc_enable_auth(server, NVNC_AUTH_REQUIRE_AUTH | NVNC_AUTH_REQUIRE_ENCRYPTION, on_auth,
                              &s) < 0)
             die("cannot enable authentication");
+        /* the VM's own key, kept across starts (never printed); it is checked here, at start */
+        if (password && kinds[i] != LOCAL && rsa_key_file &&
+            nvnc_set_rsa_creds(server, rsa_key_file) < 0) {
+            fprintf(stderr, "beanjar-vnc: cannot load the RSA key file %s\n", rsa_key_file);
+            return 1;
+        }
         nvnc_set_userdata(server, &s, NULL);
         nvnc_set_name(server, name);
         nvnc_set_key_fn(server, on_keysym);
@@ -1789,7 +1806,9 @@ int main(int argc, char **argv)
                 video_encoder);
     fprintf(stderr, "beanjar-vnc: ready, %dx%d, up to %d fps (the panel's %ld Hz%s), %s\n", s.width,
             s.height, fps, wv_counter(s.v, "panel_hz"), fps > RATE_FLOOR ? ", while sustained" : "",
-            password ? "password required (RSA-AES)" : "no password");
+            password ? (rsa_key_file ? "password required (RSA-AES, key kept)"
+                                     : "password required (RSA-AES)")
+                     : "no password");
 
     update_cursor(&s); /* native: none until LG shows one, rather than the clients' own */
     s.loop = g_main_loop_new(NULL, FALSE);

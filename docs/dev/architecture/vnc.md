@@ -754,9 +754,15 @@ user name clients send is ignored. Classic VNC (DES) authentication is not offer
   anything.
 - **`--local PATH`** never authenticates, with a password or without one: it is created mode 0600,
   and only processes of its owner reach it.
-- **RSA key.** None is configured: neatvnc generates one at the first RSA-AES handshake
-  (`rsa_aes_send_public_key`, logging "An RSA key has not been set"), kept for the process's life.
-  The fingerprint a client shows therefore changes each time beanjar-vnc starts.
+- **RSA key.** The VM's own, kept: `beanjar vnc start` makes `identity/vnc.rsa.pem` (RSA-2048, PKCS#1
+  PEM, mode 0600, `openssl genrsa -traditional`) the first time VNC starts and passes it as
+  `--rsa-key-file`, which beanjar-vnc loads with `nvnc_set_rsa_creds` on every server with a password.
+  The fingerprint a client shows is the same at every start, so it can pin it. The key is never
+  printed or logged (only its path in an error). It lives in the VM's identity directory: deleting
+  the VM removes it, a new identity (`identity reset`, clone) drops it for the next start to make
+  anew, and a wipe of the state disks keeps it, as it keeps the password. Run by hand without
+  `--rsa-key-file`, neatvnc makes a new key at the first RSA-AES handshake ("An RSA key has not been
+  set"), kept for the process's life.
 - **Clients.** TigerVNC 1.13+ (`RA2`, `RA2_256`), RealVNC Viewer; see the user name above.
 
 beanjar-vnc needs neatvnc 1.0: the private build (1.0.4, beanjar-vendor's, [its README](https://github.com/mariotaku/beanjar-vendor/blob/main/neatvnc/README.md))

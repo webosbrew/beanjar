@@ -204,7 +204,7 @@ def next_identity(prefix, macs, serials, cfg=None):
 
 def renew_keys(d, label, mac, address=None):
     """A new identity's files in the identity directory d: every key pair made anew (keys.renew;
-    known_hosts rewritten with address), a new random VNC password and a new LGUDID (of mac, the new
+    known_hosts rewritten with address), a new random VNC password, no VNC RSA key (made anew at the next VNC start) and a new LGUDID (of mac, the new
     identity's MAC). The model key
     (sestore.toml), tee-huk and authorized_keys are left as they are. Returns the names made
     (renewed() lists every file it may replace). Used by identity reset and clone; raises
@@ -213,6 +213,10 @@ def renew_keys(d, label, mac, address=None):
 
     made = keys.renew(d, label=label, address=address)
     keys.set_vnc_password(d, None)
+    try:
+        os.unlink(os.path.join(d, keys.VNC_RSA_KEY))  # made anew at the next VNC start
+    except FileNotFoundError:
+        pass
     write_lgudid(d, mac)
     return made + [keys.VNC_PASSWORD, LGUDID]
 

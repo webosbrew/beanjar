@@ -36,6 +36,9 @@ VM is created and again, with a warning, at a start that finds one missing:
                                     random the first time VNC starts or the password is shown, kept
                                     across VNC and VM restarts, set or reset with `beanjar vnc
                                     password`, made anew with a new identity (renew_vnc_password)
+  vnc.rsa.pem                       beanjar-vnc's RSA-AES server key (ensure_vnc_rsa_key, 0600; PKCS#1
+                                    PEM, never printed): made the first time VNC starts, kept so a
+                                    client can pin its fingerprint, dropped with a new identity
   sestore.toml                      the second screen gateway's RSA-2048 PEM item is provisioned by
                                     beanjar.vm.sestore; generate_ssg_key() returns its bytes, and
                                     ssg_cert_data() makes the matching public certificate
@@ -75,6 +78,7 @@ DEVMODE_HOST = "devmode_host_key"
 KNOWN_HOSTS = "known_hosts"
 TEE_HUK = "tee-huk"
 VNC_PASSWORD = "vnc.password"
+VNC_RSA_KEY = "vnc.rsa.pem"
 # A generated VNC password: 20 of these 31 characters (about 99 bits), none that reads like another
 # (no 0/o, 1/l, i), no symbol a keyboard layout moves, so it can be typed off the screen
 VNC_ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz"
@@ -322,6 +326,7 @@ def renewed():
     return [n for name, *_ in _pairs("") for n in (name, name + ".pub")] + [
         KNOWN_HOSTS,
         VNC_PASSWORD,
+        VNC_RSA_KEY,
     ]
 
 
@@ -524,6 +529,33 @@ def ensure_vnc_password(d):
         return set_vnc_password(d)
     path = os.path.join(d, VNC_PASSWORD)
     if os.stat(path).st_mode & 0o777 != 0o600:
+        os.chmod(path, 0o600)
+    return path
+
+
+def ensure_vnc_rsa_key(d):
+    """d's beanjar-vnc RSA-AES key file (PKCS#1 PEM, which neatvnc loads), made with openssl when it
+    is missing or is not one, 0600; its path. Never printed."""
+    path = os.path.join(d, VNC_RSA_KEY)
+    try:
+        with open(path) as f:
+            ok = f.readline().strip() == "-----BEGIN RSA PRIVATE KEY-----"
+    except (OSError, UnicodeDecodeError):
+        ok = False
+    if not ok:
+        try:
+            r = subprocess.run(
+                ["openssl", "genrsa", "-traditional", "2048"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except OSError as e:
+            raise Error(f"could not generate the VNC RSA key: {e}") from None
+        if r.returncode != 0 or not r.stdout.startswith(b"-----BEGIN RSA PRIVATE KEY-----"):
+            raise Error("could not generate the VNC RSA key (openssl genrsa -traditional)")
+        _write(path, r.stdout.decode("ascii"), 0o600)
+    elif os.stat(path).st_mode & 0o777 != 0o600:
         os.chmod(path, 0o600)
     return path
 
