@@ -1424,7 +1424,11 @@ class BootConfTest(unittest.TestCase):
             # the same hardware: every other hwopt digit, modelopt, chip, eMMC and RAM
             for k in ("modelopt", "chip", "emmc_size"):
                 self.assertEqual(us.get(k), eu.get(k), f"{name} {k}")
-            self.assertEqual(us["hwopt"][1:], eu["hwopt"][1:], name)
+            # but the tuner level where the region's own differs: W23M's EU line at level 0 is a
+            # dual tuner, which M23 cannot run (board-dvb.cmdline), so its DVB board is level 1
+            tuner = {"m23": 8}.get(target[0])
+            cut = (lambda h: h[1:tuner] + h[tuner + 1 :]) if tuner else (lambda h: h[1:])
+            self.assertEqual(cut(us["hwopt"]), cut(eu["hwopt"]), name)
             self.assertEqual(nvm.board_ram(target), nvm.board_ram(target, broadcast=other), name)
             self.assertEqual(
                 nvm.board_graphic(target), nvm.board_graphic(target, broadcast=other), name
