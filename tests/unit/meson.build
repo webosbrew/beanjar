@@ -135,6 +135,15 @@ if have_vnc
     '../../host/viewer/core/remote-proto.c',
     override_options: ['c_std=c11', 'warning_level=2', 'werror=true'])
   test('check-vnc-remote', check_vnc_remote, suite: ['unit', 'vnc'], timeout: 10)
+  # its GBM frames and their tile comparison (host/vnc/frames.c, tilediff.c) on the real render
+  # node: skipped (77) without one, so it runs on the boards (docs/dev/guides/testing.md)
+  if have_vnc_gbm
+    check_vnc_frames = executable('check-vnc-frames', 'vnc/check-frames.c',
+      '../../host/vnc/frames.c', '../../host/vnc/tilediff.c',
+      dependencies: gbm_deps + [dependency('egl'), dependency('glesv2'), dependency('glib-2.0')],
+      override_options: ['c_std=gnu11', 'warning_level=2', 'werror=true'])
+    test('check-vnc-frames', check_vnc_frames, suite: ['unit', 'vnc'], timeout: 60)
+  endif
 endif
 # the output rate's pacing (host/viewer/core/pace.h): the viewer's and beanjar-vnc's pictures
 check_pace = executable('check-pace', 'viewer/check-pace.c',
