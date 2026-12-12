@@ -2686,6 +2686,8 @@ def tv_app(h, a, r, out, role, row, state, params="{}"):
         return judged(launch, "", "")
     # LG's terms screen in the app's place (terms the set has not agreed to): it gets the keys and
     # the close (tvsuite.terms_first)
+    if tvsuite.terms_first(row, launch):
+        state.setdefault("terms", set()).add(role)
     app_id = tvsuite.terms_first(row, launch) or app_id
     up = "front_wait=none" not in launch and "TV FACTS END" in launch
     wait = tvsuite.terms_wait(row, launch)
@@ -2814,7 +2816,7 @@ def tv_apps(h, a, r, out, target, ctx, state):
         r.steps["apps"] = "dry"
         return
     if a.mode == "graphics":
-        items = tvsuite.judge_apps(items, ctx["states"])
+        items = tvsuite.judge_apps(items, ctx["states"], state.get("terms", ()))
         gapped = [it for it in items if it[1] == "GAP"]
         if gapped:
             r.gaps.append(

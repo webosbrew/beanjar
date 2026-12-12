@@ -1055,6 +1055,8 @@ class AppsTest(unittest.TestCase):
         out = tvsuite.judge_apps(items, {"photo": no})
         self.assertEqual([s for _, s, _ in out], ["GAP", "PASS", "FAIL"])
         self.assertTrue(out[0][2].startswith("gap ("), out[0][2])
+        # a terms screen in the input app's place is no no-signal screen
+        self.assertEqual(tvsuite.judge_apps(items, {"photo": no}, {"hdmi1"})[0], items[0])
         self.assertEqual(tvsuite.judge_apps(items, {"photo": CapState("unknown")}), items)
         self.assertEqual(tvsuite.judge_apps(items, {}), items)
         self.assertEqual(tvsuite.lane_states("lm21u-kisscurl")["photo"].state, "unimplemented")

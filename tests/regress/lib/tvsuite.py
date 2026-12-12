@@ -2227,15 +2227,16 @@ def media_api(item):
     return None
 
 
-def judge_apps(items, states):
+def judge_apps(items, states, terms=()):
     """The apps step's items as the run reports them: an input app's (NO_SIGNAL_ROLES) where the
     target's photo state is unimplemented runs as a gap, its FAIL a GAP: its no-signal screen is the
-    photo screensaver, which our stand-in cannot draw. Unknown leaves it as it is (most releases draw
-    a "No Signal" text without the photo path); everything else as it is."""
+    photo screensaver, which our stand-in cannot draw; not one whose terms screen came up in its
+    place (terms: those roles, terms_first). Unknown leaves it as it is (most releases draw a "No
+    Signal" text without the photo path); everything else as it is."""
     c = states.get("photo")
     if c is None or c.state != "unimplemented":
         return list(items)
-    gaps = {f"app.{r}" for r in NO_SIGNAL_ROLES}
+    gaps = {f"app.{r}" for r in NO_SIGNAL_ROLES if r not in terms}
     return [judge_lane([it], "try", c)[0] if it[0] in gaps else it for it in items]
 
 
