@@ -1,0 +1,63 @@
+arm64: compat_vdso=0 turns the 32-bit tasks' vDSO off at boot
+
+With CONFIG_COMPAT_VDSO every AArch32 task gets a vDSO and AT_SYSINFO_EHDR.
+Userlands made for kernels without a 32-bit vDSO (ARM before Linux 4.1,
+arm64 before 5.3) may not cope with one: an LG debug library walks every
+loaded object's dynamic section and uses DT_SYMTAB as an address, which
+glibc relocates for libraries but not for the vDSO, and faults.
+
+compat_vdso=0 (any kstrtobool false) maps no vDSO for 32-bit tasks and
+leaves AT_SYSINFO_EHDR out of their auxiliary vector, as a kernel built
+without the option. The default stays on; 64-bit tasks are unaffected.
+
+--- a/arch/arm64/include/asm/elf.h
++++ b/arch/arm64/include/asm/elf.h
+@@ -234,7 +234,8 @@
+ 	 * current->mm->context.vdso to it triggers a cast warning of	\
+ 	 * cast from pointer to integer of different size.		\
+ 	 */								\
+-	NEW_AUX_ENT(AT_SYSINFO_EHDR,					\
++	if (current->mm->context.vdso)	/* none with compat_vdso=0 */	\
++		NEW_AUX_ENT(AT_SYSINFO_EHDR,				\
+ 			(Elf64_Off)current->mm->context.vdso);		\
+ } while (0)
+ #else
+--- a/arch/arm64/kernel/vdso.c
++++ b/arch/arm64/kernel/vdso.c
+@@ -293,6 +293,20 @@
+ 	return PTR_ERR_OR_ZERO(ret);
+ }
+ 
++#ifdef CONFIG_COMPAT_VDSO
++/*
++ * compat_vdso=0 (or off): no vDSO for 32-bit tasks, as a kernel without
++ * CONFIG_COMPAT_VDSO, for a userland made for kernels that had none.
++ */
++static bool compat_vdso_enabled __ro_after_init = true;
++
++static int __init compat_vdso_setup(char *s)
++{
++	return kstrtobool(s, &compat_vdso_enabled) == 0;
++}
++__setup("compat_vdso=", compat_vdso_setup);
++#endif
++
+ int aarch32_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+ {
+ 	struct mm_struct *mm = current->mm;
+@@ -305,12 +319,14 @@
+ 	if (ret)
+ 		goto out;
+ 
+-	if (IS_ENABLED(CONFIG_COMPAT_VDSO)) {
++#ifdef CONFIG_COMPAT_VDSO
++	if (compat_vdso_enabled) {
+ 		ret = __setup_additional_pages(VDSO_ABI_AA32, mm, bprm,
+ 					       uses_interp);
+ 		if (ret)
+ 			goto out;
+ 	}
++#endif
+ 
+ 	ret = aarch32_sigreturn_setup(mm);
+ out:
