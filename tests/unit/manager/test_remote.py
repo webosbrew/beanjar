@@ -1834,6 +1834,14 @@ class QueryTest(Base):
         )
         self.addCleanup(p.wait)
         self.addCleanup(p.kill)
+        # until the child has exec'd, /proc/PID/cmdline is the forked pytest's, without
+        # qemu-system: a loaded machine showed the VM as stopped
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            with open(f"/proc/{p.pid}/cmdline", "rb") as f:
+                if b"qemu-system" in f.read():
+                    break
+            time.sleep(0.01)
         os.makedirs(os.path.join(vm_dir, "run"))
         with open(os.path.join(vm_dir, "run", "qemu.pid"), "w") as f:
             f.write(f"{p.pid}\n")
