@@ -43,6 +43,16 @@ times, so the host's build stays incremental (tests/regress/lib/hostsrc.py). A p
 build's outputs (build/Image, the components and layers, build/publish-arm64) are not in git: the command
 named by sync (REGRESS_SYNC) sends them, from this checkout's build/ of its whole working tree, private parts and
 uncommitted changes included (it gets SRC=none, HOST, DEST and REGRESS_LOCKED=1 in its environment).
+So that a commit is never tested with the kernel and layers of another, a run of a commit (HEAD
+included, --commit REV, --private-tree) refuses before it touches a host when the outputs' guest
+sources differ from the commit's: GUEST_PATHS (guest/, include/, meson/, subprojects/, meson.build,
+meson.options, the guest test programs under tests/regress/, host/core/beanjar/guestside/), which
+are what the guest lanes build from. The outputs' source is this checkout's working tree where the
+run builds here, else build/guest-installation.toml (the guest lane's stamp: commit and dirty
+marker); a stamp that is missing or dirty refuses too. A difference only in the host side, the
+runner or the docs is no difference, since the outputs are the same. The error names both commits;
+the way is a worktree checked out at REV, built there, and `scripts/regress --working-tree` from it.
+source.json's "outputs" is that stamp (commit, dirty), null where there is none.
 --working-tree sends this checkout as it is instead of a commit, through that command (SRC=TOP), and writes the
 checkout's source identity (commit and a dirty marker, worked out here) beside it, since the host has no .git.
 The run holds each VM host's lock, DEST.lock in its home (flock), from before the checkout to its end:
@@ -970,7 +980,9 @@ def parser():
         "--commit",
         metavar="REV",
         help="the commit the VM hosts get (default HEAD): its public tree (.github/publish/paths.txt), "
-        "pushed to each host's bare repository and checked out there exactly",
+        "pushed to each host's bare repository and checked out there exactly; refused when the guest "
+        "outputs (kernel, layers) come from other guest sources than REV's: test an older commit "
+        "from a worktree at it with --working-tree",
     )
     p.add_argument(
         "--private-tree",
@@ -4783,6 +4795,107 @@ def source(a):
     return out
 
 
+# The paths whose content makes the guest outputs (build/Image, the components and layers): what
+# meson.build and its subdirs read to build a guest lane. Two commits that differ in none of them
+# have the same outputs, whatever else differs (the host side, the runner, the docs). The
+# tests/regress/<dir> entries are the guest test programs (meson.build's subdir() list); a unit
+# test checks this list against meson.build.
+GUEST_PATHS = (
+    "guest",
+    "include",
+    "meson",
+    "subprojects",
+    "meson.build",
+    "meson.options",
+    "host/core/beanjar/guestside",
+    "tests/regress/capture",
+    "tests/regress/devmode",
+    "tests/regress/fence",
+    "tests/regress/gm",
+    "tests/regress/histogram",
+    "tests/regress/ndl",
+    "tests/regress/smp",
+    "tests/regress/tcg",
+    "tests/regress/tee",
+    "tests/regress/virgl",
+)
+GUEST_STAMP = os.path.join("build", "guest-installation.toml")
+
+
+def outputs_stamp(top=None):
+    """{commit, dirty} of the source the guest outputs were built from (the guest lane's stamp,
+    build/guest-installation.toml, the same fields as build/source-version.toml); None where it
+    is missing or unreadable."""
+    try:
+        with open(os.path.join(top or TOP, GUEST_STAMP), "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data.get("commit"), str) or not isinstance(data.get("dirty"), bool):
+        return None
+    return {"commit": data["commit"], "dirty": data["dirty"]}
+
+
+def guest_changes(rev, commit=None, top=None):
+    """The GUEST_PATHS files that differ between rev and commit; with no commit, between rev and
+    this checkout's working tree, untracked files included. RuntimeError if git cannot say."""
+    top = top or TOP
+    out = git(
+        "diff", "--name-only", rev, *([commit] if commit else []), "--", *GUEST_PATHS, top=top
+    )
+    names = out.split("\n") if out else []
+    if not commit:
+        new = git("ls-files", "--others", "--exclude-standard", "--", *GUEST_PATHS, top=top)
+        names += new.split("\n") if new else []
+    return names
+
+
+def outputs_error(rev, built, changes):
+    """Why a run of commit rev cannot use the guest outputs, or None. built: the {commit, dirty}
+    they come from (None where unknown); changes: the GUEST_PATHS files that differ between rev and
+    that source (a list), or the RuntimeError git raised."""
+    short = rev[:12]
+    fix = (
+        f"the outputs must be built at {short}: check it out in a worktree, build there and run "
+        "`scripts/regress --working-tree` from it"
+    )
+    if built is None:
+        return f"--commit {short}: {GUEST_STAMP} is missing, so the source of the outputs is unknown; {fix}"
+    at = built["commit"][:12] + (" with uncommitted changes" if built["dirty"] else "")
+    if isinstance(changes, RuntimeError):
+        return f"--commit {short}: the outputs were built from {at}, which git cannot compare with it ({changes}); {fix}"
+    if changes:
+        shown = ", ".join(changes[:3]) + (
+            f" and {len(changes) - 3} more" if len(changes) > 3 else ""
+        )
+        return f"--commit {short}: the outputs were built from {at}, which differs in the guest's sources ({shown}); {fix}"
+    if built["dirty"]:
+        return f"--commit {short}: the outputs were built from {at}; {fix}"
+    return None
+
+
+def check_outputs(a):
+    """Error text where this run would test its commit (a.pin) with guest outputs from other guest
+    sources, else None. Where the run builds them here (x86_64, not --no-build) they come from this
+    checkout's working tree; else from the stamp the last build left."""
+    if not a.pin or a.tree not in ("public", "private") or a.dry_run:
+        return None
+    try:
+        rev = git("rev-parse", "--verify", "--end-of-options", f"{a.pin}^{{commit}}")
+        if machine() == "x86_64" and not a.no_build:
+            head = git("rev-parse", "--verify", "HEAD")
+            built = {"commit": head, "dirty": bool(guest_changes(head))}
+            return outputs_error(rev, built, guest_changes(rev))
+    except RuntimeError:
+        return None  # source() says it
+    built = outputs_stamp()
+    try:
+        changes = guest_changes(rev, built["commit"]) if built else []
+    except RuntimeError as e:
+        changes = e
+    return outputs_error(rev, built, changes)
+
+
 def host_ref(src):
     """The ref of src's host commit, here and in each VM host's bare repository."""
     return hostsrc.REF_PREFIX + ("private/" if src["tree"] == "private" else "") + src["commit"]
@@ -5863,6 +5976,9 @@ def write_source(a):
         return
     d = os.path.join(TOP, "build", "regress", a.run)
     os.makedirs(d, exist_ok=True)
+    a.source["outputs"] = (
+        outputs_stamp()
+    )  # the commit and dirty marker the guest outputs were built from
     with open(os.path.join(d, "source.json"), "w") as f:
         json.dump(a.source, f, indent=1)
         f.write("\n")
@@ -6082,6 +6198,10 @@ def main(argv=None):
     except RuntimeError as e:
         print(f"scripts/regress: {a.pin or 'HEAD'}: {e}", file=sys.stderr)
         return 2
+    why = check_outputs(a)
+    if why:
+        print(f"scripts/regress: {why}", file=sys.stderr)
+        return 2
     try:
         with phase(a, "host-commit"):
             make_host_commit(a)
@@ -6185,6 +6305,7 @@ def lanes(a, sel, run, skipped, hosts):
     if not built:
         say("build failed")
         return 1
+    write_source(a)  # again: the build has updated the outputs' identity
     for host in stage_hosts(a):  # the hosts that serve a disk first: a board's copy waits for them
         with phase(a, f"send-tree {host}"):
             sent = host_tree(a, host)

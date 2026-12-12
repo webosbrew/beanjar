@@ -193,7 +193,14 @@ GUEST_KERNEL=x86-64 scripts/regress --headless --target kf23f-number1  # this PC
 - What the build publishes is not in git: `build/Image`, the components and `build/publish-arm64`
   go by the command `sync` names, from this checkout's `build/`, which is built from its whole
   working tree. A public-tree run therefore tests the published host side and scripts against guest
-  outputs built from the private tree.
+  outputs built from the private tree. Those outputs must come from the commit's own guest
+  sources: `--commit REV` (and a run at `HEAD` with uncommitted guest changes) refuses before it
+  touches a host when `guest/`, `include/`, `meson/`, `subprojects/`, the top Meson files, the guest
+  test programs under `tests/regress/` or `host/core/beanjar/guestside/` differ between REV and the
+  outputs' source (this checkout's working tree where the run builds, else the commit and dirty
+  marker in `build/guest-installation.toml`). To test an older commit, check it out in a worktree,
+  build there and run `scripts/regress --working-tree` from it. Each run's `source.json` records
+  the outputs' commit and dirty marker as `outputs`.
 - Claiming hosts through a labgrid coordinator is opt-in, from `coordinator` in the settings file
   or `REGRESS_COORDINATOR`; `LG_COORDINATOR` in the environment is ignored, so a user's own
   labgrid lab never opts a run in. `python3-labgrid` is a development requirement of
