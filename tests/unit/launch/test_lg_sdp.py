@@ -348,7 +348,7 @@ def test_routes_per_version(method, host, path, name):
 def test_unknown_and_licence_paths_fall_back():
     for method, host, path in [
         ("GET", "US.lgtvsdp.com", "/rest/apps/webos8.0/applicense/applicenseurl?app_id=x"),
-        ("GET", "US.lgtvsdp.com", "/rest/sdp/v14.0/country"),
+        ("GET", "US.lgtvsdp.com", "/rest/sdp/v5.1/country"),
         ("GET", "aic.cdpsvc.lgtvcommon.com", "/api/v1.0/channelmap"),
         ("GET", "www.example.org", "/rest/sdp/v14.0/initservices"),  # not LG's
     ]:

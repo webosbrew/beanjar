@@ -206,8 +206,12 @@ Enforcement is below mitmweb, in the inner namespace, beside the loopback and LA
 
   The `services` answer has every `loggingStatus` switch `off` and the whitelist not updated, so
   uploadd schedules no upload ("no server-side consent"), and a `serverDomain` of version 0, never
-  newer than the firmware's own, so no domain list is fetched. Country detection (`country`) is not
-  answered, so the TV keeps the country it was set up with. Each request is logged as `answered
+  newer than the firmware's own, so no domain list is fetched. Country detection (`country`) is
+  answered with the TV's own country and ric (sdx needs the ric for its smartConfig host), so the
+  TV keeps the country it was set up with; v5.1's is not answered. `initservices` names a
+  `smartConfigVer`, which makes sdx fetch the mock's smartConfig once per version
+  ([voice path](../../research/voice-recognition-path.md#what-makes-sdx-fetch-the-configuration-2026-12-12)).
+  Each request is logged as `answered
   METHOD URL STATUS (route)` or `unknown ...`, its query reduced to the parameter names; no header
   or body is logged.
 - **TLS.** In `mitm` the addon (`mitm_addon.Capture`) passes no host of the table through

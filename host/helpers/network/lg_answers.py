@@ -213,23 +213,29 @@ SMART_CONFIG = [
             },
         }
     },
-    # services_info's switch type (a boolean) is inferred from nlp's aiAssistant `switch` false in the
-    # same capture; the doc records only the names and whether each is on
+    # services_info as LG's cached answer has it: itemList's switches are the strings "on" and "off",
+    # and both ad-id lists are an appList of {"id"} objects with its appCount
     {
         "services_info": {
             "itemList": [
-                {"name": "airplay", "switch": True},
-                {"name": "nudge_service", "switch": True},
-                {"name": "matter_service", "switch": True},
-                {"name": "get_now", "switch": False},
-                {"name": "freeview_play", "switch": False},
+                {"name": "airplay", "switch": "on"},
+                {"name": "nudge_service", "switch": "on"},
+                {"name": "matter_service", "switch": "on"},
+                {"name": "get_now", "switch": "off"},
+                {"name": "freeview_play", "switch": "off"},
             ],
             "blockedAppList": {"appList": [], "appCount": 0},
-            "AdIdWhiteList": [],
-            "NewAdIdWhiteList": [],
+            "AdIdWhiteList": {"appList": [], "appCount": 0},
+            "NewAdIdWhiteList": {"appList": [], "appCount": 0},
         }
     },
 ]
+# smartConfig's version, LG's 32 hex digits: initservices names it in initServices.smartConfigVer,
+# and sdx (13.30.56 process_smartConfigVer) fetches getConfig {"requester": "all", "smartConfigVer":
+# it} when it differs from its cache's (a fresh TV's "0.0"), keeping the answer only if its
+# smartConfigVer is the same string. Without it sdx never fetches. The MD5 of SMART_CONFIG as compact
+# sorted JSON (test_lg_smartconfig.py checks it), so a changed SMART_CONFIG is fetched again.
+SMART_CONFIG_VER = "b71aead4203423b05c11de895ad4188b"
 
 ROUTES = (
     # --- WT1H, SDP v5.1 (sdx's own parsers, docs/research/appdrm-sdp.md "Endpoints") ---
@@ -293,8 +299,8 @@ ROUTES = (
         "path": r"^/rest/sdp/v5\.1/loggingstatus$",
         "body": {"loggingStatus": LOGGING_STATUS},
     },
-    # Country detection is not answered: sdx's change-country path asks the TV to reboot, and the
-    # TV keeps the country it was set up with.
+    # v5.1's country detection is not answered: sdx's change-country path asks the TV to reboot,
+    # and the TV keeps the country it was set up with.
     # --- v7.0 to v14.0 (lgtvsdp.com), 6.5.0 and 9.0.0 (nextlgsdp.com), 11.0.0 (wiselg) ---
     # W19P to W22O: one POST does authentication, provisioning and services
     # (ReqInitServicesHandler, a 200 needed); 9.0.0 reads blockStolenTV at the root
@@ -309,6 +315,7 @@ ROUTES = (
                 "activationDate": {"updatedActivationDate": "N", "updatedMessage": "0"},
                 "deviceFeatureResult": {"fck": 0, "rcmdCategoryCount": 0},
                 "services": SERVICES,
+                "smartConfigVer": SMART_CONFIG_VER,
             },
         },
     },
@@ -381,12 +388,25 @@ ROUTES = (
     # ACR's configuration refused: no ACR or overlay ads start (ReqACRHandler: "Invalid server
     # response")
     {"name": "acrconfig refused", "path": SDP + r"acrconfig$", "status": 404, "body": {}},
+    # Country detection (sdx's sdp_detect_country, GET): LG's answer is {"country": {code,
+    # threecode, ricCode}}, the ric becoming the host label of LG's "ric" hosts. W22O's sdx asks it
+    # when it has no ric yet, as for the smartConfig fetch right after initservices on a fresh TV;
+    # unanswered, that fetch goes to "https://.wiseconfig..." and is not retried. The TV's own
+    # country, so nothing changes country.
+    {
+        "name": "country",
+        "path": r"^/(rest/sdp/v(?!5\.1/)[0-9.]+|[a-z-]+/[0-9]+\.[0-9]+\.[0-9]+)/country$",
+        "methods": ("GET",),
+        "body": {"country": COUNTRY},
+    },
     # --- LG's other hosts (the "lg" class) ---
-    # sdx's smartConfig (wiseconfig.lgtvcommon.com, service.lgtvcommon.com): SMART_CONFIG
+    # sdx's smartConfig (<ric>.wiseconfig.lgtvcommon.com/smartConfig/getConfig,
+    # service.lgtvcommon.com): SMART_CONFIG. W22O's sdx sends its SDP headers there, Host the SDP
+    # server's (US.lgtvsdp.com) whatever the name it connected to, so the SDP class too.
     {
         "name": "smartConfig",
         "path": r"/getConfig$",
-        "classes": ("lg",),
-        "body": {"smartConfigVer": "0" * 32, "smartConfig": SMART_CONFIG},
+        "classes": ("lg", "sdp"),
+        "body": {"smartConfigVer": SMART_CONFIG_VER, "smartConfig": SMART_CONFIG},
     },
 )
