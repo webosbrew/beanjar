@@ -384,10 +384,12 @@ GLES_LEVELS = ("2.0", "3.0", "3.1", "3.2")
 # system screenshot API (captureservice's one-shot of the blended screen and of video only), vt,
 # libvtcapture's video frame capture that apps use, and histogram, libvtcapture's histogram calls;
 # media.<api>: a media API of MEDIA_APIS playing; format.<name>: a format of MEDIA_FORMATS decoded
-# (unimplemented where the stock elements declare it, with the elements as the reason).
+# (unimplemented where the stock elements declare it, with the elements as the reason); photo: LG's
+# photorenderer drawing a photo through the chip's decoder (the input apps' no-signal photo
+# screensaver, whose screenshot the apps step judges).
 CAPABILITY_KEYS = (
     tuple(f"tuner.{b}" for b in BROADCASTS)
-    + ("soundbar.cec", "soundbar.earc", "mic", "gles")
+    + ("soundbar.cec", "soundbar.earc", "mic", "gles", "photo")
     + tuple(f"capture.{k}" for k in CAPTURE_KINDS)
     + tuple(f"media.{api}" for api in MEDIA_APIS)
     + tuple(f"format.{f}" for f in MEDIA_FORMATS)

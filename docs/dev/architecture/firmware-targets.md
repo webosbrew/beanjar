@@ -94,7 +94,7 @@ and fails a target on any other ("Regression runs" in `docs/dev/guides/build.md`
 
 A target file's `[capabilities]` gives the state of each capability on that target:
 
-The keys are `targets.CAPABILITY_KEYS` (tuner, sound bar, microphone, `gles`, the capture kinds, the
+The keys are `targets.CAPABILITY_KEYS` (tuner, sound bar, microphone, `gles`, `photo`, the capture kinds, the
 media APIs and the media formats; each is commented there). The `format.*` keys name a media format
 the stock elements declare and the host cannot decode (`targets.MEDIA_FORMATS`): our stand-ins
 declare it as the stock ones do, so its stream reaches the host and stays silent or dark there.

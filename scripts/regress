@@ -313,7 +313,7 @@ boot checks, in either mode, with NET_LINK=nat NET_MODE=direct (another network 
   evidence; no WARN. A step fails if any of its checks fails. The table has
   each step's verdict and its PASS/FAIL/SKIP counts, then every FAIL; summary.json has every check under "tv".
   A capability's checks follow its state in the target's file ([capabilities]: tuner.<standard>,
-  soundbar.cec and .earc, mic, gles, capture.histogram, .screen and .vt, media.<api> for audio, web, smp, ndl1, ndl2, esplayer,
+  soundbar.cec and .earc, mic, gles, photo (the input apps' no-signal photos), capture.histogram, .screen and .vt, media.<api> for audio, web, smp, ndl1, ndl2, esplayer,
   lgnc): works runs, and its failure fails the run; unsupported SKIPs, citing its evidence; unknown and
   unimplemented are gaps. The default-run steps (histogram, the capture steps, gles, the media steps) run a gap, its
   failure a GAP; the presentation lanes (tuner, soundbar, mic) run one only with --try-gaps (an
@@ -2813,6 +2813,13 @@ def tv_apps(h, a, r, out, target, ctx, state):
     if a.dry_run:
         r.steps["apps"] = "dry"
         return
+    if a.mode == "graphics":
+        items = tvsuite.judge_apps(items, ctx["states"])
+        gapped = [it for it in items if it[1] == "GAP"]
+        if gapped:
+            r.gaps.append(
+                tvsuite.gap_entry(target, "photo", ctx["states"]["photo"], gapped, ctx["issues"])
+            )
     r.items["apps"] = items
     r.steps["apps"] = tvsuite.verdict(items)
 

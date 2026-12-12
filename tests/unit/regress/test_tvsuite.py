@@ -1042,6 +1042,23 @@ class AppsTest(unittest.TestCase):
         self.assertEqual(s, "PASS", why)
         self.assertIn("after its 30 s download timeout", why)
 
+    def test_judge_apps_photo(self):
+        """The input apps' items run as a gap where the target's photo state is unimplemented (their
+        no-signal screen is the photo screensaver); unknown and other apps stay as they are."""
+        CapState = tvsuite._targets().CapState
+        items = [
+            ("app.hdmi1", "FAIL", "black"),
+            ("app.livetv", "PASS", "ok"),
+            ("app.settings", "FAIL", "black"),
+        ]
+        no = CapState("unimplemented", reason="no /dev/video23")
+        out = tvsuite.judge_apps(items, {"photo": no})
+        self.assertEqual([s for _, s, _ in out], ["GAP", "PASS", "FAIL"])
+        self.assertTrue(out[0][2].startswith("gap ("), out[0][2])
+        self.assertEqual(tvsuite.judge_apps(items, {"photo": CapState("unknown")}), items)
+        self.assertEqual(tvsuite.judge_apps(items, {}), items)
+        self.assertEqual(tvsuite.lane_states("lm21u-kisscurl")["photo"].state, "unimplemented")
+
     def test_terms_wait_of(self):
         """The generator's eula.wait: a terms screen's main.js that asks sdx for the terms and shows
         its server error after this.timeout; none without those."""
