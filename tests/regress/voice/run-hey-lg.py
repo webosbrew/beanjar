@@ -30,9 +30,25 @@ models/snsr instead.
 5. tas/runTest 2 {status: off} and tas/endTest: assemble mode off and out of the test mode (it
    turns the wake-up setting off again, as it was).
 
-PASS when the feed reaches 100 % and the result file has a detection. Prints the numbers: the
-phrase's length, the feed's progress, the detections (and their length in seconds at 16 kHz). The
-exit status is 0 only for PASS."""
+PASS when the feed reaches 100 % and the result file has a detection.
+
+W22O 33.31.68 (ponytail) has an older hook, with neither tests 4 and 5 nor the result file (no
+_tasFeedData in its trigger_thinq, which is how the check tells the two apart):
+
+1. tas/readyTest, then tas/runTest 2 (no parameters): assemble mode on ("[TAS] assemble mode
+   ready!!!"); handleAssembleModeOn sets en-US, sensitivity 7, the language and the wake-up
+   setting, and the engine loads the /usr/share model ("Assemble mode is running. SNSR DB path is
+   changed.") once the system reasons clear (Preprocessed Device and Mic Switch, about 90 s after
+   boot).
+2. tas/runTest 1 {audioPath}: the phrase as raw 16 kHz mono S16_LE, fed to the engine in 512-byte
+   chunks 10 ms apart (CUtil::readFile, CTriggerEngine::feedData). A detection is posted to the
+   runTest subscription as {"testNumber": 1, "triggered": true} (_sendTasResultToSubscribers);
+   nothing is posted without one (silence and noise post nothing).
+3. tas/endTest. Test 2 has no off: assemble mode lasts until trigger_thinq restarts.
+
+PASS there when the subscription says triggered. Prints the numbers: the phrase's length, the
+feed's progress, the detections (and their length in seconds at 16 kHz). The exit status is 0 only
+for PASS."""
 
 import argparse
 import json
@@ -50,6 +66,9 @@ PCM = "/tmp/hey-lg.5ch.pcm"
 # trigger_thinq's PmLog lines (/var/log/messages, rotated to messages.N.gz) of LG's assemble mode:
 # the TAS hook's switch and the engine's model load from /usr/share
 ASSEMBLE = ("[TAS] assemble mode : ON", "Assemble mode is running. SNSR DB path is changed.")
+ASSEMBLE_OLD = ("[TAS] assemble mode ready!!!", ASSEMBLE[1])  # 33.31.68's test 2 logs its own
+BINARY = "/usr/sbin/trigger_thinq"
+FEED = "_tasFeedData"  # CThinqManager's test 5 feed, which 33.31.68 does not have
 RATE = 16000
 CHANNELS = 5  # the far-field front end's, which tas/runTest 5 takes apart (its channel 1)
 
@@ -76,15 +95,15 @@ def luna(name, method, params, timeout=10):
         return {}
 
 
-def log_counts(name):
-    """How many times each ASSEMBLE line is in the VM's PmLog so far."""
+def log_counts(name, lines=ASSEMBLE):
+    """How many times each of lines is in the VM's PmLog so far."""
     cat = "{ zcat /var/log/messages.*.gz 2>/dev/null; cat /var/log/messages; }"
     _, out = shell(name, f"{cat} | grep -F trigger_thinq")
-    return [out.count(line) for line in ASSEMBLE]
+    return [out.count(line) for line in lines]
 
 
-def five_channels(clip):
-    """The clip as 16 kHz S16_LE, its mono samples on each of five interleaved channels."""
+def mono16k(clip):
+    """The clip as raw 16 kHz mono S16_LE."""
     mono = subprocess.run(
         [
             "ffmpeg",
@@ -109,8 +128,12 @@ def five_channels(clip):
         capture_output=True,
         check=True,
     ).stdout
-    mono = mono[: len(mono) - len(mono) % 2]
-    return b"".join(mono[i : i + 2] * CHANNELS for i in range(0, len(mono), 2)), len(mono) // 2
+    return mono[: len(mono) - len(mono) % 2]
+
+
+def five_channels(mono):
+    """Mono 16 kHz S16_LE samples on each of five interleaved channels."""
+    return b"".join(mono[i : i + 2] * CHANNELS for i in range(0, len(mono), 2))
 
 
 def main():
@@ -122,7 +145,8 @@ def main():
     a = ap.parse_args()
     fails = []
 
-    pcm, frames = five_channels(a.clip)
+    mono = mono16k(a.clip)
+    frames = len(mono) // 2
     print(f"clip: {a.clip}: {frames / RATE:.3f} s")
     _, listing = shell(a.name, f"ls {SNSR} 2>/dev/null")
     models = [n for n in listing.split() if n.endswith(".snsr")]
@@ -130,6 +154,10 @@ def main():
     if not models:
         print(f"FAIL: no wake-word model in {SNSR} (this firmware ships none)")
         return 1
+    status, _ = shell(a.name, f"grep -q {FEED} {BINARY}")
+    if status:
+        return older_hook(a, mono, frames)
+    pcm = five_channels(mono)
 
     print("route: LG's TAS test hook, assemble mode (a set's model comes from LG's server)")
     before = log_counts(a.name)
@@ -200,6 +228,72 @@ def main():
         fails.append(f"no detection in {RESULT}")
     luna(a.name, "tas/runTest", {"testNumber": 2, "status": "off", "subscribe": True})
     luna(a.name, "tas/endTest", {})  # out of LG's test mode
+    print("PASS" if not fails else "FAIL: " + "; ".join(fails))
+    return 0 if not fails else 1
+
+
+def older_hook(a, mono, frames):
+    """33.31.68's hook: test 2 for assemble mode, test 1 {audioPath} for the feed, the detection
+    on the runTest subscription."""
+    fails = []
+    print(
+        "route: LG's TAS test hook, tests 2 and 1, assemble mode (a set's model comes from LG's server)"
+    )
+    before = log_counts(a.name, ASSEMBLE_OLD)
+    luna(a.name, "tas/readyTest", {})
+    luna(a.name, "tas/runTest", {"testNumber": 2, "subscribe": True})
+    deadline = time.monotonic() + 120  # the system reasons clear about 90 s after boot
+    act = {}
+    while time.monotonic() < deadline:
+        act = luna(a.name, "getActivation", {})
+        if act.get("activationState"):
+            break
+        time.sleep(2)
+    print(
+        "activation: "
+        + ", ".join(
+            f"{k} {act.get(k)}"
+            for k in ("activationState", "settingStatus", "supportLanguage", "systemStatus")
+        )
+    )
+    if not act.get("activationState"):
+        print(f"FAIL: the engine's activation did not turn on ({act.get('systemReason')})")
+        luna(a.name, "tas/endTest", {})
+        return 1
+    time.sleep(2)  # the engine loads the model on its own thread
+    seen = [n - b for n, b in zip(log_counts(a.name, ASSEMBLE_OLD), before)]
+    for line, n in zip(ASSEMBLE_OLD, seen):
+        print(f"log: {n} x {line!r}")
+    if not seen[0]:
+        fails.append("no assemble-mode switch in trigger_thinq's log")
+    if not log_counts(a.name, ASSEMBLE_OLD[1:])[0]:  # this run's, or an earlier one's this boot
+        fails.append("no assemble-mode model load in trigger_thinq's log")
+
+    status, _ = shell(a.name, f"cat > {PCM}", data=mono)
+    if status:
+        print(f"FAIL: cannot write {PCM} in the VM")
+        return 1
+    wait = int(min(a.timeout, 2 * frames / RATE + 10))  # the feed runs at about 1.6 x real time
+    params = json.dumps({"testNumber": 1, "audioPath": PCM, "subscribe": True})
+    run = (
+        f"rm -f /tmp/hey-lg.out; luna-send -i {SERVICE}/tas/runTest '{params}' "
+        "</dev/null >/tmp/hey-lg.out 2>&1 & p=$!; n=0; "
+        f"while [ $n -lt {wait} ] && ! grep -q triggered /tmp/hey-lg.out; do "
+        "sleep 1; n=$((n + 1)); done; sleep 1; kill $p; cat /tmp/hey-lg.out; "
+        f"rm -f {PCM} /tmp/hey-lg.out"
+    )
+    _, out = shell(a.name, run, wait + 40)
+    triggered = 0
+    for line in out.splitlines():
+        try:
+            triggered += bool(json.loads(line).get("triggered"))
+        except (ValueError, AttributeError):
+            pass
+    print(f"feed: {len(mono)} bytes by test 1 ({wait} s allowed)")
+    print(f"detections: {triggered}")
+    if not triggered:
+        fails.append("no detection on the runTest subscription")
+    luna(a.name, "tas/endTest", {})  # out of LG's test mode; assemble mode stays (no off)
     print("PASS" if not fails else "FAIL: " + "; ".join(fails))
     return 0 if not fails else 1
 
