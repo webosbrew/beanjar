@@ -166,16 +166,42 @@ static void auth_result(const char *username, bool ok)
         fprintf(stderr, "beanjar-vnc: authentication failed (user \"%s\")\n",
                 username ? username : "");
 }
+/* Back-off for wrong passwords, per server (this process serves one VM): neatvnc's auth callback
+ * does not say which client the credentials are from, so the count is not per address. Each wrong
+ * password is rejected after 1 s, 2 s, 4 s ... up to 30 s for the consecutive failures so far (the
+ * delay is fixed on arrival, so overlapping guesses each wait longer); a right one resets it. */
+#define AUTH_DELAY_MAX_S 30
+static unsigned auth_failures;
+
+static unsigned auth_delay_s(unsigned failures)
+{
+    unsigned s = failures > 6 ? AUTH_DELAY_MAX_S : 1u << (failures - 1);
+    return s > AUTH_DELAY_MAX_S ? AUTH_DELAY_MAX_S : s;
+}
+
+static gboolean reject_later(gpointer creds)
+{
+    nvnc_auth_creds_reject(creds, "wrong password");
+    return G_SOURCE_REMOVE;
+}
+
 /* RSA-AES's credentials (the user name is not checked) */
 static void on_auth(struct nvnc_auth_creds *creds, void *data)
 {
     (void)data;
     bool ok = password_ok(nvnc_auth_creds_get_password(creds));
     auth_result(nvnc_auth_creds_get_username(creds), ok);
-    if (ok)
+    if (ok) {
+        auth_failures = 0;
         nvnc_auth_creds_accept(creds);
-    else
-        nvnc_auth_creds_reject(creds, "wrong password");
+        return;
+    }
+    if (auth_failures < 100)
+        auth_failures++;
+    unsigned delay = auth_delay_s(auth_failures);
+    fprintf(stderr, "beanjar-vnc: next answer in %u s (%u failed in a row)\n", delay,
+            auth_failures);
+    g_timeout_add_seconds(delay, reject_later, creds);
 }
 
 struct server {

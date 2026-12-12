@@ -763,6 +763,12 @@ user name clients send is ignored. Classic VNC (DES) authentication is not offer
   anew, and a wipe of the state disks keeps it, as it keeps the password. Run by hand without
   `--rsa-key-file`, neatvnc makes a new key at the first RSA-AES handshake ("An RSA key has not been
   set"), kept for the process's life.
+- **Failed passwords.** Each is logged (`authentication failed`) and answered late: the Nth wrong
+  password in a row is refused after 1 s, 2 s, 4 s ... up to 30 s (the delay is fixed when it
+  arrives, so guesses sent together each wait longer), and a right one resets the count. neatvnc
+  lets the authentication callback resolve the credentials later, which is how the delay is made.
+  The count is per server (beanjar-vnc serves one VM, all its listeners together), not per client
+  address, because the callback does not say which client the credentials came from.
 - **Clients.** TigerVNC 1.13+ (`RA2`, `RA2_256`), RealVNC Viewer; see the user name above.
 
 beanjar-vnc needs neatvnc 1.0: the private build (1.0.4, beanjar-vendor's, [its README](https://github.com/mariotaku/beanjar-vendor/blob/main/neatvnc/README.md))

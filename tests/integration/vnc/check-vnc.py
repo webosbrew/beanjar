@@ -770,11 +770,18 @@ def check_password(bus, core, input_log, tmp):
             or "password required" not in text
         ):
             fail(f"beanjar-vnc's start lines: {text}")
-        for security in (RSA_AES, RSA_AES256):
+        # each consecutive wrong password waits longer to be refused: 1 s, then 2 s
+        for security, least in ((RSA_AES, 0.9), (RSA_AES256, 1.9)):
+            began = time.monotonic()
             try:
                 RFB(port, password="wrong", security=security)
             except AuthFailed as e:
-                print(f"password: a wrong one refused over security type {security} ({e})")
+                waited = time.monotonic() - began
+                print(
+                    f"password: a wrong one refused over security type {security} ({e}) after {waited:.1f} s"
+                )
+                if waited < least:
+                    fail(f"the wrong password was refused after {waited:.1f} s, not {least}+")
             else:
                 fail(f"a wrong password was accepted over security type {security}")
         for security in (RSA_AES256, RSA_AES):
@@ -803,10 +810,14 @@ def check_password(bus, core, input_log, tmp):
             )
         if f"listening unix:{unix}" not in text:
             fail(f"beanjar-vnc's start lines lack the unix socket: {text}")
+        began = time.monotonic()  # the right password reset the back-off: 1 s again, not 4
         try:
             RFB(unix, password="wrong")
         except AuthFailed:
-            pass
+            waited = time.monotonic() - began
+            if not 0.9 <= waited < 1.9:
+                fail(f"after a right password a wrong one waited {waited:.1f} s, not about 1")
+            print(f"password: a right one resets the back-off ({waited:.1f} s)")
         else:
             fail("a wrong password was accepted on the unix socket")
         client = RFB(unix, password=password)
