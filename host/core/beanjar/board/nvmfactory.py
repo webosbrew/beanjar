@@ -206,8 +206,12 @@ def image(data, size, debug_status):
     f = fields(data)
     out = bytearray(b"\xff" * size)
     for offset, value in [f["marker"], *f["preserve"]]:
+        if offset + len(value) > size:
+            raise Error(f"a field at 0x{offset:x}+{len(value)} is past the chip's {size} bytes")
         out[offset : offset + len(value)] = value
     offset, release = f["debug"]
+    if offset >= size:
+        raise Error(f"the debug status at 0x{offset:x} is past the chip's {size} bytes")
     if not 0 <= debug_status <= release:
         raise Error(f"debug status {debug_status}: 0 to {release}")
     out[offset] = debug_status

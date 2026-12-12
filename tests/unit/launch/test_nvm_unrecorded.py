@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from beanjar.board import nvm
+from beanjar.board import nvm, nvmfactory
 from beanjar.firmware import targets
 
 # the made-up RELEASE and its writers' code, shared with test_nvmfactory.py
@@ -203,6 +203,23 @@ def test_new_chip_surfaces_a_firmware_whose_factory_fields_are_refused(tmp_path)
         pytest.raises(nvm.Error, match="EEPROM factory fields"),
     ):
         nvm.new_chip("fw", NC45)
+
+
+# the factory fields' own bounds (nvmfactory.image)
+
+
+def test_nvmfactory_image_refuses_a_field_past_the_chip():
+    """RELEASE's constants put fields at 0x10, 0x18A and 0x734-0x740: a chip smaller than that is
+    refused, not grown or cut."""
+    for size in (0x100, 0x18B, 0x740, 0x300):
+        with pytest.raises(nvmfactory.Error, match="past the chip"):
+            nvmfactory.image(release(), size, 0)
+    assert len(nvmfactory.image(release(), 0x741, 0)) == 0x741
+
+
+def test_nvmfactory_image_never_changes_the_chip_size():
+    for size in (0x741, 0x1000, nvm.SIZE):
+        assert len(nvmfactory.image(release(), size, 2)) == size
 
 
 # replace_serial (a clone's EEPROM): the serial field is 17 bytes, NUL padded
