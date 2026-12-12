@@ -87,7 +87,7 @@ static int target(struct thumb *t, int w, int h)
 int thumb_draw(struct thumb *t, unsigned src, int sw, int sh, int ow, int oh, unsigned char *rgb)
 {
     static const GLfloat xy[] = {-1, -1, 1, -1, -1, 1, 1, 1};
-    GLint previous, program, min, mag;
+    GLint previous, program, min, mag, wrap_s, wrap_t;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
     glGetIntegerv(GL_CURRENT_PROGRAM, &program);
     int result = target(t, ow, oh);
@@ -112,8 +112,15 @@ int thumb_draw(struct thumb *t, unsigned src, int sw, int sh, int ow, int oh, un
         glBindTexture(GL_TEXTURE_2D, src);
         glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &min);
         glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &mag);
+        glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &wrap_s);
+        glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &wrap_t);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        /* the edge rows' outer samples fall past the last texel's centre: clamped, not wrapped
+         * round to the other edge (a source left at GL_REPEAT bled its top row into the
+         * bottom one on NVIDIA) */
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glUniform1i(t->u_src, 0);
         glUniform2f(t->u_step, 0.25f / (float)rw, 0.25f / (float)rh);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -122,6 +129,8 @@ int thumb_draw(struct thumb *t, unsigned src, int sw, int sh, int ow, int oh, un
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, mag);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap_s);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap_t);
         glBindTexture(GL_TEXTURE_2D, 0);
         glPixelStorei(GL_PACK_ALIGNMENT, 4);
         glReadPixels(0, 0, ow, oh, GL_RGBA, GL_UNSIGNED_BYTE, t->rgba);
