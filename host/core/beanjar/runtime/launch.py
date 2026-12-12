@@ -337,18 +337,29 @@ def start_media_helper(p):
             os.close(pidfd)
 
 
+def listen_unix(path, backlog):
+    """A listening Unix socket on path, the owner's alone (as QEMU's own sockets are), replacing a
+    stale file; launch.Error naming path and the reason when it cannot be made."""
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        sock.bind(path)
+        os.chmod(path, 0o600)
+        sock.listen(backlog)
+    except OSError as e:
+        sock.close()
+        raise Error(f"{path}: {e.strerror or e}") from None
+    return sock
+
+
 def start_capture_relay(p):
     """The capture relay (capture_relay.py) on p.capture_relay's capture.sock, the owner's alone, a
     child that ends with this pid."""
     path, qemu_sock, sink = p.capture_relay
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        os.unlink(path)
-    except FileNotFoundError:
-        pass
-    sock.bind(path)
-    os.chmod(path, 0o600)  # the owner's, as QEMU's own socket was
-    sock.listen(8)
+    sock = listen_unix(path, 8)
     try:
         with open(os.path.join(p.run_dir, "capture-relay.log"), "ab") as out:
             subprocess.Popen(
@@ -377,14 +388,7 @@ def start_shell_relay(p):
     """The shell relay (guestshell.py) on p.shell_relay's shell.sock, the owner's alone (whoever
     opens it is root in the VM), a child that ends with this pid."""
     path, qemu_sock = p.shell_relay
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        os.unlink(path)
-    except FileNotFoundError:
-        pass
-    sock.bind(path)
-    os.chmod(path, 0o600)
-    sock.listen(8)
+    sock = listen_unix(path, 8)
     try:
         with open(os.path.join(p.run_dir, "shell-relay.log"), "ab") as out:
             subprocess.Popen(
@@ -537,14 +541,7 @@ def run(words, env=None):
         # the micom's IR receiver (ir_relay.py): ir.sock listens before QEMU starts, and the child,
         # which outlives the exec below and ends with this pid, relays it to QEMU's webos.ir port
         ir_sock, qemu_ir, qmp_sock, micom_status = p.ir_relay
-        ir = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            os.unlink(ir_sock)
-        except FileNotFoundError:
-            pass
-        ir.bind(ir_sock)
-        os.chmod(ir_sock, 0o600)  # the owner's, as QEMU's own socket was
-        ir.listen(4)
+        ir = listen_unix(ir_sock, 4)
         with open(os.path.join(p.run_dir, "ir-relay.log"), "ab") as out:
             subprocess.Popen(
                 [
