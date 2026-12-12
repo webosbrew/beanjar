@@ -91,6 +91,7 @@ def cmd_elements(_lib, a):
     if bool(a.name) == bool(a.from_png):
         raise Usage("elements takes NAME or --from-png PNG, exactly one")
     binary = elements.executable()
+    elements.prepare(progress)
     if a.from_png:
         data = elements.read_screen(a.from_png, binary, out=progress)
     else:

@@ -219,9 +219,14 @@ optional [go-textshot CLI](https://github.com/devcell-sh/go-textshot) on this PC
 `HOST/NAME`, and only the PNG crosses SSH. `elements --from-png PNG` reads a local PNG with no
 library. Neither starts a VM. Beanjar does not build, bundle or install go-textshot: install it
 separately (`go install github.com/devcell-sh/go-textshot/cmd/textshot@latest`, which needs Go
-1.26 and a C compiler) and put it on `PATH` or in `BEANJAR_TEXTSHOT`. The runtime and models
-download on first use to go-textshot's own cache (`TEXTSHOT_CACHE_DIR` overrides it); beanjar
-adds no workaround for the pinned icon model's HTTP 404. CPU is the default; for CUDA set
+1.26 and a C compiler) and put it on `PATH` or in `BEANJAR_TEXTSHOT`. The OCR models
+download on first use to go-textshot's own cache (`TEXTSHOT_CACHE_DIR` overrides it). Two of
+go-textshot's downloads return 404, so beanjar covers them for a textshot it finds itself
+(not one named by `BEANJAR_TEXTSHOT`, which owns its cache): the ONNX Runtime 1.30.0 library
+is taken from the onnxruntime wheel on PyPI into that cache (pinned SHA-256, no pip), and the icon model
+(`models/models-v1-icon_detect_v3.onnx`, SHA-256 `a34d6ff3...`) has no source anywhere, so `beanjar
+elements` stops with a message naming the file and where it goes, to be made with go-textshot's
+`tools/export-icon-detect/export.py` ([the steps](../../docs/research/textshot.md)). CPU is the default; for CUDA set
 `TEXTSHOT_ONNXRUNTIME_LIB` (and `LD_LIBRARY_PATH` for its providers), which beanjar passes
 through. When it is the library of a pip `onnxruntime-gpu` wheel, beanjar adds the wheel's own
 `site-packages/nvidia/*/lib` to `LD_LIBRARY_PATH`, so a venv with the wheel and its CUDA and

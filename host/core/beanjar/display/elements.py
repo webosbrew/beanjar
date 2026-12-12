@@ -26,6 +26,16 @@ def executable():
     return os.path.abspath(binary)
 
 
+def prepare(out=None):
+    """Make the default textshot's cache complete (textshot_cache.ensure) before a first reading;
+    Error saying what is missing. A textshot named by BEANJAR_TEXTSHOT owns its cache."""
+    if os.environ.get("BEANJAR_TEXTSHOT"):
+        return
+    from . import textshot_cache
+
+    textshot_cache.ensure(textshot_env(), out)
+
+
 def read(image, binary=None, out=None):
     """Read one PNG on this machine: through the recognition server (serve_executable) when there
     is one, which keeps the models loaded, else with one textshot process for this image. Both

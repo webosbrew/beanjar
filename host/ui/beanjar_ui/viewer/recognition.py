@@ -130,6 +130,7 @@ class Recognizer:
 
         if self.given is None:  # resolved at each start: it may have been installed or removed
             self.binary = elements.executable()
+            elements.prepare()
             self.read = elements.read_screen
         self.tmp = tempfile.mkdtemp(prefix="beanjar-viewer-elements-")
         self.result = None
