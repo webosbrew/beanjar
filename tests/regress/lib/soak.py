@@ -105,6 +105,28 @@ def processes(proc="/proc", uid=None):
     return found
 
 
+def names(proc="/proc", uid=None):
+    """Sorted "comm: first words of the command line" of this user's processes that look like
+    beanjar's, media or GPU helpers: what to add to ROLES when a helper is not seen."""
+    uid = os.getuid() if uid is None else uid
+    out = set()
+    for entry in os.listdir(proc):
+        if not entry.isdigit():
+            continue
+        try:
+            if os.stat(f"{proc}/{entry}").st_uid != uid:
+                continue
+            with open(f"{proc}/{entry}/comm") as f:
+                comm = f.read().strip()
+            with open(f"{proc}/{entry}/cmdline", "rb") as f:
+                cmd = f.read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+        except OSError:
+            continue
+        if re.search(r"beanjar|media|vhost|qemu|gpu", comm + " " + cmd):
+            out.add(f"{comm}: {cmd[:90]}")
+    return sorted(out)
+
+
 def take(proc="/proc", now=None, uid=None):
     """One sample: {"t": seconds, "avail_mb": MemAvailable, "pss_mb": {role: summed PSS},
     "pids": {role: count}}."""

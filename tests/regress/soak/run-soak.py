@@ -278,7 +278,7 @@ def main():
                 hold(front, seg_s, lambda: bool(stopped))
                 if what == "video" and foreground(a.name) != APP:
                     raise Failed(f"{seg}: the test app left the front")
-                facts[seg] = front.facts()
+                facts[seg] = dict(front.facts(), procs=soak.names())
             sampler.current = None
             front.close()
             front = None
@@ -298,8 +298,9 @@ def main():
     ok, lines, _results, bad = soak.judge(sampler.segments)
     print("\n".join(lines))
     for seg, f in facts.items():
-        if f:
-            print(f"{seg}: {f}")
+        print(f"{seg}: { {k: v for k, v in f.items() if k != 'procs'} }")
+        for line in f.get("procs", []):
+            print(f"{seg}:   process {line}")
     if ok:
         print(f"PASS: no process grows past its limit over {a.minutes:g} min ({len(lines)} slopes)")
         return 0
