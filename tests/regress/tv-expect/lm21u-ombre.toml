@@ -116,6 +116,7 @@ type = "web"
 what = "Home Dashboard"
 
 [apps.hdmi1]
+banner = { s = 5, source = "rootfs.pak:/usr/palm/applications/com.webos.app.inputcommon/qml/Interfaces/Banner/BannerInterfaces.qml: the launch banner (mode V_STATE_LAUNCHING) hides after 5 s (10 s with audio guidance), its hideTimer restarted by the remote's keys; the no-signal screen is judged once it has hidden" }
 headless = { runs = false, source = "the headless layer's stand-in for its binary sends bootd's banner-ready and ends (guest/layers/headless/rootfs/usr/bin/com.webos.app.inputcommon)" }
 id = "com.webos.app.hdmi1"
 main = "file:///usr/bin/com.webos.app.inputcommon"

@@ -2197,29 +2197,46 @@ def terms_wait_of(fw, pak, app_dir):
     )
 
 
-# The input apps' banner (inputcommon's InputBanner.qml): show() in mode simple sets hideTimer to
-# 10 s with audio guidance, else 5 s, and the remote's keys restart it; the no-signal screen is
-# under it until it hides
-INPUT_BANNER = "usr/palm/applications/com.webos.app.inputcommon/qml/TvComponent/Banner/InputBanner/InputBanner.qml"
-BANNER_HIDE = re.compile(
-    rb'case "simple":\s*case "moving":\s*hideTimer\.interval = '
-    rb"\(globalVars\.systemValue\.audioGuidance\)\s*\?\s*(\d+) \* 1000 : (\d+) \* 1000"
+# The input apps' banner: show() sets its hideTimer to 10 s with audio guidance, else 5 s, for the
+# banner an input shows at launch, and the remote's keys restart it; the no-signal screen is under it
+# until it hides. (inputcommon's file, the launch banner's mode, the pattern), by release layout:
+# webOS 6's InputBanner.qml (mode simple), webOS 22 on's BannerInterfaces.qml (V_STATE_LAUNCHING)
+_IC = "usr/palm/applications/com.webos.app.inputcommon/qml/"
+INPUT_BANNERS = (
+    (
+        _IC + "TvComponent/Banner/InputBanner/InputBanner.qml",
+        "simple",
+        re.compile(
+            rb'case "simple":\s*case "moving":\s*hideTimer\.interval = '
+            rb"\(globalVars\.systemValue\.audioGuidance\)\s*\?\s*(\d+) \* 1000 : (\d+) \* 1000"
+        ),
+    ),
+    (
+        _IC + "Interfaces/Banner/BannerInterfaces.qml",
+        "V_STATE_LAUNCHING",
+        re.compile(
+            rb"case C\.V_STATE_LAUNCHING:.{0,300}?hideTimer\.interval = "
+            rb"\(systemProperties\.audioGuidanceOn\)\s*\?\s*(\d+) \* 1000 : (\d+) \* 1000",
+            re.S,
+        ),
+    ),
 )
 
 
 def input_banner_of(fw, pak_order):
-    """{s, source} of the input apps' banner: how long it stays after the last key (audio guidance
-    off, as the suite's sets), from InputBanner.qml; else None."""
-    loc = fw.find(INPUT_BANNER, pak_order)
-    m = loc and BANNER_HIDE.search(fw.read(*loc))
-    if not m:
-        return None
-    return dict(
-        s=int(m.group(2)),
-        source=f"{loc[0]}:/{loc[1]}: show() in mode simple sets hideTimer to {int(m.group(2))} s "
-        f"({int(m.group(1))} s with audio guidance) and the remote's keys restart it; the no-signal "
-        "screen is judged once it has hidden",
-    )
+    """{s, source} of the input apps' launch banner: how long it stays after the last key (audio
+    guidance off, as the suite's sets), from inputcommon's QML (INPUT_BANNERS); else None."""
+    for path, mode, pattern in INPUT_BANNERS:
+        loc = fw.find(path, pak_order)
+        m = loc and pattern.search(fw.read(*loc))
+        if m:
+            return dict(
+                s=int(m.group(2)),
+                source=f"{loc[0]}:/{loc[1]}: the launch banner (mode {mode}) hides after "
+                f"{int(m.group(2))} s ({int(m.group(1))} s with audio guidance), its hideTimer "
+                "restarted by the remote's keys; the no-signal screen is judged once it has hidden",
+            )
+    return None
 
 
 def apps_of(fw, pak_order, blocked=None):
