@@ -1,12 +1,19 @@
 # The DVB board of the same hardware (vm.toml's firmware.broadcast "dvb"): 55UR91006LA, the European
 # 55-inch UR91 of the same OTA ID, from host/tools/research/model-config.py with countryType EU: hwopt
 # digit 0 2 (DVB), countryGrp 4 (configd's EU RMM group), the US board's panel, DDR and graphic digits
-# and ToolOpt. Identity placeholders are replaced per VM.
+# (one LCD 1.5G device in W23M's devices.json) and ToolOpt (lowlevelstorage's default record).
+# Digit 8 1 (hwoptTunerLevel 1): one tuner with DVB-T2/C and S2 and the internal DTV demodulator,
+# W23M's own hw-option-gen over every tuner level on 13.40.97 to 43.22.75 (level 0, the old 0 here,
+# is the dual tuner; level 1 differs from it in supportDualTuner alone). An M23 set cannot hold two
+# broadcast pipelines: W23M's libmedia-resource-calculator asks all 4 of umediaserver's G1_MSVC
+# cores for each DTV pipeline (O22's 2), and configd's m23 layer offers no live channel in PIP, so
+# the dual tuner's parallel scan never ended (docs/research/tuner-emulation.md, W23M's DVB board).
+# Identity placeholders are replaced per VM.
 ethaddr=02:00:00:12:34:56
 devtmpfs.mount=1
 countryGrp=4
 modelopt=000000000
-hwopt=200200000003002000
+hwopt=200200001003002000
 ToolOpt=34755918:1323030:1050624:65:12068150:55626939
 modelName=55UR91006LA
 debugMode=3
