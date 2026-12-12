@@ -1556,9 +1556,9 @@ def steps(win, pane):
     # Standby: the frozen guest never hides LG's cursor, so the core skips it while the
     # pane says standby, and draws what the guest last sent after the wake. On screen (the X
     # server's pixels, not the core's offscreen render) the cursor is gone too.
-    def on_screen(name):
+    def on_screen(name=None):
         pixels = screen_rgb(view, 0, 0, view.get_width(), view.get_height())
-        if shots and pixels:
+        if name and shots and pixels:
             os.makedirs(shots, exist_ok=True)
             w, h = view.get_width(), view.get_height()
             Gdk.MemoryTexture.new(
@@ -1629,8 +1629,14 @@ def steps(win, pane):
             and (cursor_px != (220, 80, 20) if off else image == real_image),
             f"micom '{line}': LG's cursor {'not ' if off else ''}drawn ({cursor_px})",
         )
-        shown_cursor, shown_picture = on_screen(f"active-standby-{'on' if off else 'off'}.png")
         want = ((0, 0, 0), (0, 0, 0)) if off else ((220, 80, 20), (32, 128, 192))
+        # The core's state is set before the X server shows it (a frame still to be drawn and
+        # presented): wait for the screen to reach it, up to 3 s, then check what it shows.
+        for _ in range(60):
+            if on_screen() == want:
+                break
+            yield 50
+        shown_cursor, shown_picture = on_screen(f"active-standby-{'on' if off else 'off'}.png")
         check(
             (shown_cursor, shown_picture) == want,
             f"on screen, micom '{line}': {shown_cursor}, {shown_picture}",
