@@ -28,10 +28,12 @@
  * id, power status, OSD name and CEC version; the ARC handshake (Request ARC Initiation and
  * Termination); System Audio Mode; the audio status and the volume keys; and Request Short Audio
  * Descriptor with the CTA-861 descriptors it was given, those of the formats the TV asks for.
- * Attached, it reports its physical address; detached, it leaves as a bar switched off does (System
- * Audio Mode off, Terminate ARC) and stops acknowledging a second later. It is the host's, set at
- * run time (beanjar io soundbar attach and detach), and not kept across a restart. Its cable's
- * 5 V, which libcecp needs on the ARC input to turn ARC on, is v4l2-hdmi.c's (lgemu_cec_bar_port).
+ * Attached, it reports its physical address; once its eARC link is up (earc.c) it enters System
+ * Audio Mode on its own, as it then renders the TV's sound (Set System Audio Mode [On]); detached,
+ * it leaves as a bar switched off does (System Audio Mode off, Terminate ARC) and stops
+ * acknowledging a second later. It is the host's, set at run time (beanjar io soundbar attach and
+ * detach), and not kept across a restart. Its cable's 5 V, which libcecp needs on the ARC input to
+ * turn ARC on, is v4l2-hdmi.c's (lgemu_cec_bar_port).
  *
  *   cec              register the adapter (O22's family; a SoC whose own module models its CEC
  *                    node, rtk.ko's cec0, leaves it off)
@@ -279,6 +281,19 @@ static unsigned int bar_hello(struct bar *bar, struct bar_frame *out)
     bar->volume = BAR_VOLUME;
     bar->leaving = false;
     return bar_report_phys(bar, out);
+}
+
+/* the bar's eARC link up: it renders the TV's sound, so it enters System Audio Mode as an audio
+ * system does on its own, broadcasting Set System Audio Mode [On]; nothing when it is in it
+ * already or not on the bus */
+static unsigned int bar_earc_up(struct bar *bar, struct bar_frame *out)
+{
+    u8 b[2] = {OP_SET_SAM, 1};
+
+    if (!bar->present || bar->leaving || bar->sam)
+        return 0;
+    bar->sam = true;
+    return bar_put(out, 0xF, b, 2);
 }
 
 /* the bar switched off and unplugged: System Audio Mode off and Terminate ARC as it goes to
@@ -591,6 +606,19 @@ int lgemu_cec_bar_port(void)
     port = bar.present && !bar.leaving ? bar.port : 0;
     mutex_unlock(&bar_lock);
     return port;
+}
+
+/* the bar's eARC link is up (earc.c: the TV has read EARC): bar_earc_up */
+void lgemu_cec_bar_earc_up(void)
+{
+    struct bar_frame out;
+
+    mutex_lock(&bar_lock);
+    if (board) {
+        rx_push(&out, bar_earc_up(&bar, &out));
+        rx_kick(board);
+    }
+    mutex_unlock(&bar_lock);
 }
 
 static const struct kernel_param_ops soundbar_status_ops = {.get = soundbar_status_get};

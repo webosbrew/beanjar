@@ -70,6 +70,7 @@ static inline void lgemu_i2c_adapters_exit(void)
 int lgemu_cec_init(void);
 void lgemu_cec_exit(void);
 int lgemu_cec_bar_port(void);
+void lgemu_cec_bar_earc_up(void);
 #else
 static inline int lgemu_cec_init(void)
 {
@@ -81,6 +82,9 @@ static inline void lgemu_cec_exit(void)
 static inline int lgemu_cec_bar_port(void)
 {
     return 0;
+}
+static inline void lgemu_cec_bar_earc_up(void)
+{
 }
 #endif
 

@@ -15,7 +15,9 @@ The bus is one whose state the regress run runs (its file's [capabilities] sound
    eARC side does not take the link);
 3. io soundbar show is polled until the TV says the link is up: arccontroller's arcActivation is
    "eARC" for the eARC bus and "ARC" for the CEC one, or, on firmware without arccontroller, eim's
-   arcActivation true (CEC only); the seconds are activation_s;
+   arcActivation true (CEC only); the seconds are activation_s; it then has to stay so until
+   HOLD_S after the settings were put (held_s), past the window in which arccontroller holds back
+   a "None" after a settings change;
 4. io soundbar detach, then show is polled until the activation drops (arccontroller "None", eim
    false; arcSADs stays, so it is not looked at); the seconds are drop_s;
 5. the settings are put back.
@@ -37,6 +39,10 @@ SETTINGS = "luna://com.webos.settingsservice/"
 SIMPLINK = ("other", "simplinkEnable")
 OUTPUT = ("sound", "soundOutput")
 EARC = ("sound", "eArcSupport")
+# arccontroller holds back an activation of "None" for 140 ticks of its 50 ms loop (about 7 s)
+# after the eARC Support or sound output setting changes, then publishes what it computes: the
+# link has to be up past that window
+HOLD_S = 10
 
 
 def env():
@@ -126,6 +132,18 @@ def poll(name, want, timeout, interval=1.0):
         time.sleep(interval)
 
 
+def stays(name, want, since, until, interval=1.0):
+    """None when activation() stays in want (polled) until until seconds after the monotonic time
+    since, else (the seconds after since it was seen out of want, what it was)."""
+    while True:
+        seen = activation(show(name))
+        if seen not in want:
+            return time.monotonic() - since, seen
+        if time.monotonic() - since >= until:
+            return None
+        time.sleep(interval)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("name")
@@ -162,6 +180,7 @@ def main():
             if not put_setting(name, cat, key, same_form(old, value)):
                 raise RuntimeError(f"setSystemSettings {cat}/{key} {value} was refused")
         result["settings_before"] = {f"{c}/{k}": v for (c, k), v in saved.items()}
+        settled = time.monotonic()
         words = ["io", "soundbar", "attach", name, "--json"]
         if bus == "cec" and data["earc"]:
             words.append("--arc-only")
@@ -177,6 +196,16 @@ def main():
             fails.append(
                 f"the TV's arcActivation is {seen!r} {a.timeout:.0f} s after attach, not {'/'.join(sorted(want))}"
             )
+        else:
+            # it stays up past arccontroller's settling window after the settings (HOLD_S)
+            lost = stays(name, want, settled, HOLD_S)
+            result["held_s"] = round(time.monotonic() - settled, 1)
+            if lost is not None:
+                result["activation_lost"] = lost
+                fails.append(
+                    f"the TV's arcActivation went from {seen!r} to {lost[1]!r} "
+                    f"{lost[0]:.1f} s after the settings, with the bar still attached"
+                )
         r = beanjar("io", "soundbar", "detach", name, "--json")
         if r.returncode:
             fails.append(f"io soundbar detach: {r.stderr.strip()}")
@@ -207,7 +236,7 @@ def main():
         return 1
     print(
         f"PASS: {bus}: up in {result['activation_s']} s ({result['activation']}), "
-        f"down in {result['drop_s']} s"
+        f"held to {result['held_s']} s after the settings, down in {result['drop_s']} s"
     )
     return 0
 

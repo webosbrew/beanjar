@@ -194,3 +194,25 @@ def test_extension_and_parse(tmp_path):
     EQ(tv("05A402"), "50A3150750150750150750150750");
 """,
     )
+
+
+def test_earc_up(tmp_path):
+    run(
+        tmp_path,
+        r"""
+    struct bar_frame out[3];
+
+    /* not on the bus: nothing */
+    EQ(frames(out, bar_earc_up(&bar, out)), "");
+    assert(bar_parse("2,150750", &bar) == 0);
+    EQ(frames(out, bar_hello(&bar, out)), "5F84200005");
+    /* its eARC link up: it enters System Audio Mode on its own, once */
+    EQ(frames(out, bar_earc_up(&bar, out)), "5F7201");
+    assert(bar.sam);
+    EQ(tv("057D"), "507E01");
+    EQ(frames(out, bar_earc_up(&bar, out)), "");
+    /* switched off: System Audio Mode off as it goes; leaving, the link brings nothing */
+    EQ(frames(out, bar_goodbye(&bar, out)), "5F7200 END");
+    EQ(frames(out, bar_earc_up(&bar, out)), "");
+""",
+    )

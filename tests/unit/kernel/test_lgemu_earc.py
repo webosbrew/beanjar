@@ -169,3 +169,20 @@ def test_parameter(tmp_path):
     assert(earc_bar_parse(big, &c) == -EINVAL && c.cap_len == 256);
 """.replace("%CAP%", CAP),
     )
+
+
+def test_seen(tmp_path):
+    run(
+        tmp_path,
+        r"""
+    /* the link is up for the TV on its first read of EARC, once; again after it went down */
+    assert(earc_bar_parse("3,%CAP%", &l) == 0);
+    assert(poll() == IDLE1 && !earc_seen(&l)); /* disabled */
+    assert(enable(1) == 0 && poll() == EARC_MODE && earc_seen(&l));
+    assert(poll() == EARC_MODE && !earc_seen(&l));
+    assert(earc_bar_parse("off", &l) == 0 && poll() == IDLE1 && !earc_seen(&l));
+    assert(earc_bar_parse("3,%CAP%", &l) == 0 && poll() == EARC_MODE && earc_seen(&l));
+    /* an ARC-only bar is never up as eARC */
+    assert(earc_bar_parse("3,arc", &l) == 0 && poll() == IDLE2 && !earc_seen(&l));
+""".replace("%CAP%", CAP),
+    )

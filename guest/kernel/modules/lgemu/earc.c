@@ -33,6 +33,11 @@
  * poll sees it); a bar without eARC (ARC only), IDLE2, discovery having failed, as HDMI 2.1 has a
  * transmitter fall back to ARC. Unplugged, it goes back to IDLE1, which is not ARC_Mode. The bar is
  * the host's (beanjar io soundbar attach and detach), set at run time, not kept across a restart.
+ * When the TV first reads EARC, the bar renders the TV's sound: on its CEC side it enters System
+ * Audio Mode on its own (cec.c, lgemu_cec_bar_earc_up). arccontroller publishes an eARC link whose
+ * CEC System Audio Mode eim reports off (0, as a bar that was switched off leaves it) as "None"
+ * once its 7 s settling window after an eARC Support change is over (docs/research/
+ * soundbar-cec-earc.md, "eARC and System Audio Mode").
  *
  *   earc           make /dev/earc0 (the boards whose firmware has eARC: the K8 family, O22's)
  *   earc_bar       the bar: "PORT,CAPABILITY" (the ARC input's number, the capability data in hex,
@@ -82,6 +87,7 @@ struct earc_link {
     u8 bar_port;
     u8 cap[EARC_CAP_BYTES];
     u32 cap_len;
+    u32 seen; /* the status the TV last read */
 };
 
 static u32 earc_status_of(const struct earc_link *l)
@@ -89,6 +95,16 @@ static u32 earc_status_of(const struct earc_link *l)
     if (!l->enabled || !l->bar)
         return IDLE1;
     return l->bar_arc ? IDLE2 : EARC_MODE;
+}
+
+/* the TV has read l's connection info: whether that told it the bar's eARC link is up (EARC,
+ * first read since it was not) */
+static bool earc_seen(struct earc_link *l)
+{
+    bool up = earc_status_of(l) == EARC_MODE && l->seen != EARC_MODE;
+
+    l->seen = earc_status_of(l);
+    return up;
 }
 
 /* the connection info's 268 bytes for l, as arccontroller reads them */
@@ -250,6 +266,7 @@ static long extended(unsigned int cmd, void __user *arg)
     void __user *ptr;
     u8 *payload;
     u32 was;
+    bool up = false;
     long ret;
 
     if (copy_from_user(group, arg, sizeof(group)))
@@ -275,7 +292,11 @@ static long extended(unsigned int cmd, void __user *arg)
     ret = earc_control(&link, id, cmd == S_EXT, payload, size);
     if (!ret && (earc_status_of(&link) | link.enabled << 8) != was)
         pr_info("%s, status %u\n", link.enabled ? "enabled" : "disabled", earc_status_of(&link));
+    if (!ret && id == EARC_CONN)
+        up = earc_seen(&link);
     mutex_unlock(&lock);
+    if (up)
+        lgemu_cec_bar_earc_up();
     if (ret)
         pr_info_ratelimited("%s control %#x (%u bytes): refused\n",
                             cmd == S_EXT ? "S_EXT" : "G_EXT", id, size);
