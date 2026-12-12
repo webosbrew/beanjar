@@ -2798,7 +2798,7 @@ def app_needs(a, ctx):
             need[step] = [tvsuite.TEST_APP]
     if "web" in steps and web_selected(*tvsuite.web_plan(expect.get("web"), a.mode), a.codecs)[0]:
         need["web"] = [tvsuite.TEST_APP]
-    if "soak" in steps and soak_plan(ctx):
+    if "soak" in steps and not soak_plan(ctx):
         need["soak"] = [tvsuite.TEST_APP]
     if "smp" in steps and not tvsuite.smp_plan(expect):
         need["smp"] = [tvsuite.SMP_APP]
