@@ -301,9 +301,10 @@ boot checks, in either mode, with NET_LINK=nat NET_MODE=direct (another network 
              what the guest sends, QEMU records the card; tvsuite.judge_ndl: every unit taken, the clip's
              codes on screen advancing to its end, its DTMF heard. A failed Esplayer run with exactly the
              signature of LG's MessageLooper startup race (tvsuite.ndl_looper_race) is run once more;
-             a pass the second time passes. On a K5LP (tvsuite.NDL_AREA_CHIPS, W19P) NDL v1's run
-             also has the area test, ndl.area (tvsuite.judge_ndl_area): the viewer's MAIN window
-             must leave tvservice's full screen for the rectangle the app's area makes; AcbService's
+             a pass the second time passes. On a K5LP (tvsuite.NDL_AREA_CHIPS, W19P) NDL v1 runs once
+             more with an area larger than the app space (ndlcheck's ndl1-area) for the area test,
+             ndl.area (tvsuite.judge_ndl_area): the viewer's MAIN window must leave tvservice's full
+             screen for the rectangle the app's area makes; AcbService's
              pipeline timing out during the run (tests/regress/video/acb-timeout.sh) is a SKIP, "no
              result". Headless, or none of the APIs in the firmware: SKIP
   stop       as above
@@ -3975,7 +3976,7 @@ def tv_ndl(h, a, r, out, target, ctx, state):
         )
         helper_log = f"{h.inst.run_dir}/media/media-helper.log"
         played = []  # (api, its directory, its run's text, the ACB timeout check's)
-        # the area test of NDL v1's run: the chips whose AcbService may time out (NDL_AREA_CHIPS)
+        # the area test, after NDL v1's run: the chips whose AcbService may time out (NDL_AREA_CHIPS)
         area = target.split("-")[0] in tvsuite.NDL_AREA_CHIPS
 
         def play(api, tag):
@@ -3991,7 +3992,7 @@ def tv_ndl(h, a, r, out, target, ctx, state):
             )
             record(h, a, f"{d}/card.wav", True)
             acb_from = ""
-            if area and api == "ndl1":
+            if api == "ndl1-area":
                 # the log's next line, so that only this launch's ACB lines count
                 gstep(h, a, r, out, "acb", "--mark", save=f"ndl/{tag}.acb-mark")
                 lines = r.text.split("TV FACTS END")[0].split()
@@ -4044,9 +4045,12 @@ def tv_ndl(h, a, r, out, target, ctx, state):
                 item = (*item[:2], f"{item[2]}; the chip's table has no stand-in for it ({need})")
             items.append(item)
             say(f"{target}:   {api}: {items[-1][1]} {items[-1][2][:200]}")
-            if area and api == "ndl1" and not a.dry_run:
-                items.append(tvsuite.judge_ndl_area(media, acb))
-                say(f"{target}:   ndl.area: {items[-1][1]} {items[-1][2][:200]}")
+        if area and "ndl1" in run and not a.dry_run:
+            # NDL v1 once more with an area larger than the app space (ndl1-area): the area test
+            _, _, _, acb = play("ndl1-area", "ndl1-area")
+            media = media_facts(h, [f"{out}/ndl/ndl1-area"])[0]
+            items.append(tvsuite.judge_ndl_area(media, acb))
+            say(f"{target}:   ndl.area: {items[-1][1]} {items[-1][2][:200]}")
         if not a.viewer:
             viewer(h, out, False)
     media_end(r, "ndl", skip + items, target, a.dry_run)

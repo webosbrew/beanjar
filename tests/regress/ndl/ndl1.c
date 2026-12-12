@@ -54,6 +54,10 @@ static int init(void *lib, const char *appid)
     return 0;
 }
 
+/* the area the video is given: the app's whole 1920x1080 window, or (ndl1-area) one larger than the
+ * app space, the panel's size, as the webosbrew sample's second SetArea does */
+static int area_w = 1920, area_h = 1080;
+
 static int open_(int width, int height, int rate, int channels)
 {
     NDL_DIRECTVIDEO_DATA_INFO_T v = {
@@ -63,7 +67,7 @@ static int open_(int width, int height, int rate, int channels)
         return -1;
     }
     say("callback %d", vcallback(done));
-    say("area %d", area(0, 0, 1920, 1080));
+    say("area %d", area(0, 0, area_w, area_h));
     NDL_DIRECTAUDIO_DATA_INFO_T a = {
         .number_of_channel = channels,
         .bit_per_sample = 16,
@@ -98,6 +102,18 @@ static void close_(void)
     say("audio close %d", aclose());
     say("quit %d", quit());
 }
+
+static int open_oversized(int width, int height, int rate, int channels)
+{
+    area_w = 3840;
+    area_h = 2160;
+    return open_(width, height, rate, channels);
+}
+
+/* ndl1 with an area larger than the app space: what a test of the area reads (the picture is
+ * zoomed, so this run is not judged by its pictures) */
+const struct api api_ndl1_area = {
+    "ndl1-area", "libNDL_directmedia.so.1", 0, 0, init, open_oversized, video, audio, NULL, close_};
 
 const struct api api_ndl1 = {
     "ndl1", "libNDL_directmedia.so.1", 0, 0, init, open_, video, audio, NULL, close_};

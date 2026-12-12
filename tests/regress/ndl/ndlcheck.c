@@ -37,8 +37,8 @@
 #define REFUSED_MS 5000 /* a unit refused this long: the feed gives up */
 #define DRAIN_S    2
 
-static const struct api *const apis[] = {&api_ndl2, &api_ndl1, &api_esplayer, &api_esplayer_pcm,
-                                         &api_lgnc};
+static const struct api *const apis[] = {&api_ndl2,     &api_ndl1,         &api_ndl1_area,
+                                         &api_esplayer, &api_esplayer_pcm, &api_lgnc};
 
 int api_rc;
 static int (*pmlog)(void *ctx, int level, const char *msgid, const char *kv, const char *text);

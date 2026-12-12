@@ -4412,9 +4412,10 @@ NDL_AREA_STALE = (0, 0, 3840, 2160)
 
 
 def judge_ndl_area(media, acb):
-    """(ndl.area, PASS/FAIL/SKIP, why) of one NDL v1 run on a chip of NDL_AREA_CHIPS: the sample sets
-    the area 0,0 1920x1080 on a 1920x1080 window, and stock code scales it to the panel's rectangle
-    (a UHD set: 0,0 7680x4320). acb: tests/regress/video/acb-timeout.sh's output after the launch.
+    """(ndl.area, PASS/FAIL/SKIP, why) of the run of ndlcheck's ndl1-area on a chip of NDL_AREA_CHIPS:
+    NDL v1 with an area (0,0 3840x2160) larger than the 1920x1080 app space, which stock code
+    scales to a rectangle over the panel (a UHD set: 0,0 7680x4320, the picture zoomed). An area
+    the size of the app space gives the full screen, the stale rectangle's too, and says nothing. acb: tests/regress/video/acb-timeout.sh's output after the launch.
     AcbService's timeout is no result (SKIP): the area never reached tv.display, and MAIN keeps its
     stale full-screen rectangle. Else the last MAIN window shown must not be that rectangle (no MAIN
     window shown: FAIL, nothing says what the area did)."""
