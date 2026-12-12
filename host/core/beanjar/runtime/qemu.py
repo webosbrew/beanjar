@@ -83,7 +83,8 @@ Environment (both):
   NET_LINK  where the guest's NIC is attached (vm.toml's network.link; docs/dev/architecture/network.md):
               nat     (default) behind this host, on its own 10.0.2.0/24, as NET_MODE says
               lan     on the host's wired LAN (the library's lan_parent), a TV of its own there:
-                      mode mitm one namespace further in (netns.lan; direct is refused),
+                      mode mitm one namespace further in (netns.lan; direct is refused), the
+                      guest at the LAN address itself (netns.guest_network),
                       its TV-service ports and the inspector on its LAN address, and on
                       VM_ADDRESS for the host itself
               off     no network, like a TV with no cable: the NIC is present with its link down and

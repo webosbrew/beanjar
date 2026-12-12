@@ -27,7 +27,7 @@ The namespace is a router with no NAT and no netfilter. slirp4netns runs on the 
 network, 10.0.2.0/24, as QEMU's slirp does for mode=direct, and the namespace sits between the two
 by proxy ARP: the guest's 10.0.2.15 is routed to the TAP, and each side's ARP for the other side's
 addresses is answered by the namespace, so slirp sees the guest's packets from 10.0.2.15 unchanged
-(a source outside its network it drops). The guest's TCP and UDP, every port, are routed instead
+(libslirp answers a source outside its network too: link=lan's guest has the LAN address). The guest's TCP and UDP, every port, are routed instead
 into mitmweb's own TUN device (`--mode tun`, TUN_DEV below) by policy rules; mitmweb forwards each
 connection to its real destination itself, and ICMP goes to slirp unchanged. Apart from that the
 guest's network is mode=direct's: DHCP (10.0.2.15, router 10.0.2.2), real DNS (slirp4netns's
@@ -50,7 +50,10 @@ event script, released when the VM stops) or the static NET_ADDRESS ("A.B.C.D/NN
 gateway also the DNS server), points its own /etc/resolv.conf (a bind mount, in its mount
 namespace only) at the lease's DNS, writes the lease to RUN_DIR/lan.json (what status, list and
 the GUI show), then runs inner() under `unshare -rn` with slirp4netns as before, now inside the
-LAN namespace: the guest's traffic, mitmweb's upstream included, leaves from the VM's own LAN
+LAN namespace. inner() hands the guest the lease's own address and prefix, the LAN's router as its
+router (guest_network), and routes that address to the TAP instead of 10.0.2.15, so the guest
+reports the address LAN clients reach it at; slirp's and the TAP's addresses stay off its network,
+reached by its router, which the namespace answers by proxy ARP like any other. The guest's traffic, mitmweb's upstream included, leaves from the VM's own LAN
 address and MAC. A relay in the LAN namespace serves the TV-service ports (NETNS_FWD), the
 inspector (NETSTUB_WEB_PORT, behind the same password) and VNC (VNC_PORT, beanjar vnc's while it
 runs, from its unix socket VNC_SOCK) on that address; the host-side relay keeps the first two on
@@ -112,6 +115,7 @@ CIDR = "10.0.2.0/24"
 GUEST = "10.0.2.15"
 ROUTER = "10.0.2.2"
 DNS = "10.0.2.3"
+SLIRP_ADDRESS = "10.0.2.100"  # slirp4netns --configure's own address, on up0
 DHCP_SERVER = "10.0.2.254"
 
 # The inspector: mitmweb's own `--mode tun:TUN_DEV`. mitmweb makes the TUN device itself in this
@@ -197,6 +201,35 @@ def guest_dns(env):
     """The name server the namespace's DHCP hands the guest: MOCK_DNS with LG's services mocked,
     else slirp4netns's resolver (DNS)."""
     return MOCK_DNS if lg_mock(env) else DNS
+
+
+def guest_network(env):
+    """What the namespace's DHCP hands the guest and routes to its TAP: {"address", "netmask",
+    "router"}. link=nat: GUEST on the guest's network (CIDR), slirp's ROUTER. link=lan (mode mitm;
+    lan() sets NETNS_LAN_ADDRESS, NETNS_LAN_PREFIX and NETNS_LAN_ROUTER from the lease): the
+    lease's own address and prefix and the LAN's router, so the guest reports the address a LAN
+    client reaches it at. The guest's router, and every other address it takes as on-link, is
+    answered on the TAP by this namespace's proxy ARP (each is routed by up0), so its traffic
+    still comes here; slirp4netns answers a source outside its own network as one inside it.
+    Without a router in the lease (or outside its prefix), the prefix's first host but the
+    guest's. Error when the lease leaves the guest no on-link router or takes an address of the
+    guest's network's own (slirp's, the TAP's)."""
+    address = env.get("NETNS_LAN_ADDRESS")
+    if not address:
+        netmask = str(ipaddress.ip_network(CIDR).netmask)
+        return {"address": GUEST, "netmask": netmask, "router": ROUTER}
+    iface = ipaddress.IPv4Interface(f"{address}/{env.get('NETNS_LAN_PREFIX') or 24}")
+    if str(iface.ip) in (ROUTER, DNS, DHCP_SERVER, SLIRP_ADDRESS):
+        raise Error(
+            f"netns: the LAN address {iface.ip} is one of the guest network's own ({CIDR}: slirp's "
+            f"{ROUTER}, {DNS} and {SLIRP_ADDRESS}, the TAP's {DHCP_SERVER}); use another address"
+        )
+    router = env.get("NETNS_LAN_ROUTER")
+    if not router or router == str(iface.ip) or ipaddress.IPv4Address(router) not in iface.network:
+        router = next((str(h) for h in iface.network.hosts() if h != iface.ip), None)
+    if router is None:
+        raise Error(f"netns: the LAN lease {iface} leaves the guest no router on its network")
+    return {"address": str(iface.ip), "netmask": str(iface.netmask), "router": router}
 
 
 def _lg_hosts(tree=paths.TREE):
@@ -590,6 +623,18 @@ def relay_pairs(env, rundir):
     return pairs + [
         f"tcp:{listen}:{hp}=unix:{rundir}/fwd-{hp}.sock"
         for hp in (f.split(":", 1)[0] for f in env.get("NETNS_FWD", "").split())
+    ]
+
+
+def inner_relay_pairs(env, rundir, web_port):
+    """inner()'s relay (LISTEN=CONNECT, beanjar-relay), the other end of relay_pairs and
+    lan_relay_pairs: mitmweb's web port (mode=mitm only), and each forward (NETNS_FWD's
+    "hostport:guestport") to the guest's port at its address (guest_network)."""
+    guest = guest_network(env)["address"]
+    pairs = [f"unix:{rundir}/mitmweb.sock=tcp:127.0.0.1:{web_port}"] if inspected(env) else []
+    return pairs + [
+        f"unix:{rundir}/fwd-{hp}.sock=tcp:{guest}:{gp}"
+        for hp, gp in (f.split(":", 1) for f in env.get("NETNS_FWD", "").split())
     ]
 
 
@@ -1358,7 +1403,8 @@ def inner(argv, tree=paths.TREE):
         _ip(env, "tuntap", "add", tap, "mode", "tap")
         _ip(env, "addr", "add", f"{DHCP_SERVER}/32", "dev", tap)
         _ip(env, "link", "set", tap, "up")
-        _ip(env, "route", "add", f"{GUEST}/32", "dev", tap)
+        guest = guest_network(env)
+        _ip(env, "route", "add", f"{guest['address']}/32", "dev", tap)
 
         def default_route():
             return subprocess.run(
@@ -1393,7 +1439,8 @@ def inner(argv, tree=paths.TREE):
         _sysctl("ip_forward", "1")
         for dev in (tap, "up0"):
             _sysctl(f"conf/{dev}/proxy_arp", "1")
-        # DHCP (fixed lease; router and DNS slirp's, the server the TAP's own address)
+        # DHCP (fixed lease, guest_network's; DNS slirp's or the mock's, the server the TAP's own
+        # address)
         with open(os.path.join(logdir, "netns-helper.log"), "a") as log:
             helpers.append(
                 subprocess.Popen(
@@ -1405,9 +1452,11 @@ def inner(argv, tree=paths.TREE):
                         "--server",
                         DHCP_SERVER,
                         "--lease",
-                        GUEST,
+                        guest["address"],
+                        "--netmask",
+                        guest["netmask"],
                         "--router",
-                        ROUTER,
+                        guest["router"],
                         "--dns",
                         guest_dns(env),
                     ],
@@ -1434,11 +1483,7 @@ def inner(argv, tree=paths.TREE):
         # guest. The unix sockets live on the shared filesystem, so the host-side relay (run(),
         # outside the namespace) reaches them; this side connects on to the guest. Replaces slirp
         # hostfwd, which a TAP netdev does not provide.
-        pairs = [f"unix:{rundir}/mitmweb.sock=tcp:127.0.0.1:{web_port}"] if inspected(env) else []
-        pairs += [
-            f"unix:{rundir}/fwd-{hp}.sock=tcp:{GUEST}:{gp}"
-            for hp, gp in (f.split(":", 1) for f in env.get("NETNS_FWD", "").split())
-        ]
+        pairs = inner_relay_pairs(env, rundir, web_port)
         if pairs:
             helpers.append(
                 _relay(
@@ -1705,7 +1750,11 @@ def lan(argv, tree=paths.TREE):
             file=sys.stderr,
             flush=True,
         )
+        # the guest gets the lease's address and prefix (guest_network)
         env["NETNS_LAN_ADDRESS"] = lease["address"]
+        env["NETNS_LAN_PREFIX"] = str(lease["prefix"])
+        env["NETNS_LAN_ROUTER"] = lease.get("router") or ""
+        guest_network(env)  # a lease the guest cannot have fails here, before QEMU
         env["NET_LAN_ACCESS"] = "on"  # on the LAN by definition; the loopback rules stay
         child = subprocess.Popen(
             ["unshare", "-rn", sys.executable, "-m", "beanjar.network.netns", "inner", *argv],

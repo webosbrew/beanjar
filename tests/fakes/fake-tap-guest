@@ -115,7 +115,7 @@ def lease():
         "ack": ack_ip if ack.get(53) == 5 else None,
     }
     if ack_ip:
-        ip("addr", "add", f"{ack_ip}/24", "dev", "eth0")
+        ip("addr", "add", f"{ack_ip}/{ack.get(1) or '255.255.255.0'}", "dev", "eth0")
         ip("route", "add", "default", "via", ack[3])
         # RENEWING: unicast to the server that granted the lease, from the leased address.
         renew_ip, renew = dhcp(s, server, 3, b"\x01\x02\x03\x06", ciaddr=ack_ip)

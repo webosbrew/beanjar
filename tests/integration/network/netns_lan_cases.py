@@ -156,7 +156,15 @@ class Lan(unittest.TestCase):
                 'exec ip link add link "$2" name lan0 address "$3" netns "$4" type macvlan mode bridge\n'
             )
         os.chmod(f"{t}/helper", 0o755)
-        spec = {"lan": {"kind": "tcp", "host": SERVER, "port": cls.server.port}}
+        spec = {
+            "lan": {"kind": "tcp", "host": SERVER, "port": cls.server.port},
+            "mock": {
+                "kind": "tcp",
+                "host": "10.0.2.254",
+                "port": 80,
+                "send": "GET / HTTP/1.0\r\nHost: x\r\n\r\n",
+            },
+        }
         with open(f"{t}/spec.json", "w") as f:
             json.dump(spec, f)
         os.makedirs(f"{t}/vm-run")
@@ -375,6 +383,27 @@ class Lan(unittest.TestCase):
 
     def test_guest_reaches_the_lan_from_its_lan_address(self):
         self.assertEqual(self.results["lan"].get("data"), f"from:{LEASE}", self.results)
+
+    def test_guest_has_the_lan_address_itself(self):
+        """The namespace's DHCP hands the guest the LAN lease (netns.guest_network): its address
+        and prefix, the LAN's router; the server and the name server stay the TAP's."""
+        dhcp = self.results["dhcp"]
+        self.assertEqual(
+            {k: dhcp.get(k) for k in ("ack", "mask", "router", "server", "dns", "renew")},
+            {
+                "ack": LEASE,
+                "mask": "255.255.255.0",
+                "router": SERVER,
+                "server": "10.0.2.254",
+                "dns": "10.0.2.254",
+                "renew": LEASE,
+            },
+            self.results,
+        )
+
+    def test_guest_reaches_the_namespace_off_its_network(self):
+        """lg_mock.py's online check at 10.0.2.254, now reached through the guest's router."""
+        self.assertIn("HTTP/1.", self.results["mock"].get("data", ""), self.results)
 
     def test_forwarded_port_on_the_lan_and_the_host(self):
         self.assertEqual(self.from_lan, b"guest-banner\n")

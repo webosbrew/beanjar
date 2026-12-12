@@ -4,8 +4,9 @@
 """Minimal DHCP server for the mode=mitm network namespace.
 
 host/core/beanjar/network/netns.py runs this inside the rootless namespace that holds QEMU's
-TAP. It hands the guest one fixed lease (--lease, default 10.0.2.15) with --router (default
-10.0.2.2) as its router and --dns (default 10.0.2.3) as its name server: slirp4netns's, on the
+TAP. It hands the guest one fixed lease (--lease, default 10.0.2.15, with --netmask, default
+255.255.255.0; link=lan's guest gets the LAN lease's own address and prefix instead, netns.py's
+guest_network) with --router (default 10.0.2.2) as its router and --dns (default 10.0.2.3) as its name server: slirp4netns's, on the
 guest's own network, which the namespace reaches by proxy ARP. The server's identifier and the
 replies' source is --server (default 10.0.2.254), the TAP's own address and one slirp does not
 have, so that the guest's unicast renewals come here rather than being proxy-ARPed to slirp's
@@ -48,7 +49,7 @@ def dhcp_options(data):
     return opts
 
 
-def dhcp_reply(pkt, server, lease, router, dns, lease_time=86400):
+def dhcp_reply(pkt, server, lease, router, dns, lease_time=86400, netmask="255.255.255.0"):
     if len(pkt) < 240 or pkt[236:240] != DHCP_MAGIC:
         return None
     xid = pkt[4:8]
@@ -73,7 +74,7 @@ def dhcp_reply(pkt, server, lease, router, dns, lease_time=86400):
     out += bytes((53, 1, reply_type))
     out += bytes((54, 4)) + ipbytes(server)  # server identifier
     out += bytes((51, 4)) + struct.pack(">I", lease_time)  # lease time
-    out += bytes((1, 4)) + ipbytes("255.255.255.0")  # subnet mask
+    out += bytes((1, 4)) + ipbytes(netmask)  # subnet mask
     out += bytes((3, 4)) + ipbytes(router)  # router
     out += bytes((6, 4)) + ipbytes(dns)  # DNS server
     out += bytes((255,))
@@ -99,6 +100,7 @@ def main():
     ap.add_argument("--iface", default="tap0")
     ap.add_argument("--server", default="10.0.2.254")
     ap.add_argument("--lease", default="10.0.2.15")
+    ap.add_argument("--netmask", default="255.255.255.0")
     ap.add_argument("--router", default="10.0.2.2")
     ap.add_argument("--dns", default="10.0.2.3")
     ap.add_argument("--lease-time", type=int, default=86400)
@@ -106,8 +108,16 @@ def main():
 
     s = dhcp_socket(args.iface)
     sys.stderr.write(
-        "netns_dhcp: lease %s (%ds), router %s, DNS %s, server %s on %s\n"
-        % (args.lease, args.lease_time, args.router, args.dns, args.server, args.iface)
+        "netns_dhcp: lease %s/%s (%ds), router %s, DNS %s, server %s on %s\n"
+        % (
+            args.lease,
+            args.netmask,
+            args.lease_time,
+            args.router,
+            args.dns,
+            args.server,
+            args.iface,
+        )
     )
     sys.stderr.flush()
     while True:
@@ -115,7 +125,9 @@ def main():
             data, _ = s.recvfrom(2048)
         except OSError:
             continue
-        reply = dhcp_reply(data, args.server, args.lease, args.router, args.dns, args.lease_time)
+        reply = dhcp_reply(
+            data, args.server, args.lease, args.router, args.dns, args.lease_time, args.netmask
+        )
         if reply:
             try:
                 s.sendto(reply, ("255.255.255.255", 68))

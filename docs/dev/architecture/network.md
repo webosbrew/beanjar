@@ -14,7 +14,7 @@ historical.
 | `nat` | `mitm` | NAT to the internet, every TCP and UDP connection passing through mitmweb (tun mode); ICMP direct | Rootless network namespace, TAP, routing into mitmweb's TUN device and slirp4netns uplink |
 | `nat` | `direct` | NAT without the proxy | The same rootless namespace and slirp4netns uplink, without mitmweb |
 | `lan` | `direct` | The guest itself on the host's wired LAN as a TV of its own: its own DHCP lease, every port at that address, SSDP and mDNS natively, nothing intercepted, relayed or mocked; this host cannot reach it | A macvlan on `lan_parent` with the VM's MAC, joined to the guest's TAP by tc in a rootless namespace that has no address of its own (below) |
-| `lan` | `mitm` | On the LAN at its own address and MAC, with SSDP/mDNS discovery and best-effort web capture | A LAN namespace gets a macvlan on `lan_parent` with the VM's MAC and its DHCP lease or static `address`; the private guest sits behind it, with service and discovery relays (below) |
+| `lan` | `mitm` | On the LAN at its own address and MAC, with SSDP/mDNS discovery and best-effort web capture | A LAN namespace gets a macvlan on `lan_parent` with the VM's MAC and its DHCP lease or static `address`; the guest has that address too, behind it, with service and discovery relays (below) |
 | `off` | ignored | NIC present with link down and no uplink | Isolated QEMU hub port; QMP sets link down before execution resumes |
 
 Rules the settings enforce:
@@ -311,9 +311,23 @@ host ── VM_ADDRESS relay (127.0.1.N: service ports, inspector)
   password. The host itself cannot reach its own macvlan children, so the host-side relay keeps the
   same ports on `VM_ADDRESS`, and the inspector on `NETSTUB_WEB_HOST` (by default `VM_ADDRESS`).
   VNC (`beanjar vnc start`, on demand) is there too, at 5900: the relay joins it to `vnc.sock` in the
-  socket directory, on which beanjar-vnc listens beside `VM_ADDRESS` ([vnc](vnc.md)). The guest stays
-  on its private 10.0.2.0/24. Dedicated discovery helpers carry IPv4 SSDP and mDNS between that
-  network and the LAN; this is protocol forwarding, not a general Ethernet broadcast bridge.
+  socket directory, on which beanjar-vnc listens beside `VM_ADDRESS` ([vnc](vnc.md)). Dedicated
+  discovery helpers carry IPv4 SSDP and mDNS between the guest and the LAN, and open on the LAN
+  address the ports the guest advertises there; this is protocol forwarding, not a general Ethernet
+  broadcast bridge. A port an app opens without advertising it, and that no `forward` names, stays
+  out of the LAN's reach.
+- **The guest's own address.** The inner namespace's DHCP hands the guest the lease's own address
+  and prefix, with the LAN's router as its router (`netns.guest_network`; without a router in the
+  lease, the prefix's first other host), and routes that address to `tap0` in place of `10.0.2.15`.
+  So the guest's interface, connman and every app report the address LAN clients reach it at (cast
+  receivers' QR codes, DLNA URLs), and the discovery helpers' rewriting of the guest's address has
+  nothing to rewrite. Everything the guest takes as on-link, its router included, is answered on
+  `tap0` by the namespace's proxy ARP and routed as before: TCP and UDP into mitmweb, ICMP to
+  slirp4netns, which answers a source outside its 10.0.2.0/24 as one inside it (libslirp 4.8).
+  The mock resolver and the namespace's services stay at `10.0.2.254`, now off the guest's network
+  and reached through its router; the block and interception rules match `iif tap0`, not the
+  guest's address. A LAN address that is one of the guest network's own (`10.0.2.2`, `.3`, `.100`,
+  `.254`) is refused at the start.
 - **Hostname.** The DHCP request carries the VM's name as its hostname (option 12, `NET_LAN_HOSTNAME`),
   so a router that registers DHCP hostnames gives the VM a name in the LAN's own domain. The name is
   made a DNS label (`VM.lan_hostname` in `host/core/beanjar/vm/library.py`); two names that map to one label collide at

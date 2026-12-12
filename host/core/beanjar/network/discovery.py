@@ -3,7 +3,10 @@
 """Rootless IPv4 discovery bridge between the LAN and fixed guest namespaces.
 
 Only packets received from the guest admit endpoints. The private Unix socket
-carries discovery datagrams and fixed-destination service connections.
+carries discovery datagrams and fixed-destination service connections. The
+guest's address is GUEST behind NAT; with link=lan (mode=mitm) netns.py hands
+the guest the LAN lease's own address (NETNS_LAN_ADDRESS), so the rewriting of
+GUEST to the LAN address is then a no-op and only the endpoints are opened.
 """
 
 import base64
@@ -136,8 +139,10 @@ def pump(left, right):
 
 
 class Inner:
-    def __init__(self, path):
-        self.path = path
+    guest = GUEST  # the guest's address (main: NETNS_LAN_ADDRESS with link=lan)
+
+    def __init__(self, path, guest=GUEST):
+        self.path, self.guest = path, guest
         self.groups = {port: multicast(port, TAP) for port in GROUPS}
         self.events = None
         self.lock = threading.Lock()
@@ -145,7 +150,7 @@ class Inner:
     def event_loop(self, port, sock):
         while True:
             data, peer, multicast_destination = datagram(sock)
-            if peer[0] != GUEST:
+            if peer[0] != self.guest:
                 continue
             query = (
                 data.startswith(b"M-SEARCH ")
@@ -193,7 +198,7 @@ class Inner:
                 port = int(request["port"])
                 if not 0 < port < 65536:
                     return
-                backend = socket.create_connection((GUEST, port), 5)
+                backend = socket.create_connection((self.guest, port), 5)
                 send(conn, {"ok": True})
                 pump(conn, backend)
             elif kind in ("query", "udp"):
@@ -211,7 +216,7 @@ class Inner:
                     udp.setsockopt(
                         socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255 if port == 5353 else 2
                     )
-                    udp.sendto(data, (GROUPS[port] if kind == "query" else GUEST, port))
+                    udp.sendto(data, (GROUPS[port] if kind == "query" else self.guest, port))
                     if kind == "udp":
                         udp.settimeout(None)
                         conn.settimeout(10)
@@ -221,10 +226,10 @@ class Inner:
                                 return
                             for source in ready:
                                 if source is conn:
-                                    udp.sendto(decoded(receive(conn)["data"]), (GUEST, port))
+                                    udp.sendto(decoded(receive(conn)["data"]), (self.guest, port))
                                 else:
                                     reply, peer = udp.recvfrom(65535)
-                                    if peer == (GUEST, port):
+                                    if peer == (self.guest, port):
                                         send(conn, {"data": encoded(reply)})
                     end = time.monotonic() + 5
                     count = 0
@@ -233,7 +238,7 @@ class Inner:
                             reply, peer = udp.recvfrom(65535)
                         except socket.timeout:
                             continue
-                        if peer[0] == GUEST:
+                        if peer[0] == self.guest:
                             send(conn, {"data": encoded(reply)})
                             count += 1
             elif kind in ("multicast", "lan-datagram", "guest-reply"):
@@ -244,7 +249,7 @@ class Inner:
                 if not 0 < destination_port < 65536:
                     return
                 unicast = kind == "guest-reply" or not request.get("multicast", True)
-                destination = (GUEST, destination_port) if unicast else (GROUPS[port], port)
+                destination = (self.guest, destination_port) if unicast else (GROUPS[port], port)
                 self.groups[port].sendto(decoded(request["data"]), destination)
 
     def run(self):
@@ -267,7 +272,7 @@ class Inner:
 
 class Backend(http.client.HTTPConnection):
     def __init__(self, owner, port):
-        super().__init__(GUEST, port, timeout=10)
+        super().__init__(owner.guest, port, timeout=10)
         self.owner = owner
 
     def connect(self):
@@ -277,8 +282,10 @@ class Backend(http.client.HTTPConnection):
 
 
 class Outer:
-    def __init__(self, path, address, static=()):
-        self.path, self.address = path, address
+    guest = GUEST
+
+    def __init__(self, path, address, static=(), guest=GUEST):
+        self.path, self.address, self.guest = path, address, guest
         self.static = set(static)
         self.endpoints = {}
         self.lock = threading.RLock()
@@ -390,14 +397,17 @@ class Outer:
                             self.send_error(413)
                             return
                         headers = {
-                            k: v.replace(owner.address, GUEST)
+                            k: v.replace(owner.address, owner.guest)
                             for k, v in self.headers.items()
                             if k.lower() not in HOP
                         }
                         headers["Accept-Encoding"] = "identity"
                         body = self.rfile.read(length) if length else None
                         backend.request(
-                            self.command, self.path.replace(owner.address, GUEST), body, headers
+                            self.command,
+                            self.path.replace(owner.address, owner.guest),
+                            body,
+                            headers,
                         )
                         response = backend.getresponse()
                         headers = response.getheaders()
@@ -425,7 +435,7 @@ class Outer:
                             return
                         if payload is not None:
                             owner.admit_urls(payload)
-                            payload = replace_address(payload, owner.address)
+                            payload = replace_address(payload, owner.address, owner.guest)
                         for name, value in headers:
                             if name.lower() in ("location", "application-url"):
                                 owner.admit_urls(value.encode())
@@ -436,7 +446,7 @@ class Outer:
                                 and name.lower() in ("content-length", "etag", "content-md5")
                             ):
                                 continue
-                            self.send_header(name, value.replace(GUEST, owner.address))
+                            self.send_header(name, value.replace(owner.guest, owner.address))
                         if payload is not None:
                             self.send_header("Content-Length", str(len(payload)))
                         elif (
@@ -501,7 +511,10 @@ class Outer:
 
     def admit_urls(self, data, ttl=1800):
         ports = set()
-        for match in re.finditer(rb'https?://10\.0\.2\.15(?::([0-9]{1,5}))?(?=[/\s<>"\']|$)', data):
+        host = re.escape(self.guest.encode())
+        for match in re.finditer(
+            rb"https?://" + host + rb'(?::([0-9]{1,5}))?(?=[/\s<>"\']|$)', data
+        ):
             port = int(match[1] or 80)
             if not 0 < port < 65536 or not self.endpoint("tcp", port, http=True, ttl=ttl):
                 raise ValueError("guest endpoint unavailable")
@@ -546,7 +559,7 @@ class Outer:
                 registration = self.ssdp.pop(identity, None)
                 if registration:
                     self.retire_unreferenced(registration[1], now)
-                return replace_address(wire, self.address)
+                return replace_address(wire, self.address, self.guest)
             age = re.search(rb"(?i)max-age\s*=\s*([0-9]+)", wire)
             ttl = int(age[1]) if age else 1800
             ports = self.admit_urls(wire, ttl)
@@ -556,7 +569,7 @@ class Outer:
                 parsed = urlsplit(url)
                 resource_path = (parsed.path or "/") + ("?" + parsed.query if parsed.query else "")
                 cached = self.descriptions.get(url, (0, set()))
-                if parsed.hostname == GUEST and cached[0] < time.monotonic():
+                if parsed.hostname == self.guest and cached[0] < time.monotonic():
                     backend = Backend(self, parsed.port or 80)
                     try:
                         backend.request(
@@ -579,19 +592,19 @@ class Outer:
                         self.descriptions[url] = (time.monotonic() + 30, descriptor_ports)
                     finally:
                         backend.close()
-                elif parsed.hostname == GUEST:
+                elif parsed.hostname == self.guest:
                     ports |= cached[1]
                     for transport, endpoint in cached[1]:
                         if not self.endpoint(transport, endpoint, http=True, ttl=ttl):
                             raise ValueError("guest endpoint unavailable")
-                if parsed.hostname == GUEST:
+                if parsed.hostname == self.guest:
                     self.register_description(parsed.port or 80, resource_path, ttl)
             if identity and (len(self.ssdp) < 256 or identity in self.ssdp):
                 old = self.ssdp.get(identity)
                 if old:
                     ports |= old[1]
                 self.ssdp[identity] = (now + ttl, ports)
-            return replace_address(wire, self.address)
+            return replace_address(wire, self.address, self.guest)
         now = time.monotonic()
         original, _ = discovery_dns._decode(wire)
         self.mdns = {name: value for name, value in self.mdns.items() if value[1] > now}
@@ -606,14 +619,14 @@ class Outer:
                 if registration:
                     self.retire_unreferenced({registration[0]}, now)
         self.hosts = {name: end for name, end in self.hosts.items() if end > now}
-        for name, ttl in discovery_dns.guest_hosts(wire, GUEST).items():
+        for name, ttl in discovery_dns.guest_hosts(wire, self.guest).items():
             if ttl:
                 if len(self.hosts) < 256 or name in self.hosts:
                     self.hosts[name] = now + ttl
             else:
                 self.hosts.pop(name, None)
-        endpoint_ttls = discovery_dns.endpoint_ttls(wire, GUEST, set(self.hosts))
-        wire, endpoints = discovery_dns.rewrite(wire, GUEST, self.address, set(self.hosts))
+        endpoint_ttls = discovery_dns.endpoint_ttls(wire, self.guest, set(self.hosts))
+        wire, endpoints = discovery_dns.rewrite(wire, self.guest, self.address, set(self.hosts))
         message, _ = discovery_dns._decode(wire)
         for transport, endpoint in endpoints:
             if not self.endpoint(transport, endpoint, ttl=endpoint_ttls[(transport, endpoint)]):
@@ -750,19 +763,26 @@ HOP = {
 }
 
 
-def replace_address(data, address):
-    return re.sub(rb"(?<![0-9.])10\.0\.2\.15(?![0-9.])", address.encode(), data)
+def replace_address(data, address, guest=GUEST):
+    """data with each whole guest address replaced by address (nothing when they are the same)."""
+    if address == guest:
+        return data
+    return re.sub(
+        rb"(?<![0-9.])" + re.escape(guest.encode()) + rb"(?![0-9.])", address.encode(), data
+    )
 
 
 def main():
     os.umask(0o077)
     mode = sys.argv[1]
     path = os.path.join(os.environ["NETNS_RUNDIR"], "discovery.sock")
+    # link=lan: the guest has the LAN lease's address (netns.guest_network)
+    guest = os.environ.get("NETNS_LAN_ADDRESS") or GUEST
     if mode == "inner":
-        Inner(path).run()
+        Inner(path, guest).run()
     elif mode == "outer":
         static = [int(pair.split(":")[0]) for pair in os.environ.get("NETNS_FWD", "").split()]
-        Outer(path, os.environ["NETNS_LAN_ADDRESS"], static).run()
+        Outer(path, os.environ["NETNS_LAN_ADDRESS"], static, guest).run()
     else:
         raise ValueError("expected inner or outer")
 
