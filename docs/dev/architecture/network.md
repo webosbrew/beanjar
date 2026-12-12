@@ -134,8 +134,10 @@ The host classes are one table, `host/helpers/network/lg_hosts.py`: per class it
 patterns, any literal addresses, and what `mock` does (`refuse`, `online`, `answer` or `reach`;
 no class is reached at present), each with
 a comment naming its row of the study: refused are the telemetry, ads, ACR, ThinQ, push,
-billing, firmware update and remote diagnostics hosts; answered are SDP and the rest of LG's
-domains (Home content, store, LG Account). All of them count as LG's for the TLS rule below.
+billing, firmware update and remote diagnostics hosts, and the rest of LG's domains (Home
+content, the store, LG Account: pages and content are not faked, so the stock store shows its own
+"check network connection" screen, error -105, naming the host); answered are SDP and sdx's
+smartConfig hosts (what boot needs). All of them count as LG's for the TLS rule below.
 
 Enforcement is below mitmweb, in the inner namespace, beside the loopback and LAN rules:
 

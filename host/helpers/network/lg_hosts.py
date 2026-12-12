@@ -115,13 +115,22 @@ CLASSES = (
         "mock": "answer",
         "names": ("lgtvsdp.com", "nextlgsdp.com", "wiselg.com", "wiselg.cn"),
     },
-    # Endpoint table rows for Home content (cdpsvc, nudge, homeprv, ... on lgtvcommon.com, the
-    # ngfts static files on lge.com), store and LG Account (lgappstv.com, lgwebostv.com),
-    # IBIS (ibs.*) and the rest of LG's own domains: answered by lg_sdp.py too, with no content
-    # (the answer lg_answers.py has for the path, else a 404 that echoes the request).
+    # sdx's smartConfig hosts (<ric>.wiseconfig.lgtvcommon.com, service.lgtvcommon.com): the
+    # configuration the TV fetches at boot, answered by lg_sdp.py (lg_answers.py's smartConfig).
     {
         "class": "lg",
         "mock": "answer",
+        "names": ("wiseconfig.lgtvcommon.com", "service.lgtvcommon.com"),
+    },
+    # Endpoint table rows for Home content (cdpsvc, nudge, homeprv, recommend ... on
+    # lgtvcommon.com, the ngfts static files on lge.com), the store and LG Account
+    # (lgappstv.com, lgwebostv.com: the store's pages), IBIS (ibs.*) and the rest of LG's own
+    # domains. User-facing content is not faked: refused, so the stock app shows its own "cannot
+    # reach the server" screen as on a set whose LG servers are down. Last, after every name above
+    # that is answered or refused for its own reason.
+    {
+        "class": "content",
+        "mock": "refuse",
         "names": (
             "lge.com",
             "lgtvcommon.com",

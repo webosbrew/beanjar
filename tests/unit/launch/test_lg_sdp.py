@@ -70,9 +70,9 @@ def test_certificate_per_name_from_the_ca(https):
     assert ("DNS", "us.lgtvsdp.com") in cert["subjectAltName"]
     assert dict(x[0] for x in cert["issuer"])["commonName"] == "Beanjar netstub local CA"
     # another answered name gets its own; the cache holds both, the CA's key is not copied
-    request(https, "aic.cdpsvc.lgtvcommon.com", "GET", "/x")
+    request(https, "aic.wiseconfig.lgtvcommon.com", "GET", "/x")
     certs = sorted(os.listdir(https[3] / "certs"))
-    assert "us.lgtvsdp.com.pem" in certs and "aic.cdpsvc.lgtvcommon.com.pem" in certs
+    assert "us.lgtvsdp.com.pem" in certs and "aic.wiseconfig.lgtvcommon.com.pem" in certs
     assert "ca.key" not in certs
     assert oct(os.stat(https[3] / "certs").st_mode & 0o777) == "0o700"
 
@@ -105,7 +105,7 @@ def test_no_sni_gets_the_wildcard_certificate(https):
     with socket.create_connection(server.server_address, 5) as raw:
         with ctx.wrap_socket(raw) as s:
             names = {v for k, v in s.getpeercert()["subjectAltName"]}
-    for name in ("lgtvsdp.com", "*.lgtvsdp.com", "*.nextlgsdp.com", "*.lgtvcommon.com"):
+    for name in ("lgtvsdp.com", "*.lgtvsdp.com", "*.nextlgsdp.com", "*.wiseconfig.lgtvcommon.com"):
         assert name in names
 
 
@@ -168,16 +168,16 @@ def test_plain_http_online_check_and_answered_hosts():
                     got += chunk
             assert got == lg_mock.ONLINE_RESPONSE
         conn = http.client.HTTPConnection(*server.server_address, timeout=5)
-        conn.request("GET", "/img/a.png", headers={"Host": "aic-ngfts.lge.com"})
+        conn.request("GET", "/img/a.png", headers={"Host": "us.wiseconfig.lgtvcommon.com"})
         r = conn.getresponse()
         assert r.status == 404
         assert json.loads(r.read()) == {
             "result": "Mocked result",
             "request": "GET /img/a.png",
-            "headers": ["Accept-Encoding: identity", "Host: aic-ngfts.lge.com"],
+            "headers": ["Accept-Encoding: identity", "Host: us.wiseconfig.lgtvcommon.com"],
         }
         conn.close()
-        assert "unknown GET http://aic-ngfts.lge.com/img/a.png 404" in lines
+        assert "unknown GET http://us.wiseconfig.lgtvcommon.com/img/a.png 404" in lines
     finally:
         server.shutdown()
         server.server_close()
@@ -349,7 +349,7 @@ def test_unknown_and_licence_paths_fall_back():
     for method, host, path in [
         ("GET", "US.lgtvsdp.com", "/rest/apps/webos8.0/applicense/applicenseurl?app_id=x"),
         ("GET", "US.lgtvsdp.com", "/rest/sdp/v5.1/country"),
-        ("GET", "aic.cdpsvc.lgtvcommon.com", "/api/v1.0/channelmap"),
+        ("GET", "aic.wiseconfig.lgtvcommon.com", "/api/v1.0/channelmap"),
         ("GET", "www.example.org", "/rest/sdp/v14.0/initservices"),  # not LG's
     ]:
         answer, known = lg_sdp.lookup(method, host, path)

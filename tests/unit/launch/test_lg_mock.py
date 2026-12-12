@@ -55,10 +55,14 @@ import lg_sdp
         ("qt2-us.lgtvsdp.com", "sdp"),
         ("us.nextlgsdp.com", "sdp"),
         ("us.tv.wiselg.com", "sdp"),
-        ("aic-ngfts.lge.com", "lg"),
-        ("aic.cdpsvc.lgtvcommon.com", "lg"),
-        ("us.lgrecommends.lgappstv.com", "lg"),
-        ("us.membership.lgwebostv.com", "lg"),
+        ("us.wiseconfig.lgtvcommon.com", "lg"),
+        ("service.lgtvcommon.com", "lg"),
+        # refused: user-facing content pages
+        ("aic-ngfts.lge.com", "content"),
+        ("aic.cdpsvc.lgtvcommon.com", "content"),
+        ("us.lgrecommends.lgappstv.com", "content"),
+        ("us.app.lgwebostv.com", "content"),
+        ("us.membership.lgwebostv.com", "content"),
     ],
 )
 def test_classes(name, cls):
@@ -89,7 +93,8 @@ def test_actions_and_table_shape():
     assert lg_hosts.mock_action("snu.lge.com") == "refuse"
     assert lg_hosts.mock_action("lgtvonline.lge.com") == "online"
     assert lg_hosts.mock_action("us.lgtvsdp.com") == "answer"
-    assert lg_hosts.mock_action("www.lge.com") == "answer"
+    assert lg_hosts.mock_action("www.lge.com") == "refuse"
+    assert lg_hosts.mock_action("us.wiseconfig.lgtvcommon.com") == "answer"
     assert lg_hosts.refused_addresses() == ["156.147.69.32", "165.244.62.249"]
     names = [c["class"] for c in lg_hosts.CLASSES]
     assert len(names) == len(set(names))
@@ -98,10 +103,10 @@ def test_actions_and_table_shape():
         assert all(p == p.lower() and p.strip(".") == p for p in c["names"]), c
         if c.get("addresses"):
             assert c["mock"] == "refuse"
-    # the broad answered classes come after every refusal, so a refusal is never shadowed
-    last_refuse = max(i for i, c in enumerate(lg_hosts.CLASSES) if c["mock"] == "refuse")
-    assert all(c["mock"] == "answer" for c in lg_hosts.CLASSES[last_refuse + 1 :])
-    assert [c["class"] for c in lg_hosts.CLASSES[last_refuse + 1 :]] == ["sdp", "lg"]
+    # the answered classes come after the specific refusals and before the broad "content" one,
+    # which is last, so no name is shadowed
+    assert [c["class"] for c in lg_hosts.CLASSES[-3:]] == ["sdp", "lg", "content"]
+    assert all(c["mock"] == "refuse" for c in lg_hosts.CLASSES[1:-3])
 
 
 def query(name, qtype=1, qid=0x1234):
@@ -162,7 +167,7 @@ def test_refused_names_are_nxdomain_and_not_forwarded(resolver):
 
 @pytest.mark.parametrize(
     "name",
-    ["lgtvonline.lge.com", "us.lgtvsdp.com", "US.nextlgsdp.com", "aic.cdpsvc.lgtvcommon.com"],
+    ["lgtvonline.lge.com", "us.lgtvsdp.com", "US.nextlgsdp.com", "us.wiseconfig.lgtvcommon.com"],
 )
 def test_online_check_and_answered_names_resolve_to_the_mock(resolver, name):
     m, up = resolver
