@@ -393,6 +393,16 @@ evidence beside it, makes the launcher add `compat_vdso=0` (patch `0035`: no vDS
 `AT_SYSINFO_EHDR` for 32-bit tasks); every other target keeps the vDSO, including those whose stock
 setting is unknown. `rg -l 'compat_vdso = false' guest/targets` lists the targets that have none.
 
+The survey behind those settings (2026-12, every target's firmware), by release:
+
+| Releases | Stock kernels | 32-bit vDSO |
+|---|---|---|
+| afro to dreadlocks, NetCast 4, SimpleSmart | ARM 3.4, 3.10, 3.16 | none (before 4.1) |
+| dreadlocks2 to kisscurl | ARM 4.4 or arm64 4.4 | per chip: ARM `CONFIG_VDSO` on some (W17P, W19P, W20H/L, W21P), not on others; arm64 4.4 with LG's backported `COMPAT_VDSO` (W19H/K/O, W20O, W21K/O) |
+| mullet and later | arm64 5.4, 5.4.268, 6.12 | `COMPAT_VDSO` on every one |
+
+So the switch follows the chip, not the release.
+
 Old userlands are not only spared a vDSO, some cannot live with one. The libdbgfrwk of afro,
 beehive, dreadlocks, NetCast 4, NetCast 4.5 and SimpleSmart (`xlibc_backtrace`'s symbol loader,
 W16R's at 0xfae0) walks every loaded object's dynamic section and reads `DT_SYMTAB` and `DT_STRTAB`

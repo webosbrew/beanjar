@@ -1,4 +1,7 @@
 models = ["W19R"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: W19R's stock kernel 4.4.84-433, ARM, has "# CONFIG_VDSO is not set" (IKCONFIG of the m3r EPK's kernel)
+compat_vdso = false
 
 # W19R goldilocks2 (05.40.97, HE_DTV_W19R_AFAAATAA, the ATSC build): goldilocks2's paks (named
 # -atsc, which the release's -dvb names resolve to) and EEPROM layout, with two differences of

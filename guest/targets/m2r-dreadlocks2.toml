@@ -1,4 +1,7 @@
 models = ["W17R", "W17X", "W17Z"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: W17R's stock kernel 4.4.3-78.drd4tv.2, ARM, no IKCONFIG; its image lacks __vdso_clock_gettime and linux-vdso.so.1, which W17P's CONFIG_VDSO kernel has
+compat_vdso = false
 bring_up = ["W17X", "W17Z"]
 
 # W17R dreadlocks2 (06.10.60, HE_DTV_W17R_AFAAATAA, the ATSC build): dreadlocks2's paks (named

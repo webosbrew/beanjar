@@ -1,4 +1,7 @@
 models = ["W18A"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: W18A's stock kernel 4.4.84-636.glacier.26, ARM, no IKCONFIG; its image lacks __vdso_clock_gettime and linux-vdso.so.1, which W17P's CONFIG_VDSO kernel has
+compat_vdso = false
 
 # W18A goldilocks (05.50.70, "goldilocks-gorongosa" 4.4.3, HE_DTV_W18A_AFADATAA, the ATSC build):
 # goldilocks' paks (named -atsc, which the release's -dvb names resolve to) and EEPROM layout, with

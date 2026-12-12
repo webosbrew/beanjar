@@ -1,4 +1,7 @@
 models = ["W18H", "H18M"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: W18H's stock kernel 4.4.84-150.glacier.2, ARM, has "# CONFIG_VDSO is not set" (IKCONFIG of its EPK's kernel)
+compat_vdso = false
 bring_up = ["H18M"]
 # tv.capture's video frames: lg115x.ko's de0 fills the frozen VT frame from the viewer, as on W17H
 viewer_capture = true

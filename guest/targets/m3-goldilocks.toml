@@ -1,4 +1,7 @@
 models = ["W18R"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: W18R's stock kernel 4.4.84-404.glacier.10, ARM, no IKCONFIG; its image lacks __vdso_clock_gettime and linux-vdso.so.1, which W17P's CONFIG_VDSO kernel has
+compat_vdso = false
 
 # Media APIs seen passing on W18R firmware, scripts/regress --tv --media, the current judges:
 # - audio, smp, ndl1 and lgnc in run m3-check-1 on a ROCK Pi 4 (KVM); not web, whose file case showed 156 of 250 pictures.

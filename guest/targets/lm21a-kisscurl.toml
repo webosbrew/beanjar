@@ -1,4 +1,7 @@
 models = ["W21A"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: W21A's stock kernel 4.4.84-899.19.koli.1, ARM, has "# CONFIG_VDSO is not set" (IKCONFIG of the lm21a EPK's kernel)
+compat_vdso = false
 bring_up = ["W21A"]
 lg_scaler = true
 v4l2_capture = true

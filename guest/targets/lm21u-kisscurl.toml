@@ -3,6 +3,9 @@
 # W21U, the same chip's 2021 OLED, NANO and QNED TV line, is not
 # the StanbyME's firmware and has no target.
 models = ["N21D"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: N21D's stock kernel 4.4.84-15.nmrm.20, ARM, has "# CONFIG_VDSO is not set" (its kernel's IKCONFIG)
+compat_vdso = false
 lg_scaler = true
 v4l2_capture = true
 

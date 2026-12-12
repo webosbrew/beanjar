@@ -1,4 +1,7 @@
 models = ["W17M"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: W17M's stock kernel 4.4.3-119.drd4tv.6, ARM, has "# CONFIG_VDSO is not set" (IKCONFIG of the m16plite EPK's kernel)
+compat_vdso = false
 # tv.capture's video frames: lg115x.ko's de0 fills the frozen VT frame from the viewer, as on W17H
 viewer_capture = true
 
