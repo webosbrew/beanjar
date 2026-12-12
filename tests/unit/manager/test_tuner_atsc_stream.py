@@ -134,6 +134,13 @@ class ColdAndWarmTest(unittest.TestCase):
             self.assertEqual(a["programs"], b["programs"])
             self.assertEqual(os.path.getsize(made["cold"]), os.path.getsize(made["cold2"]))
 
+    def test_a_gradients_picture_is_made_the_same_twice(self):
+        """RF 33 has FFmpeg's gradients picture, whose colors and line are random unless given:
+        two cold caches make the same bytes."""
+        with tempfile.TemporaryDirectory(prefix="atsc-gradients-") as tmp:
+            a, b = (atsc.make(os.path.join(tmp, n), ATSC, "33", NOW) for n in ("a", "b"))
+            self.assertEqual(sha(a), sha(b))
+
     def test_a_cached_stream_is_not_made_again(self):
         path = self.path["cold"]
         before = os.stat(path).st_mtime_ns

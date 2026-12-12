@@ -139,6 +139,16 @@ def _label_text(text):
     return text.replace("'", "\u2019").replace("\\", "/").replace("%", "\uff05")
 
 
+def pattern_source(pattern, v, dur):
+    """The lavfi source of a test pattern. The gradients one draws random colors and a random
+    line from its own random source (a seed alone leaves them random), so they are given."""
+    w, h = v["size"].split("x")
+    src = f"{pattern}=s={v['size']}:r={v['fps']}:d={dur}"
+    if pattern == "gradients":
+        src += f":c0=0x2040c0:c1=0xc08020:x0=0:y0=0:x1={w}:y1={h}:seed=1"
+    return src
+
+
 def av_inputs(services, v, dur, label_of, scratch=None):
     """ffmpeg's inputs and maps of the services' pictures and sounds, dur seconds each: a test
     pattern or a tone is a lavfi source; an image, or a video or audio file (looped), an input
@@ -171,7 +181,7 @@ def av_inputs(services, v, dur, label_of, scratch=None):
                 "-f",
                 "lavfi",
                 "-i",
-                f"{pic['pattern']}=s={v['size']}:r={v['fps']}:d={dur}",
+                pattern_source(pic["pattern"], v, dur),
             ]
             maps += ["-map", f"{n}:v"]
         else:
@@ -180,7 +190,7 @@ def av_inputs(services, v, dur, label_of, scratch=None):
                     "-f",
                     "lavfi",
                     "-i",
-                    f"{pic['pattern']}=s={v['size']}:r={v['fps']}:d={dur}",
+                    pattern_source(pic["pattern"], v, dur),
                 ]
                 graph = f"[{n}:v:0]format=yuv420p{draw}"
             else:
