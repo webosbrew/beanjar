@@ -22,8 +22,11 @@ class Rfb:
     updates as noVNC does, parsing what it gets: the rectangles' encodings and update count."""
 
     def __init__(self, path, encodings, framebuffer=False):
-        self.sock = socket.socket(socket.AF_UNIX)
-        self.sock.connect(path)
+        if isinstance(path, socket.socket):  # already connected (a pipe process's socketpair end)
+            self.sock = path
+        else:
+            self.sock = socket.socket(socket.AF_UNIX)
+            self.sock.connect(path)
         self.lock = threading.Lock()
         self.buf = bytearray()
         self.updates = 0

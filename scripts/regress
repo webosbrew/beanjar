@@ -318,6 +318,14 @@ boot checks, in either mode, with NET_LINK=nat NET_MODE=direct (another network 
              screen for the rectangle the app's area makes; AcbService's
              pipeline timing out during the run (tests/regress/video/acb-timeout.sh) is a SKIP, "no
              result". Headless, or none of the APIs in the firmware: SKIP
+  soak       only when --tv-steps names it (TV_ASKED_ONLY): not in the default suite. Graphics:
+             tests/regress/soak/run-soak.py samples the VM host's MemAvailable and the PSS of QEMU,
+             vhost-user-gpu, the media helper, beanjar-vnc, the viewer and the pipe processes every 10 s
+             through four equal segments of --soak-minutes / 4 (default 30 min): the remote front end
+             (beanjar vnc start, and the pipes of a web viewer held open) and the local headless
+             viewer, each with the test app looping its H.264 clip, then idle at Home. Each process's
+             PSS slope after the segment's warm-up (tests/regress/lib/soak.py) is printed in MB/hour
+             against its limit; FAIL names the process that grows and its slope. Headless: SKIP
   stop       as above
   Each check is PASS or FAIL, or SKIP where tests/regress/tv-expect/<target>.toml (tests/regress/tv-expect-gen.py,
   from the firmware) has the API, method or key absent from the target's firmware, citing the
@@ -444,8 +452,9 @@ STEPS = {
 }
 # --tv: the TV feature suite instead of the boot checks (tests/regress/lib/tvsuite.py)
 # --tv's steps that run only when --tv-steps names them: apps, the stock apps' smoke test (about
-# 8 minutes a target of launches, keys and screenshots), is not in the default suite
-TV_ASKED_ONLY = ("apps",)
+# 8 minutes a target of launches, keys and screenshots), and soak, the host's memory growth under a front
+# end (--soak-minutes, 30 by default), are not in the default suite
+TV_ASKED_ONLY = ("apps", "soak")
 TV_STEPS = {
     "graphics": (
         "start",
@@ -466,6 +475,7 @@ TV_STEPS = {
         "tuner",
         "soundbar",
         "mic",
+        "soak",
         "stop",
     ),
     "headless": (
@@ -997,6 +1007,14 @@ def parser():
     )
     p.add_argument("--dry-run", "-n", action="store_true", help="print what would run, run nothing")
     p.add_argument(
+        "--soak-minutes",
+        type=float,
+        default=30.0,
+        metavar="M",
+        help="--tv-steps soak: the memory soak's whole time, in four equal segments (remote and "
+        "local front end, each with the looping video and idle at Home); default 30",
+    )
+    p.add_argument(
         "--viewer",
         action="store_true",
         help="graphics: show each VM in the viewer on the VM host's "
@@ -1257,6 +1275,10 @@ def parse(argv, found=None, env=None):
         raise Usage("--timeout must be positive, --settle not negative")
     if a.viewer and a.headless:
         raise Usage("--viewer needs a graphics run (no --headless)")
+    if a.soak_minutes < 4:
+        raise Usage("--soak-minutes: at least 4 (it is four segments)")
+    if a.viewer and a.tv_steps and "soak" in a.tv_steps.split(","):
+        raise Usage("--tv-steps soak opens the front ends itself: not with --viewer")
     a.run = a.run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     # The run name becomes a path in VM-host shell commands and in the rsync source.
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", a.run):
@@ -2489,6 +2511,7 @@ def tv_suite(h, a, r, out, target, fw):
         "tuner": lambda: tv_tuner(h, a, r, out, target, ctx),
         "soundbar": lambda: tv_soundbar(h, a, r, out, target, ctx),
         "mic": lambda: tv_mic(h, a, r, out, target, ctx),
+        "soak": lambda: tv_soak(h, a, r, out, target, ctx, state),
     }
     need = app_needs(a, ctx)
     wanted = [app for app in APP_PACKS if any(app in apps for apps in need.values())]
@@ -2775,6 +2798,8 @@ def app_needs(a, ctx):
             need[step] = [tvsuite.TEST_APP]
     if "web" in steps and web_selected(*tvsuite.web_plan(expect.get("web"), a.mode), a.codecs)[0]:
         need["web"] = [tvsuite.TEST_APP]
+    if "soak" in steps and soak_plan(ctx):
+        need["soak"] = [tvsuite.TEST_APP]
     if "smp" in steps and not tvsuite.smp_plan(expect):
         need["smp"] = [tvsuite.SMP_APP]
     if "ndl" in steps and tvsuite.ndl_plan(expect)[0]:
@@ -3914,6 +3939,46 @@ def tv_soundbar(h, a, r, out, target, ctx):
             )
         ]
     lane_end(a, r, "soundbar", None, plan, ctx, by_key)
+
+
+def soak_plan(ctx):
+    """Why the soak step cannot run (a SKIP item's text), or "" when it can: it loops the web step's
+    H.264 file case in the test app, so the target must have it."""
+    run, _ = tvsuite.web_plan(ctx["expect"].get("web"), "graphics")
+    return "" if any(x[0] == "file.h264" for x in run) else tvsuite.SOAK_NO_CASE
+
+
+def tv_soak(h, a, r, out, target, ctx, state):
+    """--tv-steps soak: the host's memory growth under a front end (tests/regress/soak/run-soak.py,
+    judged by tests/regress/lib/soak.py): four segments of --soak-minutes / 4, the remote front end
+    (beanjar-vnc and the pipes of a web viewer) and the local viewer, each with the test app looping
+    its H.264 clip and then idle at Home, the host's MemAvailable and each process's PSS sampled every
+    10 s, each slope after the warm-up held to its limit. Only when named (TV_ASKED_ONLY)."""
+    say(f"{target}: soak ({a.soak_minutes:g} min)")
+    if a.mode != "graphics" or soak_plan(ctx):
+        why = soak_plan(ctx) or tvsuite.SOAK_HEADLESS
+        r.items["soak"] = [("soak.memory", "SKIP", why)]
+        r.steps["soak"] = "dry" if a.dry_run else "SKIP"
+        return
+    items = first_use(state)
+    if not app_ok(state):
+        items.append(("soak.memory", "FAIL", "the test app is not installed"))
+    else:
+        items.append(
+            tv_check(
+                h,
+                a,
+                "soak",
+                out,
+                "memory",
+                "tests/regress/soak/run-soak.py",
+                ["--minutes", f"{a.soak_minutes:g}", "--out", f"{out}/soak"],
+                limit=int(a.soak_minutes * 60 + 300) * a.scale,
+            )
+        )
+        say(f"{target}:     {items[-1][1]} {items[-1][2][:300]}")
+    r.items["soak"] = items
+    r.steps["soak"] = "dry" if a.dry_run else tvsuite.verdict(items)
 
 
 def tv_mic(h, a, r, out, target, ctx):
@@ -6125,14 +6190,15 @@ def pack_test_app(a):
     app = os.path.relpath(tvsuite.TEST_APP_DIR, TOP)
     if not a.dry_run:
         os.makedirs(os.path.join(TOP, tmp), exist_ok=True)
-    if "web" in a.tv_steps or "capture-vt" in a.tv_steps:
-        # the web step's clips (and capture-vt's video pass's), made now (never committed), packed
-        # with a copy of the app
+    if "web" in a.tv_steps or "capture-vt" in a.tv_steps or "soak" in a.tv_steps:
+        # the web step's clips (and capture-vt's video pass's, and the soak step's H.264 one), made now
+        # (never committed), packed with a copy of the app
         app = os.path.join(os.path.dirname(ipk), "tvapp")
         if not a.dry_run:
             shutil.rmtree(os.path.join(TOP, app), ignore_errors=True)
             shutil.copytree(tvsuite.TEST_APP_DIR, os.path.join(TOP, app))
-        if local(["sh", "tests/regress/video/make-clips.sh", "--web", app, *a.codecs], a.dry_run):
+        codecs = a.codecs + (["h264"] if "soak" in a.tv_steps and "h264" not in a.codecs else [])
+        if local(["sh", "tests/regress/video/make-clips.sh", "--web", app, *codecs], a.dry_run):
             say("tests/regress/video/make-clips.sh --web failed")
             return False
     if local([tool, "-o", tmp, app], a.dry_run):

@@ -2147,6 +2147,7 @@ class ResultTest(unittest.TestCase):
                 "tuner",
                 "soundbar",
                 "mic",
+                "soak",
                 "stop",
             ),
         )

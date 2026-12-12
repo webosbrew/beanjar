@@ -281,7 +281,7 @@ The sampling, the limits and the evidence for each are in `tests/regress/idle-cp
 `scripts/regress --tv` tests what the TV offers beyond the boot, separate from the default run so
 that one does not get slower. It boots as the default run does, then runs its steps in place of
 the boot checks and stops. The steps (`luna-info`, `network`, `apps`, `tee`, `draw`, `histogram`,
-`capture-screen`, `capture-vt`, `gles`, `audio`, `web`, `smp`, `ndl` and the capability lanes
+`capture-screen`, `capture-vt`, `gles`, `audio`, `web`, `smp`, `ndl`, `soak` (only when named; see below) and the capability lanes
 `tuner`, `soundbar` and `mic`), what each calls and what each judge expects are in
 `tests/regress/lib/tvsuite.py` (its header lists them) and `tests/regress/tv.sh`; `--tv-steps LIST`,
 `--codecs LIST`, `--media`, `--broadcast STANDARD` and `--try-gaps` are in `scripts/regress --help`.

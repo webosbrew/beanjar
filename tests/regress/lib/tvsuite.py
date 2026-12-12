@@ -123,7 +123,10 @@ STEPS = (
     "tuner",
     "soundbar",
     "mic",
+    "soak",
 )
+SOAK_HEADLESS = "the soak needs the front ends' picture: a graphics run"
+SOAK_NO_CASE = "the soak loops the web step's H.264 file case, which this target does not have"
 # The guest's network, link=nat's namespace (host/core/beanjar/network/netns.py, which a unit test holds these
 # to): the lease (GUEST), slirp4netns's router (ROUTER), the name server DHCP hands out (NET_DNS:
 # lg_mock.py at the TAP's own address, MOCK_DNS, with LG's services mocked, the default), and the

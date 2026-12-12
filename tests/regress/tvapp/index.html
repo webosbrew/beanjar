@@ -169,6 +169,7 @@ function webCase(p, name, W, H, done) {
 	var mimes = c.src ? [c.mime] : c.mse.map(function (t) { return t.mime; });
 	mimes.forEach(function (m) { log('canPlayType ' + JSON.stringify(m) + ' = ' + JSON.stringify(v.canPlayType(m))); });
 	v.autoplay = true;
+	v.loop = !!p.loop; // {"loop": true}: the soak step's clip plays over and over until the app is closed
 	if (c.src) {
 		log('start file ' + c.src);
 		v.src = c.src;
