@@ -201,7 +201,9 @@ static void on_auth(struct nvnc_auth_creds *creds, void *data)
     unsigned delay = auth_delay_s(auth_failures);
     fprintf(stderr, "beanjar-vnc: next answer in %u s (%u failed in a row)\n", delay,
             auth_failures);
-    g_timeout_add_seconds(delay, reject_later, creds);
+    /* g_timeout_add, not _seconds: that one rounds to a whole-second tick, and its first can
+     * come well under a second after */
+    g_timeout_add(delay * 1000, reject_later, creds);
 }
 
 struct server {
