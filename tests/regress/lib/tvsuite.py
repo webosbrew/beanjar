@@ -3299,6 +3299,20 @@ def card_facts(wav):
     return out
 
 
+def main_rects(log):
+    """The viewer log's MAIN video windows in order, [x, y, w, h, shown, stream_w, stream_h] each
+    (host/viewer/core/video.c describe: "video:   MAIN SHOWN ... window=x,y WxH ... stream=WxH@")."""
+    return [
+        [int(m.group(i)) for i in (2, 3, 4, 5)]
+        + [bool(m.group(1)), int(m.group(6)), int(m.group(7))]
+        for m in re.finditer(
+            r"^video:\s+MAIN( SHOWN)?\b.*? window=(-?\d+),(-?\d+) (\d+)x(\d+).*? stream=(\d+)x(\d+)@",
+            log,
+            re.M,
+        )
+    ]
+
+
 def media_facts(d, rect=DECODE_RECT):
     """On the VM host: what one web case saw (d: viewer.log, media-helper.log, shot-*.ppm and
     media.wav; card.wav, the sound card, where a step recorded it): the helper decoders, each stream's last report (codec, packets, decoded, shown,
@@ -3324,6 +3338,7 @@ def media_facts(d, rect=DECODE_RECT):
             helper = f.read()
     except OSError as e:
         return dict(error=f"no media helper log: {e}")
+    out["main"] = main_rects(log)
     out["decoders"] = re.findall(r"media \d+: decoder (\S+) \((\w+)\)", helper)
     out["no_decoder"] = re.findall(r"media \d+: no decoder for (.*)", helper)[:4]
     out["eos"] = sorted(set(re.findall(r"media \d+: end of stream \((\w+)\)", helper)))
@@ -4386,6 +4401,50 @@ def ndl_looper_race(api, text):
         if m
     }
     return not called.intersection(LOOPER_RACE_EVENTS)
+
+
+# The chips whose NDL v1 area test runs (judge_ndl_area): a K5LP's tvservice has its AcbService
+# apply the app's area only when ACB's pipeline steps finish in time (docs/research/video-resize-and-ndl-zoom.md)
+NDL_AREA_CHIPS = ("k5lp",)
+# the MAIN window before the app's area: tvservice's full screen, in vsc_screen's units
+# (guest/targets/soc/k5lp.toml)
+NDL_AREA_STALE = (0, 0, 3840, 2160)
+
+
+def judge_ndl_area(media, acb):
+    """(ndl.area, PASS/FAIL/SKIP, why) of one NDL v1 run on a chip of NDL_AREA_CHIPS: the sample sets
+    the area 0,0 1920x1080 on a 1920x1080 window, and stock code scales it to the panel's rectangle
+    (a UHD set: 0,0 7680x4320). acb: tests/regress/video/acb-timeout.sh's output after the launch.
+    AcbService's timeout is no result (SKIP): the area never reached tv.display, and MAIN keeps its
+    stale full-screen rectangle. Else the last MAIN window shown must not be that rectangle (no MAIN
+    window shown: FAIL, nothing says what the area did)."""
+    check = "ndl.area"
+    if "ACB TIMEOUT" in acb:
+        line = next((x for x in acb.splitlines() if "ACB TIMEOUT" in x), "ACB TIMEOUT")
+        return check, "SKIP", f"no result: {line.strip()[:200]}"
+    if "ACB OK" not in acb:
+        return (
+            check,
+            "FAIL",
+            f"the ACB timeout check gave no answer: {acb.strip()[-120:] or 'nothing'}",
+        )
+    if not media or "error" in media:
+        return check, "FAIL", f"no viewer facts ({(media or {}).get('error', 'none')})"
+    shown = [m for m in media.get("main", []) if m[4]]
+    if not shown:
+        return check, "FAIL", "no MAIN window was shown while the app played"
+    x, y, w, h = shown[-1][:4]
+    if (x, y, w, h) == NDL_AREA_STALE:
+        return (
+            check,
+            "FAIL",
+            f"MAIN stayed at the full-screen {x},{y} {w}x{h} (stale) though AcbService did not time out",
+        )
+    return (
+        check,
+        "PASS",
+        f"MAIN window {x},{y} {w}x{h} (the full screen is {NDL_AREA_STALE[2]}x{NDL_AREA_STALE[3]})",
+    )
 
 
 def ndl_retry(api, item, text):

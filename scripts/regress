@@ -301,7 +301,11 @@ boot checks, in either mode, with NET_LINK=nat NET_MODE=direct (another network 
              what the guest sends, QEMU records the card; tvsuite.judge_ndl: every unit taken, the clip's
              codes on screen advancing to its end, its DTMF heard. A failed Esplayer run with exactly the
              signature of LG's MessageLooper startup race (tvsuite.ndl_looper_race) is run once more;
-             a pass the second time passes. Headless, or none of the APIs in the firmware: SKIP
+             a pass the second time passes. On a K5LP (tvsuite.NDL_AREA_CHIPS, W19P) NDL v1's run
+             also has the area test, ndl.area (tvsuite.judge_ndl_area): the viewer's MAIN window
+             must leave tvservice's full screen for the rectangle the app's area makes; AcbService's
+             pipeline timing out during the run (tests/regress/video/acb-timeout.sh) is a SKIP, "no
+             result". Headless, or none of the APIs in the firmware: SKIP
   stop       as above
   Each check is PASS or FAIL, or SKIP where tests/regress/tv-expect/<target>.toml (tests/regress/tv-expect-gen.py,
   from the firmware) has the API, method or key absent from the target's firmware, citing the
@@ -3970,7 +3974,9 @@ def tv_ndl(h, a, r, out, target, ctx, state):
             f"{h.inst.run_dir}/{CAPTURE_CTL}",
         )
         helper_log = f"{h.inst.run_dir}/media/media-helper.log"
-        played = []  # (api, its directory, its run's facts)
+        played = []  # (api, its directory, its run's text, the ACB timeout check's)
+        # the area test of NDL v1's run: the chips whose AcbService may time out (NDL_AREA_CHIPS)
+        area = target.split("-")[0] in tvsuite.NDL_AREA_CHIPS
 
         def play(api, tag):
             """One run of the app through api, its captures in ndl/TAG: (api, directory, facts)."""
@@ -3984,6 +3990,12 @@ def tv_ndl(h, a, r, out, target, ctx, state):
                 30,
             )
             record(h, a, f"{d}/card.wav", True)
+            acb_from = ""
+            if area and api == "ndl1":
+                # the log's next line, so that only this launch's ACB lines count
+                gstep(h, a, r, out, "acb", "--mark", save=f"ndl/{tag}.acb-mark")
+                lines = r.text.split("TV FACTS END")[0].split()
+                acb_from = next((x for x in lines if x.isdigit()), "1")
             params = json.dumps({"api": api, "run": os.urandom(6).hex()}, separators=(",", ":"))
             gstep(
                 h,
@@ -3997,6 +4009,10 @@ def tv_ndl(h, a, r, out, target, ctx, state):
                 save=f"ndl/{tag}.run",
             )
             text = r.text
+            acb = ""
+            if acb_from:
+                gstep(h, a, r, out, "acb", acb_from, save=f"ndl/{tag}.acb")
+                acb = r.text
             # the viewer's captures a little past the app's end (as smp_run)
             h.run(f"sleep {2 * a.scale}; rm -f {ctl}", 30 * a.scale)
             record(h, a, None, False)
@@ -4009,18 +4025,18 @@ def tv_ndl(h, a, r, out, target, ctx, state):
                 f"tail -c 4096 {h.inst.run_dir}/sound-status > {d}/sound-status 2>/dev/null; true",
                 60,
             )
-            return api, d, text
+            return api, d, text, acb
 
         for api in run:
             played.append(play(api, api))
         # each API's captures judged once all have played, at once (media_facts)
-        facts = media_facts(h, [d for _, d, _ in played]) if not a.dry_run else []
-        for (api, d, text), media in zip(played, facts, strict=False):
+        facts = media_facts(h, [d for _, d, _, _ in played]) if not a.dry_run else []
+        for (api, d, text, acb), media in zip(played, facts, strict=False):
             item = tvsuite.judge_ndl(api, text, media)
             if tvsuite.ndl_retry(api, item, text):
                 # LG's MessageLooper startup race (tvsuite.ndl_looper_race): the API once more
                 say(f"{target}:   {api}: LG's MessageLooper startup race, once more")
-                _, d2, text2 = play(api, f"{api}-retry")
+                _, d2, text2, _ = play(api, f"{api}-retry")
                 media2 = media_facts(h, [d2])[0]
                 item = tvsuite.ndl_after_retry(item, tvsuite.judge_ndl(api, text2, media2))
             if item[1] == "FAIL" and not direct_wired(target, api):
@@ -4028,6 +4044,9 @@ def tv_ndl(h, a, r, out, target, ctx, state):
                 item = (*item[:2], f"{item[2]}; the chip's table has no stand-in for it ({need})")
             items.append(item)
             say(f"{target}:   {api}: {items[-1][1]} {items[-1][2][:200]}")
+            if area and api == "ndl1" and not a.dry_run:
+                items.append(tvsuite.judge_ndl_area(media, acb))
+                say(f"{target}:   ndl.area: {items[-1][1]} {items[-1][2][:200]}")
         if not a.viewer:
             viewer(h, out, False)
     media_end(r, "ndl", skip + items, target, a.dry_run)
@@ -4062,7 +4081,7 @@ PUT_ALWAYS = (
     "tests/regress/standby-watch.sh",
 )
 PUT_BOOT = ("tests/regress/tvservice/app-calls.sh",)
-PUT_TV = ("tests/regress/tv.sh", "build/tests/regress/tee")
+PUT_TV = ("tests/regress/tv.sh", "tests/regress/video/acb-timeout.sh", "build/tests/regress/tee")
 PUT_TV_GRAPHICS = (
     "build/tests/regress/histogram",
     "build/tests/regress/capture",

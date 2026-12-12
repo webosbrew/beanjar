@@ -3224,6 +3224,48 @@ class StandbyFactTest(unittest.TestCase):
         self.assertTrue(self.row([], present=False)["lginput2_prepare_suspend"])
 
 
+class NdlAreaTest(unittest.TestCase):
+    """judge_ndl_area: an ACB timeout is no result; else MAIN must leave the stale full screen."""
+
+    LOG = (
+        "video: #4 connect, 2 context(s)\n"
+        "video:   MAIN SHOWN registered=1 connected=1 mute=0 window=0,0 3840x2160 (full screen)"
+        " stream=1216x684@30.000 input=3:0\n"
+        "video:   SUB registered=1 connected=0 mute=0 window=0,0 0x0 stream=0x0@0.000 input=0:0\n"
+        "video: #10 rect, 2 context(s)\n"
+        "video:   MAIN SHOWN registered=1 connected=1 mute=0 window=0,0 7680x4320"
+        " stream=1280x720@30.000 input=3:0\n"
+    )
+
+    def test_rects(self):
+        self.assertEqual(
+            tvsuite.main_rects(self.LOG),
+            [[0, 0, 3840, 2160, True, 1216, 684], [0, 0, 7680, 4320, True, 1280, 720]],
+        )
+
+    def test_applied(self):
+        item = tvsuite.judge_ndl_area(dict(main=tvsuite.main_rects(self.LOG)), "ACB OK\nacb_rc=0")
+        self.assertEqual(item[:2], ("ndl.area", "PASS"))
+        self.assertIn("7680x4320", item[2])
+
+    def test_stale(self):
+        main = tvsuite.main_rects(self.LOG)[:1]
+        item = tvsuite.judge_ndl_area(dict(main=main), "ACB OK")
+        self.assertEqual(item[1], "FAIL")
+
+    def test_timeout_is_no_result(self):
+        """Whatever MAIN shows, a timed-out AcbService is neither a pass nor a fail."""
+        for main in ([], tvsuite.main_rects(self.LOG), tvsuite.main_rects(self.LOG)[:1]):
+            item = tvsuite.judge_ndl_area(dict(main=main), "ACB TIMEOUT 2: gave up\nacb_rc=3")
+            self.assertEqual(item[1], "SKIP")
+            self.assertIn("no result", item[2])
+
+    def test_no_answer_or_window(self):
+        self.assertEqual(tvsuite.judge_ndl_area(dict(main=[]), "")[1], "FAIL")
+        self.assertEqual(tvsuite.judge_ndl_area(dict(main=[]), "ACB OK")[1], "FAIL")
+        self.assertEqual(tvsuite.judge_ndl_area(dict(error="x"), "ACB OK")[1], "FAIL")
+
+
 class NdlTest(unittest.TestCase):
     TEXT = (
         "ndl=launch {{}}\n"

@@ -65,6 +65,8 @@
 #                                   first), up to SECONDS for its summary line, its lines from that
 #                                   token's on (ndl=), the media stack's error lines from then on
 #                                   (media=), sam's closeByAppId, the crash reports
+#   tv.sh acb [--mark|FIRST_LINE]   tests/regress/video/acb-timeout.sh: the log's next line number, or
+#                                   whether AcbService timed out since FIRST_LINE (then acb_rc=)
 # TIME_SCALE (default 1; 4 under TCG) stretches each call's limit.
 scale=${TIME_SCALE:-1}
 # busybox's timeout takes -t on the older firmwares, the plain number on the newer ones
@@ -753,5 +755,6 @@ unmute) ap unmute "$2/setMuted" '{"muted":false}'; ap down "$2/volumeDown" '{}';
 web-log) web_log "$2" ;;
 smp) smp "$2" "$3" ;;
 ndl) ndl "$2" "$3" "$4" ;;
+acb) sh /mnt/host/tests/regress/video/acb-timeout.sh "$2"; echo "acb_rc=$?"; echo "TV FACTS END" ;;
 *) echo "unknown step $1"; exit 1 ;;
 esac

@@ -96,6 +96,7 @@
 #                                                     smp (the SMP check app's run and its lines)
 #   sh /host/tests/regress/guest.sh ndl ID SECONDS PARAMS  scripts/regress --tv's ndl step: tests/regress/tv.sh
 #                                                     ndl (the direct media check app's run and its lines)
+#   sh /host/tests/regress/guest.sh acb [--mark|LINE]  tests/regress/tv.sh acb (the ndl step's area test)
 #   sh /host/tests/regress/guest.sh idle-cpu SECONDS WINDOWS  every process's and thread's CPU and
 #                                                     context switches, WINDOWS+1 snapshots SECONDS
 #                                                     apart (judged by tests/regress/lib/idlecpu.py)
@@ -799,7 +800,7 @@ app-calls) webos-enter env TIME_SCALE=$scale sh /mnt/host/tests/regress/tvservic
 luna-info) webos-enter env TIME_SCALE=$scale sh /mnt/host/tests/regress/tv.sh luna-info </dev/null ;;
 network) webos-enter env TIME_SCALE=$scale sh /mnt/host/tests/regress/tv.sh network "$2" "$3" </dev/null ;;
 app-*) webos-enter env TIME_SCALE=$scale ${REGRESS_STREAM:+REGRESS_STREAM=1} sh /mnt/host/tests/regress/tv.sh "$@" <$in ;;
-tee|histogram|capture-screen|capture-vt|gles|audio|unmute|web-log|smp|ndl) webos-enter env TIME_SCALE=$scale sh /mnt/host/tests/regress/tv.sh "$@" </dev/null ;;
+tee|histogram|capture-screen|capture-vt|gles|audio|unmute|web-log|smp|ndl|acb) webos-enter env TIME_SCALE=$scale sh /mnt/host/tests/regress/tv.sh "$@" </dev/null ;;
 *) echo "unknown step $step"; false ;;
 esac
 }
