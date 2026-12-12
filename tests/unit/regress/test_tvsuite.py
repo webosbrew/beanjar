@@ -1061,6 +1061,31 @@ class AppsTest(unittest.TestCase):
         self.assertEqual(tvsuite.judge_apps(items, {}), items)
         self.assertEqual(tvsuite.lane_states("lm21u-kisscurl")["photo"].state, "unimplemented")
 
+    def test_banner_wait(self):
+        """The input apps' banner time before their screenshot: the generator's, from
+        InputBanner.qml; none where the terms screen is in front."""
+
+        class Fw:
+            def find(self, path, order=None):
+                return ("rootfs.pak", path)
+
+            def read(self, pak, path):
+                return (
+                    b'case "simple":\n        case "moving":\n            hideTimer.interval = '
+                    b"(globalVars.systemValue.audioGuidance)? 10 * 1000 : 5 * 1000;"
+                )
+
+        b = gen.input_banner_of(Fw(), ["rootfs.pak"])
+        self.assertEqual(b["s"], 5)
+        self.assertIn("InputBanner.qml", b["source"])
+        t = tvsuite.TERMS_SCREEN
+        row = dict(id="com.webos.app.hdmi1", banner=b)
+        L = LAUNCHED + "front_id=com.webos.app.hdmi1\n"
+        self.assertEqual(tvsuite.banner_wait(row, L), 5)
+        self.assertEqual(tvsuite.banner_wait(dict(id="x"), L), 0)
+        termed = dict(row, eula=dict(terms="chp", screen=t, source="s"))
+        self.assertEqual(tvsuite.banner_wait(termed, LAUNCHED + f"front_id={t}\n"), 0)
+
     def test_terms_wait_of(self):
         """The generator's eula.wait: a terms screen's main.js that asks sdx for the terms and shows
         its server error after this.timeout; none without those."""

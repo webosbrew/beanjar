@@ -2694,7 +2694,16 @@ def tv_app(h, a, r, out, role, row, state, params="{}"):
     if up and lane == "graphics" and wait:
         # a terms screen that waits for LG's terms until its own timeout, then shows its error
         h.run(f"sleep {wait + 2 * a.scale}", wait + 2 * a.scale + 30)
-    if up and lane == "graphics":
+    banner = tvsuite.banner_wait(row, launch)
+    if up and lane == "graphics" and banner:
+        # an input app: the keys, then its banner's time after them, then the no-signal screen
+        # under it once it has settled
+        h.run(keys_cmd(tvsuite.NAV_KEYS), 60)
+        h.run(f"sleep {banner + 3 * a.scale}", banner + 3 * a.scale + 30)
+        img = grab(h, a, png)
+        gstep(h, a, r, out, "app-state", lane, save=f"apps/{role}.keys")
+        after = r.text
+    elif up and lane == "graphics":
         # the keys, the screen once it has settled after them, then the facts
         img = grab(h, a, png, then=keys_cmd(tvsuite.NAV_KEYS))
         gstep(h, a, r, out, "app-state", lane, save=f"apps/{role}.keys")

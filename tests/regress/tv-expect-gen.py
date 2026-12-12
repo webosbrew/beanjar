@@ -2197,6 +2197,31 @@ def terms_wait_of(fw, pak, app_dir):
     )
 
 
+# The input apps' banner (inputcommon's InputBanner.qml): show() in mode simple sets hideTimer to
+# 10 s with audio guidance, else 5 s, and the remote's keys restart it; the no-signal screen is
+# under it until it hides
+INPUT_BANNER = "usr/palm/applications/com.webos.app.inputcommon/qml/TvComponent/Banner/InputBanner/InputBanner.qml"
+BANNER_HIDE = re.compile(
+    rb'case "simple":\s*case "moving":\s*hideTimer\.interval = '
+    rb"\(globalVars\.systemValue\.audioGuidance\)\s*\?\s*(\d+) \* 1000 : (\d+) \* 1000"
+)
+
+
+def input_banner_of(fw, pak_order):
+    """{s, source} of the input apps' banner: how long it stays after the last key (audio guidance
+    off, as the suite's sets), from InputBanner.qml; else None."""
+    loc = fw.find(INPUT_BANNER, pak_order)
+    m = loc and BANNER_HIDE.search(fw.read(*loc))
+    if not m:
+        return None
+    return dict(
+        s=int(m.group(2)),
+        source=f"{loc[0]}:/{loc[1]}: show() in mode simple sets hideTimer to {int(m.group(2))} s "
+        f"({int(m.group(1))} s with audio guidance) and the remote's keys restart it; the no-signal "
+        "screen is judged once it has hidden",
+    )
+
+
 def apps_of(fw, pak_order, blocked=None):
     """{role: row} of the apps step (tvsuite.APP_ROLES): the first of the role's app ids with a
     usr/palm/applications/<id>/appinfo.json in the target's paks (its title, type and main), webOS 1
@@ -2240,6 +2265,9 @@ def apps_of(fw, pak_order, blocked=None):
                 blank = no_signal_blank(fw, pak_order)
                 if blank:
                     row["blank"] = blank
+                banner = input_banner_of(fw, pak_order)
+                if banner:
+                    row["banner"] = banner
             if info.get("requiredEULA"):
                 # sam's prelaunch stage: an app that needs terms the set's user has not agreed
                 # to opens LG's terms screen instead, which returns to the app once agreed

@@ -115,6 +115,7 @@ type = "web"
 what = "Home Dashboard"
 
 [apps.hdmi1]
+banner = { s = 5, source = "rootfs.pak:/usr/palm/applications/com.webos.app.inputcommon/qml/TvComponent/Banner/InputBanner/InputBanner.qml: show() in mode simple sets hideTimer to 5 s (10 s with audio guidance) and the remote's keys restart it; the no-signal screen is judged once it has hidden" }
 headless = { runs = false, source = "the headless layer's stand-in for its binary sends bootd's banner-ready and ends (guest/layers/headless/rootfs/usr/bin/com.webos.app.inputcommon)" }
 id = "com.webos.app.hdmi1"
 main = "file:///usr/bin/com.webos.app.inputcommon"
@@ -141,6 +142,7 @@ source = "no usr/palm/applications/com.webos.app.inputpicker/appinfo.json or usr
 what = "the input picker (Input Hub)"
 
 [apps.livetv]
+banner = { s = 5, source = "rootfs.pak:/usr/palm/applications/com.webos.app.inputcommon/qml/TvComponent/Banner/InputBanner/InputBanner.qml: show() in mode simple sets hideTimer to 5 s (10 s with audio guidance) and the remote's keys restart it; the no-signal screen is judged once it has hidden" }
 eula = { screen = "com.webos.app.eula", source = "rootfs.pak:/usr/palm/applications/com.webos.app.livetv/appinfo.json: requiredEULA chp; the terms screen rootfs.pak:/usr/palm/applications/com.webos.app.eula/appinfo.json (sam's DefaultEULAApp, rootfs.pak:/etc/palm/sam-conf-tv.json)", terms = "chp", wait = { s = 30, source = "rootfs.pak:/usr/palm/applications/com.webos.app.eula/main.js: the terms come from LG's server (sdx getEulaDownloadStatus, requestEulaDownload); a spinner until sdx has them, then after this.timeout (30 s) its \"A server error has occurred while downloading the User Agreements\" dialog. LG's services mocked (host/helpers/network/lg_answers.py) list no terms, as no LG answer with terms is recorded: sdx logs \"eula is not downloaded\" and the dialog is what shows" } }
 headless = { runs = false, source = "the headless layer's stand-in for its binary sends bootd's banner-ready and ends (guest/layers/headless/rootfs/usr/bin/com.webos.app.inputcommon)" }
 id = "com.webos.app.livetv"

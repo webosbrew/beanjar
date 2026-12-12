@@ -1060,6 +1060,15 @@ def terms_first(row, launch):
     return None
 
 
+def banner_wait(row, launch):
+    """Seconds the input apps' banner stays after the remote's last key (the expected table's
+    banner), so that the screenshot is of the no-signal screen under it; 0 where the row has none
+    or the terms screen came up in the app's place (terms_first)."""
+    if terms_first(row, launch):
+        return 0
+    return int((row.get("banner") or {}).get("s") or 0)
+
+
 def terms_wait(row, launch):
     """Seconds to wait before the terms screen's screenshot where it is in front (terms_first) and
     waits for LG's terms download until its own timeout (the expected table's eula.wait), else 0."""
