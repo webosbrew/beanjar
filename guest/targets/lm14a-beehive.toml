@@ -2,6 +2,10 @@
 # platform): webOS 2.2 beehive-biscayne, the beehive userland over an MStar Utopia2K vendor side
 # with a Mali-400 GPU. Only a European DVB build is archived (HE_DTV_W15A_AFADABAA).
 models = ["W15A"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: W15A's stock kernel 3.10.23, ARM (lib/modules/3.10.23-p.13.biscayne.lm14a.7, ARMv7 vermagic), before Linux 4.1's ARM vDSO;
+# and its libdbgfrwk (68539e06...) reads DT_SYMTAB without the load base, a fault on a vDSO
+compat_vdso = false
 
 # The peripheral modules the LM14A kernels have (modules.builtin of W15A's
 # 3.10.23-p.13.biscayne.lm14a.7 and W15B's 3.10.23-p.34.bighorn.lm14alite.1, the same list;

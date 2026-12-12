@@ -1,4 +1,8 @@
 models = ["WT1H"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: WT1H's stock kernel 3.10.19, ARM (lib/modules/3.10.19-32.afro.6, ARMv7 vermagic), before Linux 4.1's ARM vDSO;
+# and its libdbgfrwk (f4cc999f...) reads DT_SYMTAB without the load base, a fault on a vDSO
+compat_vdso = false
 
 # What scripts/regress --tv has seen this target do on the Raspberry Pi (KVM): ES 3.0 on the Pi's V3D, which is the TV's 3.0 too.
 # Media APIs seen passing on WT1H firmware, scripts/regress --tv --media, the current judges:

@@ -343,6 +343,9 @@ TVSERVICE = ("tvservice-dvb", "/mnt/lg/tvservice/lgapp/tvservice")
 # of it does at its first setup (W24G spacebuns' google-home-controller switches sdx to its QA2 server
 # and eula-service reboots: docs/research/spacebuns-fresh-state-restarts.md); scripts/regress follows
 # that one restart and fails any other.
+# compat_vdso: false for a target whose firmware's stock kernel gave 32-bit tasks no vDSO, or whose
+# libdbgfrwk cannot live with one (its file's compat_vdso = false, with the evidence; absent: true):
+# the launcher passes compat_vdso=0 (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO").
 # capabilities: the state of each capability on this target (CAPABILITY_KEYS), its file's
 # [capabilities]; nothing inherited from the SoC, the release or [lines.*] rows (the evidence is per
 # chip and release). Every key is filled: one the file does not write is "unknown".
@@ -403,8 +406,8 @@ CAPABILITY_TEXT_MAX = 240
 Target = namedtuple(
     "Target",
     "models bring_up lg_scaler de_histogram v4l2_capture viewer_capture tested first_boot_restart "
-    "capabilities",
-    defaults=(True, False, None),
+    "capabilities compat_vdso",
+    defaults=(True, False, None, True),
 )
 
 INIT_SYSTEMS = ("upstart", "systemd", "sysvinit")
@@ -993,6 +996,7 @@ TARGET_KEYS = {
     "viewer_capture": _bool,
     "tested": _bool,
     "first_boot_restart": _bool,
+    "compat_vdso": _bool,
     "soc": lambda w, v: _table(w, v, SOC_KEYS),
     "release": lambda w, v: _table(w, v, RELEASE_KEYS),
     "lines": lambda w, v: _lines(w, v),
@@ -1156,6 +1160,7 @@ def load(directory):
             t.get("tested", True),
             t.get("first_boot_restart", False),
             {k: caps.get(k, UNKNOWN) for k in CAPABILITY_KEYS},
+            t.get("compat_vdso", True),
         )
     for n in sorted(set(layouts) - used):
         raise Error(f"{rel('partmap', n + '.toml')}: no release names it")
@@ -2315,6 +2320,14 @@ def led_micom_dev(target, tool_type):
     if bus is None or tool_type not in LED_MICOM_TOOL_TYPES:
         return None
     return f"ledmicom:{bus}:0x{LED_MICOM_ADDR:02x}"
+
+
+def compat_vdso(target):
+    """Whether the guest kernel gives the target's 32-bit userland a vDSO (its file's compat_vdso,
+    default true): as its firmware's stock kernel did, ARM's CONFIG_VDSO or arm64's
+    CONFIG_COMPAT_VDSO (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"). Off, the
+    launcher passes compat_vdso=0 (guest/kernel/patches/0035)."""
+    return _target(target).compat_vdso
 
 
 def _thermal(target):

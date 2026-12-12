@@ -2,6 +2,10 @@
 # webOS 2.1 "Rockhopper" beehive-bighorn, the beehive userland over MediaTek's MTAL vendor side.
 # Only a European DVB build exists (HE_DTV_W15L_AFAAABAA). docs/research/mediatek-mtka5lr.md.
 models = ["W15L"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: W15L's stock kernel 3.10.27, ARM (lib/modules/3.10.27-p.31.bighorn.mtka5lr.5, ARMv7 vermagic), before Linux 4.1's ARM vDSO;
+# and its libdbgfrwk (cedc9cad...) reads DT_SYMTAB without the load base, a fault on a vDSO
+compat_vdso = false
 
 # Media APIs seen passing on W15L firmware, scripts/regress --tv --media, the current judges:
 # - audio (volume down and mute through mtk.ko's LGSE FN009) in run t09-mtk-a1 on a ROCK Pi 4 (KVM).

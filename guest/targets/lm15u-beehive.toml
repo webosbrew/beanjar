@@ -2,6 +2,10 @@
 # beehive-biscayne, W15M's userland over a W16R-like MStar Utopia2K vendor side. Only a European
 # DVB build exists (HE_DTV_W15U_AFADABAA). docs/research/lm15u-bringup-study.md.
 models = ["W15U"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: W15U's stock kernel 3.10.23, ARM (lib/modules/3.10.23-p.21.biscayne.lm15u.11, ARMv7 vermagic), before Linux 4.1's ARM vDSO;
+# and its libdbgfrwk (eb3dcb5e...) reads DT_SYMTAB without the load base, a fault on a vDSO
+compat_vdso = false
 
 # Media APIs seen passing on W15U firmware, scripts/regress --tv --media, the current judges:
 # - audio in run media-m1b on the Raspberry Pi (KVM).

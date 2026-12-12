@@ -2,6 +2,10 @@
 # beehive-biscayne, W15M's release and HAL generation. Only a European DVB build is archived
 # (HE_DTV_W15H_AFADABAA, 04.06.30).
 models = ["W15H"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: W15H's stock kernel 3.16.0, ARM (lib/modules/3.16.0-61.beehive4tv.7, ARMv7 vermagic), before Linux 4.1's ARM vDSO;
+# and its libdbgfrwk (cea81991...) reads DT_SYMTAB without the load base, a fault on a vDSO
+compat_vdso = false
 
 # Media APIs seen passing on W15H firmware, scripts/regress --tv --media, the current judges:
 # - audio and web in run h15-board-1 on a ROCK Pi 4 (KVM), LGNC in so2-direct-2 on a board (the

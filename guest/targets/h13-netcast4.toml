@@ -1,6 +1,9 @@
 # LG's NetCast 4 on H13 (LG1154): "..._DTV_NC4H_..." (HE_DTV_NC4H_AFAAABAA), RELEASE.cfg's DVB-LG115X,
 # kern.pak's CONFIG_MACH_LG1154 (docs/dev/architecture/netcast4.md)
 models = ["NC4H"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: its libdbgfrwk (NC4H's bc0a4e2a...) reads DT_SYMTAB without the load base, a fault on a vDSO
+compat_vdso = false
 # NetCast 4 lacks the webOS checks regress makes; its stock GUI is measured instead
 bring_up = ["NC4H"]
 

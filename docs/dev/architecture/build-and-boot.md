@@ -353,7 +353,7 @@ listed.
 | | `ARM64_VA_BITS_48` | 4-level page tables instead of 52-bit VA's 5 levels on TCG's `max` CPU |
 | | `PARAVIRT`, `ARM64_USE_LSE_ATOMICS`, `ARM64_HW_AFDBM` | KVM steal time; LSE atomics and hardware access/dirty flags, which the Pi's A76 and TCG's `max` have |
 | | `ARM64_ERRATUM_3194386`, `ARM64_ERRATUM_4118414` | the errata that list the Pi 5's Cortex-A76 r4p1 (the other A76 errata stop at r3p1) |
-| 32-bit userland | `COMPAT`, `COMPAT_VDSO`, `COMPAT_32BIT_TIME`, `BINFMT_ELF`, `BINFMT_SCRIPT` | the ARMv7 softfp userland at EL0 with its 32-bit `time_t` syscalls and a vDSO, so `clock_gettime` is no syscall (built with `gcc-arm-linux-gnueabi`, `CROSS_COMPILE_COMPAT`); `#!` scripts (VFP/NEON for AArch32 needs no option on arm64) |
+| 32-bit userland | `COMPAT`, `COMPAT_VDSO`, `COMPAT_32BIT_TIME`, `BINFMT_ELF`, `BINFMT_SCRIPT` | the ARMv7 softfp userland at EL0 with its 32-bit `time_t` syscalls and a vDSO, so `clock_gettime` is no syscall (built with `gcc-arm-linux-gnueabi`, `CROSS_COMPILE_COMPAT`; off where the stock kernel had none, below, "The 32-bit vDSO"); `#!` scripts (VFP/NEON for AArch32 needs no option on arm64) |
 | | `KUSER_HELPERS`, `COMPAT_ALIGNMENT_FIXUPS`, `ARMV8_DEPRECATED`, `SWP_EMULATION`, `CP15_BARRIER_EMULATION`, `SETEND_EMULATION` | glibc 2.14 and old-gcc atomics use the kuser helpers at 0xffff0fa0; unaligned LDM/LDRD fix-ups (`alignment.conf`); old ARMv6/7 instructions |
 | Boot, modules | `BLK_DEV_INITRD`, `RD_GZIP`, `PRINTK_TIME`, `MODULES`, `MODULE_UNLOAD` | the gzip initramfs; timestamps for `tests/regress/boot/timeline.py`; `lgemu.ko` (below, "Kernel module lgemu"), which can be unloaded and reloaded |
 | Processes, IPC | `SYSVIPC`, `POSIX_MQUEUE` | LG's daemons (gm's `mqgm_gmDaemonMq`, tvservice's 31 queues; `sysctl.conf` sets `fs.mqueue.msg_max`) |
@@ -383,6 +383,30 @@ Left out on purpose: the I2C HID transport, the class drivers LG's kernels have 
 bridge/VLAN and Bluetooth (no such devices), wireless drivers other than `mac80211_hwsim`, ACPI and EFI (QEMU loads the Image
 directly with a device tree), SVE/SME/pointer authentication/MTE/BTI (the 32-bit userland cannot use them), seccomp,
 audit and LSMs, NUMA, CPU frequency scaling (CPU hotplug comes with `SUSPEND`, above), debug info.
+
+### The 32-bit vDSO
+
+The guest kernel gives a target's 32-bit userland a vDSO only where the firmware's stock kernel gave
+it one: ARM's `CONFIG_VDSO` (Linux 4.1 and later) or arm64's `CONFIG_COMPAT_VDSO` (5.3 and later,
+and LG's backport into some 4.4 arm64 kernels). A target file's `compat_vdso = false`, with its
+evidence beside it, makes the launcher add `compat_vdso=0` (patch `0035`: no vDSO and no
+`AT_SYSINFO_EHDR` for 32-bit tasks); every other target keeps the vDSO, including those whose stock
+setting is unknown. `rg -l 'compat_vdso = false' guest/targets` lists the targets that have none.
+
+Old userlands are not only spared a vDSO, some cannot live with one. The libdbgfrwk of afro,
+beehive, dreadlocks, NetCast 4, NetCast 4.5 and SimpleSmart (`xlibc_backtrace`'s symbol loader,
+W16R's at 0xfae0) walks every loaded object's dynamic section and reads `DT_SYMTAB` and `DT_STRTAB`
+as addresses, without the object's load base. glibc relocates those entries for libraries, not for the
+vDSO's read-only ones, so the walk reads the vDSO's link-time offset (0xc8) and W16R's tvservice
+(its RootInit thread) dies of SEGV at boot; every build from dreadlocks2 on adds `dlpi_addr` first.
+`tests/unit/launch/test_compat_vdso.py` keeps those releases' targets without a vDSO, whatever their
+stock kernels' settings.
+
+How a stock kernel's setting is read, best first: its configuration (the kernel image's IKCONFIG,
+Linux's extract-ikconfig, or the config in the EPK's kernel pak); else the kernel version of the
+rootfs's `lib/modules/<version>` and a module's vermagic (ARMv7 or aarch64), which settles it only for
+kernels before 4.1. Under the x86-64 guest kernel the 32-bit userland runs on qemu-user, whose own
+vDSO it gets whatever the target says (W16R's tvservice runs with it: QEMU 10.0's `arm` vDSO).
 
 ### The display's refresh
 

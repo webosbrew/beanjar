@@ -1,4 +1,8 @@
 models = ["W16R", "W16Z"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: W16R's stock kernel 3.10.23, ARM (lib/modules/3.10.23-74.deua.5, ARMv7 vermagic), before Linux 4.1's ARM vDSO;
+# and its libdbgfrwk (ef5007d5...) reads DT_SYMTAB without the load base, a fault on a vDSO
+compat_vdso = false
 bring_up = ["W16Z"]
 # tv.capture's DIP (the libkadaptor shim) reads the viewer's video picture through video60
 v4l2_capture = true

@@ -1,4 +1,8 @@
 models = ["W16K"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: W16K's stock kernel 3.10.19, ARM (bsp/lib/modules/3.10.19-p.57.digya.k2l.2, ARMv7 vermagic), before Linux 4.1's ARM vDSO;
+# and its libdbgfrwk (cea81991...) reads DT_SYMTAB without the load base, a fault on a vDSO
+compat_vdso = false
 
 # Media APIs seen passing on W16K firmware, scripts/regress --tv --media, the current judges: audio,
 # H.264 with <video> and Media Source, smp, esplayer and lgnc in run 20261129T151133Z on the ROCK Pi

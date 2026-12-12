@@ -1387,6 +1387,10 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
     )
     if time_scale(accel, p.userland) != 1:
         append += f" webos.time_scale={time_scale(accel, p.userland)}"
+    # a target whose stock kernel gave 32-bit tasks no vDSO gets none from the arm64 guest kernel
+    # either (targets.compat_vdso; under the x86-64 kernel qemu-user's own vDSO is theirs)
+    if guest_kernel != "x86-64" and not targets.compat_vdso(p.target):
+        append += " compat_vdso=0"
     if env.get("PMLOG"):
         append += f" webos.pmlog={env['PMLOG']}"
     if env.get("PMLOG_DEBUG"):

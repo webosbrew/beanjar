@@ -1,4 +1,8 @@
 models = ["W16M"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: W16M's stock kernel 3.16.7, ARM (lib/modules/3.16.7-77.deua.4, ARMv7 vermagic), before Linux 4.1's ARM vDSO;
+# and its libdbgfrwk (cea81991...) reads DT_SYMTAB without the load base, a fault on a vDSO
+compat_vdso = false
 # tv.capture's video frames: lg115x.ko's de0 fills the frozen VT frame from the viewer, as on M16P
 viewer_capture = true
 

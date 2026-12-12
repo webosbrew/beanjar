@@ -1,5 +1,8 @@
 # LG's SimpleSmart (NetCast line, not webOS): "..._LCD_SS1A_...", MStar M2 (docs/dev/architecture/simplesmart.md)
 models = ["SS1A"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: its libdbgfrwk (SS1A's cc2d1d29...) reads DT_SYMTAB without the load base, a fault on a vDSO
+compat_vdso = false
 # SimpleSmart has none of the webOS checks regress makes (tvservice's core-boot-done, Luna)
 bring_up = ["SS1A"]
 

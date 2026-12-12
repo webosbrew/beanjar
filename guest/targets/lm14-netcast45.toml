@@ -2,6 +2,9 @@
 # in the EU builds), its vendor pak's liblm14: LG's LM14 platform, MStar Napoli
 # (docs/dev/architecture/netcast45.md); NC5B, the 2015 ("Y15", "nc45co") EU build of the same chip
 models = ["NC5U", "NC5B"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: its libdbgfrwk (NC5U's c50be988... and c7efafa4...) reads DT_SYMTAB without the load base, a fault on a vDSO
+compat_vdso = false
 # NetCast 4.5 lacks the webOS checks regress makes; its stock GUI is measured instead
 bring_up = ["NC5U", "NC5B"]
 

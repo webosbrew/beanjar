@@ -3,6 +3,10 @@
 # W15M runs, with a PowerVR SGX GPU. Only a European DVB build is archived
 # (HE_DTV_WT1M_AFAAABAA, 05.05.90).
 models = ["WT1M"]
+# The 32-bit vDSO, as on the set (docs/dev/architecture/build-and-boot.md, "The 32-bit vDSO"):
+# none: WT1M's stock kernel 3.10.19, ARM (lib/modules/3.10.19-32.afro.6, ARMv7 vermagic), before Linux 4.1's ARM vDSO;
+# and its libdbgfrwk (f4cc999f...) reads DT_SYMTAB without the load base, a fault on a vDSO
+compat_vdso = false
 
 # The chip is W15M's M14 B0 (soc/m14.toml: chip_rev, platform 0x1000 an FHD set, KADP_PE_Init's
 # "chip plt is FHD"; 136 GPIO pins), but the userland over lg115x.ko is WT1H's generation: WT1M's
