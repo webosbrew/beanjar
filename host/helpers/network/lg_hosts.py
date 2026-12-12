@@ -137,6 +137,8 @@ CLASSES = (
             "lgappstv.com",
             "lgwebostv.com",
             "lgsmartplatform.com",
+            # LG Account's API (oauth/token): the cloned queue VM's signed-in account reached it
+            "lgeapi.com",
         ),
     },
 )

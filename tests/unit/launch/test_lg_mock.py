@@ -62,6 +62,7 @@ import lg_sdp
         ("aic.cdpsvc.lgtvcommon.com", "content"),
         ("us.lgrecommends.lgappstv.com", "content"),
         ("us.app.lgwebostv.com", "content"),
+        ("US.lgeapi.com", "content"),
         ("us.membership.lgwebostv.com", "content"),
     ],
 )
