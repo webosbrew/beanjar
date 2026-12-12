@@ -201,7 +201,7 @@ def grab(pane, path):
     import gi
 
     gi.require_version("Graphene", "1.0")
-    from gi.repository import Graphene, Gtk
+    from gi.repository import Graphene, Gsk, Gtk
 
     widget = pane.picture_overlay
     w, h = widget.get_width(), widget.get_height()
@@ -213,7 +213,15 @@ def grab(pane, path):
     node = snapshot.to_node()
     if node is None:
         return False
-    texture = native.get_renderer().render_texture(node, Graphene.Rect().init(0, 0, w, h))
+    # Not the window's GL renderer: its texture read-back sometimes returns a sheared picture of
+    # uninitialised memory (the Elements layer's box and the picture torn), more often under load.
+    # The Cairo renderer draws the same nodes on the CPU.
+    renderer = Gsk.CairoRenderer.new()
+    renderer.realize_for_display(widget.get_display())
+    try:
+        texture = renderer.render_texture(node, Graphene.Rect().init(0, 0, w, h))
+    finally:
+        renderer.unrealize()
     return texture.save_to_png(path)
 
 
