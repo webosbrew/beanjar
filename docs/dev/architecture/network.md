@@ -226,7 +226,9 @@ Enforcement is below mitmweb, in the inner namespace, beside the loopback and LA
 The checks are `tests/integration/network/test_netns.py` (`test_reach_lg_services`: the resolver, the
 bypass refusal, the literal address, the online check and an SDP answer over HTTPS, in both modes,
 and that `real` has none of them) and `tests/unit/launch/test_lg_sdp.py` (the certificates, the
-answers per SDP layout and the fallback). Dated measurements against real firmware are in
+answers per SDP layout and the fallback). `tests/unit/launch/test_lg_hosts_seen.py` asserts that every
+LG-owned host name found in six firmwares (`data/lg-hosts-seen.txt`, made by
+`host/tools/research/network/lg-host-scan.py`) is in a class. Dated measurements against real firmware are in
 [the study](../../research/lg-services-block-or-mock.md#measurements-in-the-guest-2026-11-21).
 
 ## The proxy's start

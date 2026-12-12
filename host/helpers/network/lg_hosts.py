@@ -58,7 +58,14 @@ CLASSES = (
     {
         "class": "iot",
         "mock": "refuse",
-        "names": ("lgtviot.com", "lgthinq.com", "ebp2.lgsmartplatform.com"),
+        # lgssp.com: the push hosts (st-<cc>.push.lgssp.com); lgiot.tv: IoT test hosts
+        "names": (
+            "lgtviot.com",
+            "lgthinq.com",
+            "ebp2.lgsmartplatform.com",
+            "lgssp.com",
+            "lgiot.tv",
+        ),
     },
     # Endpoint table "www.ueiwsp.com, interface.quicksetcloud.com, Azure IoT": UEI QuickSet
     # (librim_qsp.so) and its Azure IoT hub over MQTT on 8883. Only its own Azure names, not all
@@ -113,7 +120,15 @@ CLASSES = (
     {
         "class": "sdp",
         "mock": "answer",
-        "names": ("lgtvsdp.com", "nextlgsdp.com", "wiselg.com", "wiselg.cn"),
+        # lgsdp.com and lgsdp.cn: names the firmwares carry for SDP's older or Chinese servers
+        "names": (
+            "lgtvsdp.com",
+            "nextlgsdp.com",
+            "wiselg.com",
+            "wiselg.cn",
+            "lgsdp.com",
+            "lgsdp.cn",
+        ),
     },
     # sdx's smartConfig hosts (<ric>.wiseconfig.lgtvcommon.com, service.lgtvcommon.com): the
     # configuration the TV fetches at boot, answered by lg_sdp.py (lg_answers.py's smartConfig).
@@ -137,8 +152,25 @@ CLASSES = (
             "lgappstv.com",
             "lgwebostv.com",
             "lgsmartplatform.com",
-            # LG Account's API (oauth/token): the cloned queue VM's signed-in account reached it
+            # LG Account's API (oauth/token) and the store's SDP API (us.tvsdp.lgeapi.com), seen
+            # reached by a real-mode VM and a signed-in one
             "lgeapi.com",
+            # LG's other sites, seen as strings in the firmwares (lg-host-scan.py, lg-hosts-seen.txt):
+            # shops, support, members, gallery, channels, blogs, internal labs
+            "lg.com",
+            "lg.tv",
+            "lge.co.kr",
+            "lgeler.org",
+            "lghun.com",
+            "lgprs.com",
+            "lgsvl.com",
+            "lgemembers.com",
+            "lgtvlink.com",
+            "lgchannels.kr",
+            "lggalleryplus.com",
+            "lgblog.co.kr",
+            "lgpremiumcare.com",
+            "lgsmartmall.com",
         ),
     },
 )
