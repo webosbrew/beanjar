@@ -825,7 +825,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.beanjar("io", "usb", "detach", "pi/tv")[0], 2)
         with mock.patch.object(usb, "plug") as plug:
             rc, _o, err = self.beanjar("io", "usb", "attach", "pi/tv", "--device", "nope")
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, 2)
         self.assertIn("invalid --device", err)
         plug.assert_not_called()
 

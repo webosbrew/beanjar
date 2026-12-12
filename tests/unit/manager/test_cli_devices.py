@@ -146,7 +146,13 @@ class UsbAttachUsageTest(CliCase):
             {},
         ):
             ns = dict(
-                image=None, device=None, camera=False, readonly=False, sudo=False, pattern=None
+                image=None,
+                device=None,
+                camera=False,
+                readonly=False,
+                sudo=False,
+                pattern=None,
+                id=None,
             )
             devices.usb_attach_usage(argparse.Namespace(**{**ns, **kw}))
 
@@ -175,7 +181,9 @@ class GamepadUsageTest(CliCase):
 
     def test_the_limits_are_in_range(self):
         for hold in (0.001, gamepad.HOLD_MAX, None):
-            ns = argparse.Namespace(hold=hold, controls=["A", "Start"])
+            ns = argparse.Namespace(
+                gamepad_verb="press", id=None, hold=hold, controls=["A", "Start"]
+            )
             self.assertEqual(devices.gamepad_controls(ns), ["a", "start"])
 
     def test_the_press_reaches_the_pad_with_what_was_asked(self):
@@ -223,8 +231,20 @@ class TunerWordsTest(CliCase):
     def test_a_bad_channel_is_a_usage_error_that_says_what_an_rf_is(self):
         for bad in ("0", "1000", "7.1", "c", "-3", "x", ""):
             with self.subTest(bad):
-                self.usage_error("io", "tuner", "map", "tv", bad or "''", says="an RF is a channel number (7)",
-                                 vm_read=True)  # fmt: skip
+                self.usage_error("io", "tuner", "map", "tv", bad or "''",
+                                 says="an RF is a channel number (7)")  # fmt: skip
+
+    def test_a_bad_channel_is_refused_before_the_vm_is_looked_up(self):
+        # the VM does not exist: the arguments are what is reported
+        class NoSuchVm(StandInLibrary):
+            def vm(self, name):
+                raise base.Error(f"no VM called {name}")
+
+        with mock.patch("beanjar.cli.dispatch.Library", NoSuchVm):
+            for verb in ("map", "unmap"):
+                self.usage_error(
+                    "io", "tuner", verb, "ghost", "0", says="an RF is a channel number"
+                )
 
 
 class SoundbarFormatsTest(CliCase):
@@ -289,10 +309,11 @@ class MkimageTest(CliCase):
         for size in ("63K", "1M", "0", "12.5M", "big", "-1M"):
             with self.subTest(size):
                 rc, out, err = self.beanjar("io", "usb", "mkimage", image, "--fs", "fat32",
-                                            "--size", size, "--json")  # fmt: skip
-                self.assertNotEqual(rc, 0)
-                self.assertEqual(out, "")
-                self.assertIn("size", json.loads(err)["error"])
+                                            f"--size={size}", "--json")  # fmt: skip
+                self.assertEqual((rc, out), (2, ""))
+                error = json.loads(err)
+                self.assertIs(error["usage"], True)
+                self.assertIn("io usb mkimage: --size: invalid size", error["error"])
                 self.assertEqual(os.listdir(d), [])
 
     def test_the_image_and_what_was_asked_are_reported(self):
@@ -305,6 +326,52 @@ class MkimageTest(CliCase):
         with mock.patch.object(usb, "make_image", return_value=made) as make:
             self.beanjar("io", "usb", "mkimage", "/x.img", "--fs", "exfat")
         self.assertEqual(make.call_args.args, ("/x.img", "exfat", 64 << 20, "BEANJAR", False))
+
+
+class OptionValueUsageTest(CliCase):
+    """A bad value of an option is a usage error, naming the command and the option, before any VM
+    is looked up or another host asked."""
+
+    def test_a_bad_usb_id_or_device(self):
+        for argv, says in (
+            (("usb", "attach", "tv", "--id=-x"), "io usb attach: --id: invalid USB id '-x'"),
+            (("usb", "attach", "tv", "--id", "a b"), "io usb attach: --id: invalid USB id"),
+            (("usb", "attach", "tv", "--device", "nonsense"), "io usb attach: --device: invalid --device 'nonsense'"),
+            (("usb", "detach", "tv", "a/b"), "io usb detach: ID: invalid USB id 'a/b'"),
+            (("usb", "gamepad", "attach", "tv", "--id", "x y"), "io usb gamepad attach: --id: invalid USB id"),
+            (("usb", "gamepad", "press", "tv", "a", "--id", "x y"), "io usb gamepad press: --id: invalid USB id"),
+            (("usb", "gamepad", "detach", "tv", "--id", "x y"), "io usb gamepad detach: --id: invalid USB id"),
+        ):  # fmt: skip
+            with self.subTest(argv):
+                self.usage_error("io", *argv, says=says)
+
+    def test_the_same_before_another_host_is_asked(self):
+        remote.add_host("pi", "ssh://pi.example")
+        with mock.patch.object(remote, "locate", return_value=("pi", "tv")):
+            for argv, says in (
+                (("usb", "detach", "pi/tv", "a/b"), "io usb detach: ID: invalid USB id"),
+                (("usb", "gamepad", "attach", "pi/tv", "--id", "x y"), "--id: invalid USB id"),
+                (("usb", "gamepad", "detach", "pi/tv", "--id", "x y"), "--id: invalid USB id"),
+                (("soundbar", "attach", "pi/tv", "--formats", "flac"), "--formats: flac"),
+            ):
+                with self.subTest(argv):
+                    self.usage_error("io", *argv, says=says)
+        self.assertEqual(self.wire, [])
+
+    def test_soundbar_formats_are_refused_before_the_vm_is_looked_up(self):
+        class NoSuchVm(StandInLibrary):
+            def vm(self, name):
+                raise base.Error(f"no VM called {name}")
+
+        with mock.patch("beanjar.cli.dispatch.Library", NoSuchVm):
+            self.usage_error(
+                "io", "soundbar", "attach", "ghost", "--formats", "flac", says="--formats: flac"
+            )
+
+    def test_a_good_id_gets_through(self):
+        with mock.patch.object(usb, "detach", return_value={"id": "k_1-a"}):
+            rc, _o, err = self.beanjar("io", "usb", "detach", "tv", "k_1-a")
+        self.assertEqual((rc, err), (0, ""))
 
 
 class UsbListTest(CliCase):

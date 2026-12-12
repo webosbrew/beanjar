@@ -35,7 +35,14 @@ from .common import (
     version_info,
     warn,
 )
-from .devices import gamepad_controls, plug_usb, remote_tuner, usb_attach_usage
+from .devices import (
+    gamepad_controls,
+    plug_usb,
+    remote_tuner,
+    soundbar_formats,
+    usb_attach_usage,
+    usb_detach_usage,
+)
 from .mitm import mitm_cleared
 from .shell import remote_shell
 
@@ -488,8 +495,12 @@ def remote_command(a, words, host, name):
     # what this machine can refuse is refused before the host is asked anything, its version included
     if kind == "usb-attach":
         usb_attach_usage(a)
-    if kind == "gamepad-press":
+    if kind == "usb-detach":
+        usb_detach_usage(a)
+    if kind == "gamepad":
         gamepad_controls(a)
+    if kind == "soundbar-attach":
+        soundbar_formats(a)
     remote.check_protocol(host, remote.hosts()[host])  # a host of another protocol: refused
     if kind == "mic-play":
         return remote_mic(a, host, name)

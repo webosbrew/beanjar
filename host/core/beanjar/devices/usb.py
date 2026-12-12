@@ -514,15 +514,21 @@ def host_devices(sysfs=SYSFS):
     return found
 
 
-def find_device(spec, sysfs=SYSFS):
-    """This machine's USB device spec (VENDOR:PRODUCT, hex, or BUS-DEVICE, decimal, as usbredirect
-    takes them): {sysfs, bus, dev, vid, pid, product}. Several devices of one VENDOR:PRODUCT are an
-    error asking for BUS-DEVICE."""
+def parse_device(spec):
+    """The match of a --device VENDOR:PRODUCT or BUS-DEVICE spec; an Error for anything else."""
     m = re.fullmatch(r"([0-9a-fA-F]{4}):([0-9a-fA-F]{4})|(\d+)-(\d+)", spec or "")
     if not m:
         raise Error(
             f"invalid --device {spec!r}: VENDOR:PRODUCT (hex, 046d:082d) or BUS-DEVICE (1-4)"
         )
+    return m
+
+
+def find_device(spec, sysfs=SYSFS):
+    """This machine's USB device spec (VENDOR:PRODUCT, hex, or BUS-DEVICE, decimal, as usbredirect
+    takes them): {sysfs, bus, dev, vid, pid, product}. Several devices of one VENDOR:PRODUCT are an
+    error asking for BUS-DEVICE."""
+    m = parse_device(spec)
     found = []
     for d in host_devices(sysfs):
         if m.group(1):

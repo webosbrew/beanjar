@@ -95,6 +95,7 @@ def cmd_tuner(lib, a):
     from .. import paths
     from ..tuner import antenna
 
+    words = None if a.verb == "lineup" else tuner_words(a)
     vm = lib.vm(a.name)
     if a.verb == "lineup":
         if a.lineup_verb == "show":
@@ -109,7 +110,7 @@ def cmd_tuner(lib, a):
         else:
             data = antenna.lineup_reset(vm, paths.Tree(vm.library.repo))
         return lineup_done(a, a.name, data)
-    verb, channels = tuner_words(a)
+    verb, channels = words
     if verb == "list":
         data = antenna.status(vm)
     else:
@@ -235,8 +236,31 @@ def remote_tuner(a, host, name):
     return emit(a, data, tuner_text(f"{host}/{name}", data))
 
 
+def usb_value(command, option, check, value):
+    """A USB option's value checked by check (a function of the devices.usb module that raises its
+    Error for a value out of range): a usage error naming the command and the option."""
+    from ..devices import usb
+
+    try:
+        return check(value)
+    except usb.Error as e:
+        raise Usage(f"{command}: {option}: {e}") from None
+
+
+def usb_id(command, option, value):
+    from ..devices import usb
+
+    if value is not None:
+        usb_value(command, option, usb.check_id, value)
+
+
 def usb_attach_usage(a):
     """io usb attach's argument checks, here or before it goes to a remote host."""
+    from ..devices import usb
+
+    usb_id("io usb attach", "--id", a.id)
+    if a.device:
+        usb_value("io usb attach", "--device", usb.parse_device, a.device)
     if sum(map(bool, (a.image, a.device, a.camera))) > 1:
         raise Usage("io usb attach: one of --image, --device or --camera")
     if a.readonly and not a.image:
@@ -272,15 +296,20 @@ def cmd_usb_attach(lib, a):
 def cmd_usb_mkimage(lib, a):
     from ..devices import usb
 
-    size = usb.parse_size(a.size)
+    size = usb_value("io usb mkimage", "--size", usb.parse_size, a.size)
     data = usb.make_image(a.file, a.fs, size, a.label, a.overwrite)
     text = f"{data['image']}: {a.fs}, {size // usb.MIB} MiB, label {data['label']}"
     return emit(a, data, text)
 
 
+def usb_detach_usage(a):
+    usb_id("io usb detach", "ID", a.id)
+
+
 def cmd_usb_detach(lib, a):
     from ..devices import usb
 
+    usb_detach_usage(a)
     data = usb.detach(lib.vm(a.name), a.id)
     return emit(a, {"name": a.name} | data, f"{a.name}: USB device {a.id} detached")
 
@@ -327,8 +356,6 @@ def plug_usb(lib, a, host=None):
         client = usb.Camera(a.pattern or "smpte")
     else:
         client = usb.Usbredirect(usb.find_device(a.device), a.sudo)
-    if a.id is not None:
-        usb.check_id(a.id)
 
     def ready(data):
         if a.json:
@@ -351,8 +378,11 @@ def gamepad_controls(a):
     host: a usage error, as any option's value out of its range."""
     from ..devices import gamepad
 
-    if a.hold is not None and not 0.001 <= a.hold <= gamepad.HOLD_MAX:
+    usb_id(f"io usb gamepad {a.gamepad_verb}", "--id", a.id)
+    if a.gamepad_verb == "press" and a.hold is not None and not 0.001 <= a.hold <= gamepad.HOLD_MAX:
         raise Usage(f"io usb gamepad press: --hold: from 1ms to {gamepad.HOLD_MAX:g}s")
+    if a.gamepad_verb != "press":
+        return None
     try:
         return gamepad.check_controls(a.controls)
     except gamepad.Error as e:
@@ -362,7 +392,7 @@ def gamepad_controls(a):
 def cmd_gamepad(lib, a):
     from ..devices import gamepad
 
-    controls = gamepad_controls(a) if a.gamepad_verb == "press" else None
+    controls = gamepad_controls(a)
     vm = lib.vm(a.name)
     if a.gamepad_verb == "attach":
         data = gamepad.attach(vm, a.id)
@@ -428,15 +458,22 @@ def soundbar_text(name, data):
     return "\n".join(lines)
 
 
+def soundbar_formats(a):
+    """io soundbar attach's --formats, checked here, also before they go to another host."""
+    from ..devices import soundbar
+
+    try:
+        return soundbar.parse_formats(a.formats or ",".join(soundbar.DEFAULT_FORMATS))
+    except ValueError as e:
+        raise Usage(f"io soundbar attach: --formats: {e}") from None
+
+
 def cmd_soundbar(lib, a):
     from ..devices import soundbar
 
+    names = soundbar_formats(a) if a.verb == "attach" else None
     vm = lib.vm(a.name)
     if a.verb == "attach":
-        try:
-            names = soundbar.parse_formats(a.formats or ",".join(soundbar.DEFAULT_FORMATS))
-        except ValueError as e:
-            raise Usage(f"io soundbar attach: --formats: {e}") from None
         data = soundbar.attach(vm, names, a.arc_only)
     elif a.verb == "detach":
         data = soundbar.detach(vm)
@@ -667,7 +704,7 @@ def register(cli):
         cmd_gamepad,
         usage="beanjar io usb gamepad attach NAME [--id ID] [--json]",
     )
-    vm_name(s)
+    vm_name(s, "gamepad")
     s.add_argument("--id", metavar="ID", help="its USB id (default the lowest free number)")
     s = command(
         pad,
@@ -678,7 +715,7 @@ def register(cli):
         cmd_gamepad,
         usage="beanjar io usb gamepad press NAME CONTROL... [--hold DURATION] [--id ID] [--json]",
     )
-    vm_name(s, "gamepad-press")
+    vm_name(s, "gamepad")
     s.add_argument(
         "controls",
         nargs="+",
@@ -701,7 +738,7 @@ def register(cli):
         cmd_gamepad,
         usage="beanjar io usb gamepad detach NAME [--id ID] [--json]",
     )
-    vm_name(s)
+    vm_name(s, "gamepad")
     s.add_argument("--id", metavar="ID", help="the gamepad, when the VM has more than one")
 
     g = group(
@@ -729,7 +766,7 @@ def register(cli):
         cmd_soundbar,
         usage="beanjar io soundbar attach NAME [--formats FORMAT,...] [--arc-only] [--json]",
     )
-    vm_name(s)
+    vm_name(s, "soundbar-attach")
     s.add_argument(
         "--formats",
         metavar="FORMAT,...",
