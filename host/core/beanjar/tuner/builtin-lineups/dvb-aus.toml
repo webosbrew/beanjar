@@ -36,9 +36,9 @@ name = "Beanjar One"
 lcn = 1
 provider = "Beanjar"
 picture = "testsrc2"
-sound = [{ tone = 440, language = "eng" }, { tone = 554, language = "ita" }]
+sound = [{ tone = 520, language = "eng" }, { tone = 650, language = "ita" }]
 events = [
-  { title = "Test Card", minutes = 60, text = "A test card with a 440 Hz tone." },
+  { title = "Test Card", minutes = 60, text = "A test card with a 520 Hz tone." },
   { title = "News", minutes = 30, text = "Nothing happened." },
   { title = "Feature Film", minutes = 90, text = "A long film of colour bars." },
 ]
@@ -49,10 +49,10 @@ name = "Beanjar Two"
 lcn = 2
 provider = "Beanjar"
 picture = "smptebars"
-sound = { tone = 660, language = "eng" }
+sound = { tone = 570, language = "eng" }
 events = [
   { title = "Weather", minutes = 15, text = "Clear skies in the emulated state." },
-  { title = "Music", minutes = 45, text = "A 660 Hz tone." },
+  { title = "Music", minutes = 45, text = "A 570 Hz tone." },
 ]
 
 [[rf]]

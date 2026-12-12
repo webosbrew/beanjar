@@ -18,6 +18,9 @@ class Error(Exception):
 
 
 TOOL_TAIL = 2000  # characters of a failed tool's output an Error keeps
+# a tone track's level: -30 dBFS, well under codes' DTMF marks (mediacode.LEVEL: -14 dBFS each sine)
+TONE_DBFS = -30
+TONE_AMPLITUDE = 10 ** (TONE_DBFS / 20)
 
 
 def run_tool(cmd):
@@ -210,7 +213,7 @@ def av_inputs(services, v, dur, label_of, scratch=None):
                     "-f",
                     "lavfi",
                     "-i",
-                    f"sine=frequency={tr['tone']}:sample_rate=48000:duration={dur}",
+                    f"aevalsrc={TONE_AMPLITUDE:.6f}*sin(2*PI*{tr['tone']}*t):s=48000:d={dur}",
                 ]
                 sound = f"{n}:a"
             else:

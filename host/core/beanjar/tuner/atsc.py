@@ -59,7 +59,7 @@ BASE_PID = 0x1FFB  # ATSC's PSIP base PID: MGT, TVCT, RRT, STT
 TABLE_STT = 0xCD
 MUX_RATE = 5_000_000  # bits a second
 SECONDS = 20  # of a made stream, looped
-VERSION = 5  # of the generator: part of a stream's key
+VERSION = 6  # of the generator: part of a stream's key
 
 
 def eit_pid(k):

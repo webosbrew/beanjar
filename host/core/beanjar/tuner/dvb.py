@@ -43,7 +43,7 @@ from .mux import (
 )
 
 MUX_RATE = 5_000_000  # bits a second
-VERSION = 2  # of the generator: part of a stream's key (stream_key)
+VERSION = 3  # of the generator: part of a stream's key (stream_key)
 SECONDS = 10  # of a made stream, looped
 SCHEDULE_HOURS = 24  # of the EIT schedule, from now
 

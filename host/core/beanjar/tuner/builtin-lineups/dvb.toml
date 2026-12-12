@@ -38,7 +38,7 @@ name = "Beanjar Eins"
 lcn = 1
 provider = "Beanjar"
 picture = "testsrc2"
-sound = [{ tone = 440, language = "deu" }, { tone = 554, language = "eng" }]
+sound = [{ tone = 520, language = "deu" }, { tone = 650, language = "eng" }]
 events = [
   { title = "Testbild", minutes = 60, text = "Ein Testbild mit einem Ton von 440 Hz." },
   { title = "Nachrichten", minutes = 30, text = "Es ist nichts passiert." },
@@ -51,7 +51,7 @@ name = "Beanjar Zwei"
 lcn = 2
 provider = "Beanjar"
 picture = "smptebars"
-sound = { tone = 660, language = "deu" }
+sound = { tone = 570, language = "deu" }
 events = [
   { title = "Wetter", minutes = 15, text = "Klarer Himmel im emulierten Land." },
   { title = "Musik", minutes = 45, text = "Ein Ton von 660 Hz." },

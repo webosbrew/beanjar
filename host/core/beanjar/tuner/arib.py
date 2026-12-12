@@ -30,7 +30,7 @@ from .band import jp_uhf_hz
 from .mux import FF_PID0, JST, TOT_PID, Error, cache_lock, crc32_mpeg, ff_remap, run_tool
 
 MUX_RATE = 5_000_000  # bits a second
-VERSION = 9  # of the generator: part of a stream's key (stream_key)
+VERSION = 10  # of the generator: part of a stream's key (stream_key)
 SECONDS = 10  # of a made stream, looped
 
 PAT_PID, NIT_PID, SDT_PID, EIT_PID = 0x00, 0x10, 0x11, 0x12

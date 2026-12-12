@@ -25,6 +25,7 @@ import shutil
 import tomllib
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .. import mediacode
 from ..base import Error as BaseError
 from . import band
 
@@ -63,6 +64,8 @@ BML_TYPES = {
     ".mng": "image/X-arib-mng",
     ".aiff": "audio/X-arib-aiff",
 }
+DTMF_CLEARANCE = 0.025  # a tone's distance from a DTMF frequency with codes (_clear_of_dtmf)
+DTMF_HARMONICS = (1, 2, 3)  # the tone and the harmonics of it kept clear
 BML_STARTUP = "startup.bml"
 BML_MAX = 255 * 4066  # a module's DDB blocks are numbered in a byte (tuner.arib.BLOCK_SIZE)
 
@@ -561,6 +564,8 @@ def parse(text, source, base, broadcast=None, check_files=True):
                               for s in rf["services"]], f"DVB-{system.upper()} lcn")  # fmt: skip
         _unique(w, "rf", [(rf["onid"], rf["tsid"]) for rf in out["rf"]], "onid and tsid")
     out["codes"] = _bool(w, "codes", data.get("codes", False))
+    if out["codes"]:
+        _clear_of_dtmf(w, out)
     _codes(out)
     out["source"] = source
     out["base"] = base
@@ -580,6 +585,30 @@ def stream_name(lu, rf, s):
     if b == "dvb":
         return f"{'c' if rf['system'] == 'c' else ''}{s['lcn']}"
     return f"{rf['remote_key'] * 10 + (s['service_id'] & 7) + 1:03d}"
+
+
+def _clear_of_dtmf(w, lu):
+    """With codes, a tone track and its second and third harmonics (an encoder's distortion) must
+    keep DTMF_CLEARANCE away from every DTMF frequency. A tone on one (770 Hz, the row of 4, 5 and
+    6) takes the place of a mark's own row tone: at the -18 dBFS the tones had before
+    (mux.TONE_DBFS), multimon-ng read the 770 Hz track as 6s with no mark, and write_dtmf() over a
+    sine lost every mark from 685 to 710 Hz, 760 to 780, 840 to 865, 941, 1195 to 1225 and at
+    1320 Hz, none at 675, 715, 790, 880 and 1235 Hz. At -30 dBFS each of those kept every mark."""
+    dtmf = sorted(set(mediacode.LOW.values()) | set(mediacode.HIGH.values()))
+    for i, rf in enumerate(lu["rf"]):
+        for j, s in enumerate(rf["services"]):
+            for k, t in enumerate(s["sound"]):
+                hz = t.get("tone")
+                near = [(h, f) for h in DTMF_HARMONICS for f in dtmf
+                        if hz and abs(hz * h - f) <= f * DTMF_CLEARANCE]  # fmt: skip
+                if near:
+                    h, f = near[0]
+                    what = f"{hz} Hz" if h == 1 else f"{hz} Hz's harmonic {h} ({hz * h} Hz)"
+                    w.fail(
+                        f"rf[{i}].services[{j}].sound[{k}].tone",
+                        f"{what} is within {DTMF_CLEARANCE:.1%} of the DTMF frequency {f} Hz, "
+                        "which the codes' marks need to themselves",
+                    )
 
 
 def _codes(lu):

@@ -79,7 +79,7 @@ class FormatTest(unittest.TestCase):
         )
         self.assertEqual((svc["picture"], svc["sound"], svc["label"]),
                          ({"pattern": "testsrc2"},
-                          [{"tone": 440, "language": "eng"}, {"tone": 554, "language": "spa"}],
+                          [{"tone": 520, "language": "eng"}, {"tone": 650, "language": "spa"}],
                           True))  # fmt: skip
         self.assertEqual(svc["captions"]["language"], "eng")
         self.assertTrue(os.path.isfile(svc["captions"]["file"]))
@@ -184,6 +184,30 @@ class FormatTest(unittest.TestCase):
             self.assertEqual(svc["code"], "031")
         with self.assertRaises(lineup.Error):
             parse("codes = 1\n" + ATSC_MIN)
+
+    def test_codes_tones_clear_of_dtmf(self):
+        """With codes, a tone on (or within 2.5 % of) a DTMF frequency, or whose second or third
+        harmonic is, is refused: it hides the marks. Every built-in lineup keeps clear."""
+        tone = ATSC_MIN.replace("source_id = 2001\n", "source_id = 2001\nsound = { tone = 770 }\n")
+        parse(tone)  # without codes, any tone
+        with self.assertRaises(lineup.Error) as e:
+            parse("codes = true\n" + tone)
+        self.assertIn(
+            "rf[0].services[0].sound[0].tone: 770 Hz is within 2.5% of the DTMF frequency 770 Hz",
+            str(e.exception),
+        )
+        with self.assertRaises(lineup.Error):
+            parse("codes = true\n" + tone.replace("770", "710"))  # 1.9 % above 697: no marks heard
+        with self.assertRaises(lineup.Error) as e:
+            parse("codes = true\n" + tone.replace("770", "600"))
+        self.assertIn("600 Hz's harmonic 2 (1200 Hz) is within 2.5% of the DTMF frequency 1209 Hz",
+                      str(e.exception))  # fmt: skip
+        parse("codes = true\n" + tone.replace("770", "720"))
+        for name in sorted(os.listdir(lineup.DEFAULTS_DIR)):
+            if not name.endswith(".toml"):
+                continue
+            with open(os.path.join(lineup.DEFAULTS_DIR, name), encoding="utf-8") as f:
+                parse("codes = true\n" + f.read(), lineup.DEFAULTS_DIR, check_files=False)
 
     def test_errors(self):
         cases = [

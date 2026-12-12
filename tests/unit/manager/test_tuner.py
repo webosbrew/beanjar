@@ -679,7 +679,7 @@ class AribTest(unittest.TestCase):
         # the stream's key follows a service's picture and tone: the lineup's
         now = time.time()
         a = atsc.stream_key(ATSC, "7", now)
-        for old, new in (('"testsrc2"', '"zoneplate"'), ("tone = 440", "tone = 123")):
+        for old, new in (('"testsrc2"', '"zoneplate"'), ("tone = 520", "tone = 123")):
             text = ATSC["text"].replace(old, new, 1)
             other = lineup.parse(text, "t.toml", lineup.DEFAULTS_DIR)
             self.assertNotEqual(atsc.stream_key(other, "7", now), a, new)

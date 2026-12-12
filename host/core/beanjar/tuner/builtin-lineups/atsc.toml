@@ -31,12 +31,12 @@ program = 1
 picture = "testsrc2"
 label = true
 # two sound tracks, English and a Spanish one a third higher, for the set's audio language menu
-sound = [{ tone = 440 }, { tone = 554, language = "spa" }]
+sound = [{ tone = 520 }, { tone = 650, language = "spa" }]
 # CC1, English. captions-eng.scc was made once from two SubRip cues with pycaption's SCCWriter
 # (pop-on captions); FFmpeg's SCC demuxer reads it when the stream is made.
 captions = { file = "captions-eng.scc" }
 events = [
-  { title = "Test Pattern Hour", minutes = 60, text = "A synthetic colour test pattern with a 440 Hz tone." },
+  { title = "Test Pattern Hour", minutes = 60, text = "A synthetic colour test pattern with a 520 Hz tone." },
   { title = "Morning Signal", minutes = 30, text = "Short programme with generated content." },
   { title = "Beanjar News", minutes = 30, text = "Nothing happened, in high definition." },
   { title = "Midday Movie", minutes = 120, text = "A long feature film that is only colour bars." },
@@ -51,7 +51,7 @@ source_id = 7002
 program = 2
 picture = "smptehdbars"
 label = true
-sound = { tone = 660 }
+sound = { tone = 570 }
 events = [
   { title = "Subchannel Loop", minutes = 45, text = "Looping content on the second subchannel." },
   { title = "Weather", minutes = 15, text = "Clear skies in the emulated region." },
@@ -110,7 +110,7 @@ source_id = 7801
 program = 1
 picture = "colorspectrum"
 label = true
-sound = { tone = 770 }
+sound = { tone = 720 }
 events = [
   { title = "Cable Classics", minutes = 60, text = "Programme only on cable." },
   { title = "Shopping Hour", minutes = 60, text = "Nothing for sale." },

@@ -232,9 +232,9 @@ symbol_rate = 6900000          # the default
   lineup's video size, letterboxed; a video is looped or cut to `loop_seconds`. Default
   `testsrc2`.
 - `sound`: `{ tone = HZ }` or `{ file = FILE }`, an audio or video file whose first audio is used,
-  looped or cut likewise. Default a 1000 Hz tone. A list of up to three gives the service more
+  looped or cut likewise. Default a 1000 Hz tone. A tone is made at -30 dBFS. A list of up to three gives the service more
   sound tracks, each in its own language, which the set lists in its audio language menu:
-  `sound = [{ tone = 440 }, { tone = 554, language = "spa" }]`. Each track has a `language` (an
+  `sound = [{ tone = 520 }, { tone = 650, language = "spa" }]`. Each track has a `language` (an
   ISO 639-2 code); the first one's defaults to `eng` on ATSC and DVB and `jpn` on ARIB, the others
   must name theirs. The built-in 7.1 has an English and a Spanish track.
 - `label`: whether the service's name (ATSC: `20.1 KBJR`; DVB: `1 Mein Kanal`) is drawn in the
@@ -248,7 +248,9 @@ symbol_rate = 6900000          # the default
   three-digit number) and the frame counted from the loop's start; the tones are `*`, the track's
   number (1, 2, ... over the lineup's tracks in order) in two digits, the second in two digits and
   `#`. Making the streams then needs `qrencode`. Default `false`: the built-in lineups have no
-  codes.
+  codes. With codes a tone, and its second and third harmonics, must keep 2.5 % away from the
+  DTMF frequencies (697, 770, 852, 941, 1209, 1336, 1477 and 1633 Hz), or the marks over it are
+  not read; the lineup is refused otherwise.
 - `events`: the programme cycle, one event or more, each `title`, `minutes` and an optional
   `text`; it repeats from midnight (ATSC and DVB: in `timezone`; ARIB: Japan time). ATSC sends
   the guide of the next 12 hours, DVB of the next day, ARIB the present and following event.
