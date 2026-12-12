@@ -45,9 +45,11 @@ partmap = "m23-ponytail"
 # (tv.hw: no supportDualTuner nor supportTripleTuner) with atsc_dtv_soc.ko's systems (0b 13 02)
 # and the analog tuner's /dev/video2, and it names the lock's properties as K8LPN's plugin does
 # (soc/k8lpn.toml). dtv_soc brings the signal, the demuxes and the video decoder (/dev/video20).
-# The global (DVB) board's frontends are O22's (soc/o22.toml): two, each with every DVB system of
-# W23M's own dvb_dtv_soc.ko and si2169d.ko (03 10 01 02 05 06 12: T, T2, C-A, C-B, S, S2, C-C;
-# atsc_dtv_soc.ko keeps 0b 13 02); the US board takes its one ATSC frontend from broadcast_params.
+# The global (DVB) board has one tuner (board-dvb.cmdline's tuner level 1), and the firmware writes
+# one frontend for it (frontend_type tuner=PAL_SI2178B#0,DVB_RDA5815M#0 demod=DVB_DTV_SOC#0
+# lnb=DVB_A8303#0), with every DVB system of W23M's own dvb_dtv_soc.ko and si2169d.ko (03 10 01 02
+# 05 06 12: T, T2, C-A, C-B, S, S2, C-C; atsc_dtv_soc.ko keeps 0b 13 02); the US board takes its one
+# ATSC frontend from broadcast_params.
 [soc]
 base = "m23"
 broadcast_params = { atsc = { webos_tv = ["frontends=1", "delsys=11+19+2"] } }
@@ -70,8 +72,8 @@ params = [
 name = "webos_tv"
 params = [
     "platform=wfm",
-    "frontends=2",
-    "delsys=3+16+1+2+5+6+18,3+16+1+2+5+6+18",
+    "frontends=1",
+    "delsys=3+16+1+2+5+6+18",
     "version=2.1.0",
     "version_cmd=0x68",
     "answers=0x80:6401",
