@@ -84,6 +84,19 @@ static int hdr_set(const struct adsp_mem *m, u32 hdr, u32 off, u32 v)
     return m->rw(m->ctx, (u64)hdr + off, w, sizeof(w), true);
 }
 
+int adsp_ring_init(const struct adsp_mem *m, u32 hdr, u32 data, u32 size)
+{
+    u8 h[64] = {0};
+
+    adsp_put_be32(h + ADSP_HDR_DATA, data);
+    adsp_put_be32(h + ADSP_HDR_SIZE, size);
+    adsp_put_be32(h + ADSP_HDR_WP, data);
+    adsp_put_be32(h + ADSP_HDR_READERS, 1);
+    for (u32 i = 0; i < 8; i++)
+        adsp_put_be32(h + ADSP_HDR_RP0 + 4 * i, data);
+    return m->rw(m->ctx, hdr, h, sizeof(h), true);
+}
+
 int adsp_ring_load(const struct adsp_mem *m, struct adsp_ring *r)
 {
     u32 readers;

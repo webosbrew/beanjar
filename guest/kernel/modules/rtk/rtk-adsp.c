@@ -1001,7 +1001,7 @@ static struct adsp_dec *dec_get(struct file *f)
 
 /* the mailbox made a ring for this file's decoder: op 17 a PCM ring (in creation order), 18 the
  * command ring, 19 the message ring; or was given one, op 21 the bitstream ring */
-void rtk_adsp_ring(struct file *f, u32 op, u32 hdr_pa)
+void rtk_adsp_ring(struct file *f, u32 op, u32 hdr_pa, u32 data_pa, u32 size)
 {
     struct adsp_dec *d;
     u8 *buf = op == ADSP_OP_BS ? kvmalloc(ADSP_AU_MAX, GFP_KERNEL) : NULL;
@@ -1010,6 +1010,8 @@ void rtk_adsp_ring(struct file *f, u32 op, u32 hdr_pa)
                      ? kvmalloc_array(ADSP_PCM_RINGS * AO_STAGE, sizeof(s32), GFP_KERNEL)
                      : NULL;
 
+    if (READ_ONCE(adsp_output) && op != ADSP_OP_BS && data_pa)
+        adsp_ring_init(&adsp_mem, hdr_pa, data_pa, size);
     mutex_lock(&adsp_lock);
     d = dec_get(f);
     if (d) {

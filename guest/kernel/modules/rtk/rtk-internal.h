@@ -43,7 +43,8 @@ extern const struct file_operations rtk_rpc_fops;
 
 /* the decoder mailbox's log (rtk-main.c) and the audio CPU's output stand-in (rtk-adsp.c) */
 __printf(2, 3) void rtk_adec_note(const char *label, const char *fmt, ...);
-void rtk_adsp_ring(struct file *f, u32 op, u32 hdr_pa);
+/* a ring the mailbox made (data_pa, size: op 17..19) or was given (op 21: 0, 0) */
+void rtk_adsp_ring(struct file *f, u32 op, u32 hdr_pa, u32 data_pa, u32 size);
 void rtk_adsp_release(struct file *f);
 void rtk_adsp_op(struct file *f, u32 op);
 /* the AO pin the file's decoder has (rtk-main.c's GET_PCM_IN_PIN), -1 none */

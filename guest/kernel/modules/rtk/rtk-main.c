@@ -554,11 +554,11 @@ static long adec_mailbox(struct file *file, unsigned long arg)
             ret = adec_block(file, ADEC_RING, &reply[3]);
         if (ret)
             return ret;
-        rtk_adsp_ring(file, m[0], reply[2]);
+        rtk_adsp_ring(file, m[0], reply[2], reply[3], ADEC_RING);
         return copy_to_user(compat_ptr(m[1]), reply, m[2]) ? -EFAULT : 0;
     case ADEC_OP_BITSTREAM:
         if (m[2] >= 3 * sizeof(u32) && m[2] <= sizeof(reply))
-            rtk_adsp_ring(file, m[0], reply[2]);
+            rtk_adsp_ring(file, m[0], reply[2], 0, 0);
         return 0;
     case ADEC_OP_RUN:
     case ADEC_OP_FLUSH:

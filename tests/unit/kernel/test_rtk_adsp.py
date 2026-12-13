@@ -133,6 +133,7 @@ def core(tmp_path_factory):
         "adsp_pin_put": ([P, ctypes.c_uint32, P], ctypes.c_bool),
         "adsp_pins_drop": ([P, P], None),
         "adsp_ring_load": ([M, R], ctypes.c_int),
+        "adsp_ring_init": ([M, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32], ctypes.c_int),
         "adsp_ring_avail": ([R, ctypes.c_uint32], ctypes.c_uint32),
         "adsp_ring_room": ([R], ctypes.c_uint32),
         "adsp_ring_put": ([M, R, P, ctypes.c_uint32], ctypes.c_int),
@@ -242,6 +243,22 @@ def test_ring_wraps_and_readers(core):
     # a header not constructed yet (size 0)
     assert core.adsp_ring_load(s.mem, Ring(hdr=s.alloc(64))) != 0
     assert core.adsp_ring_drain(s.mem, r, 1) == 0 and core.adsp_ring_avail(r, 1) == 0
+
+
+def test_ring_made_again(core):
+    """A ring made in memory a closed decoder's ring had: librpccore writes the start, size, write
+    pointer and readers over the header but not the read pointers, which the audio CPU sets."""
+    s = Store()
+    hdr, data = s.alloc(64), s.alloc(4096)
+    for i in range(8):  # what the last ring left: its readers well into the data
+        s.word(hdr + 0x20 + 4 * i, data + 0x400)
+    assert core.adsp_ring_init(s.mem, hdr, data, 4096) == 0
+    for off, v in ((4, data), (8, 4096), (0x10, data)):
+        s.word(hdr + off, v)
+    s.word(hdr + 0x14, 2)
+    r = Ring(hdr=hdr)
+    assert core.adsp_ring_load(s.mem, r) == 0
+    assert list(r.rp)[:2] == [data, data] and core.adsp_ring_room(r) == 4095
 
 
 def test_format_and_frames(core):

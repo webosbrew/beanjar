@@ -78,6 +78,11 @@ struct adsp_ring {
 
 /* the header at r->hdr into r; -EAGAIN while it is not constructed yet */
 int adsp_ring_load(const struct adsp_mem *m, struct adsp_ring *r);
+/* a new ring's 64-byte header, as the audio CPU hands out the rings it makes (mailbox ops 17..19):
+ * the data at data, size bytes, empty, every read pointer at the start. librpccore writes the
+ * start, size, write pointer and reader count over it but not the read pointers, so a header in
+ * memory a closed decoder's ring had kept that ring's read pointers (W20H, seen in a VM) */
+int adsp_ring_init(const struct adsp_mem *m, u32 hdr, u32 data, u32 size);
 u32 adsp_ring_avail(const struct adsp_ring *r, u32 reader); /* bytes reader has to read */
 u32 adsp_ring_room(const struct adsp_ring *r);              /* bytes the writer may write */
 /* len bytes (data NULL: zeroes) at the write pointer, which then moves on; -ENOSPC without room */
