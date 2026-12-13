@@ -75,7 +75,7 @@ def test_split_by_component(tmp_path):
     assert stock["omxopusdec"]["hacks"] == "no-disable-outport;audio-asymmetric-buffer"
     assert emu["omxh264dec"]["sink-template-caps"] == "video/x-h264"
     assert "2 omx_adec sections" in out and "2 omx_vdec sections" in out
-    assert log.read_text().strip() == "1"
+    assert log.read_text().strip() == "rtkaudio"
 
 
 def test_without_rtk_log(tmp_path):
@@ -91,4 +91,4 @@ def test_layer_takes_back_the_stock_plugins():
         "usr/lib/gstreamer-1.0/libgstrtkalsa.so",
     ]
     env = (LAYER / "rootfs/etc/systemd/system.conf.d/91-emulator-stockaudio.conf").read_text()
-    assert "GST_OMX_CONFIG_DIR=/run/emulator/gstomx/stock" in env
+    assert "XDG_CONFIG_DIRS=/run/emulator/gstomx/stock:/etc/xdg" in env

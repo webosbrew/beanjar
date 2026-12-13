@@ -8,7 +8,7 @@
 #                                    initramfs copies back over the soc layer's stand-ins
 #   rootfs/usr/sbin/emulator-stockaudio  at boot, before the media server: the stock gstomx.conf
 #                                    split, the audio sections for the stock plugin
-#                                    (GST_OMX_CONFIG_DIR, rootfs/etc/systemd/system.conf.d), the video
+#                                    (XDG_CONFIG_DIRS, rootfs/etc/systemd/system.conf.d), the video
 #                                    ones for ours; rtk.ko's write log on
 #   usr/lib/gstreamer-1.0/libgstemuomx.so  our video decoders as their own plugin (emuomx_plugin,
 #                                    guest/layers/soc/src/video/meson.build); dvovideosink stays the

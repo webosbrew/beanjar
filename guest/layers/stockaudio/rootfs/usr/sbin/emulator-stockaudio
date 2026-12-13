@@ -2,9 +2,9 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The stockaudio layer's boot step: the firmware's /etc/xdg/gstomx.conf split by component-name, the
-# audio decoders' sections (omx_adec) for the stock libgstomx.so (GST_OMX_CONFIG_DIR,
+# audio decoders' sections (omx_adec) for the stock libgstomx.so (XDG_CONFIG_DIRS,
 # system.conf.d/91-emulator-stockaudio.conf), the video decoders' (omx_vdec) for ours,
-# libgstemuomx.so; and rtk.ko's log of the commands written to its nodes (/proc/rtk/writes) on.
+# libgstemuomx.so; and rtk.ko's log of what is written to /dev/rtkaudio (/proc/rtk/writes) on.
 set -eu
 SRC=${SRC:-/etc/xdg/gstomx.conf}
 OUT=${OUT:-/run/emulator/gstomx}
@@ -24,6 +24,6 @@ for half in stock:omx_adec emu:omx_vdec; do
 	echo "emulator-stockaudio: $dir/gstomx.conf: $(grep -c '^\[' "$dir/gstomx.conf") ${half#*:} sections"
 done
 if [ -w "$LOG" ]; then
-	echo 1 > "$LOG"
-	echo "emulator-stockaudio: rtk.ko's write log on (/proc/rtk/writes)"
+	echo rtkaudio > "$LOG"
+	echo "emulator-stockaudio: rtk.ko logs the fw@ commands written to /dev/rtkaudio (/proc/rtk/writes)"
 fi
