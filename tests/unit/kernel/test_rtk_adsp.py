@@ -2,9 +2,10 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """rtk.ko's audio CPU stand-in without a kernel: adsp-core.c built for the host as a shared
-library and driven through ctypes."""
+library and driven through ctypes, its memory a byte array by physical address."""
 
 import ctypes
+import struct
 import subprocess
 from pathlib import Path
 
@@ -12,6 +13,74 @@ import pytest
 
 MODULE = Path(__file__).resolve().parents[3] / "guest/kernel/modules/rtk"
 AO_PINS = 6
+PCM_RINGS = 8
+READERS = 4
+
+
+class Ring(ctypes.Structure):
+    _fields_ = [
+        ("hdr", ctypes.c_uint32),
+        ("begin", ctypes.c_uint32),
+        ("size", ctypes.c_uint32),
+        ("wp", ctypes.c_uint32),
+        ("readers", ctypes.c_uint32),
+        ("rp", ctypes.c_uint32 * READERS),
+    ]
+
+
+RW = ctypes.CFUNCTYPE(
+    ctypes.c_int, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_bool
+)
+
+
+class Mem(ctypes.Structure):
+    _fields_ = [("ctx", ctypes.c_void_p), ("rw", RW)]
+
+
+class Store:
+    """Physical memory from BASE: rings are made in it as librpccore's constructor makes them."""
+
+    BASE = 0x10000000
+
+    def __init__(self, size=1 << 20):
+        self.data = bytearray(size)
+        self.next = self.BASE
+        self._rw = RW(self.rw)
+        self.mem = Mem(None, self._rw)
+
+    def rw(self, _ctx, pa, buf, n, write):
+        off = pa - self.BASE
+        if off < 0 or off + n > len(self.data):
+            return -5
+        if write:
+            self.data[off : off + n] = ctypes.string_at(buf, n)
+        else:
+            ctypes.memmove(buf, bytes(self.data[off : off + n]), n)
+        return 0
+
+    def alloc(self, n):
+        pa, self.next = self.next, self.next + (n + 63) // 64 * 64
+        return pa
+
+    def word(self, pa, value=None):
+        off = pa - self.BASE
+        if value is None:
+            return struct.unpack(">I", self.data[off : off + 4])[0]
+        self.data[off : off + 4] = struct.pack(">I", value)
+
+    def ring(self, size, readers=1):
+        hdr, data = self.alloc(64), self.alloc(size)
+        self.word(hdr + 4, data)
+        self.word(hdr + 8, size)
+        self.word(hdr + 0x10, data)
+        self.word(hdr + 0x14, readers)
+        for i in range(readers):
+            self.word(hdr + 0x20 + 4 * i, data)
+        return Ring(hdr=hdr)
+
+    def read(self, pa, n):
+        off = pa - self.BASE
+        return bytes(self.data[off : off + n])
 
 
 @pytest.fixture(scope="module")
@@ -32,11 +101,24 @@ def core(tmp_path_factory):
         check=True,
     )
     lib = ctypes.CDLL(str(out))
-    P = ctypes.c_void_p
+    P, M, R = ctypes.c_void_p, ctypes.POINTER(Mem), ctypes.POINTER(Ring)
     sigs = {
         "adsp_pin_get": ([P, P], ctypes.c_int),
         "adsp_pin_put": ([P, ctypes.c_uint32, P], ctypes.c_bool),
         "adsp_pins_drop": ([P, P], None),
+        "adsp_ring_load": ([M, R], ctypes.c_int),
+        "adsp_ring_avail": ([R, ctypes.c_uint32], ctypes.c_uint32),
+        "adsp_ring_room": ([R], ctypes.c_uint32),
+        "adsp_ring_put": ([M, R, P, ctypes.c_uint32], ctypes.c_int),
+        "adsp_ring_get": ([M, R, ctypes.c_uint32, P, ctypes.c_uint32], ctypes.c_int),
+        "adsp_ring_drain": ([M, R, ctypes.c_uint32], ctypes.c_int),
+        "adsp_ring_follow": ([M, R, ctypes.c_uint32, ctypes.c_uint32], ctypes.c_int),
+        "adsp_msg_format": ([M, R, ctypes.c_uint32, P], ctypes.c_int),
+        "adsp_pcm_frame": (
+            [M, R, ctypes.c_uint32, R, P, ctypes.c_uint32, ctypes.c_uint64],
+            ctypes.c_int,
+        ),
+        "adsp_msg_eos": ([M, R], ctypes.c_int),
     }
     for name, (args, res) in sigs.items():
         f = getattr(lib, name)
@@ -61,3 +143,56 @@ def test_pcm_in_pins(core):
     assert core.adsp_pin_get(pins, a) == -1
     core.adsp_pins_drop(pins, a)
     assert core.adsp_pin_get(pins, b) == 2
+
+
+def test_ring_wraps_and_readers(core):
+    s = Store()
+    r = s.ring(64, readers=2)
+    assert core.adsp_ring_load(s.mem, r) == 0 and r.readers == 2
+    assert core.adsp_ring_room(r) == 63
+    assert core.adsp_ring_put(s.mem, r, b"a" * 40, 40) == 0
+    # the writer is held by the reader furthest behind
+    buf = ctypes.create_string_buffer(40)
+    assert core.adsp_ring_get(s.mem, r, 1, buf, 30) == 0 and buf.raw[:30] == b"a" * 30
+    assert core.adsp_ring_avail(r, 0) == 40 and core.adsp_ring_avail(r, 1) == 10
+    assert core.adsp_ring_room(r) == 23
+    assert core.adsp_ring_put(s.mem, r, b"b" * 24, 24) != 0
+    assert core.adsp_ring_follow(s.mem, r, 0, 1) == 0
+    assert core.adsp_ring_room(r) == 53
+    # across the end: written and read back whole, the header's pointers as the PAs
+    assert core.adsp_ring_put(s.mem, r, bytes(range(50)), 50) == 0
+    assert s.word(r.hdr + 0x10) == r.begin + (40 + 50) % 64
+    assert core.adsp_ring_get(s.mem, r, 0, None, 10) == 0
+    assert core.adsp_ring_get(s.mem, r, 0, buf, 40) == 0 and buf.raw[:40] == bytes(range(40))
+    # a header not constructed yet (size 0)
+    assert core.adsp_ring_load(s.mem, Ring(hdr=s.alloc(64))) != 0
+    assert core.adsp_ring_drain(s.mem, r, 1) == 0 and core.adsp_ring_avail(r, 1) == 0
+
+
+def test_format_and_frames(core):
+    """What librpccore's GetAudioInfo and frame reader take: the 84-byte format, then per frame
+    planar big-endian s16 << 9 words and {0, 0, bytes, PTS}."""
+    s = Store()
+    msg = s.ring(4096)
+    pcm = (Ring * PCM_RINGS)(*[s.ring(8192, readers=2) for _ in range(PCM_RINGS)])
+    for r in [msg, *pcm]:
+        assert core.adsp_ring_load(s.mem, r) == 0
+    stereo = bytes([1, 2, 0, 0, 0, 0, 0, 0])
+    assert core.adsp_msg_format(s.mem, msg, 48000, stereo) == 0
+    fmt = struct.unpack(">21I", s.read(msg.begin, 84))
+    assert fmt[:4] == (7, 0, 1, 0) and fmt[7] == 48000 and fmt[14] == 2
+    assert s.read(msg.begin + 68, 8) == stereo
+
+    samples = (ctypes.c_int16 * 6)(100, -100, 32767, -32768, 0, 1)
+    assert core.adsp_pcm_frame(s.mem, pcm, 2, msg, samples, 3, 0x123456789) == 0
+    assert struct.unpack(">3i", s.read(pcm[0].begin, 12)) == (100 << 9, 32767 << 9, 0)
+    assert struct.unpack(">3i", s.read(pcm[1].begin, 12)) == (-100 << 9, -32768 << 9, 1 << 9)
+    assert struct.unpack(">5I", s.read(msg.begin + 84, 20)) == (0, 0, 12, 1, 0x23456789)
+    # silence, and no room: nothing is written
+    assert core.adsp_pcm_frame(s.mem, pcm, 2, msg, None, 1024, 0) == 0
+    assert s.read(pcm[0].begin + 12, 4096) == bytes(4096)
+    wp = pcm[0].wp
+    assert core.adsp_pcm_frame(s.mem, pcm, 2, msg, None, 1024, 0) != 0
+    assert pcm[0].wp == wp and s.word(pcm[0].hdr + 0x10) == wp
+    assert core.adsp_msg_eos(s.mem, msg) == 0
+    assert struct.unpack(">I", s.read(msg.begin + 84 + 40, 4)) == (3,)
