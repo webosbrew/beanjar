@@ -129,6 +129,58 @@ class Sound(unittest.TestCase):
         heard = self.marks(1, range(5)) + self.marks(2, range(5), 60.0)
         self.assertEqual(dict(mw.track_of(heard, 57.0, 62.0)), {2: 3})
 
+    # marks a run decoded: other channels' marks at its start, a mark of "track 0, second 12" among
+    # them, then the stream's eng, spa after the switch and eng again: (time, track, second)
+    RUN = [(0.0, 6, 9), (1.0, 6, 0), (2.0, 6, 1), (13.0, 0, 12), (17.0, 1, 6),
+           (21.8, 2, 0), (22.8, 2, 1), (23.8, 2, 2),
+           (31.0, 1, 4), (32.0, 1, 5), (33.0, 1, 6), (34.0, 1, 7)]  # fmt: skip
+
+    def test_invalid_marks_are_dropped(self):
+        tracks = mw.tracks_of(CODES, "7.1")
+        good, bad = mw.valid_marks(self.RUN, CODES, tracks)
+        self.assertEqual((len(good), bad), (8, 4))
+        # a second past the loop is invalid too
+        self.assertEqual(mw.valid_marks([(1.0, 1, 10)], CODES, tracks), ([], 1))
+
+    def test_phase_with_an_invalid_mark(self):
+        tracks = mw.tracks_of(CODES, "7.1")
+        # eng heard once and "track 0" once: eng is all of the valid marks
+        numbers, fails = mw.judge_phase(self.RUN, CODES, tracks, 1, 0.0, 20.0, "captions")
+        self.assertEqual(fails, [])
+        self.assertEqual(numbers, {"marks": {"7.1 eng": 1}, "invalid marks": 4})
+
+    def test_phase_follows_the_switch(self):
+        tracks = mw.tracks_of(CODES, "7.1")
+        _n, fails = mw.judge_phase(self.RUN, CODES, tracks, 2, 20.0, 27.0, "second")
+        self.assertEqual(fails, [])
+        # a window that still holds the old track's marks: the majority decides
+        mixed = [*self.RUN, (24.8, 1, 3), (25.8, 1, 4)]
+        _n, fails = mw.judge_phase(mixed, CODES, tracks, 2, 21.0, 26.0, "second")
+        self.assertEqual(fails, [])
+        _n, fails = mw.judge_phase(mixed, CODES, tracks, 2, 24.0, 26.0, "second")
+        self.assertEqual(
+            fails, ["second: track 7.1 spa expected, heard 7.1 eng 2 (invalid marks: 0)"]
+        )
+
+    def test_other_valid_track_in_the_majority_fails(self):
+        tracks = mw.tracks_of(CODES, "7.1")
+        _n, fails = mw.judge_phase(self.RUN, CODES, tracks, 2, 30.0, 35.0, "second")
+        self.assertEqual(
+            fails, ["second: track 7.1 spa expected, heard 7.1 eng 4 (invalid marks: 0)"]
+        )
+
+    def test_nothing_valid_heard(self):
+        tracks = mw.tracks_of(CODES, "7.1")
+        _n, fails = mw.judge_phase(self.RUN, CODES, tracks, 1, 0.0, 3.0, "captions")
+        self.assertEqual(fails, ["captions: nothing heard, 7.1 eng expected (invalid marks: 3)"])
+
+    def test_wait_condition(self):
+        tracks = mw.tracks_of(CODES, "7.1")
+        counts, _bad = mw.phase_counts(self.RUN, CODES, tracks, 20.0, 27.0)
+        self.assertTrue(mw.phase_heard(counts, 2, mw.MIN_PHASE_MARKS))
+        self.assertFalse(mw.phase_heard(counts, 1))
+        self.assertFalse(mw.phase_heard({}, 2))
+
     def test_av_offset(self):
         # frame 0 at 100.0; second 0's mark heard at 100.040: the sound 40 ms late
         seen = pictures("7.1", [0, 30, 60])

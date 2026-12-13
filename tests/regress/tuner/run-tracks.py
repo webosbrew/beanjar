@@ -17,9 +17,11 @@ system setting caption/captionEnable), watches the channel in Live TV and checks
 - the video decoder sends the pictures' user data (dtv_soc's vdec userdata count grows) and the
   service says the channel has captions (legacybroadcast.subtitle/getSubtitleState);
 - on a lineup with codes (codes = true, map-channels.py sets the key), through a headless viewer
-  of its own (tests/regress/lib/mediawatch.py): the DTMF marks heard before each phase are the
-  track's that should play: the first, the second after setAudioLanguage, the first again (the
-  channel's QR codes on screen are reported only: the WATCH pipeline the check opens leaves Live
+  of its own (tests/regress/lib/mediawatch.py): the DTMF marks heard after each switch (the check
+  waits up to 20 s for them, once the service names the new track the current one) are mostly the
+  track's that should play: the first, the second after setAudioLanguage, the first again; marks
+  that are not the stream's (a track it lacks, a second outside its loop) are dropped and counted
+  (the channel's QR codes on screen are reported only: the WATCH pipeline the check opens leaves Live
   TV without a picture). With another viewer holding the media (one at a time), the sound is not
   heard and the check says SKIP.
 
@@ -46,7 +48,6 @@ import mediawatch  # noqa: E402
 from beanjar.tuner import atsc, lineup  # noqa: E402
 
 BEANJAR = os.environ.get("BEANJAR", "beanjar")
-PHASE_S = 3.0  # the marks heard this long before a phase are its track's
 CHANGE_S = 5.0  # after the changeChannel's answer, the channel is on screen (the guest waits 15 s)
 
 # The guest's half: one script, so the Live TV watch it opens stays subscribed throughout. It
@@ -137,10 +138,15 @@ ud1=$(sed -n 's/.*vdec channel .* streaming .* userdata \([0-9]*\).*/\1/p' /proc
 echo "userdata=$ud0 $ud1"
 echo "set_second=$($L $LB.broadcast/setAudioLanguage "{\"broadcastId\":\"$P\",\"audioLanguageId\":${SECOND:-1}}" </dev/null | tr -d '\n ')"
 echo "pids_after=$(started)"
+# the service names the new track the current one (at most 20 s); null in the list when it never does
+cur_is() { $L $LB.broadcast/getAudioLanguageList "$B" </dev/null | tr -d '\n ' |
+	grep -qE "\"currentAudioLanguageId\":$1[,}]"; }
+for i in $(seq 20); do cur_is "${SECOND:-1}" && break; sleep 1; done
 echo "audio_list_after=$($L $LB.broadcast/getAudioLanguageList "$B" </dev/null | tr -d '\n')"
 wait_go second
 echo "set_first=$($L $LB.broadcast/setAudioLanguage "{\"broadcastId\":\"$P\",\"audioLanguageId\":${FIRST:-0}}" </dev/null | tr -d '\n ')"
 echo "pids_back=$(started)"
+for i in $(seq 20); do cur_is "${FIRST:-0}" && break; sleep 1; done
 echo "caption_off=$(caption off)"
 sleep 5
 wait_go off
@@ -180,6 +186,24 @@ def languages(reply):
 
 def pids(text):
     return sorted({int(p, 16) for p in text.split()})
+
+
+def wait_marks(watch, codes, tracks, k, t_from):
+    """Waits (at most PHASE_WAIT_S) until the recording has the phase's track in most of the valid
+    marks since t_from, MIN_PHASE_MARKS of them at least; the judge reads the whole recording."""
+    if k is None or k >= len(tracks):
+        return
+    deadline = time.time() + mediawatch.PHASE_WAIT_S
+    while time.time() < deadline:
+        try:
+            counts, _bad = mediawatch.phase_counts(
+                watch.heard(), codes, tracks, t_from, time.time()
+            )
+        except mediawatch.mediacode.Error:
+            counts = {}  # the recording is still being written
+        if mediawatch.phase_heard(counts, tracks[k], mediawatch.MIN_PHASE_MARKS):
+            return
+        time.sleep(2)
 
 
 def main():
@@ -223,6 +247,9 @@ def main():
     )
     got, shots, phases, other = {}, [], [], []
     t_change = time.time()  # the changeChannel's answer, when it comes
+    # the phases' tracks: the first, the second after setAudioLanguage, the first again
+    phase_track = {"captions": 0, "second": 1, "off": 0}
+    starts = {}  # a phase's marks count from its switch (the first's from the channel change)
     for line in p.stdout:
         line = line.rstrip("\n")
         key, _, value = line.partition("=")
@@ -232,6 +259,11 @@ def main():
         got[key] = value
         if key == "change":
             t_change = time.time()
+            starts["captions"] = t_change
+        if key == "set_second":
+            starts["second"] = time.time()
+        if key == "set_first":
+            starts["off"] = time.time()
         if key == "phase":
             t0 = time.time()
             shot = os.path.join(shots_dir, f"{len(shots) + 1:02d}-{value}.png")
@@ -243,7 +275,11 @@ def main():
             )
             if os.path.exists(shot):
                 shots.append(((t0 + time.time()) / 2, shot))
-            phases.append((value, t0))
+            if not watch.refused:
+                wait_marks(
+                    watch, codes, tracks, phase_track.get(value), starts.get(value, t_change)
+                )
+            phases.append((value, starts.get(value, t_change), time.time()))
             shell(a.name, "touch /tmp/tracks-go")
     p.wait(timeout=600)
     watch.close()
@@ -264,22 +300,18 @@ def main():
     # by its sound here; run-watch.py judges the picture
     picture, _ = mediawatch.judge_picture(seen, codes, stream)
     picture_fails = []
-    # the track that plays before each phase: the first, the second after setAudioLanguage, the
-    # first again; the marks of the PHASE_S before it, when the change is long done
-    phase_track = {"captions": 0, "second": 1, "off": 0}
-    heard_at, sound_fails = {}, []
-    for phase, t in phases:
+    # the track each phase plays is heard in most of the valid marks between its switch and the end
+    # of its wait; marks that are not the stream's (a number it has, a second of its loop) are
+    # dropped and counted
+    heard_at, sound_fails, invalid = {}, [], 0
+    for phase, t_from, t_to in phases:
         k = phase_track.get(phase)
         if k is None or watch.refused or k >= len(tracks):
             continue
-        got_tracks = mediawatch.track_of(heard, t - PHASE_S, t)
-        heard_at[phase] = {mediawatch.label(codes, n): c for n, c in got_tracks.items()}
-        expected = mediawatch.label(codes, tracks[k])
-        others = [mediawatch.label(codes, n) for n in got_tracks if n != tracks[k]]
-        if not got_tracks:
-            sound_fails.append(f"{phase}: nothing heard, {expected} expected")
-        elif others:
-            sound_fails.append(f"{phase}: track {expected} expected, {', '.join(others)} heard")
+        nums, fl = mediawatch.judge_phase(heard, codes, tracks, tracks[k], t_from, t_to, phase)
+        heard_at[phase] = nums["marks"]
+        invalid += nums["invalid marks"]
+        sound_fails += fl
     av = mediawatch.av_offset(seen, heard, codes, tracks[0]) if tracks else None
     watch.cleanup()
 
@@ -300,6 +332,7 @@ def main():
         "closed_caption_exist": sub.get("isClosedCaptionExist", sub.get("closedCaptionExist")),
         "shots": [p for _t, p in shots] if a.shots else [],
         "picture": picture,
+        "invalid_marks": invalid,
         "heard": heard_at if not watch.refused else {"not_recorded": watch.refused},
         "av_offset_ms": av,
     }
@@ -317,7 +350,9 @@ def main():
         fails.append(f"no audio filter started on PID {want_pids[1]:#x}")
     if hex(want_pids[0]) not in numbers["pids_started_back"]:
         fails.append(f"no audio filter started again on PID {want_pids[0]:#x}")
-    if numbers["current_after"] == numbers["current_before"]:
+    if numbers["current_after"] is None:
+        fails.append("the service never reported a current audio language after the switch")
+    elif numbers["current_after"] == numbers["current_before"]:
         fails.append("the current audio language did not change")
     if not numbers["userdata_events"]:
         fails.append("the video decoder sent no user data")

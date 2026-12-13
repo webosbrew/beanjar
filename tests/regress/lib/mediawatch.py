@@ -358,6 +358,44 @@ def track_of(heard, t_from, t_to):
     return Counter(n for t, n, _s in heard if t_from <= t <= t_to)
 
 
+PHASE_WAIT_S = 20.0  # how long a check waits for a switched track's marks to be heard
+MIN_PHASE_MARKS = 2  # marks of the expected track that end that wait early
+
+
+def valid_marks(heard, codes, tracks):
+    """(marks, invalid): the marks heard [(time, number, second)] that are the stream's own, a track
+    number in tracks and a second inside the loop, and how many were not (a mark decoded from
+    noise or a mixed sound reads as a track the stream does not have, or a second past its loop)."""
+    good = [m for m in heard if m[1] in tracks and 0 <= m[2] < codes["loop"]]
+    return good, len(heard) - len(good)
+
+
+def phase_counts(heard, codes, tracks, t_from, t_to):
+    """(Counter of track number -> valid marks heard between t_from and t_to, invalid marks)."""
+    good, bad = valid_marks([m for m in heard if t_from <= m[0] <= t_to], codes, tracks)
+    return Counter(n for _t, n, _s in good), bad
+
+
+def phase_heard(counts, expected, least=1):
+    """True when the expected track is at least least of the valid marks counted and most of them."""
+    mine = counts.get(expected, 0)
+    return mine >= least and mine * 2 > sum(counts.values())
+
+
+def judge_phase(heard, codes, tracks, expected, t_from, t_to, name="phase"):
+    """(numbers, failures) of the valid marks heard between t_from and t_to: the track number
+    expected in most of them; marks that are not the stream's are dropped and only counted."""
+    counts, bad = phase_counts(heard, codes, tracks, t_from, t_to)
+    out = {"marks": {label(codes, n): c for n, c in counts.items()}, "invalid marks": bad}
+    want = label(codes, expected)
+    if not counts:
+        return out, [f"{name}: nothing heard, {want} expected (invalid marks: {bad})"]
+    if not phase_heard(counts, expected):
+        got = ", ".join(f"{label(codes, n)} {c}" for n, c in counts.most_common())
+        return out, [f"{name}: track {want} expected, heard {got} (invalid marks: {bad})"]
+    return out, []
+
+
 def ppm_to_png(src, dst):
     from PIL import Image
 
