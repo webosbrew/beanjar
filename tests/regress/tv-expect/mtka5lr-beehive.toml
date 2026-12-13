@@ -25,7 +25,7 @@ url = "http://lgtvonline.lge.com/"
 "connman.webos" = { present = true, source = "com-webos-service-d445ba" }
 "mrcu.getAPIVersion" = { present = false, source = "getAPIVersion-no-string-d53ee8" }
 "mrcu.getSensorState" = { present = false, source = "getSensorState-no-string-ef160d" }
-"nyx.DeviceInfo.board_type" = { present = true, source = "nyxDeviceInfoMain-module-case-2-98e8bb" }
+"nyx.DeviceInfo.board_type" = { present = true, source = "nyxDeviceInfoMain-module-case-2-98e8bb", stock_error = "the firmware's nyx has no board name for RELEASE.cfg's BOARD_A5LR_DVB_EU (0x11), so board_type fails with error 8 on the stock set too" }
 "nyx.DeviceInfo.bt_addr" = { design = true, present = false, source = "absent-by-design-no-5d372e" }
 "nyx.DeviceInfo.device_name" = { present = true, source = "nyxDeviceInfoMain-module-case-4-2fe9a3" }
 "nyx.DeviceInfo.hardware_id" = { present = true, source = "nyxDeviceInfoMain-module-case-18-0df0f2" }
@@ -82,7 +82,7 @@ url = "http://lgtvonline.lge.com/"
 "sm.getIDs" = { present = false, source = "getIDs-no-string-getIDs-dc761f" }
 "sysinfo.UHD" = { present = true, source = "com-webos-service-tv-d16c31" }
 "sysinfo._3d" = { present = true, source = "com-webos-service-tv-d16c31" }
-"sysinfo.boardType" = { present = true, source = "com-webos-service-tv-d16c31" }
+"sysinfo.boardType" = { present = true, source = "com-webos-service-tv-d16c31", value = "A5LR_DVB_EU", value_source = "tvservice-dvb.pak:/mnt/lg/tvservice/lgapp/tvservice's board name table entry 17 (0x11) for RELEASE.cfg's eMainBoardType BOARD_A5LR_DVB_EU" }
 "sysinfo.firmwareVersion" = { present = true, source = "com-webos-service-tv-d16c31" }
 "sysinfo.modelName" = { present = true, source = "com-webos-service-tv-d16c31" }
 "sysinfo.sdkVersion" = { present = true, source = "com-webos-service-tv-d16c31" }
