@@ -323,10 +323,10 @@ int handle(struct stream *s, const struct webos_media_header *h, const uint8_t *
         if (!s->open || h->size < sizeof d)
             break;
         memcpy(&d, payload, sizeof d);
-        int audio = d.format == WEBOS_MEDIA_S16LE;
+        int audio = d.format == WEBOS_MEDIA_S16LE || d.format == WEBOS_MEDIA_S16N;
         if (d.format != WEBOS_MEDIA_NV12 && d.format != WEBOS_MEDIA_YUY2 && !audio) {
-            elog(s->index, "media %d: decode to format %#x refused (NV12, YUY2, 16LE)", s->index,
-                 d.format);
+            elog(s->index, "media %d: decode to format %#x refused (NV12, YUY2, 16LE, S16N)",
+                 s->index, d.format);
             break;
         }
         s->ret = (int)d.format;

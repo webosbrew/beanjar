@@ -548,18 +548,22 @@ static void push_frame(struct stream *s, AVFrame *f, unsigned gen)
     av_frame_free(&out);
 }
 
-/* A DECODE session's samples (n stereo S16 frames from pts) to the guest, inline, as a PICTURE
- * of WEBOS_MEDIA_S16LE (include/webos-media.h); the input's LAST answer follows as for video. */
+/* A DECODE session's samples (n S16 frames from pts) to the guest, inline, as a PICTURE of
+ * WEBOS_MEDIA_S16LE (stereo) or WEBOS_MEDIA_S16N (the stream's channels and rate,
+ * include/webos-media.h); the input's LAST answer follows as for video. */
 static void return_samples(struct stream *s, const uint8_t *data, int n, int64_t pts,
                            uint32_t input)
 {
+    int native = s->swr_s16 == 2;
+    uint32_t channels = native ? (uint32_t)s->swr_out_channels : 2;
     struct webos_media_picture p = {.input = input,
                                     .pts = pts,
-                                    .format = WEBOS_MEDIA_S16LE,
+                                    .format = native ? WEBOS_MEDIA_S16N : WEBOS_MEDIA_S16LE,
                                     .width = (uint32_t)n,
-                                    .height = 2,
-                                    .stride = {4, 0}};
-    size_t bytes = (size_t)n * 4, len;
+                                    .height = channels,
+                                    .stride = {2 * channels, native ? (uint32_t)s->swr_rate : 0},
+                                    .offset = {0, native ? (uint32_t)s->swr_out_mask : 0}};
+    size_t bytes = (size_t)n * 2 * channels, len;
     int64_t t0 = mono_ns();
     unsigned char *m = hm_picture(++s->reply_seq, &p, bytes, &len);
     if (!m) {
@@ -584,17 +588,31 @@ static void push_audio(struct stream *s, AVFrame *f, unsigned gen)
         s->next_apts = pts + (int64_t)f->nb_samples * 1000000000 / f->sample_rate;
     if (pts == NONE)
         return;
-    /* a DECODE session: stereo S16 at WEBOS_MEDIA_S16LE_RATE back to the guest */
-    int s16 = s->dec_ret == (int)WEBOS_MEDIA_S16LE;
+    /* a DECODE session: S16 back to the guest, stereo at WEBOS_MEDIA_S16LE_RATE or the stream's
+     * own (S16N) */
+    int s16 = s->dec_ret == (int)WEBOS_MEDIA_S16LE  ? 1
+              : s->dec_ret == (int)WEBOS_MEDIA_S16N ? 2
+                                                    : 0;
     if (!s->swr || f->sample_rate != s->swr_rate || f->format != s->swr_format ||
         s16 != s->swr_s16 || av_channel_layout_compare(&f->ch_layout, &s->swr_layout)) {
-        AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+        AVChannelLayout out = AV_CHANNEL_LAYOUT_STEREO;
+        int out_rate = s16 == 2 ? f->sample_rate : s16 ? WEBOS_MEDIA_S16LE_RATE : OUT_RATE;
+        /* the stream's own channels, in the order of their mask bits (swr reorders a layout of
+         * another order); a stream that names none gets the default layout of its count */
+        if (s16 == 2 && (f->ch_layout.order != AV_CHANNEL_ORDER_NATIVE ||
+                         f->ch_layout.nb_channels > WEBOS_MEDIA_S16N_MAX ||
+                         av_channel_layout_copy(&out, &f->ch_layout) < 0))
+            av_channel_layout_default(&out, FFMIN(f->ch_layout.nb_channels, WEBOS_MEDIA_S16N_MAX));
         swr_free(&s->swr);
         s->swr_s16 = s16;
-        if (swr_alloc_set_opts2(&s->swr, &stereo, s16 ? AV_SAMPLE_FMT_S16 : AV_SAMPLE_FMT_FLT,
-                                s16 ? WEBOS_MEDIA_S16LE_RATE : OUT_RATE, &f->ch_layout, f->format,
-                                f->sample_rate, 0, NULL) < 0 ||
-            swr_init(s->swr) < 0) {
+        s->swr_out_channels = out.nb_channels;
+        s->swr_out_mask = out.order == AV_CHANNEL_ORDER_NATIVE ? out.u.mask : 0;
+        int bad =
+            swr_alloc_set_opts2(&s->swr, &out, s16 ? AV_SAMPLE_FMT_S16 : AV_SAMPLE_FMT_FLT,
+                                out_rate, &f->ch_layout, f->format, f->sample_rate, 0, NULL) < 0 ||
+            swr_init(s->swr) < 0;
+        av_channel_layout_uninit(&out);
+        if (bad || s->swr_out_channels < 1) {
             swr_free(&s->swr);
             s->errors++;
             return;
@@ -605,9 +623,11 @@ static void push_audio(struct stream *s, AVFrame *f, unsigned gen)
         s->swr_format = f->format;
     }
     int max = swr_get_out_samples(s->swr, f->nb_samples);
-    if (max <= 0 || max > (int)(HOST_MEDIA_MAX_BYTES / 8))
+    /* bytes per output frame: float stereo, or S16 of each channel */
+    size_t frame = s16 ? 2 * (size_t)(s16 == 2 ? s->swr_out_channels : 2) : 2 * sizeof(float);
+    if (max <= 0 || (size_t)max > HOST_MEDIA_MAX_BYTES / frame)
         return;
-    struct chunk *c = malloc(sizeof *c + (size_t)max * 2 * sizeof(float));
+    struct chunk *c = malloc(sizeof *c + (size_t)max * frame);
     if (!c) {
         s->errors++;
         return;

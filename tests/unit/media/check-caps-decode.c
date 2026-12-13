@@ -342,6 +342,103 @@ static void unmapped(const char *caps)
     ok(refused, "%s: refused without a decoder, no crash", caps);
 }
 
+/* ---- a DECODE session's samples in the stream's own channels (WEBOS_MEDIA_S16N) ---- */
+
+static struct native {
+    int pictures, channels, rate, bad;
+    uint32_t mask;
+    int16_t *pcm;
+    size_t frames, cap; /* frames held, and room for */
+} nat;
+
+static void native_reply(void *ctx, unsigned port, unsigned char *msg, size_t len)
+{
+    (void)ctx;
+    (void)port;
+    const struct webos_media_picture *p = (const void *)(msg + sizeof(struct webos_media_header));
+    if (len >= sizeof(struct webos_media_header) + sizeof *p && p->width) {
+        size_t n = (size_t)p->width * p->height;
+        if (p->format != WEBOS_MEDIA_S16N || p->stride[0] != 2 * p->height ||
+            (nat.pictures && (int)p->height != nat.channels) || n * 2 > len) {
+            nat.bad++;
+        } else {
+            nat.pictures++;
+            nat.channels = (int)p->height;
+            nat.rate = (int)p->stride[1];
+            nat.mask = p->offset[1];
+            if ((nat.frames + p->width) * p->height > nat.cap) {
+                nat.cap = 2 * (nat.frames + p->width) * p->height;
+                nat.pcm = realloc(nat.pcm, nat.cap * sizeof *nat.pcm);
+            }
+            memcpy(nat.pcm + nat.frames * p->height, msg + len - n * 2, n * 2);
+            nat.frames += p->width;
+        }
+    }
+    free(msg);
+}
+
+/* the level (dBFS) of freq in channel c, Goertzel over the frames after skip */
+static double tone_db(int c, double freq, size_t skip)
+{
+    double w = 2 * M_PI * freq / nat.rate, k = 2 * cos(w), s1 = 0, s2 = 0;
+    size_t n = nat.frames - skip;
+    for (size_t i = skip; i < nat.frames; i++) {
+        double s0 = nat.pcm[i * nat.channels + c] / 32768.0 + k * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    double power = s1 * s1 + s2 * s2 - k * s1 * s2;
+    return 20 * log10(2 * sqrt(power) / n + 1e-12);
+}
+
+/* A file of channels tones (freq[c] in channel c, at db dBFS) through a DECODE session that asks
+ * for S16N: the stream's channel count, rate and mask come back, and every channel holds its own
+ * tone at its level and none of the others'. */
+static void native_case(const char *name, const char *file, const char *layout, int channels,
+                        int rate, const double *freq, double db, const char *args,
+                        const char *caps_fmt, uint32_t mask)
+{
+    char path[512], src[600], caps[600];
+    size_t o = 0;
+    o += (size_t)snprintf(src + o, sizeof src - o, "-f lavfi -i \"aevalsrc=");
+    for (int c = 0; c < channels; c++)
+        o += (size_t)snprintf(src + o, sizeof src - o, "%s%.5f*sin(2*PI*%.0f*t)", c ? "|" : "",
+                              pow(10, db / 20), freq[c]);
+    snprintf(src + o, sizeof src - o, ":d=1:s=%d:c=%s\"", rate, layout);
+    make(path, sizeof path, file);
+    struct sample m;
+    if (sh("%s %s \"%s\"", src, args, path) || sample_load(&m, path)) {
+        ok(0, "%s: no sample made (%s)", name, args);
+        return;
+    }
+    snprintf(caps, sizeof caps, caps_fmt, m.rate, m.channels, m.block_align, m.hex);
+    memset(&nat, 0, sizeof nat);
+    S->dec_ret = (int)WEBOS_MEDIA_S16N;
+    decoder_set_reply(S->m, native_reply, NULL);
+    struct result r = run(caps, m.pk, m.n, 0);
+    S->dec_ret = 0;
+    decoder_set_reply(S->m, NULL, NULL);
+    ok(r.opened && r.errors == 0 && !nat.bad && nat.pictures > 0 && nat.channels == channels &&
+           nat.rate == rate && nat.mask == mask && nat.frames > (size_t)rate / 2,
+       "%s: S16N %d pictures, %d channels (mask %#x) at %d Hz, %zu frames, %d bad", name,
+       nat.pictures, nat.channels, nat.mask, nat.rate, nat.frames, nat.bad);
+    if (nat.channels == channels && nat.frames > (size_t)rate / 2) {
+        size_t skip = (size_t)rate / 10; /* the codec's delay and ramp */
+        for (int c = 0; c < channels; c++) {
+            double own = tone_db(c, freq[c], skip), other = -200;
+            for (int d = 0; d < channels; d++)
+                if (d != c && fabs(freq[d] - freq[c]) > 1)
+                    other = fmax(other, tone_db(c, freq[d], skip));
+            ok(fabs(own - db) <= 1.0 && other < db - 30,
+               "%s: channel %d has %.0f Hz at %.1f dBFS (want %.1f), others at most %.1f", name, c,
+               freq[c], own, db, other);
+        }
+    }
+    free(nat.pcm);
+    nat.pcm = NULL;
+    sample_free(&m);
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/check-caps-decode.XXXXXX";
@@ -535,6 +632,23 @@ int main(void)
     mapped("audio/x-adpcm, layout=(string)g726", AV_CODEC_ID_ADPCM_G726);
     ok(id_of("audio/x-pn-realaudio, raversion=(int)9") == AV_CODEC_ID_NONE,
        "realaudio: an unknown version has no decoder");
+
+    /* S16N, as rtk.ko's audio CPU stand-in asks: 5.1 Opus without an OpusHead (the stand-in
+     * has only channels and rate), and stereo AAC at 44.1 kHz, which keeps its rate */
+    {
+        static const double six[] = {300, 500, 700, 80, 1100, 1300};
+        static const double two[] = {440, 660};
+        native_case("opus 5.1 native", "n.ogg", "5.1", 6, 48000, six, -30.0,
+                    "-c:a libopus -b:a 256k",
+                    "audio/x-opus, rate=(int)%1$d, channels=(int)%2$d, "
+                    "channel-mapping-family=(int)1",
+                    AV_CH_LAYOUT_5POINT1_BACK);
+        native_case("aac stereo native", "o.adts", "stereo", 2, 44100, two, -30.0,
+                    "-c:a aac -b:a 128k -f adts",
+                    "audio/mpeg, mpegversion=(int)4, stream-format=(string)adts, rate=(int)%1$d, "
+                    "channels=(int)%2$d",
+                    AV_CH_LAYOUT_STEREO);
+    }
 
     /* no FFmpeg decoder: refused cleanly */
     unmapped("audio/x-ac4");

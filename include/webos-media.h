@@ -54,6 +54,14 @@
  * WEBOS_MEDIA_S16LE_RATE, `width` the frames that follow (4 bytes each), `height` 2, `stride[0]`
  * 4, its pts the first frame's. Audio answers always come inline (no pool).
  *
+ * A decoder that stands in for one whose output keeps the stream's channels and rate (rtk.ko's
+ * audio CPU stand-in, W20H's librpccore rings) asks with WEBOS_MEDIA_S16N instead: each PICTURE
+ * then carries interleaved signed 16-bit samples in the stream's own channels, order and rate:
+ * `width` the frames, `height` the channels (1..8), `stride[0]` the bytes per frame, `stride[1]`
+ * the sample rate, `offset[1]` the channel mask (FFmpeg's AV_CH_* bits, which are WAVE's: FL 0x1,
+ * FR 0x2, FC 0x4, LFE 0x8, BL 0x10, BR 0x20, SL 0x200, SR 0x400; channels in the order of their
+ * bits, 0 when the stream names none).
+ *
  * The pool. A picture's bytes would cost the port one interrupt round trip per 4 KiB,
  * so a VM run as a systemd unit has a shared memory pool for them: QEMU's stock ivshmem-doorbell
  * (PCI 1af4:1110, one MSI-X vector) whose memory is a WEBOS_MEDIA_POOL_SIZE file in the unit's
@@ -162,9 +170,11 @@ struct webos_media_state {
 #define WEBOS_MEDIA_YUY2       0x32595559u /* fourcc "YUY2" */
 #define WEBOS_MEDIA_S16LE      0x454c3631u /* "16LE": an audio session's samples (above) */
 #define WEBOS_MEDIA_S16LE_RATE 48000
-enum { WEBOS_MEDIA_DECODE_SHARED = 1 }; /* webos_media_decode.flags */
+#define WEBOS_MEDIA_S16N       0x4e363153u /* "S16N": the stream's own channels and rate (above) */
+#define WEBOS_MEDIA_S16N_MAX   8           /* channels */
+enum { WEBOS_MEDIA_DECODE_SHARED = 1 };    /* webos_media_decode.flags */
 struct webos_media_decode {
-    uint32_t format; /* WEBOS_MEDIA_NV12 or WEBOS_MEDIA_YUY2; audio: WEBOS_MEDIA_S16LE */
+    uint32_t format; /* WEBOS_MEDIA_NV12 or WEBOS_MEDIA_YUY2; audio: WEBOS_MEDIA_S16LE or S16N */
     uint32_t flags;  /* WEBOS_MEDIA_DECODE_SHARED: the guest takes shared pictures */
 };
 enum { /* webos_media_picture.flags */

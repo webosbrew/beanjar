@@ -149,7 +149,12 @@ struct stream {
     struct SwrContext *swr;
     AVChannelLayout swr_layout;
     int swr_rate, swr_format;
-    int swr_s16; /* the converter's output: S16 for a DECODE session's samples, else float */
+    /* the converter's output: 0 float stereo for the viewer; a DECODE session's samples, 1 S16
+     * stereo at WEBOS_MEDIA_S16LE_RATE (S16LE), 2 S16 in the stream's own channels and rate
+     * (S16N: swr_out_channels of mask swr_out_mask) */
+    int swr_s16;
+    int swr_out_channels;
+    uint64_t swr_out_mask;
     int64_t next_apts;
     int64_t decode_only[DECODE_ONLY_RING];
     unsigned decode_only_n, decode_only_w;
