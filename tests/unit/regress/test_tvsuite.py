@@ -271,8 +271,8 @@ class LunaTest(unittest.TestCase):
         self.assertEqual(r["nyx.DeviceInfo.board_type"][0], "FAIL")
 
     def test_nyx_board_type_suffix_by_country_group_of_dreadlocks(self):
-        """The dreadlocks nyx module: group 1 _ATSC, 18 _ARIB, any other (the US, 2) _DVB; later
-        releases follow the broadcast."""
+        """The dreadlocks and dreadlocks2 nyx modules: group 1 _ATSC, 18 _ARIB, any other (the US,
+        2) _DVB; later releases follow the broadcast."""
         group = 'tvsp.getCurrentCountryGroup={"returnValue":true,"groupCode":%d,"shortName":"US"}'
         key = "nyx.DeviceInfo.board_type"
 
@@ -291,7 +291,9 @@ class LunaTest(unittest.TestCase):
         # other releases: the target's broadcast, the US an ATSC area
         self.assertEqual(run("kisscurl-kolovesi", 2, "K7LP_ATSC"), "PASS")
         self.assertEqual(run("kisscurl-kolovesi", 2, "K7LP_DVB"), "FAIL")
-        self.assertEqual(run("dreadlocks2-dudhwa", 2, "K3LP_ATSC"), "PASS")
+        # dreadlocks2 maps like dreadlocks (m16plite-dreadlocks2, a US board, answers M16P_DVB)
+        self.assertEqual(run("dreadlocks2-dudhwa", 2, "M16P_DVB"), "PASS")
+        self.assertEqual(run("dreadlocks2-dudhwa", 2, "M16P_ATSC"), "FAIL")
         self.assertLessEqual(tvsuite.NYX_GROUP_SUFFIX_RELEASES, set(targets.WEBOS_ORDER))
 
     def test_settings_and_region(self):

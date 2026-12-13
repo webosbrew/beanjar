@@ -535,9 +535,11 @@ def region_broadcast(value, kind):
 # module's board_type turns into a broadcast suffix, by release family. The dreadlocks-generation
 # module (nyxDeviceInfoMain.module of W16P and W16K, read in the firmware) names only group 1 (KR)
 # _ATSC and 18 (JP) _ARIB, every other group, the US (2) included, _DVB; the later modules map the
-# US to _ATSC as well, so a release not listed here follows the target's broadcast. Only
-# dreadlocks is verified; the codenames are checked against targets.WEBOS_ORDER by the unit tests.
-NYX_GROUP_SUFFIX_RELEASES = {"dreadlocks"}
+# US to _ATSC as well, so a release not listed here follows the target's broadcast. dreadlocks is
+# verified in the module; dreadlocks2 by its stock module's answer on a US board (m16plite-dreadlocks2,
+# groupCode 2: M16P_DVB, regress run wave-1214b). The codenames are checked against
+# targets.WEBOS_ORDER by the unit tests.
+NYX_GROUP_SUFFIX_RELEASES = {"dreadlocks", "dreadlocks2"}
 NYX_GROUP_SUFFIX = {1: "ATSC", 18: "ARIB"}
 
 
