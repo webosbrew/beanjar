@@ -22,12 +22,25 @@
  * stereo (or what it had announced) and produces zeroed PCM paced by the monotonic clock, and the
  * input is still read and dropped, so the stock code never waits.
  *
+ * The audio CPU's AO renders: from a decoder's Run (mailbox op 6) it reads reader 0 of the
+ * decoder's PCM rings (librpccore gives its half-tunnel decoders a second reader), and from a
+ * flash pin's Run (RPC 201, rpc_flash) the interleaved ring rasink writes. Each 5 ms of output is
+ * mixed to stereo by the firmware's rules (adsp-core.c), at 48 kHz, and sent as an audio/x-raw
+ * session of its own, each chunk stamped with the guest monotonic time it is to be heard at,
+ * WEBOS_MEDIA_LEAD_NS ahead, as the tuner pump does. Rendering runs at real time whether or not
+ * the host takes the stream (no pump, no free port: the chunks are dropped), so the stock code's
+ * rings move as on a set. As it crosses a decoder's frames it writes that decoder's refclock
+ * (the PA "fw@ gstinit" gave its AO pin): RCD = PTS - STC at the time the sample is heard. The
+ * other fw@ commands' rules (gststate, gstsync, gstfocus, gstupdate) are the audio CPU's
+ * (docs/research/realtek-dsp-standin.md, section 3). ao_level answers the AO's queued time.
+ *
  * Off unless adsp_output is set, at run time (the stockaudio layer sets it): without it, the
  * rings stay as the mailbox made them and nothing here runs.
  *
  * The rings' layout and the records are adsp-core.h's (and its logic adsp-core.c's, which
  * tests/unit/kernel/test_rtk_adsp.py runs on the host). */
 
+#include <linux/compat.h>
 #include <linux/jiffies.h>
 #include <linux/ktime.h>
 #include <linux/list.h>
@@ -37,8 +50,10 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/slab.h>
+#include <linux/uaccess.h>
 #include <linux/workqueue.h>
 
+#include "lgemu-drv.h"
 #include "rtk-internal.h"
 #include "../../../../include/rtk-adsp-link.h"
 #include "../../../../include/webos-media.h"
@@ -46,6 +61,20 @@
 static bool adsp_output;
 module_param(adsp_output, bool, 0644);
 MODULE_PARM_DESC(adsp_output, "stand in for the audio CPU's decoder (default off)");
+/* rasink's flash pins: AUDIO_RPC_ToAgent's InitRingBufferHeader {instance, pin, 8 ring header PAs,
+ * reader, rings; 0 rings: released}, Run, Pause and Stop {instance | pin}, Flush {instance, pin},
+ * PrivateInfo {instance, type, ...}, type 2 the pin's format {.., channels, format, rate, 0, pin}
+ * (W20H's libracodec rasink_configure), type 7 its release {.., pin} [I] */
+static char *rpc_flash;
+module_param(rpc_flash, charp, 0444);
+MODULE_PARM_DESC(rpc_flash, "the flash pins' RPCs, program:init:run:pause:stop:flush:privateinfo "
+                            "(W20H 201:3:4:5:6:8:253); unset: flash pins not read");
+/* the AO's queued time, 90 kHz ticks: KADP_AUDIO_GetAOOutBufLevel's ioctl on the node (rasink's
+ * delay) and the register it stands for */
+static char *ao_level;
+module_param(ao_level, charp, 0444);
+MODULE_PARM_DESC(ao_level, "the AO's queued time, node:ioctl:register (W20H "
+                           "rtkaudio:0x8004610e:0xb800607c); unset: not answered");
 
 #define ADSP_RATE     48000
 #define ADSP_CHANNELS 2
@@ -57,6 +86,15 @@ MODULE_PARM_DESC(adsp_output, "stand in for the audio CPU's decoder (default off
 /* room each PCM ring needs before a unit goes: its PCM (Opus 120 ms, 5760 frames, at most) */
 #define ADSP_ROOM      (6144 * 4)
 #define ADSP_ANSWER_NS (2 * NSEC_PER_SEC) /* an answer later than this is taken as lost */
+/* the AO */
+#define AO_RATE       48000
+#define AO_CHUNK      240  /* frames per chunk sent: 5 ms */
+#define AO_STAGE      1024 /* input frames a pin holds per channel (96 kHz for a chunk: 482) */
+#define AO_IDLE_NS    (2 * NSEC_PER_SEC) /* the session closes after this long with no pin */
+#define AO_MAX_CHUNKS 64                 /* chunks per tick at most: later, the output restarts */
+#define AO_FLASH_PIN  15                 /* the first flash pin; its mixer is pin - 15 */
+#define AO_FLASH_PINS 8
+#define AO_REFS       8
 
 static int adsp_rw(void *ctx, u64 pa, void *buf, u32 len, bool write)
 {
@@ -93,6 +131,16 @@ struct adsp_dec {
     u64 await_ns;
     bool eos_wait;
     u64 pictures, pcm_frames, pcm_dropped, lost;
+    /* the AO's reading (reader 0, from op 6) */
+    u8 map[ADSP_PCM_RINGS]; /* as announced */
+    u64 written, consumed;  /* frames per ring written, and read by the AO */
+    struct adsp_ptsq ptsq;  /* the frame records' PTS by frame */
+    bool render, rendering; /* op 6 came; the AO has begun reading */
+    struct adsp_rs rs;
+    u32 rs_rate;
+    s32 *stage; /* ADSP_PCM_RINGS * AO_STAGE, made with the bitstream ring */
+    u32 have;
+    u64 underruns;
 };
 
 static LIST_HEAD(adsp_decs);
@@ -108,23 +156,47 @@ static void adsp_announce(struct adsp_dec *d, u32 rate, u32 channels, const u8 *
     d->announced = true;
     d->rate = rate;
     d->channels = channels;
+    memcpy(d->map, map, ADSP_PCM_RINGS);
     d->start_ns = ktime_get_ns();
     d->frames = 0;
     rtk_adec_note("adsp", "format %u Hz %u channels (%*ph) on ring %#x", rate, channels,
                   ADSP_PCM_RINGS, map, d->msg.hdr);
 }
 
+/* the AO reads this decoder's reader 0 */
+static bool adsp_rendered(const struct adsp_dec *d)
+{
+    return d->render && d->stage && d->announced && d->pcm[0].readers > 1;
+}
+
 /* the PCM rings loaded; a ring with two readers (librpccore gives it two for its half-tunnel
- * decoders, obj[0x1f4]) has reader 0 for the audio CPU's own renderer, which keeps up with
- * librpccore's reader 1 here */
+ * decoders, obj[0x1f4]) has reader 0 for the audio CPU's own renderer: the AO's once the decoder
+ * runs (op 6), until then keeping up with librpccore's reader 1 */
 static bool adsp_rings(struct adsp_dec *d)
 {
     if (adsp_ring_load(&adsp_mem, &d->msg))
         return false;
     for (int c = 0; c < d->pcm_count; c++)
-        if (adsp_ring_load(&adsp_mem, &d->pcm[c]) || adsp_ring_follow(&adsp_mem, &d->pcm[c], 0, 1))
+        if (adsp_ring_load(&adsp_mem, &d->pcm[c]))
             return false;
+    if (!adsp_rendered(d)) {
+        for (int c = 0; c < d->pcm_count; c++)
+            if (adsp_ring_follow(&adsp_mem, &d->pcm[c], 0, 1))
+                return false;
+    } else if (!d->rendering) { /* the frames reader 0 has yet to read are the last written */
+        u64 left = adsp_ring_avail(&d->pcm[0], 0) / 4;
+
+        d->rendering = true;
+        d->consumed = d->written > left ? d->written - left : 0;
+    }
     return true;
+}
+
+/* n frames written at PTS pts (90 kHz) */
+static void adsp_written(struct adsp_dec *d, u32 n, u64 pts)
+{
+    adsp_ptsq_push(&d->ptsq, d->written, pts);
+    d->written += n;
 }
 
 /* one frame of silence: the PCM, then its record; false when a ring has no room */
@@ -137,6 +209,7 @@ static bool adsp_silent_frame(struct adsp_dec *d)
         return false;
     if (!d->frames)
         rtk_adec_note("adsp", "first frame of silence, %u samples", ADSP_FRAME);
+    adsp_written(d, ADSP_FRAME, pts);
     d->frames++;
     return true;
 }
@@ -144,7 +217,8 @@ static bool adsp_silent_frame(struct adsp_dec *d)
 /* a WSM2 message of the session to the pump */
 static int adsp_send(struct adsp_dec *d, u16 type, const void *a, u32 alen, const void *b, u32 blen)
 {
-    u32 len = adsp_wsm(d->wsm, ADSP_MSG_MAX, type, d->seq + 1, ktime_get_ns(), a, alen, b, blen);
+    u32 len = adsp_wsm(d->wsm, ADSP_MSG_MAX, type, d->seq + 1, ktime_get_ns(), WEBOS_MEDIA_NONE, a,
+                       alen, b, blen);
     int ret;
 
     if (!len)
@@ -327,6 +401,379 @@ static void adsp_feed(struct adsp_dec *d)
         adsp_drop_input(d);
 }
 
+/* ---- the AO ---- */
+
+/* a flash pin: rasink's interleaved S16LE ring */
+struct ao_flash {
+    u32 inst, channels, rate, reader;
+    struct adsp_ring ring;
+    bool running, directmedia, told;
+    struct adsp_rs rs;
+    u32 rs_rate;
+    s32 *stage; /* ADSP_PCM_RINGS * AO_STAGE, made with the ring */
+    u32 have;
+    u64 frames, underruns;
+};
+
+/* a refclock the fw@ commands name: an AO pin's (gstinit), or a sink's (gststate, gstsync) */
+struct ao_ref {
+    u32 pa;
+    int pin; /* -1: none */
+    bool armed, paused;
+};
+
+static struct {
+    /* the host's session */
+    u32 channel, seq;
+    enum { AO_OFF, AO_OPEN, AO_REFUSED } state;
+    u8 wsm[sizeof(struct webos_media_header) + sizeof(struct webos_media_buffer) + AO_CHUNK * 4];
+    /* the output's time: frame f is heard at base_ns + (f - base_frames) / AO_RATE */
+    u64 frames, base_frames, base_ns, idle_ns;
+    bool active;
+    u64 chunks, sent, dropped;
+    /* the pins */
+    struct ao_flash flash[AO_FLASH_PINS];
+    struct ao_ref refs[AO_REFS];
+    s32 sync_delay_ms;                /* gstsyncoffset */
+    int focus;                        /* gstfocus, gstupdate: -1 none */
+    bool hybrid[ADSP_AO_PINS + 2];    /* gstupdate's flag, cleared by gstfocus */
+    int hybrid_mix[ADSP_AO_PINS + 2]; /* gstupdate's flash mixer of each pp */
+    u32 flash_rpc[7];                 /* rpc_flash, parsed */
+    bool flash_parsed, flash_ok;
+    u32 *level_reg, level_rule[2];
+    char level_node[16];
+    bool level_parsed, level_ok;
+    u32 level; /* 90 kHz ticks */
+} ao = {.focus = -1};
+
+/* the render's work buffers (adsp_lock) */
+static s32 ao_l[AO_CHUNK], ao_r[AO_CHUNK], ao_out[ADSP_PCM_RINGS * AO_CHUNK],
+    ao_bus[ADSP_PCM_RINGS * AO_CHUNK];
+static u8 ao_raw[AO_STAGE * ADSP_PCM_RINGS * 2];
+
+static u64 ao_at(u64 frame)
+{
+    return ao.base_ns + div_u64((frame - ao.base_frames) * NSEC_PER_SEC, AO_RATE);
+}
+
+static s64 stc90(u64 ns)
+{
+    return (s64)mul_u64_u32_div(ns, 9, 100000);
+}
+
+static struct ao_ref *ao_ref_by_pa(u32 pa, bool make)
+{
+    struct ao_ref *free = NULL;
+
+    if (!pa)
+        return NULL;
+    for (int i = 0; i < AO_REFS; i++) {
+        if (ao.refs[i].pa == pa)
+            return &ao.refs[i];
+        if (!ao.refs[i].pa && !free)
+            free = &ao.refs[i];
+    }
+    if (!make)
+        return NULL;
+    if (!free)
+        free = &ao.refs[0]; /* the oldest kind of guess: reuse */
+    *free = (struct ao_ref){.pa = pa, .pin = -1, .armed = true};
+    return free;
+}
+
+static struct ao_ref *ao_ref_by_pin(int pin)
+{
+    for (int i = 0; i < AO_REFS; i++)
+        if (ao.refs[i].pa && ao.refs[i].pin == pin)
+            return &ao.refs[i];
+    return NULL;
+}
+
+/* a decoder the AO reads, and not paused */
+static bool ao_main_active(struct adsp_dec *d, struct ao_ref **ref)
+{
+    int pin;
+
+    *ref = NULL;
+    if (!adsp_rendered(d))
+        return false;
+    pin = rtk_adec_pin(d->file);
+    if (pin >= 0)
+        *ref = ao_ref_by_pin(pin);
+    return !*ref || !(*ref)->paused;
+}
+
+/* up to need frames of the decoder's rings in its stage */
+static void ao_main_fill(struct adsp_dec *d, u32 need)
+{
+    u32 avail = U32_MAX, k;
+
+    need = min_t(u32, need, AO_STAGE);
+    if (d->have >= need)
+        return;
+    for (u32 c = 0; c < d->channels; c++)
+        avail = min(avail, adsp_ring_avail(&d->pcm[c], 0) / 4);
+    k = min(need - d->have, avail);
+    if (!k)
+        return;
+    for (u32 c = 0; c < d->channels; c++) {
+        s32 *to = d->stage + c * AO_STAGE + d->have;
+
+        if (adsp_ring_get(&adsp_mem, &d->pcm[c], 0, ao_raw, k * 4))
+            return;
+        for (u32 i = 0; i < k; i++)
+            to[i] = (s32)adsp_be32(ao_raw + 4 * i) >> 9;
+    }
+    d->have += k;
+}
+
+static void ao_flash_fill(struct ao_flash *f, u32 need)
+{
+    u32 frame = f->channels * 2, k;
+
+    need = min_t(u32, need, AO_STAGE);
+    if (f->have >= need || adsp_ring_load(&adsp_mem, &f->ring) || f->reader >= f->ring.readers)
+        return;
+    k = min(need - f->have, adsp_ring_avail(&f->ring, f->reader) / frame);
+    if (!k || adsp_ring_get(&adsp_mem, &f->ring, f->reader, ao_raw, k * frame))
+        return;
+    for (u32 i = 0; i < k; i++)
+        for (u32 c = 0; c < f->channels && c < ADSP_PCM_RINGS; c++) {
+            const u8 *s = ao_raw + i * frame + 2 * c;
+
+            f->stage[c * AO_STAGE + f->have + i] = (s16)(s[0] | s[1] << 8);
+        }
+    f->have += k;
+}
+
+/* the stage resampled to AO_CHUNK frames of ao_out; the input frames used (the stage moves on) */
+static u32 ao_resample(struct adsp_rs *rs, u32 *rs_rate, u32 rate, s32 *stage, u32 *have,
+                       u32 channels, u32 *made)
+{
+    u32 used;
+
+    if (*rs_rate != rate) {
+        adsp_rs_init(rs, rate, AO_RATE);
+        *rs_rate = rate;
+    }
+    *made = adsp_rs_run(rs, channels, stage, AO_STAGE, *have, ao_out, AO_CHUNK, AO_CHUNK, &used);
+    if (used && used < *have)
+        for (u32 c = 0; c < channels; c++)
+            memmove(stage + c * AO_STAGE, stage + c * AO_STAGE + used, (*have - used) * 4);
+    *have -= used;
+    if (*made < AO_CHUNK)
+        for (u32 c = 0; c < channels; c++)
+            memset(ao_out + c * AO_CHUNK + *made, 0, (AO_CHUNK - *made) * 4);
+    return used;
+}
+
+/* the flash mixer the hybrid mute zeroes (W20H 0x9a5b61d0): the focused pp's, when it is set by
+ * gstupdate and a main pin plays Opus; -1 none */
+static int ao_hybrid_muted(void)
+{
+    struct adsp_dec *d;
+    struct ao_ref *ref;
+
+    if (ao.focus < 0 || ao.focus >= (int)ARRAY_SIZE(ao.hybrid) || !ao.hybrid[ao.focus])
+        return -1;
+    list_for_each_entry(d, &adsp_decs, link)
+    {
+        if (ao_main_active(d, &ref) && d->in.format[3] == ADSP_CLASS_OPUS)
+            return ao.hybrid_mix[ao.focus];
+    }
+    return -1;
+}
+
+static int ao_send(u16 type, const void *a, u32 alen, const void *b, u32 blen)
+{
+    s64 now = ktime_get_ns();
+    u32 len = adsp_wsm(ao.wsm, sizeof(ao.wsm), type, ao.seq + 1, now, now, a, alen, b, blen);
+    int ret;
+
+    if (!len)
+        return -EMSGSIZE;
+    ret = rtk_adsp_send(ao.channel, ao.wsm, len);
+    if (!ret)
+        ao.seq++;
+    return ret;
+}
+
+static void ao_open(void)
+{
+    struct webos_media_open o = {.kind = WEBOS_MEDIA_AUDIO};
+    struct webos_media_state st = {.playing = 1, .base_time = 0, .pause_rt = WEBOS_MEDIA_NONE};
+    static const char caps[] = "audio/x-raw, format=(string)S16LE, layout=(string)interleaved, "
+                               "rate=(int)48000, channels=(int)2";
+    static const u64 one = 0x3ff0000000000000ull; /* 1.0 */
+
+    if (!rtk_adsp_link_up())
+        return;
+    memcpy(&st.rate, &one, sizeof(one));
+    ao.channel = ++adsp_channels ? adsp_channels : ++adsp_channels;
+    ao.seq = 0;
+    o.channel = ao.channel;
+    strscpy(o.element, "rtk-ao", sizeof(o.element));
+    if (ao_send(WEBOS_MEDIA_OPEN, &o, sizeof(o), NULL, 0) ||
+        ao_send(WEBOS_MEDIA_CAPS, caps, sizeof(caps), NULL, 0) ||
+        ao_send(WEBOS_MEDIA_STATE, &st, sizeof(st), NULL, 0)) {
+        rtk_adec_note("ao", "channel %u: the pump's queue is full: not heard", ao.channel);
+        ao.state = AO_REFUSED;
+        return;
+    }
+    ao.state = AO_OPEN;
+    rtk_adec_note("ao", "channel %u: %s", ao.channel, caps);
+}
+
+static void ao_close(void)
+{
+    if (ao.state == AO_OPEN)
+        ao_send(WEBOS_MEDIA_CLOSE, NULL, 0, NULL, 0);
+    if (ao.state != AO_OFF)
+        rtk_adec_note("ao", "channel %u closed: %llu chunks, %llu sent, %llu dropped", ao.channel,
+                      ao.chunks, ao.sent, ao.dropped);
+    ao.state = AO_OFF;
+}
+
+/* one chunk: every pin read, mixed, sent to be heard at at_ns */
+static void ao_chunk(u64 at_ns)
+{
+    struct adsp_dec *d;
+    struct ao_ref *ref;
+    u32 flash_max = 0, made;
+    int muted = ao_hybrid_muted();
+    u64 end_ns = at_ns + div_u64((u64)AO_CHUNK * NSEC_PER_SEC, AO_RATE);
+    s16 *pcm;
+
+    memset(ao_l, 0, sizeof(ao_l));
+    memset(ao_r, 0, sizeof(ao_r));
+    memset(ao_bus, 0, sizeof(ao_bus));
+    list_for_each_entry(d, &adsp_decs, link)
+    {
+        struct adsp_downmix k;
+        u64 pts;
+
+        if (!ao_main_active(d, &ref) || !adsp_rings(d))
+            continue;
+        ao_main_fill(d, adsp_rs_need(&d->rs, AO_CHUNK) + 1);
+        d->consumed +=
+            ao_resample(&d->rs, &d->rs_rate, d->rate, d->stage, &d->have, d->channels, &made);
+        if (made < AO_CHUNK && d->underruns++ == 0)
+            rtk_adec_note("ao", "channel %u: decoder behind: %u of %u frames", d->channel, made,
+                          AO_CHUNK);
+        adsp_main_coeffs(d->in.format[3], &k);
+        adsp_mix_main(&k, ao_out, AO_CHUNK, d->channels, d->map, AO_CHUNK, ao_l, ao_r);
+        if (ref && adsp_ptsq_pts(&d->ptsq, d->consumed, d->rate, &pts))
+            adsp_ref_render(&adsp_mem, ref->pa, pts, stc90(end_ns));
+    }
+    for (int i = 0; i < AO_FLASH_PINS; i++) {
+        struct ao_flash *f = &ao.flash[i];
+        u32 ch = min_t(u32, f->channels, ADSP_PCM_RINGS);
+
+        if (!f->running || !f->ring.hdr || !f->stage || !ch)
+            continue;
+        ao_flash_fill(f, adsp_rs_need(&f->rs, AO_CHUNK) + 1);
+        f->frames += ao_resample(&f->rs, &f->rs_rate, f->rate, f->stage, &f->have, ch, &made);
+        if (made < AO_CHUNK)
+            f->underruns++;
+        if (f->directmedia && ch == 6 && !f->told) {
+            f->told = true;
+            rtk_adec_note("ao",
+                          "flash pin %d: 6-channel directmedia, mixed to stereo (the "
+                          "8-channel tap is not made)",
+                          AO_FLASH_PIN + i);
+        }
+        if (i == muted)
+            continue;
+        for (u32 c = 0; c < ch; c++)
+            for (u32 n = 0; n < AO_CHUNK; n++)
+                ao_bus[c * AO_CHUNK + n] += ao_out[c * AO_CHUNK + n];
+        flash_max = max(flash_max, ch);
+    }
+    if (flash_max)
+        adsp_mix_flash(ao_bus, AO_CHUNK, flash_max, AO_CHUNK, ao_l, ao_r);
+    ao.chunks++;
+    if (ao.state == AO_OFF)
+        ao_open();
+    if (ao.state != AO_OPEN)
+        return;
+    /* the samples, interleaved, after the header and the buffer's fields in ao.wsm */
+    pcm = (s16 *)ao_out;
+    for (u32 n = 0; n < AO_CHUNK; n++) {
+        pcm[2 * n] = adsp_sat16(ao_l[n]);
+        pcm[2 * n + 1] = adsp_sat16(ao_r[n]);
+    }
+    {
+        struct webos_media_buffer b = {
+            .pts = at_ns,
+            .dts = at_ns,
+            .duration = end_ns - at_ns,
+            .stream_time = WEBOS_MEDIA_NONE,
+        };
+
+        if (rtk_adsp_link_room() < sizeof(ao.wsm) + 2 * sizeof(struct rtk_adsp_frame) ||
+            ao_send(WEBOS_MEDIA_BUFFER, &b, sizeof(b), pcm, AO_CHUNK * 4))
+            ao.dropped++;
+        else
+            ao.sent++;
+    }
+}
+
+/* any pin playing */
+static bool ao_any(void)
+{
+    struct adsp_dec *d;
+    struct ao_ref *ref;
+
+    list_for_each_entry(d, &adsp_decs, link) if (ao_main_active(d, &ref)) return true;
+    for (int i = 0; i < AO_FLASH_PINS; i++)
+        if (ao.flash[i].running && ao.flash[i].ring.hdr && ao.flash[i].stage)
+            return true;
+    return false;
+}
+
+static bool ao_level_parse(void);
+
+/* adsp_lock held */
+static void ao_set_level(u32 ticks)
+{
+    ao_level_parse();
+    WRITE_ONCE(ao.level, ticks);
+    if (ao.level_reg)
+        WRITE_ONCE(*ao.level_reg, ticks);
+}
+
+/* the output at real time: chunks up to WEBOS_MEDIA_LEAD_NS ahead while a pin plays */
+static bool ao_tick(void)
+{
+    u64 now = ktime_get_ns();
+    int n = 0;
+
+    if (!ao_any()) {
+        if (ao.active) {
+            ao.active = false;
+            ao.idle_ns = now;
+        }
+        if (ao.state != AO_OFF && now - ao.idle_ns > AO_IDLE_NS)
+            ao_close();
+        ao_set_level(0);
+        return ao.state != AO_OFF;
+    }
+    if (!ao.active || ao_at(ao.frames) < now + WEBOS_MEDIA_LEAD_NS / 2) {
+        if (ao.active)
+            rtk_adec_note("ao", "late by %lld us: restarted",
+                          (s64)(now + WEBOS_MEDIA_LEAD_NS - ao_at(ao.frames)) / 1000);
+        ao.active = true;
+        ao.base_ns = now + WEBOS_MEDIA_LEAD_NS;
+        ao.base_frames = ao.frames;
+    }
+    while (ao_at(ao.frames) < now + WEBOS_MEDIA_LEAD_NS && n++ < AO_MAX_CHUNKS) {
+        ao_chunk(ao_at(ao.frames));
+        ao.frames += AO_CHUNK;
+    }
+    ao_set_level((u32)stc90(ao_at(ao.frames) - now));
+    return true;
+}
+
 static void adsp_tick(struct work_struct *work)
 {
     struct adsp_dec *d;
@@ -354,7 +801,8 @@ static void adsp_tick(struct work_struct *work)
                 ;
         }
     }
-    any = !list_empty(&adsp_decs);
+    any = READ_ONCE(adsp_output) && ao_tick();
+    any = any || !list_empty(&adsp_decs);
     mutex_unlock(&adsp_lock);
     if (any)
         schedule_delayed_work(&adsp_work, msecs_to_jiffies(ADSP_TICK_MS));
@@ -376,6 +824,7 @@ static void adsp_picture(struct adsp_dec *d, const struct webos_media_picture *p
                          u32 bytes)
 {
     u32 n = p->width, ch = p->height;
+    u64 pts = p->pts == WEBOS_MEDIA_NONE || p->pts < 0 ? 0 : div_u64((u64)p->pts * 9, 100000);
 
     if (p->input != d->awaiting)
         return; /* an answer to an input before a flush */
@@ -393,12 +842,11 @@ static void adsp_picture(struct adsp_dec *d, const struct webos_media_picture *p
                 rtk_adec_note("adsp", "channel %u: %u Hz %u channels after %u Hz %u: dropped",
                               d->channel, p->stride[1], ch, d->rate, d->channels);
         } else if (!adsp_rings(d) ||
-                   adsp_pcm_frame(&adsp_mem, d->pcm, ch, &d->msg, (const s16 *)samples, n,
-                                  p->pts == WEBOS_MEDIA_NONE ? 0
-                                                             : div_u64((u64)p->pts * 9, 100000))) {
+                   adsp_pcm_frame(&adsp_mem, d->pcm, ch, &d->msg, (const s16 *)samples, n, pts)) {
             if (!d->pcm_dropped++)
                 rtk_adec_note("adsp", "channel %u: no room for %u frames: dropped", d->channel, n);
         } else {
+            adsp_written(d, n, pts);
             if (!d->pcm_frames)
                 rtk_adec_note("adsp", "channel %u: first PCM, %u frames", d->channel, n);
             d->pcm_frames += n;
@@ -440,6 +888,11 @@ void rtk_adsp_refused(u32 channel)
     d = dec_by_channel(channel);
     if (d)
         adsp_silence(d, "no webos.media port was free");
+    if (channel == ao.channel && ao.state == AO_OPEN) {
+        /* rendered still, not heard, until the output next stops */
+        rtk_adec_note("ao", "channel %u: no webos.media port was free: not heard", channel);
+        ao.state = AO_REFUSED;
+    }
     mutex_unlock(&adsp_lock);
 }
 
@@ -450,6 +903,10 @@ void rtk_adsp_link_down(void)
     mutex_lock(&adsp_lock);
     list_for_each_entry(d, &adsp_decs, link) if (d->mode == ADSP_HOST)
         adsp_silence(d, "the pump went away");
+    if (ao.state == AO_OPEN) {
+        rtk_adec_note("ao", "channel %u: the pump went away: not heard", ao.channel);
+        ao.state = AO_REFUSED;
+    }
     mutex_unlock(&adsp_lock);
 }
 
@@ -475,6 +932,9 @@ void rtk_adsp_ring(struct file *f, u32 op, u32 hdr_pa)
     struct adsp_dec *d;
     u8 *buf = op == ADSP_OP_BS ? kvmalloc(ADSP_AU_MAX, GFP_KERNEL) : NULL;
     u8 *wsm = op == ADSP_OP_BS ? kvmalloc(ADSP_MSG_MAX, GFP_KERNEL) : NULL;
+    s32 *stage = op == ADSP_OP_BS
+                     ? kvmalloc_array(ADSP_PCM_RINGS * AO_STAGE, sizeof(s32), GFP_KERNEL)
+                     : NULL;
 
     mutex_lock(&adsp_lock);
     d = dec_get(f);
@@ -489,11 +949,13 @@ void rtk_adsp_ring(struct file *f, u32 op, u32 hdr_pa)
             d->in.bs.hdr = hdr_pa;
             swap(d->au_buf, buf);
             swap(d->wsm, wsm);
+            swap(d->stage, stage);
         }
     }
     mutex_unlock(&adsp_lock);
     kvfree(buf);
     kvfree(wsm);
+    kvfree(stage);
     schedule_delayed_work(&adsp_work, msecs_to_jiffies(ADSP_TICK_MS));
 }
 
@@ -521,16 +983,260 @@ void rtk_adsp_release(struct file *f)
                           d->channel, d->units, d->unit_bytes, d->in.skipped, d->pictures,
                           d->pcm_frames, d->pcm_dropped, d->lost, d->frames, d->cmd_seen, p->wp,
                           p->rp[0], p->readers > 1 ? p->rp[1] : 0, m->wp, m->rp[0]);
+            if (d->render)
+                rtk_adec_note("ao",
+                              "channel %u: %llu frames written, %llu rendered, %llu "
+                              "chunks short",
+                              d->channel, d->written, d->consumed, d->underruns);
         }
         list_del(&d->link);
         kvfree(d->au_buf);
         kvfree(d->wsm);
+        kvfree(d->stage);
         kfree(d);
     }
     mutex_unlock(&adsp_lock);
 }
 
+/* the mailbox's other ops for this file's decoder: Run (6) starts the AO's reading of its PCM,
+ * Flush (10) drops what the AO had not read */
+void rtk_adsp_op(struct file *f, u32 op)
+{
+    struct adsp_dec *d;
+
+    if (!READ_ONCE(adsp_output) || (op != 6 && op != 10))
+        return;
+    mutex_lock(&adsp_lock);
+    list_for_each_entry(d, &adsp_decs, link)
+    {
+        if (d->file != f)
+            continue;
+        if (op == 6 && !d->render) {
+            d->render = true;
+            rtk_adec_note("ao", "channel %u: run: the AO reads its PCM", d->channel);
+        } else if (op == 10) {
+            for (int c = 0; c < d->pcm_count; c++)
+                if (!adsp_ring_load(&adsp_mem, &d->pcm[c]))
+                    adsp_ring_drain(&adsp_mem, &d->pcm[c], 0);
+            adsp_ptsq_reset(&d->ptsq);
+            d->consumed = d->written;
+            d->have = 0;
+            d->rs_rate = 0;
+        }
+    }
+    mutex_unlock(&adsp_lock);
+    schedule_delayed_work(&adsp_work, 0);
+}
+
+/* ---- the fw@ commands ---- */
+
+void rtk_adsp_command(const char *text, size_t len)
+{
+    struct adsp_fw fw;
+    struct ao_ref *ref;
+    s64 now;
+
+    if (!READ_ONCE(adsp_output) || adsp_fw_parse(text, len, &fw) == ADSP_FW_NONE)
+        return;
+    now = stc90(ktime_get_ns());
+    mutex_lock(&adsp_lock);
+    switch (fw.kind) {
+    case ADSP_FW_INIT:
+        if (fw.a[0] < 0 || fw.a[0] >= ADSP_AO_PINS)
+            break;
+        while ((ref = ao_ref_by_pin(fw.a[0])))
+            ref->pin = -1;
+        ref = ao_ref_by_pa(fw.pa, true);
+        ref->pin = fw.a[0];
+        ref->armed = true;
+        ref->paused = false;
+        break;
+    case ADSP_FW_FOCUS:
+        if (fw.a[0] < -1 || fw.a[0] >= (int)ARRAY_SIZE(ao.hybrid))
+            break;
+        ao.focus = fw.a[0];
+        if (fw.a[0] >= 0) {
+            ao.hybrid[fw.a[0]] = false;
+            ref = ao_ref_by_pin(fw.a[0]);
+            if (ref)
+                ref->armed = true;
+        }
+        break;
+    case ADSP_FW_UPDATE:
+        if (fw.a[1] < 0 || fw.a[1] >= (int)ARRAY_SIZE(ao.hybrid))
+            break;
+        ao.focus = fw.a[1];
+        ao.hybrid[fw.a[1]] = true;
+        ao.hybrid_mix[fw.a[1]] = fw.a[2];
+        break;
+    case ADSP_FW_STATE:
+        ref = ao_ref_by_pa(fw.pa, true);
+        ref->armed = true;
+        ref->paused = !fw.a[1];
+        if (ref->paused)
+            adsp_ref_pause(&adsp_mem, ref->pa);
+        else
+            adsp_ref_resume(&adsp_mem, ref->pa, now);
+        break;
+    case ADSP_FW_SYNC:
+        ref = ao_ref_by_pa(fw.pa, true);
+        adsp_ref_sync(&adsp_mem, ref->pa, ref->armed && !fw.a[3], fw.pos, fw.stc, ao.sync_delay_ms);
+        if (!fw.a[3])
+            ref->armed = false;
+        break;
+    case ADSP_FW_SYNCOFFSET:
+        ao.sync_delay_ms = fw.a[0];
+        break;
+    case ADSP_FW_DIRECTMEDIA:
+        if (fw.a[0] >= 0 && fw.a[0] < AO_FLASH_PINS)
+            ao.flash[fw.a[0]].directmedia = true;
+        break;
+    default:
+        break;
+    }
+    mutex_unlock(&adsp_lock);
+}
+
+/* ---- the flash pins' RPCs ---- */
+
+static bool ao_flash_rpc_parse(void)
+{
+    if (!ao.flash_parsed) {
+        ao.flash_parsed = true;
+        ao.flash_ok = rpc_flash && !lgemu_parse_u32s(rpc_flash, 0, ao.flash_rpc, 7);
+        if (rpc_flash && !ao.flash_ok)
+            pr_err("rpc_flash=%s: not program:init:run:pause:stop:flush:privateinfo\n", rpc_flash);
+    }
+    return ao.flash_ok;
+}
+
+static struct ao_flash *ao_flash_pin(u32 pin)
+{
+    return pin >= AO_FLASH_PIN && pin < AO_FLASH_PIN + AO_FLASH_PINS ? &ao.flash[pin - AO_FLASH_PIN]
+                                                                     : NULL;
+}
+
+/* by instance | pin, as Run, Pause and Stop name it */
+static struct ao_flash *ao_flash_by_id(u32 id)
+{
+    for (int i = 0; i < AO_FLASH_PINS; i++)
+        if (ao.flash[i].ring.hdr && (ao.flash[i].inst | (AO_FLASH_PIN + i)) == id)
+            return &ao.flash[i];
+    return NULL;
+}
+
+static void ao_flash_release(struct ao_flash *f, s32 **stage)
+{
+    *stage = f->stage;
+    *f = (struct ao_flash){0};
+}
+
+void rtk_adsp_rpc(u32 program, u32 procedure, const __be32 *args, u32 nargs)
+{
+    enum { INIT, RUN, PAUSE, STOP, FLUSH, INFO };
+    u32 a[12] = {0}, which;
+    s32 *stage = NULL, *old = NULL;
+    struct ao_flash *f;
+
+    if (!READ_ONCE(adsp_output) || !ao_flash_rpc_parse() || program != ao.flash_rpc[0])
+        return;
+    for (which = 0; which < 6 && ao.flash_rpc[which + 1] != procedure; which++)
+        ;
+    if (which == 6)
+        return;
+    for (u32 i = 0; i < min_t(u32, nargs, ARRAY_SIZE(a)); i++)
+        a[i] = be32_to_cpu(args[i]);
+    if (which == INIT && nargs >= 12 && a[11] && ao_flash_pin(a[1]))
+        stage = kvmalloc_array(ADSP_PCM_RINGS * AO_STAGE, sizeof(s32), GFP_KERNEL);
+    mutex_lock(&adsp_lock);
+    switch (which) {
+    case INIT:
+        f = ao_flash_pin(a[1]);
+        if (!f || nargs < 12)
+            break;
+        if (!a[11]) {
+            ao_flash_release(f, &old);
+            break;
+        }
+        f->inst = a[0];
+        f->ring = (struct adsp_ring){.hdr = a[2]};
+        f->reader = a[10];
+        f->have = 0;
+        f->rs_rate = 0;
+        if (!f->stage)
+            swap(f->stage, stage);
+        rtk_adec_note("ao", "flash pin %u: ring %#x, reader %u", a[1], a[2], a[10]);
+        break;
+    case RUN:
+    case PAUSE:
+    case STOP:
+        f = ao_flash_by_id(a[0]);
+        if (f)
+            f->running = which == RUN;
+        break;
+    case FLUSH:
+        f = ao_flash_pin(a[1]);
+        if (f && f->ring.hdr && !adsp_ring_load(&adsp_mem, &f->ring) && f->reader < f->ring.readers)
+            adsp_ring_drain(&adsp_mem, &f->ring, f->reader);
+        if (f)
+            f->have = 0;
+        break;
+    case INFO:
+        if (nargs >= 7 && a[1] == 2 && (f = ao_flash_pin(a[6]))) {
+            f->inst = a[0];
+            f->channels = a[2];
+            f->rate = a[4];
+            rtk_adec_note("ao", "flash pin %u: %u channels at %u Hz", a[6], a[2], a[4]);
+        } else if (nargs >= 3 && a[1] == 7 && (f = ao_flash_pin(a[2]))) {
+            ao_flash_release(f, &old);
+        }
+        break;
+    }
+    mutex_unlock(&adsp_lock);
+    kvfree(stage);
+    kvfree(old);
+    schedule_delayed_work(&adsp_work, 0);
+}
+
+/* ---- the AO's queued time ---- */
+
+/* adsp_lock held */
+static bool ao_level_parse(void)
+{
+    if (!ao.level_parsed) {
+        ao.level_ok = ao_level && !lgemu_parse_named(ao_level, ao.level_node, sizeof(ao.level_node),
+                                                     0, ao.level_rule, 2);
+        if (ao_level && !ao.level_ok)
+            pr_err("ao_level=%s: not node:ioctl:register\n", ao_level);
+        if (ao.level_ok && ao.level_rule[1])
+            ao.level_reg = rtk_reg_ptr(ao.level_rule[1]);
+        smp_store_release(&ao.level_parsed, true);
+    }
+    return ao.level_ok;
+}
+
+/* 1 when node's ioctl cmd is the AO level's (answered), 0 when not */
+int rtk_adsp_level_ioctl(const char *node, unsigned int cmd, unsigned long arg, long *ret)
+{
+    u32 v;
+
+    if (!ao_level || !READ_ONCE(adsp_output))
+        return 0;
+    if (!smp_load_acquire(&ao.level_parsed)) {
+        mutex_lock(&adsp_lock);
+        ao_level_parse();
+        mutex_unlock(&adsp_lock);
+    }
+    if (!ao.level_ok || cmd != ao.level_rule[0] || strcmp(node, ao.level_node))
+        return 0;
+    v = READ_ONCE(ao.level);
+    *ret = put_user(v, (u32 __user *)compat_ptr(arg)) ? -EFAULT : 0;
+    return 1;
+}
+
 void rtk_adsp_cleanup(void)
 {
     cancel_delayed_work_sync(&adsp_work);
+    for (int i = 0; i < AO_FLASH_PINS; i++)
+        kvfree(ao.flash[i].stage);
 }

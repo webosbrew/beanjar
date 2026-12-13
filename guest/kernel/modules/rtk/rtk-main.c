@@ -343,6 +343,8 @@ static DECLARE_BITMAP(adec_ids, ADEC_IDS); /* in use; 0 never given */
 static struct adsp_pins adec_pins;         /* under adec_lock */
 static bool adsp_link_added;
 #define ADEC_OP_BITSTREAM     0x15 /* InitRingBufferHeader of the input: {id, 0, header PA, ...} */
+#define ADEC_OP_RUN           6    /* {pp, pin}: the AO reads the decoder's PCM (rtk-adsp.c) */
+#define ADEC_OP_FLUSH         10
 #define ADEC_INFO_PCM_IN_PIN  0x12
 #define ADEC_INFO_PCM_PIN_OFF 0x13
 
@@ -458,6 +460,20 @@ static void adec_release(struct file *file)
     mutex_unlock(&adec_lock);
 }
 
+int rtk_adec_pin(struct file *file)
+{
+    int pin = -1;
+
+    mutex_lock(&adec_lock);
+    for (int i = 0; i < ADSP_AO_PINS; i++)
+        if (adec_pins.owner[i] == file) {
+            pin = i;
+            break;
+        }
+    mutex_unlock(&adec_lock);
+    return pin;
+}
+
 /* op 4, a PrivateInfo: its payload (len bytes) in reply, answered in place; 1 when it is to be
  * copied back */
 static long adec_info(struct file *file, u32 *reply, u32 len)
@@ -544,6 +560,10 @@ static long adec_mailbox(struct file *file, unsigned long arg)
         if (m[2] >= 3 * sizeof(u32) && m[2] <= sizeof(reply))
             rtk_adsp_ring(file, m[0], reply[2]);
         return 0;
+    case ADEC_OP_RUN:
+    case ADEC_OP_FLUSH:
+        rtk_adsp_op(file, m[0]);
+        return 0;
     }
     return 0;
 }
@@ -562,6 +582,12 @@ static long node_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
         return rtk_vsc_legacy_ioctl(cmd, arg);
     if (adec_ioctl && cmd == adec_rule[0] && !strcmp(file->private_data, adec_node))
         return adec_mailbox(file, arg);
+    {
+        long ret;
+
+        if (rtk_adsp_level_ioctl(file->private_data, cmd, arg, &ret))
+            return ret;
+    }
     kind = node_alloc_kind(file->private_data, cmd);
     if (kind)
         return rtk_node_memory_ioctl(kind, arg);
@@ -705,6 +731,14 @@ static ssize_t node_write(struct file *file, const char __user *buf, size_t n, l
 {
     if (rtk_vsc_index(file->private_data) < 0 && write_logged(file->private_data))
         write_record(file->private_data, buf, n);
+    if (adec_ioctl && rtk_vsc_index(file->private_data) < 0 &&
+        !strcmp(file->private_data, adec_node)) { /* the audio CPU's fw@ commands */
+        char text[WRITE_LOG_TEXT];
+        size_t k = min_t(size_t, n, sizeof(text));
+
+        if (!copy_from_user(text, buf, k))
+            rtk_adsp_command(text, k);
+    }
     return n;
 }
 

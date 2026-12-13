@@ -5,11 +5,14 @@
 #ifdef __KERNEL__
 #include <linux/errno.h>
 #include <linux/kernel.h>
+#include <linux/math64.h>
 #include <linux/string.h>
+#define ADSP_DIV(n, d) div_u64(n, d)
 #else
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#define ADSP_DIV(n, d) ((n) / (d))
 #endif
 
 #include "adsp-core.h"
@@ -496,7 +499,7 @@ int adsp_caps(const u32 format[12], char *buf, u32 size)
     return n > 0 && (u32)n < size ? 0 : -1;
 }
 
-u32 adsp_wsm(void *out, u32 cap, u16 type, u32 seq, s64 mono, const void *a, u32 alen,
+u32 adsp_wsm(void *out, u32 cap, u16 type, u32 seq, s64 mono, s64 clock, const void *a, u32 alen,
              const void *b, u32 blen)
 {
     struct webos_media_header h = {
@@ -505,7 +508,7 @@ u32 adsp_wsm(void *out, u32 cap, u16 type, u32 seq, s64 mono, const void *a, u32
         .size = alen + blen,
         .sequence = seq,
         .mono = mono,
-        .clock = WEBOS_MEDIA_NONE,
+        .clock = clock,
     };
     u32 len = sizeof(h) + alen + blen;
 
@@ -541,4 +544,291 @@ void adsp_speaker_map(u32 channels, u32 mask, u8 map[ADSP_PCM_RINGS])
             map[c] = (bit == 9 || bit == 10) && !back ? (bit == 9 ? 3 : 4) : id[bit];
         c++;
     }
+}
+
+/* ---- the AO's mix ---- */
+
+#define Q15_HALF_POWER 23170 /* 0x5a82799a: .7071, -3 dB */
+
+void adsp_main_coeffs(u32 format_class, struct adsp_downmix *k)
+{
+    if (format_class == 0x21) /* 0x2026f30f: -12 dB */
+        *k = (struct adsp_downmix){16384, 8230, 8230};
+    else if ((format_class >= 0xb && format_class <= 0xf) || format_class == 0x11)
+        *k = (struct adsp_downmix){23197, 16422, 16422}; /* 0x5a9df7ac, 0x4026e73d */
+    else
+        *k = (struct adsp_downmix){32767, 19483, 16384}; /* 0x7fffffff, 0x4c1bf827, 0x40000000 */
+}
+
+static s32 q15(s32 x, s32 k)
+{
+    return (s32)(((s64)x * k) >> 15);
+}
+
+void adsp_mix_main(const struct adsp_downmix *k, const s32 *in, u32 stride, u32 channels,
+                   const u8 *map, u32 n, s32 *l, s32 *r)
+{
+    int at[9]; /* the ring of each speaker id, -1 none */
+
+    for (int i = 0; i < 9; i++)
+        at[i] = -1;
+    for (u32 c = 0; c < channels && c < ADSP_PCM_RINGS; c++)
+        if (map[c] && map[c] <= 8 && at[map[c]] < 0)
+            at[map[c]] = (int)c;
+    for (u32 i = 0; i < n; i++) {
+#define CH(id) (at[id] >= 0 ? in[(u32)at[id] * stride + i] : 0)
+        if (channels == 1) {
+            s32 v = q15(in[i], Q15_HALF_POWER);
+
+            l[i] += v;
+            r[i] += v;
+        } else if (channels == 2) {
+            l[i] += at[1] >= 0 ? CH(1) : in[i];
+            r[i] += at[2] >= 0 ? CH(2) : in[stride + i];
+        } else {
+            s32 c = CH(5);
+            s32 ls = at[3] >= 0 && at[7] >= 0 ? (CH(3) + CH(7)) / 2 : at[3] >= 0 ? CH(3) : CH(7);
+            s32 rs = at[4] >= 0 && at[8] >= 0 ? (CH(4) + CH(8)) / 2 : at[4] >= 0 ? CH(4) : CH(8);
+
+            l[i] += q15(CH(1), k->front) + q15(c, k->centre) + q15(ls, k->surround);
+            r[i] += q15(CH(2), k->front) + q15(c, k->centre) + q15(rs, k->surround);
+        }
+#undef CH
+    }
+}
+
+void adsp_mix_flash(const s32 *in, u32 stride, u32 max_channels, u32 n, s32 *l, s32 *r)
+{
+    for (u32 i = 0; i < n; i++) {
+        s32 a = in[i], b = max_channels > 1 ? in[stride + i] : a;
+
+        if (max_channels > 2) {
+            s32 c = max_channels > 2 ? in[2 * stride + i] : 0;
+            s32 ls = max_channels > 4 ? in[4 * stride + i] : 0;
+            s32 rs = max_channels > 5 ? in[5 * stride + i] : 0;
+
+            l[i] += a + q15(c, Q15_HALF_POWER) + q15(ls, Q15_HALF_POWER) - q15(rs, Q15_HALF_POWER);
+            r[i] += b + q15(c, Q15_HALF_POWER) - q15(ls, Q15_HALF_POWER) + q15(rs, Q15_HALF_POWER);
+        } else {
+            l[i] += a;
+            r[i] += b;
+        }
+    }
+}
+
+void adsp_rs_init(struct adsp_rs *rs, u32 in_rate, u32 out_rate)
+{
+    memset(rs, 0, sizeof(*rs));
+    rs->step = out_rate ? (u32)(((u64)in_rate << 16) / out_rate) : 1u << 16;
+    rs->pos = 1u << 16; /* the first output is in[0] */
+}
+
+u32 adsp_rs_need(const struct adsp_rs *rs, u32 n_out)
+{
+    u64 last;
+
+    if (!n_out)
+        return 0;
+    last = rs->pos + (u64)(n_out - 1) * rs->step;
+    return (u32)(last >> 16) + ((last & 0xffff) ? 1 : 0);
+}
+
+u32 adsp_rs_run(struct adsp_rs *rs, u32 channels, const s32 *in, u32 in_stride, u32 n_in, s32 *out,
+                u32 out_stride, u32 n_out, u32 *used)
+{
+    u32 made = 0, take;
+
+    if (channels > ADSP_PCM_RINGS)
+        channels = ADSP_PCM_RINGS;
+    while (made < n_out) {
+        u32 i = rs->pos >> 16, frac = rs->pos & 0xffff;
+
+        /* sample i is prev (i 0) or in[i - 1]; its successor in[i] (none at frac 0) */
+        if (i > n_in || (frac && i >= n_in))
+            break;
+        for (u32 c = 0; c < channels; c++) {
+            s32 a = i ? in[c * in_stride + i - 1] : rs->prev[c];
+            s32 b = frac ? in[c * in_stride + i] : a;
+
+            out[c * out_stride + made] = a + (s32)(((s64)(b - a) * frac) >> 16);
+        }
+        made++;
+        rs->pos += rs->step;
+    }
+    take = rs->pos >> 16;
+    if (take > n_in)
+        take = n_in;
+    if (take)
+        for (u32 c = 0; c < channels; c++)
+            rs->prev[c] = in[c * in_stride + take - 1];
+    rs->pos -= take << 16;
+    *used = take;
+    return made;
+}
+
+/* ---- the audio CPU's GST commands ---- */
+
+enum adsp_fw_kind adsp_fw_parse(const char *text, u32 len, struct adsp_fw *fw)
+{
+    static const struct {
+        const char *word;
+        enum adsp_fw_kind kind;
+    } words[] = {
+        {"gstinit", ADSP_FW_INIT},
+        {"gstfocus", ADSP_FW_FOCUS},
+        {"gstupdate", ADSP_FW_UPDATE},
+        {"gststate", ADSP_FW_STATE},
+        {"gstsync", ADSP_FW_SYNC},
+        {"gstsyncoffset", ADSP_FW_SYNCOFFSET},
+        {"gstdirectmediasink", ADSP_FW_DIRECTMEDIA},
+    };
+    char t[160], *args = NULL;
+    unsigned long long pos, stc, pa;
+    unsigned int x;
+    int a, b, c, d;
+    u32 n = ADSP_MIN(len, (u32)sizeof(t) - 1), w;
+
+    memset(fw, 0, sizeof(*fw));
+    memcpy(t, text, n);
+    t[n] = '\0';
+    if (strncmp(t, "fw@ ", 4))
+        return ADSP_FW_NONE;
+    for (w = 0; w < sizeof(words) / sizeof(words[0]); w++) {
+        size_t k = strlen(words[w].word);
+
+        if (!strncmp(t + 4, words[w].word, k) && (t[4 + k] == ' ' || !t[4 + k])) {
+            args = t + 4 + k;
+            break;
+        }
+    }
+    if (!args)
+        return ADSP_FW_NONE;
+    switch (words[w].kind) {
+    case ADSP_FW_INIT:
+        if (sscanf(args, "%x %llx", &x, &pa) != 2 || x < 8)
+            return ADSP_FW_NONE;
+        fw->a[0] = (s32)x - 8;
+        fw->pa = (u32)pa;
+        break;
+    case ADSP_FW_FOCUS:
+        if (sscanf(args, "%x", &x) != 1)
+            return ADSP_FW_NONE;
+        fw->a[0] = (s32)x - 8;
+        break;
+    case ADSP_FW_UPDATE:
+        if (sscanf(args, "%d %d %d", &a, &b, &c) != 3)
+            return ADSP_FW_NONE;
+        fw->a[0] = a - 1;
+        fw->a[1] = b - 1;
+        fw->a[2] = c - 1;
+        break;
+    case ADSP_FW_STATE:
+        if (sscanf(args, "%d %d %llx", &a, &b, &pa) != 3)
+            return ADSP_FW_NONE;
+        fw->a[0] = a;
+        fw->a[1] = b;
+        fw->pa = (u32)pa;
+        break;
+    case ADSP_FW_SYNC:
+        if (sscanf(args, "%llx %llx %d %d %d %d %llx", &pos, &stc, &a, &b, &c, &d, &pa) != 7)
+            return ADSP_FW_NONE;
+        fw->pos = pos;
+        fw->stc = stc;
+        fw->a[0] = a;
+        fw->a[1] = b;
+        fw->a[2] = c;
+        fw->a[3] = d;
+        fw->pa = (u32)pa;
+        break;
+    case ADSP_FW_SYNCOFFSET:
+        if (sscanf(args, "%d", &a) != 1)
+            return ADSP_FW_NONE;
+        fw->a[0] = a;
+        break;
+    case ADSP_FW_DIRECTMEDIA:
+        if (sscanf(args, "%d", &a) != 1)
+            return ADSP_FW_NONE;
+        fw->a[0] = a - 1;
+        break;
+    default:
+        return ADSP_FW_NONE;
+    }
+    fw->kind = words[w].kind;
+    return fw->kind;
+}
+
+/* ---- the refclock ---- */
+
+int adsp_ref_put(const struct adsp_mem *m, u32 pa, u32 off, s64 v)
+{
+    u8 b[8];
+
+    if (!pa || off + 8 > ADSP_REF_SIZE)
+        return -EINVAL;
+    adsp_put_be32(b, (u32)((u64)v >> 32));
+    adsp_put_be32(b + 4, (u32)v);
+    return m->rw(m->ctx, (u64)pa + off, b, 8, true);
+}
+
+int adsp_ref_render(const struct adsp_mem *m, u32 pa, s64 pts, s64 stc)
+{
+    if (adsp_ref_put(m, pa, ADSP_REF_RCD, pts - stc) || adsp_ref_put(m, pa, ADSP_REF_MASTER, stc) ||
+        adsp_ref_put(m, pa, ADSP_REF_PTS, pts) || adsp_ref_put(m, pa, ADSP_REF_DIFF, pts - stc))
+        return -EIO;
+    return 0;
+}
+
+int adsp_ref_pause(const struct adsp_mem *m, u32 pa)
+{
+    if (adsp_ref_put(m, pa, ADSP_REF_RCD, -1) || adsp_ref_put(m, pa, ADSP_REF_TIMEOUT, -1))
+        return -EIO;
+    return 0;
+}
+
+int adsp_ref_resume(const struct adsp_mem *m, u32 pa, s64 stc)
+{
+    return adsp_ref_put(m, pa, ADSP_REF_TIMEOUT, stc);
+}
+
+int adsp_ref_sync(const struct adsp_mem *m, u32 pa, bool armed, s64 pos, s64 stc, s32 delay_ms)
+{
+    if (armed && adsp_ref_put(m, pa, ADSP_REF_RCD, pos - stc - (s64)delay_ms * 90))
+        return -EIO;
+    return adsp_ref_put(m, pa, ADSP_REF_MASTER, stc);
+}
+
+/* ---- a decoder's PTS by output frame ---- */
+
+void adsp_ptsq_reset(struct adsp_ptsq *q)
+{
+    memset(q, 0, sizeof(*q));
+}
+
+void adsp_ptsq_push(struct adsp_ptsq *q, u64 at, u64 pts)
+{
+    u32 i;
+
+    if (q->count == ADSP_PTSQ) {
+        q->head = (q->head + 1) % ADSP_PTSQ;
+        q->count--;
+    }
+    i = (q->head + q->count) % ADSP_PTSQ;
+    q->at[i] = at;
+    q->pts[i] = pts;
+    q->count++;
+}
+
+bool adsp_ptsq_pts(struct adsp_ptsq *q, u64 frame, u32 rate, u64 *pts)
+{
+    while (q->count && q->at[q->head] <= frame) {
+        q->have = true;
+        q->last_at = q->at[q->head];
+        q->last_pts = q->pts[q->head];
+        q->head = (q->head + 1) % ADSP_PTSQ;
+        q->count--;
+    }
+    if (!q->have || !rate)
+        return false;
+    *pts = q->last_pts + ADSP_DIV((frame - q->last_at) * 90000, rate);
+    return true;
 }

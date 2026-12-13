@@ -5,6 +5,7 @@
 library and driven through ctypes, its memory a byte array by physical address."""
 
 import ctypes
+import math
 import struct
 import subprocess
 from pathlib import Path
@@ -153,6 +154,7 @@ def core(tmp_path_factory):
                 ctypes.c_uint16,
                 ctypes.c_uint32,
                 ctypes.c_int64,
+                ctypes.c_int64,
                 P,
                 ctypes.c_uint32,
                 P,
@@ -161,6 +163,36 @@ def core(tmp_path_factory):
             ctypes.c_uint32,
         ),
         "adsp_speaker_map": ([ctypes.c_uint32, ctypes.c_uint32, P], None),
+        "adsp_main_coeffs": ([ctypes.c_uint32, P], None),
+        "adsp_mix_main": ([P, P, ctypes.c_uint32, ctypes.c_uint32, P, ctypes.c_uint32, P, P], None),
+        "adsp_mix_flash": ([P, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, P, P], None),
+        "adsp_rs_init": ([P, ctypes.c_uint32, ctypes.c_uint32], None),
+        "adsp_rs_need": ([P, ctypes.c_uint32], ctypes.c_uint32),
+        "adsp_rs_run": (
+            [
+                P,
+                ctypes.c_uint32,
+                P,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                P,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                P,
+            ],
+            ctypes.c_uint32,
+        ),
+        "adsp_fw_parse": ([ctypes.c_char_p, ctypes.c_uint32, P], ctypes.c_int),
+        "adsp_ref_render": ([M, ctypes.c_uint32, ctypes.c_int64, ctypes.c_int64], ctypes.c_int),
+        "adsp_ref_pause": ([M, ctypes.c_uint32], ctypes.c_int),
+        "adsp_ref_resume": ([M, ctypes.c_uint32, ctypes.c_int64], ctypes.c_int),
+        "adsp_ref_sync": (
+            [M, ctypes.c_uint32, ctypes.c_bool, ctypes.c_int64, ctypes.c_int64, ctypes.c_int32],
+            ctypes.c_int,
+        ),
+        "adsp_ptsq_reset": ([P], None),
+        "adsp_ptsq_push": ([P, ctypes.c_uint64, ctypes.c_uint64], None),
+        "adsp_ptsq_pts": ([P, ctypes.c_uint64, ctypes.c_uint32, P], ctypes.c_bool),
     }
     for name, (args, res) in sigs.items():
         f = getattr(lib, name)
@@ -378,7 +410,7 @@ def test_caps_for_the_host(core):
 
 def test_wsm_message(core):
     out = ctypes.create_string_buffer(256)
-    n = core.adsp_wsm(out, 256, 3, 5, 123456789, b"abc", 3, b"de", 2)
+    n = core.adsp_wsm(out, 256, 3, 5, 123456789, -(2**63), b"abc", 3, b"de", 2)
     assert n == 40 + 5
     magic, kind, flags, size, seq, mono, clock, check = struct.unpack("<IHHIIqqI", out.raw[:36])
     assert (magic, kind, size, seq, mono, clock) == (0x324D5357, 3, 5, 5, 123456789, -(2**63))
@@ -399,7 +431,9 @@ def test_wsm_message(core):
         x ^= x >> 15
     assert check == x
     assert out.raw[40:45] == b"abcde"
-    assert core.adsp_wsm(out, 44, 3, 5, 0, b"abc", 3, b"de", 2) == 0
+    assert core.adsp_wsm(out, 44, 3, 5, 0, 0, b"abc", 3, b"de", 2) == 0
+    assert core.adsp_wsm(out, 256, 3, 6, 77, 77, None, 0, None, 0) == 40
+    assert struct.unpack("<qq", out.raw[16:32]) == (77, 77)
 
 
 def test_speaker_map(core):
@@ -416,3 +450,246 @@ def test_speaker_map(core):
     assert speakers(6, 0x60F) == [1, 2, 5, 6, 3, 4, 0, 0]  # 5.1 (side): the sides are the rear pair
     assert speakers(8, 0x63F) == [1, 2, 5, 6, 3, 4, 7, 8]  # 7.1
     assert speakers(6, 0) == [1, 2, 5, 6, 3, 4, 0, 0]  # none named: the default of the count
+
+
+RATE = 48000
+LEVEL = -30.0  # dBFS: every tone at -30 or lower
+
+
+def tones(freqs, n, rate=RATE, db=LEVEL):
+    """planar s32 (s16 units): channel c a sine of freqs[c] (0: silence)"""
+    amp = 32768 * 10 ** (db / 20)
+    data = []
+    for f in freqs:
+        data += [round(amp * math.sin(2 * math.pi * f * i / rate)) if f else 0 for i in range(n)]
+    return (ctypes.c_int32 * len(data))(*data)
+
+
+def level(samples, freq, rate=RATE, skip=0):
+    """dBFS of freq in samples (Goertzel)"""
+    xs = list(samples)[skip:]
+    k = 2 * math.cos(2 * math.pi * freq / rate)
+    s1 = s2 = 0.0
+    for x in xs:
+        s1, s2 = x / 32768 + k * s1 - s2, s1
+    power = s1 * s1 + s2 * s2 - k * s1 * s2
+    return 20 * math.log10(2 * math.sqrt(max(power, 0)) / len(xs) + 1e-12)
+
+
+class Downmix(ctypes.Structure):
+    _fields_ = [("front", ctypes.c_int32), ("centre", ctypes.c_int32), ("surround", ctypes.c_int32)]
+
+
+N = 4800
+SIX = [
+    300,
+    500,
+    700,
+    80,
+    1100,
+    1300,
+]  # per ring, the decoder's order (mask bits: FL FR FC LFE BL BR)
+
+
+def test_main_pin_downmix(core):
+    """A 5.1 decoder output on a main pin, Opus (format 0x2b): Lo = L + -4.5 dB C + -6 dB Ls, Ro
+    likewise, LFE dropped; each tone at its coefficient's level, on its side only."""
+    k = Downmix()
+    core.adsp_main_coeffs(0x2B, ctypes.byref(k))
+    assert (k.front, k.centre, k.surround) == (32767, 19483, 16384)
+    l, r = (ctypes.c_int32 * N)(), (ctypes.c_int32 * N)()
+    core.adsp_mix_main(
+        ctypes.byref(k), tones(SIX, N), N, 6, bytes([1, 2, 5, 6, 3, 4, 0, 0]), N, l, r
+    )
+    want = {  # freq: (dB in L, dB in R); None: absent
+        300: (LEVEL, None),
+        500: (None, LEVEL),
+        700: (LEVEL - 4.5, LEVEL - 4.5),
+        80: (None, None),
+        1100: (LEVEL - 6.02, None),
+        1300: (None, LEVEL - 6.02),
+    }
+    for f, sides in want.items():
+        for side, w in zip((l, r), sides):
+            got = level(side, f)
+            assert (abs(got - w) < 0.2) if w is not None else got < -100, (f, w, got)
+    # other formats' coefficients
+    core.adsp_main_coeffs(0xD, ctypes.byref(k))
+    assert (k.front, k.centre, k.surround) == (23197, 16422, 16422)
+    core.adsp_main_coeffs(0x21, ctypes.byref(k))
+    assert (k.front, k.centre, k.surround) == (16384, 8230, 8230)
+
+
+def test_main_pin_stereo_and_mono(core):
+    k = Downmix()
+    core.adsp_main_coeffs(0x2B, ctypes.byref(k))
+    l, r = (ctypes.c_int32 * N)(), (ctypes.c_int32 * N)()
+    core.adsp_mix_main(ctypes.byref(k), tones([440, 660], N), N, 2, bytes([1, 2]), N, l, r)
+    assert abs(level(l, 440) - LEVEL) < 0.1 and level(l, 660) < -100
+    assert abs(level(r, 660) - LEVEL) < 0.1 and level(r, 440) < -100
+    l, r = (ctypes.c_int32 * N)(), (ctypes.c_int32 * N)()
+    core.adsp_mix_main(ctypes.byref(k), tones([440], N), N, 1, bytes([5]), N, l, r)
+    assert abs(level(l, 440) - (LEVEL - 3.01)) < 0.1 and abs(level(r, 440) - (LEVEL - 3.01)) < 0.1
+
+
+def test_flash_downmix(core):
+    """Flash pins over two channels: L + .7071 C + .7071 Ls - .7071 Rs and its mirror (LFE dropped);
+    two channels copied; a mono pin to both."""
+    l, r = (ctypes.c_int32 * N)(), (ctypes.c_int32 * N)()
+    core.adsp_mix_flash(tones(SIX, N), N, 6, N, l, r)
+    for f, (wl, wr) in {
+        300: (LEVEL, None),
+        500: (None, LEVEL),
+        700: (LEVEL - 3.01, LEVEL - 3.01),
+        80: (None, None),
+        1100: (LEVEL - 3.01, LEVEL - 3.01),
+        1300: (LEVEL - 3.01, LEVEL - 3.01),
+    }.items():
+        for side, w in ((l, wl), (r, wr)):
+            got = level(side, f)
+            assert (abs(got - w) < 0.2) if w is not None else got < -100, (f, w, got)
+    # Ls and Rs go in with opposite signs: Ls in L in phase with Ls in R inverted
+    ls = (ctypes.c_int32 * (6 * N))()
+    for i in range(N):
+        ls[4 * N + i] = 1000
+    l, r = (ctypes.c_int32 * N)(), (ctypes.c_int32 * N)()
+    core.adsp_mix_flash(ls, N, 6, N, l, r)
+    assert l[0] == 707 and r[0] == -707
+    l, r = (ctypes.c_int32 * N)(), (ctypes.c_int32 * N)()
+    core.adsp_mix_flash(tones([440], N), N, 1, N, l, r)
+    assert abs(level(l, 440) - LEVEL) < 0.1 and abs(level(r, 440) - LEVEL) < 0.1
+
+
+def test_resampler(core):
+    """44.1 kHz to 48 kHz in blocks: the tone keeps its frequency and level, frames are counted
+    exactly; 48 to 48 passes samples through."""
+
+    class Rs(ctypes.Structure):
+        _fields_ = [
+            ("step", ctypes.c_uint32),
+            ("pos", ctypes.c_uint32),
+            ("prev", ctypes.c_int32 * 8),
+        ]
+
+    rs = Rs()
+    core.adsp_rs_init(ctypes.byref(rs), 44100, 48000)
+    src = tones([1000], 44100, rate=44100)
+    out, pos, made_all = [], 0, 0
+    buf = (ctypes.c_int32 * 512)()
+    used = ctypes.c_uint32()
+    while pos < 44100 - 600:
+        need = core.adsp_rs_need(ctypes.byref(rs), 480)
+        block = (ctypes.c_int32 * need)(*src[pos : pos + need])
+        made = core.adsp_rs_run(
+            ctypes.byref(rs), 1, block, need, need, buf, 512, 480, ctypes.byref(used)
+        )
+        assert made == 480 and used.value <= need
+        out += list(buf)[:made]
+        pos += used.value
+        made_all += made
+    assert abs(made_all * 44100 / 48000 - pos) <= 2
+    assert abs(level(out, 1000) - LEVEL) < 0.3 and level(out, 919) < LEVEL - 30
+
+    core.adsp_rs_init(ctypes.byref(rs), 48000, 48000)
+    block = (ctypes.c_int32 * 4)(1, 2, 3, 4)
+    assert core.adsp_rs_need(ctypes.byref(rs), 4) == 4
+    assert core.adsp_rs_run(ctypes.byref(rs), 1, block, 4, 4, buf, 512, 4, ctypes.byref(used)) == 4
+    assert list(buf)[:4] == [1, 2, 3, 4] and used.value == 4
+
+
+class Fw(ctypes.Structure):
+    _fields_ = [
+        ("kind", ctypes.c_int),
+        ("a", ctypes.c_int32 * 4),
+        ("pos", ctypes.c_uint64),
+        ("stc", ctypes.c_uint64),
+        ("pa", ctypes.c_uint32),
+    ]
+
+
+FW = dict(NONE=0, INIT=1, FOCUS=2, UPDATE=3, STATE=4, SYNC=5, SYNCOFFSET=6, DIRECTMEDIA=7)
+
+
+def fw(core, text):
+    out = Fw()
+    raw = text.encode()
+    core.adsp_fw_parse(raw, len(raw), ctypes.byref(out))
+    return out
+
+
+def test_gst_commands(core):
+    """The fw@ commands as librpccore and rtkalsasink write them; anything else is none."""
+    f = fw(core, "fw@ gstinit 9 1c3f2000")
+    assert (f.kind, f.a[0], f.pa) == (FW["INIT"], 1, 0x1C3F2000)
+    f = fw(core, "fw@ gstfocus 1a\n")
+    assert (f.kind, f.a[0]) == (FW["FOCUS"], 0x12)
+    f = fw(core, "fw@ gstupdate 1 3 5")
+    assert (f.kind, list(f.a)[:3]) == (FW["UPDATE"], [0, 2, 4])
+    f = fw(core, "fw@ gststate 2 0 1c3f2000")
+    assert (f.kind, f.a[0], f.a[1], f.pa) == (FW["STATE"], 2, 0, 0x1C3F2000)
+    f = fw(core, "fw@ gstsync 2bf20 2a300 1 5 0 0 1c3f2000")
+    assert (f.kind, f.pos, f.stc, list(f.a), f.pa) == (
+        FW["SYNC"],
+        0x2BF20,
+        0x2A300,
+        [1, 5, 0, 0],
+        0x1C3F2000,
+    )
+    assert fw(core, "fw@ gstsyncoffset 40").a[0] == 40
+    assert fw(core, "fw@ gstsyncoffset 40").kind == FW["SYNCOFFSET"]
+    f = fw(core, "fw@ gstdirectmediasink 5")
+    assert (f.kind, f.a[0]) == (FW["DIRECTMEDIA"], 4)
+    for text in ("fw@ gstupdatenontunnel 1 5", "fw@ gstinit", "gstinit 9 1000", "fw@ gstfocusx 9"):
+        assert fw(core, text).kind == FW["NONE"], text
+
+
+def test_refclock(core):
+    """The DSP's writes: big-endian s64s at RCD, the timeout, PTS, master STC and PTS - STC."""
+    store = Store()
+    pa = store.alloc(0xE0)
+    m = ctypes.byref(store.mem)
+
+    def s64(off):
+        return struct.unpack(">q", store.read(pa + off, 8))[0]
+
+    assert core.adsp_ref_render(m, pa, 90000, 81000) == 0
+    assert (s64(0), s64(0x20), s64(0x50), s64(0x80)) == (9000, 90000, 81000, 9000)
+    assert core.adsp_ref_pause(m, pa) == 0
+    assert (s64(0), s64(0x10)) == (-1, -1)
+    assert core.adsp_ref_resume(m, pa, 123456) == 0
+    assert s64(0x10) == 123456
+    assert core.adsp_ref_sync(m, pa, False, 200000, 180000, 0) == 0
+    assert (s64(0), s64(0x50)) == (-1, 180000)
+    assert core.adsp_ref_sync(m, pa, True, 200000, 180000, 40) == 0
+    assert s64(0) == 200000 - 180000 - 40 * 90
+    assert core.adsp_ref_render(m, 0, 1, 1) != 0
+
+
+def test_pts_by_frame(core):
+    """A frame's PTS from the records crossed, extrapolated at the rate; the oldest drop out."""
+
+    class Q(ctypes.Structure):
+        _fields_ = [
+            ("at", ctypes.c_uint64 * 64),
+            ("pts", ctypes.c_uint64 * 64),
+            ("head", ctypes.c_uint32),
+            ("count", ctypes.c_uint32),
+            ("have", ctypes.c_bool),
+            ("last_at", ctypes.c_uint64),
+            ("last_pts", ctypes.c_uint64),
+        ]
+
+    q, pts = Q(), ctypes.c_uint64()
+    core.adsp_ptsq_reset(ctypes.byref(q))
+    assert not core.adsp_ptsq_pts(ctypes.byref(q), 0, 48000, ctypes.byref(pts))
+    core.adsp_ptsq_push(ctypes.byref(q), 0, 90000)
+    core.adsp_ptsq_push(ctypes.byref(q), 960, 91800)
+    assert core.adsp_ptsq_pts(ctypes.byref(q), 480, 48000, ctypes.byref(pts))
+    assert pts.value == 90900
+    assert core.adsp_ptsq_pts(ctypes.byref(q), 1440, 48000, ctypes.byref(pts))
+    assert pts.value == 92700
+    for i in range(100):
+        core.adsp_ptsq_push(ctypes.byref(q), 2000 + i, 200000 + i)
+    assert q.count == 64
+    assert core.adsp_ptsq_pts(ctypes.byref(q), 2099, 48000, ctypes.byref(pts))
+    assert pts.value == 200099

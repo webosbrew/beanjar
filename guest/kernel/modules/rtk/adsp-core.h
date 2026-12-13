@@ -168,9 +168,10 @@ enum adsp_in_event adsp_in_next(const struct adsp_mem *m, struct adsp_in *in, st
  * class the stand-in does not decode. */
 int adsp_caps(const u32 format[12], char *buf, u32 size);
 
-/* one WSM2 message, a header (sequence seq, mono the guest's CLOCK_MONOTONIC, no pipeline clock)
- * and the payload a then b, into out; its length, or 0 when it does not fit cap */
-u32 adsp_wsm(void *out, u32 cap, u16 type, u32 seq, s64 mono, const void *a, u32 alen,
+/* one WSM2 message, a header (sequence seq, mono the guest's CLOCK_MONOTONIC, clock the pipeline
+ * clock's time or WEBOS_MEDIA_NONE) and the payload a then b, into out; its length, or 0 when it
+ * does not fit cap */
+u32 adsp_wsm(void *out, u32 cap, u16 type, u32 seq, s64 mono, s64 clock, const void *a, u32 alen,
              const void *b, u32 blen);
 
 /* The speaker id of each PCM ring (W20H's librpccore and libomx_adec: 1 FL, 2 FR, 3 RL, 4 RR, 5 C,
@@ -178,5 +179,110 @@ u32 adsp_wsm(void *out, u32 cap, u16 type, u32 seq, s64 mono, const void *a, u32
  * channels are the rear pair when the mask has no back ones (5.1 side); a mask of 0 is the
  * default layout of the count. */
 void adsp_speaker_map(u32 channels, u32 mask, u8 map[ADSP_PCM_RINGS]);
+
+/* ---- the AO's mix (W20H 04.74.00.01's audio CPU: one Dolby-style mixer, 0x9a5a2d6c..) ----
+ * Samples are s32 in s16 units; coefficients Q15 (the firmware's are Q31, rounded here).
+ *
+ * A main (decoder) pin is mixed down to stereo ("DM in <cfg> out 2", 0x9a5cd7a0, out the Lo/Ro
+ * matrix): mono goes to both at -3 dB, stereo as it is, more channels as
+ *   Lo = f*L + c*C + s*Ls,  Ro = f*R + c*C + s*Rs   (LFE dropped; with sides as well as rears, each
+ * surround the mean of the two), with {f, c, s} by the pin's format: 0x21 {0.5, -12, -12 dB},
+ * 0xb..0xf and 0x11 {-3, -6, -6 dB}, every other (Opus 0x2b, AAC) {0, -4.5, -6 dB}. The soft
+ * limiter the firmware runs after it (0x9a6e1d60) is not reproduced: the sum saturates.
+ *
+ * Flash (sink) pins are summed channel by channel (L, R, C, LFE, Ls, Rs, ...) and, when any has
+ * more than two channels, mixed down Pro-Logic style (0x9a5bb8f0, acmod 7 to 0):
+ *   Lo = L + .7071 C + .7071 Ls - .7071 Rs,  Ro = R + .7071 C - .7071 Ls + .7071 Rs
+ * else copied (a mono pin to both). The 6-channel directmedia exception (the 8-channel tap) is not
+ * made: stereo always. */
+struct adsp_downmix {
+    s32 front, centre, surround; /* Q15 */
+};
+void adsp_main_coeffs(u32 format_class, struct adsp_downmix *k);
+/* n frames of a main pin's channels (planar: in + c * stride), each ring's speaker id in map, added
+ * to l and r */
+void adsp_mix_main(const struct adsp_downmix *k, const s32 *in, u32 stride, u32 channels,
+                   const u8 *map, u32 n, s32 *l, s32 *r);
+/* n frames of the flash pins' summed channels (planar, as above, max_channels the most any pin
+ * has), added to l and r */
+void adsp_mix_flash(const s32 *in, u32 stride, u32 max_channels, u32 n, s32 *l, s32 *r);
+static inline s16 adsp_sat16(s32 v)
+{
+    return v > 32767 ? 32767 : v < -32768 ? -32768 : (s16)v;
+}
+
+/* A linear resampler (a pin's rate to the AO's 48 kHz), its state kept across blocks. */
+struct adsp_rs {
+    u32 step; /* input frames per output frame, Q16 */
+    u32 pos;  /* Q16, from prev (0) to in[0] (1 << 16) */
+    s32 prev[ADSP_PCM_RINGS];
+};
+void adsp_rs_init(struct adsp_rs *rs, u32 in_rate, u32 out_rate);
+/* up to n_out frames into out (planar, out_stride) from n_in frames of in (planar, in_stride);
+ * the frames made, and in *used the input frames consumed */
+u32 adsp_rs_run(struct adsp_rs *rs, u32 channels, const s32 *in, u32 in_stride, u32 n_in, s32 *out,
+                u32 out_stride, u32 n_out, u32 *used);
+/* the input frames n_out output frames need from the current state */
+u32 adsp_rs_need(const struct adsp_rs *rs, u32 n_out);
+
+/* ---- the audio CPU's GST commands: "fw@ <command> ..." written to /dev/rtkaudio (W20H's parser
+ * 0x9a595b14) ----
+ *   gstinit <pin+8> <refclock PA>       hex; the AO pin's refclock (librpccore)
+ *   gstfocus <pin+8>                    hex; the focused pin, its hybrid flag cleared
+ *   gstupdate <dec+1> <pp+1> <mix+1>    focus pp, its flash mixer mix, its hybrid flag set
+ *   gststate <app> <0|1> <refclock PA>  pause (0) or resume (1) of the pin with that refclock
+ *   gstsync <pos> <stc> <dec+1> <mix+1> <nonblock> <skipRCD> <refclock PA>  (rtkalsasink)
+ *   gstsyncoffset <ms>                  GstSyncDly [I: the argument's form is not read]
+ *   gstdirectmediasink <mixer+1>        the flash mixer feeds a 6-channel tap (not made here) */
+enum adsp_fw_kind {
+    ADSP_FW_NONE,
+    ADSP_FW_INIT,   /* a[0] pin, pa */
+    ADSP_FW_FOCUS,  /* a[0] pin */
+    ADSP_FW_UPDATE, /* a[0] dec, a[1] pp, a[2] mix (each as written - 1) */
+    ADSP_FW_STATE,  /* a[0] app, a[1] running, pa */
+    ADSP_FW_SYNC,   /* pos, stc, a[0] dec, a[1] mix (as written), a[2] nonblock, a[3] skip, pa */
+    ADSP_FW_SYNCOFFSET,  /* a[0] ms */
+    ADSP_FW_DIRECTMEDIA, /* a[0] mixer (as written - 1) */
+};
+struct adsp_fw {
+    enum adsp_fw_kind kind;
+    s32 a[4];
+    u64 pos, stc;
+    u32 pa;
+};
+/* the command in text (len bytes, not NUL-terminated); ADSP_FW_NONE for any other text */
+enum adsp_fw_kind adsp_fw_parse(const char *text, u32 len, struct adsp_fw *fw);
+
+/* ---- the refclock (0xe0 bytes the stock code allocates; the audio CPU writes big-endian s64s)
+ * ---- +0x00 RCD (audio PTS - STC, 90 kHz; -1 invalid), +0x10 GPTSTimeout, +0x20 PTS, +0x50
+ * masterGPTS (the STC at the update), +0x80 PTS - STC */
+#define ADSP_REF_RCD     0x00
+#define ADSP_REF_TIMEOUT 0x10
+#define ADSP_REF_PTS     0x20
+#define ADSP_REF_MASTER  0x50
+#define ADSP_REF_DIFF    0x80
+#define ADSP_REF_SIZE    0xe0
+int adsp_ref_put(const struct adsp_mem *m, u32 pa, u32 off, s64 v);
+/* the sample with PTS pts heard at STC stc (the AO's render, acpu 0x9a5d5008) */
+int adsp_ref_render(const struct adsp_mem *m, u32 pa, s64 pts, s64 stc);
+/* pause: RCD and the timeout invalid; resume: the timeout the STC */
+int adsp_ref_pause(const struct adsp_mem *m, u32 pa);
+int adsp_ref_resume(const struct adsp_mem *m, u32 pa, s64 stc);
+/* gstsync: an armed pin takes RCD = pos - stc - delay_ms * 90; the master STC either way */
+int adsp_ref_sync(const struct adsp_mem *m, u32 pa, bool armed, s64 pos, s64 stc, s32 delay_ms);
+
+/* ---- a decoder's PTS by output frame: each frame record's PTS at the PCM frame it starts ---- */
+#define ADSP_PTSQ 64
+struct adsp_ptsq {
+    u64 at[ADSP_PTSQ], pts[ADSP_PTSQ]; /* the frame index (per channel ring) and its PTS */
+    u32 head, count;
+    bool have;
+    u64 last_at, last_pts; /* the last record crossed */
+};
+void adsp_ptsq_reset(struct adsp_ptsq *q);
+/* a record whose first frame is at; the oldest is dropped when full */
+void adsp_ptsq_push(struct adsp_ptsq *q, u64 at, u64 pts);
+/* the PTS of frame (records up to it crossed), extrapolated at rate; false before any record */
+bool adsp_ptsq_pts(struct adsp_ptsq *q, u64 frame, u32 rate, u64 *pts);
 
 #endif

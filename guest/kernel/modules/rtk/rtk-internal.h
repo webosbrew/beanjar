@@ -45,6 +45,15 @@ extern const struct file_operations rtk_rpc_fops;
 __printf(2, 3) void rtk_adec_note(const char *label, const char *fmt, ...);
 void rtk_adsp_ring(struct file *f, u32 op, u32 hdr_pa);
 void rtk_adsp_release(struct file *f);
+void rtk_adsp_op(struct file *f, u32 op);
+/* the AO pin the file's decoder has (rtk-main.c's GET_PCM_IN_PIN), -1 none */
+int rtk_adec_pin(struct file *f);
+/* "fw@ ..." written to the decoder's node */
+void rtk_adsp_command(const char *text, size_t len);
+/* an RPC to the audio CPU (rtk-rpc.c): the flash pins' */
+void rtk_adsp_rpc(u32 program, u32 procedure, const __be32 *args, u32 nargs);
+/* the AO level's ioctl: 1 (and *ret) when answered */
+int rtk_adsp_level_ioctl(const char *node, unsigned int cmd, unsigned long arg, long *ret);
 void rtk_adsp_cleanup(void);
 /* its sessions' messages from the host (rtk-adsplink.c's writes): one whole WSM2 message, or a
  * channel no port was free for; and the pump gone */

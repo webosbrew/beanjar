@@ -54,6 +54,11 @@ params = [
     "adec_ioctl=rtkaudio:0x40046106:13",
     # the page of decoder instances librpccore's InitailizeComponent appends to (rtk-main.c)
     "adec_table=0xb8006074",
+    # the audio CPU's AO stand-in (rtk-adsp.c, with the stockaudio layer's adsp_output): rasink's
+    # flash pin RPCs (AUDIO_RPC_ToAgent InitRingBufferHeader, Run, Pause, Stop, Flush,
+    # PrivateInfo) and the AO's queued time (KADP_AUDIO_GetAOOutBufLevel's ioctl and register)
+    "rpc_flash=201:3:4:5:6:8:253",
+    "ao_level=rtkaudio:0x8004610e:0xb800607c",
     "allocs=rtkaudio:0x4004610a:0x4004610b",
     "tee=1",
     "fb=1:512x2160",

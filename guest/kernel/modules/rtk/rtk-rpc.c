@@ -377,6 +377,7 @@ static ssize_t rpc_write(struct file *file, const char __user *buf, size_t n, lo
         be32_to_cpu(req[RPC_HEADER / 4 + FN009_DATA_OPTION]) >> 16 == FN009_VARS)
         lgemu_snd_osd_level(be32_to_cpu(req[RPC_HEADER / 4 + FN009_LEVEL]) & 0xffff);
     rpc_sound_out(program, procedure, req + RPC_HEADER / 4, nargs);
+    rtk_adsp_rpc(program, procedure, req + RPC_HEADER / 4, nargs);
     lgemu_count(&rpc_counts, "rpc", program, procedure);
     if (program == RPC_AUDIO) /* beside the decoder's mailbox in /proc/rtk/writes, when logged */
         rtk_adec_note("rpc", "%u:%u %*ph", program, procedure, (int)min_t(u32, nargs, 4) * 4,
