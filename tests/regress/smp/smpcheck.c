@@ -143,6 +143,15 @@ static int64_t now_ms(void)
     return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
 }
 
+/* Play after a pause: "resume" is logged BEFORE the call, so the callback thread's PLAYING cannot
+ * land above it in the log; the answer follows as "resumed". */
+static void resume_(void *api)
+{
+    say("%lld resume", (long long)(now_ms() - t0));
+    int rc = play(api);
+    say("%lld resumed %d", (long long)(now_ms() - t0), rc);
+}
+
 static void callback(int type, int64_t num, const char *str, void *data)
 {
     (void)data;
@@ -399,7 +408,7 @@ int main(int argc, char **argv)
             i = SEEK_MS * FPS / 1000;
         }
         if (resume_at && now_ms() >= resume_at) {
-            say("%lld resume %d", (long long)(now_ms() - t0), play(api));
+            resume_(api);
             resume_at = 0;
             base = now_ms();
             at = i;
@@ -416,7 +425,7 @@ int main(int argc, char **argv)
             if (r.p && strstr(r.p, "Ok"))
                 break;
             if (resume_at && now_ms() >= resume_at) { /* full while paused: play on */
-                say("%lld resume %d", (long long)(now_ms() - t0), play(api));
+                resume_(api);
                 resume_at = 0;
                 base = now_ms();
                 at = i;
@@ -440,7 +449,7 @@ int main(int argc, char **argv)
     if (resume_at) { /* all fed while paused */
         while (now_ms() < resume_at)
             usleep(10000);
-        say("%lld resume %d", (long long)(now_ms() - t0), play(api));
+        resume_(api);
         sleep((unsigned)((count - SEEK_MS * FPS / 1000) / FPS)); /* it plays what it has */
     }
     int64_t fed_ms = now_ms() - t0;

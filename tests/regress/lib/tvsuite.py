@@ -4250,6 +4250,13 @@ def judge_smp_pause(text, media):
         if m:
             call[m.group(2)] = int(m.group(3))
             events.append(m.group(2))
+        # Play is logged before the call ("resume"), its answer after ("resumed N"), so the
+        # callback thread's PLAYING cannot come above the line that marks the call
+        if re.match(r"-?\d+ resume$", ln):
+            events.append("resume")
+        m = re.match(r"-?\d+ resumed (-?\d+)$", ln)
+        if m:
+            call["resume"] = int(m.group(1))
         m = re.match(r"-?\d+ cb type=(\d+)", ln)
         if m:
             events.append(int(m.group(1)))

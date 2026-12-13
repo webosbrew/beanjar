@@ -2947,7 +2947,8 @@ class SmpTest(unittest.TestCase):
         "smp=2967 seek 1\n"
         "smp=2969 cb type=27 num=0 str=true\n"
         "smp=2969 cb type=25 num=0 str=true\n"
-        "smp=6976 resume 1\n"
+        "smp=6976 resume\n"
+        "smp=6976 resumed 1\n"
         "smp=6977 cb type=26 num=0 str=true\n"
         "smp=frames=240 fed_ms=13976 frameready=49 first=133333333 last=7933333333 backwards=1 "
         "after_feed=3 abi=new feed_bad=0 gaveup=0\n"
@@ -3006,6 +3007,33 @@ class SmpTest(unittest.TestCase):
         self.assertEqual(
             tvsuite.judge_smp_pause("smp=no Pause or Seek\n", {})[:2], ("smp.pause", "SKIP")
         )
+
+    def test_judge_pause_playing_logged_first(self):
+        """Wave-1214 m3-goldilocks: the callback thread logged PLAYING (cb 26) before the main
+        thread's line after Play returned, and the old order read that as "no PLAYING after Play".
+        "resume" is now logged before the call, so cb 26 is always below it; a PLAYING from before
+        the call (above the line) still does not count."""
+        before = [[t, "smp", 20 + 30 * t] for t in range(3)]
+        after = [[7 + t, "smp", 40 + 40 * t] for t in range(5)] + [[13, "smp", 239]]
+        held = before + [[3, None, None]] + [[t, "smp", 30] for t in (4, 5, 6)] + after
+        tail = "smp=6976 resume\nsmp=6976 resumed 1\nsmp=6977 cb type=26 num=0 str=true\n"
+        self.assertIn(tail, self.PAUSE_RUN)
+        # the callback thread is quicker than Play's return: PLAYING between the two lines
+        fast = "smp=6976 resume\nsmp=6977 cb type=26 num=0 str=true\nsmp=6977 resumed 1\n"
+        run = self.PAUSE_RUN.replace(tail, fast)
+        check, status, why = tvsuite.judge_smp_pause(run, dict(FULL, codes=held))
+        self.assertEqual((check, status), ("smp.pause", "PASS"), why)
+        # the old line order, as logged in wave-1214: PLAYING above the resume line
+        old = "smp=6977 cb type=26 num=0 str=true\nsmp=6975 resume\nsmp=6975 resumed 1\n"
+        status, why = tvsuite.judge_smp_pause(
+            self.PAUSE_RUN.replace(tail, old), dict(FULL, codes=held)
+        )[1:]
+        self.assertIn("no PLAYING callback", why)
+        # Play answered false still fails
+        status, why = tvsuite.judge_smp_pause(
+            self.PAUSE_RUN.replace("resumed 1", "resumed 0"), dict(FULL, codes=held)
+        )[1:]
+        self.assertIn("Resume answered false", why)
 
     def test_missing_symbol_fails_where_the_api_is(self):
         """Run (the row says present), the app's own "no symbol" is a FAIL."""
