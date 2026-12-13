@@ -552,6 +552,33 @@ if [ -f "$VMCA" ] && [ -n "$TRUST_BUNDLES" ]; then
 	esac
 fi
 
+# --- stock files a layer takes back (etc/emulator/stock-files in the layer: rootfs paths, one per
+# line) ---
+# A layer above the soc layer cannot uncover the firmware's own file that the soc layer replaces
+# (an overlay whiteout would hide the rootfs's too). Such a layer lists the paths instead, and the
+# stock file is copied from the rootfs into the per-VM layer's tmpfs copy, the top one, as the
+# trust stores above are. Exact paths only: one with a glob character or a .. component, or one the
+# rootfs lacks as a regular file, is an error in the boot log and copies nothing. Without the file
+# nothing happens.
+for name in $LAYERS; do
+	list=/run/layers/$name/etc/emulator/stock-files
+	[ -f "$list" ] || continue
+	grep -v -e '^#' -e '^[[:space:]]*$' "$list" | while read -r p; do
+		p=${p#/}
+		case "/$p/" in
+		*[][*?]* | */../* | */./* | //)
+			log "stock-files ($name): error: $p is not an exact rootfs path"
+			continue ;;
+		esac
+		if [ ! -f "/lower/rootfs/$p" ] || [ -L "/lower/rootfs/$p" ]; then
+			log "stock-files ($name): error: no regular file $p in the rootfs"
+			continue
+		fi
+		mkdir -p "/run/layers/vm/${p%/*}"
+		cp -a "/lower/rootfs/$p" "/run/layers/vm/$p" && log "stock-files ($name): $p"
+	done
+done
+
 # --- overlay ---
 mkdir -p /run/upper
 mount -t tmpfs -o mode=755 upper /run/upper
