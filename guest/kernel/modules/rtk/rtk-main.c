@@ -457,14 +457,26 @@ static long node_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 /* ---- what is written to the nodes (Realtek's text commands: "fw@ gstinit ..." to /dev/rtkaudio,
  * the audio CPU's GST parser) ---- */
 
-/* write_log: each write to a nodes= node, with its time, writer and text, kept for /proc/rtk/writes
- * (the last WRITE_LOG_N). Off by default (writes are taken whole and dropped, as before); a debug
- * facility, switched at run time (/sys/module/rtk/parameters/write_log; the stockaudio layer turns
- * it on). The time is the monotonic clock's (CLOCK_MONOTONIC, ktime_get_ns), the one the guest's
- * userland stamps with too. */
-static bool write_log;
-module_param(write_log, bool, 0644);
-MODULE_PARM_DESC(write_log, "log what is written to the nodes in /proc/rtk/writes (default off)");
+/* write_log: each write to the nodes= node it names, with its time, writer and text, kept for
+ * /proc/rtk/writes (the last WRITE_LOG_N). Empty by default: off, writes are taken whole and
+ * dropped, as before. A debug facility, set at run time (/sys/module/rtk/parameters/write_log; the
+ * stockaudio layer names rtkaudio). The time is the monotonic clock's (CLOCK_MONOTONIC,
+ * ktime_get_ns), the one the guest's userland stamps with too. */
+static char write_log[NODE_NAME_LEN];
+module_param_string(write_log, write_log, sizeof(write_log), 0644);
+MODULE_PARM_DESC(write_log, "the node whose writes /proc/rtk/writes keeps (default none)");
+
+static bool write_logged(const char *node)
+{
+    bool on;
+
+    if (!READ_ONCE(write_log[0]))
+        return false;
+    kernel_param_lock(THIS_MODULE);
+    on = !strcmp(strim(write_log), node); /* sysfs leaves echo's newline */
+    kernel_param_unlock(THIS_MODULE);
+    return on;
+}
 
 #define WRITE_LOG_N    512
 #define WRITE_LOG_TEXT 160
@@ -532,7 +544,7 @@ static int writes_show(struct seq_file *m, void *v)
 
 static ssize_t node_write(struct file *file, const char __user *buf, size_t n, loff_t *pos)
 {
-    if (READ_ONCE(write_log) && rtk_vsc_index(file->private_data) < 0)
+    if (rtk_vsc_index(file->private_data) < 0 && write_logged(file->private_data))
         write_record(file->private_data, buf, n);
     return n;
 }
