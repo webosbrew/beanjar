@@ -9,7 +9,9 @@ board and our tuner, pass or fail with numbers.
 After a scan (run-scan.py), with the ISDB-T channel mapped and a front end that takes remote
 keys (beanjar vnc start NAME, or the viewer): brings Live TV to the front without
 closing it, and launches it again while Home covers it (Home comes over Live TV once after a
-boot, and the set runs the page only with Live TV in front). Then waits, up to S seconds (default 300), for the generator's page
+boot, and the set runs the page only with Live TV in front). Live TV is closed and launched with the
+lineup's data-broadcast channel (the service whose bml is set; the channel the tune check
+left may have no page), as run-tune.py launches it with a channel id. Then waits, up to S seconds (default 300), for the generator's page
 (the built-in lineup's host/core/beanjar/tuner/builtin-lineups/arib-bml: a blue panel over the lower third, white text on it, the
 video above it): screenshots are measured, nothing is read from the guest's logs. Then presses
 d twice: the first hides the page, the second shows it again. Then the blue key, which opens the
@@ -19,6 +21,7 @@ the top left (menu.bml's video div), the page's navy around it; the blue key aga
 Prints the numbers as JSON and PASS or FAIL; the exit status is 0 only for PASS:
   page_s     seconds from the first launch until the page is seen
   launches   Live TV launches it took (Home in front again counts one)
+  channel    the data-broadcast channel switched to: its RF, service name and the guest's answer
   panel      share of the panel's area that is the page's blue
   text       share of the panel's area that is white (the two text lines)
   video_lit  share of the area above the panel that is not dark (the video through the page)
@@ -86,6 +89,42 @@ BARS = [
 ]
 BARS_Y = 0.3
 LAUNCH_GAP = 20  # seconds between launches of Live TV
+CHANGE_S = 5  # after the changeChannel's answer, the channel is on screen
+
+# the id of the channel named @NAME@ in iepg's list
+CHANNEL_ID = r"""
+L="luna-send -n 1 -w 30000"
+$L luna://com.webos.service.iepg/getChannelList \
+	'{"channelGroup":"All","channelMode":"Tuner","dataType":0,"sort":0}' </dev/null | tr -d '\n' |
+	sed 's/},{"channelNumber"/}\n{"channelNumber"/g' |
+	sed -n 's/.*"channelName":"@NAME@".*"channelId":"\([^"]*\)".*/\1/p' | head -1
+"""
+
+
+def bml_service():
+    """(rf, service name) of the built-in lineup's first service with a data broadcast."""
+    for rf in lineup.default("arib")["rf"]:
+        for s in rf["services"]:
+            if s.get("bml"):
+                return rf["rf"], s["name"]
+    raise SystemExit("the built-in ARIB lineup has no service with a bml")
+
+
+def switch(name, svc):
+    """Live TV closed and launched with the data-broadcast channel, as run-tune.py launches it
+    ({"id":"channelChange","channelId":...}); the guest's answer (its last words)."""
+    r = hostshell.shell(BEANJAR, name, CHANNEL_ID.replace("@NAME@", svc), 60, env())
+    cid = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+    if not cid:
+        return f"no channel {svc}"
+    am = "luna://com.webos.service.applicationmanager"
+    luna(name, f"{am}/closeByAppId", {"id": LIVETV})
+    time.sleep(8)
+    ans = luna(
+        name, f"{am}/launch", {"id": LIVETV, "params": {"id": "channelChange", "channelId": cid}}
+    )
+    time.sleep(CHANGE_S)
+    return f"launch channelChange {cid} {json.dumps(ans, separators=(',', ':'))}"[-300:]
 
 
 def env():
@@ -238,6 +277,8 @@ def main():
                 break
             time.sleep(5)
         t0, launches, page_s, last = time.monotonic(), 0, None, -LAUNCH_GAP
+        rf, svc = bml_service()
+        channel = {"rf": rf, "service": svc, "answer": switch(a.name, svc)}
         while time.monotonic() - t0 < a.timeout:
             fg = foreground(a.name)
             # another app in front (Home), not a moment without one; a launch takes a while
@@ -250,7 +291,7 @@ def main():
                 page_s = round(time.monotonic() - t0, 1)
                 break
             time.sleep(5)
-        numbers = {"page_s": page_s, "launches": launches}
+        numbers = {"page_s": page_s, "launches": launches, "channel": channel}
         if page_s is not None:
             time.sleep(
                 5
