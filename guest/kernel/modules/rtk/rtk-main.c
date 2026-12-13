@@ -318,6 +318,20 @@ static u32 adec_rule[2]; /* cmd, index */
 #define ADEC_RING_HDR  64
 #define ADEC_REPLY_MAX 72
 #define ADEC_IDS       64
+
+/* adec_table: the register that holds the PA of the audio CPU's page of decoder instances
+ * (W20H 0xb8006074). librpccore's InitailizeComponent maps that page and appends an entry,
+ * {instance id, pid, ...} big-endian, at {u32 max, u32 count}'s count, which it takes modulo max
+ * (static reading of W20H 04.74.00.01's librpccore). On a set the audio CPU's firmware sets it
+ * up; here it is one zeroed page, made at the first decoder, max what fits a page. Unset, the
+ * register reads 0 and every create appends to whatever lies at PA 0, until the count runs off
+ * the mapping (a crash a few decoders into a boot). */
+static unsigned int adec_table;
+module_param(adec_table, uint, 0444);
+MODULE_PARM_DESC(adec_table, "the register holding the PA of the audio decoders' instance page "
+                             "(W20H 0xb8006074); unset: none");
+#define ADEC_TABLE_ENTRY 12
+#define ADEC_TABLE_HEAD  8
 static DECLARE_BITMAP(adec_ids, ADEC_IDS); /* in use; 0 never given */
 
 struct adec_block {
@@ -360,6 +374,28 @@ static long adec_block(struct file *file, unsigned long size, u32 *pa)
     return 0;
 }
 
+/* under adec_lock */
+static long adec_table_make(void)
+{
+    u32 *reg, head[2] = {(PAGE_SIZE - ADEC_TABLE_HEAD) / ADEC_TABLE_ENTRY, 0};
+    long pa;
+
+    if (!adec_table || !(reg = rtk_reg_ptr(adec_table)) || READ_ONCE(*reg))
+        return 0;
+    pa = rtk_node_memory_ioctl(1, PAGE_SIZE);
+    if (pa <= 0)
+        return pa ? pa : -ENOMEM;
+    {
+        static const u8 zero[PAGE_SIZE];
+
+        if (rtk_store_rw(pa, (void *)zero, PAGE_SIZE, true) ||
+            rtk_store_rw(pa, head, sizeof(head), true))
+            return -EIO;
+    }
+    WRITE_ONCE(*reg, pa);
+    return 0;
+}
+
 /* the lowest free instance id, the file's until it closes: librpccore keeps state per id that a
  * new decoder with a never-used id does not find (a second decoder in one boot crashed in
  * InitailizeComponent while ids only grew) */
@@ -371,6 +407,11 @@ static long adec_id(struct file *file, u32 *id)
     if (!b)
         return -ENOMEM;
     mutex_lock(&adec_lock);
+    if (adec_table_make()) {
+        mutex_unlock(&adec_lock);
+        kfree(b);
+        return -ENOMEM;
+    }
     i = find_next_zero_bit(adec_ids, ADEC_IDS, 1);
     if (i >= ADEC_IDS) {
         mutex_unlock(&adec_lock);
