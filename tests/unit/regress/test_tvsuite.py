@@ -1955,8 +1955,10 @@ class TeeTest(unittest.TestCase):
         the firmware, not of the default (DVB) names."""
         fw = "05.50.70.01-HE_DTV_W18A_AFADATAA"
         try:
-            probe.find_firmware(fw)
+            found = probe.find_firmware(fw)
         except Exception:
+            found = None
+        if found is None:  # find_firmware answers None for a firmware no collection has
             self.skipTest("firmware not in this host's collections")
         row = expect_table()["lm18a-goldilocks"]
         with self.assertRaises(ValueError):
