@@ -290,6 +290,127 @@ static int node_alloc_kind(const char *node, unsigned int cmd)
     return 0;
 }
 
+/* ---- the audio decoder's mailbox (rtkaudio, W20H's librpccore) ----
+ *
+ * Realtek's librpccore (codec_rtk.c) drives the audio CPU's decoder through one ioctl on its own
+ * /dev/rtkaudio file per decoder, adec_ioctl's command (W20H: _IOW('a', 6, u32), 0x40046106): the
+ * argument is {u32 index, u32 msg, u32 msg_size}, index adec_ioctl's (13; the other indexes are
+ * KADP's HAL settings, accepted as every other ioctl), msg a user {u32 op, u32 arg, u32 size}, arg
+ * the op's payload or a plain value. Answered as an idle audio CPU would (static reading of W20H
+ * 04.74.00.01's librpccore: CreateAudioDecoder, create_codec, its ring query helper):
+ *   15 create the decoder: msg's {op, arg} become {S_OK, a new instance id}
+ *   0  create its output agent ({-1, 7}, the request of libracodec's AUDIO_RPC_ToAgent_Create_0):
+ *      the same, an id as rtk-rpc.c's Create gives one
+ *   17, 18, 19  a decoder ring (an output, the input, the input's second): the payload, a
+ *      PRIVATEINFO_RETURNVAL {instanceID, info[16]}, gets info[0] = the ring's size, info[1] = its
+ *      64-byte header's PA, info[2] = its data's PA, memory as allocs= hands out, freed when the
+ *      file closes; librpccore maps both through /dev/rtkmem
+ * Every other op (state, flush, focus, destroy: the caller reads nothing back) answers 0 and leaves
+ * msg alone. ADEC_RING is ours: the audio CPU's own ring sizes are not known. */
+static char *adec_ioctl;
+module_param(adec_ioctl, charp, 0444);
+MODULE_PARM_DESC(adec_ioctl, "the audio decoder's mailbox ioctl, node:cmd:index (W20H "
+                             "rtkaudio:0x40046106:13); unset: accepted as any other");
+static char adec_node[NODE_NAME_LEN];
+static u32 adec_rule[2]; /* cmd, index */
+#define ADEC_OK        0x10000000
+#define ADEC_RING      (64 << 10)
+#define ADEC_RING_HDR  64
+#define ADEC_REPLY_MAX 72
+static atomic_t adec_ids = ATOMIC_INIT(0);
+
+struct adec_block {
+    struct list_head link;
+    struct file *file;
+    u64 pa;
+};
+static LIST_HEAD(adec_blocks);
+static DEFINE_MUTEX(adec_lock);
+
+static int adec_rule_parse(void)
+{
+    if (adec_ioctl &&
+        lgemu_parse_named(adec_ioctl, adec_node, sizeof(adec_node), 0, adec_rule, 2)) {
+        pr_err("adec_ioctl=%s: not node:cmd:index\n", adec_ioctl);
+        return -EINVAL;
+    }
+    return 0;
+}
+
+static long adec_block(struct file *file, unsigned long size, u32 *pa)
+{
+    struct adec_block *b = kzalloc(sizeof(*b), GFP_KERNEL);
+    long ret;
+
+    if (!b)
+        return -ENOMEM;
+    ret = rtk_node_memory_ioctl(1, size);
+    if (ret <= 0) {
+        kfree(b);
+        return ret ? ret : -ENOMEM;
+    }
+    b->file = file;
+    b->pa = ret;
+    *pa = ret;
+    mutex_lock(&adec_lock);
+    list_add(&b->link, &adec_blocks);
+    mutex_unlock(&adec_lock);
+    return 0;
+}
+
+static void adec_release(struct file *file)
+{
+    struct adec_block *b, *n;
+
+    mutex_lock(&adec_lock);
+    list_for_each_entry_safe(b, n, &adec_blocks, link)
+    {
+        if (b->file != file)
+            continue;
+        rtk_node_memory_ioctl(2, b->pa);
+        list_del(&b->link);
+        kfree(b);
+    }
+    mutex_unlock(&adec_lock);
+}
+
+static long adec_mailbox(struct file *file, unsigned long arg)
+{
+    u32 a[3], m[3], reply[ADEC_REPLY_MAX / 4];
+    void __user *msg;
+    long ret;
+
+    if (copy_from_user(a, compat_ptr(arg), sizeof(a)))
+        return -EFAULT;
+    if (a[0] != adec_rule[1] || a[2] < sizeof(m))
+        return 0;
+    msg = compat_ptr(a[1]);
+    if (copy_from_user(m, msg, sizeof(m)))
+        return -EFAULT;
+    switch (m[0]) {
+    case 15:
+    case 0:
+        m[0] = ADEC_OK;
+        m[1] = atomic_inc_return(&adec_ids);
+        return copy_to_user(msg, m, 2 * sizeof(u32)) ? -EFAULT : 0;
+    case 17:
+    case 18:
+    case 19:
+        if (m[2] < 4 * sizeof(u32) || m[2] > sizeof(reply))
+            return 0;
+        if (copy_from_user(reply, compat_ptr(m[1]), m[2]))
+            return -EFAULT;
+        reply[1] = ADEC_RING;
+        ret = adec_block(file, ADEC_RING_HDR, &reply[2]);
+        if (!ret)
+            ret = adec_block(file, ADEC_RING, &reply[3]);
+        if (ret)
+            return ret;
+        return copy_to_user(compat_ptr(m[1]), reply, m[2]) ? -EFAULT : 0;
+    }
+    return 0;
+}
+
 static long node_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
     int kind;
@@ -302,6 +423,8 @@ static long node_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
         return rtk_vsc_ioctl(file, cmd, arg);
     if (rtk_vsc_legacy_node(file->private_data))
         return rtk_vsc_legacy_ioctl(cmd, arg);
+    if (adec_ioctl && cmd == adec_rule[0] && !strcmp(file->private_data, adec_node))
+        return adec_mailbox(file, arg);
     kind = node_alloc_kind(file->private_data, cmd);
     if (kind)
         return rtk_node_memory_ioctl(kind, arg);
@@ -437,10 +560,17 @@ static __poll_t node_poll(struct file *file, struct poll_table_struct *wait)
     return 0;
 }
 
+static int node_release(struct inode *inode, struct file *file)
+{
+    if (adec_ioctl && rtk_vsc_index(file->private_data) < 0)
+        adec_release(file);
+    return rtk_vsc_release(inode, file);
+}
+
 static const struct file_operations node_fops = {
     .owner = THIS_MODULE,
     .open = node_open,
-    .release = rtk_vsc_release,
+    .release = node_release,
     .read = rtk_zero_read,
     .write = node_write,
     .poll = node_poll,
@@ -562,6 +692,8 @@ static int __init rtk_init(void)
         err = nodes_parse();
     if (!err)
         err = node_rules_parse();
+    if (!err)
+        err = adec_rule_parse();
     if (!err)
         err = rtk_vt_setup();
     if (!err)

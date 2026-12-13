@@ -118,7 +118,9 @@ MODULE_PARM_DESC(rpc_answer, "results other than S_OK, program:procedure:word:va
                              "argument word 'word' is 'value')");
 module_param_array(rpc_word, charp, &rpc_word_count, 0444);
 MODULE_PARM_DESC(rpc_word, "result words a device states (its capabilities), "
-                           "program:procedure:index:value (index 1 on; 0 is the HRESULT)");
+                           "program:procedure:index:value (index 1 on; 0 is the HRESULT), or "
+                           "program:procedure:index:value:word:arg, only when argument word 'word' "
+                           "is 'arg' (a PrivateInfo of one type)");
 module_param(rpc_ok, uint, 0444);
 MODULE_PARM_DESC(rpc_ok, "the HRESULT S_OK every other RPC answers (default 0x10000000)");
 
@@ -170,6 +172,8 @@ struct rpc_rule {
     u32 program, procedure;
     u32 bytes;               /* RPC_SIZE */
     u32 word, value, result; /* RPC_ANSWER; RPC_WORD: result word 'word' is 'value' */
+    bool when;               /* RPC_WORD: only when argument word arg_word is arg_value */
+    u32 arg_word, arg_value;
 };
 static struct rpc_rule *rpc_rules;
 static int rpc_rules_count;
@@ -228,13 +232,22 @@ int rtk_rpc_rules_parse(void)
             (struct rpc_rule){RPC_ANSWER, v[0], v[1], .word = v[2], .value = v[3], .result = v[4]};
     }
     for (int i = 0; i < rpc_word_count; i++, n++) {
-        u32 v[4];
+        u32 v[6];
+        bool when = !lgemu_parse_u32s(rpc_word[i], 0, v, 6);
 
-        if (lgemu_parse_u32s(rpc_word[i], 0, v, 4) || !v[2] || v[2] >= RPC_MAX_RESULT / 4) {
-            pr_err("rpc_word=%s: not program:procedure:index:value\n", rpc_word[i]);
+        if ((!when && lgemu_parse_u32s(rpc_word[i], 0, v, 4)) || !v[2] ||
+            v[2] >= RPC_MAX_RESULT / 4 || (when && v[4] >= RPC_MAX_ARGS)) {
+            pr_err("rpc_word=%s: not program:procedure:index:value[:word:arg]\n", rpc_word[i]);
             return -EINVAL;
         }
-        rpc_rules[n] = (struct rpc_rule){RPC_WORD, v[0], v[1], .word = v[2], .value = v[3]};
+        rpc_rules[n] = (struct rpc_rule){RPC_WORD,
+                                         v[0],
+                                         v[1],
+                                         .word = v[2],
+                                         .value = v[3],
+                                         .when = when,
+                                         .arg_word = when ? v[4] : 0,
+                                         .arg_value = when ? v[5] : 0};
     }
     rpc_rules_count = n;
     if (rpc_fn009 && lgemu_parse_u32s(rpc_fn009, 0, fn009_rpc, 2)) {
@@ -291,7 +304,8 @@ static void rpc_result(u32 program, u32 procedure, const __be32 *args, u32 nargs
             first = r->result;
         if (r->kind == RPC_CREATE && bytes >= 8)
             res[1] = cpu_to_be32(atomic_inc_return(&rpc_ids));
-        if (r->kind == RPC_WORD && bytes >= 4 * (r->word + 1))
+        if (r->kind == RPC_WORD && bytes >= 4 * (r->word + 1) &&
+            (!r->when || (r->arg_word < nargs && be32_to_cpu(args[r->arg_word]) == r->arg_value)))
             res[r->word] = cpu_to_be32(r->value);
     }
     if (bytes >= 4)
