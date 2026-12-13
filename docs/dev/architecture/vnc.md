@@ -166,10 +166,13 @@ independent of rendering ([ownership](viewer-audio.md#listener-ownership)).
 `audio.c` hands each Write, after its counters and WAV, to a tap;
 pcm-out converts it to float with the guest's SetVolume gain and mute, resamples it to 48 kHz by
 linear interpolation (enough for this version; no filter), and queues it in a FIFO. The clock
-starts taking from it once 40 ms are queued; past 150 ms (a burst after a stall, or QEMU's clock
-drifting from the host's) it drops back to 60 ms, and run dry it pads the block with silence and
-primes again, so latency never grows. At exit `audio out:` counts blocks, guest frames, drops and
-underruns.
+starts taking from it once 80 ms are queued. A guest clock a little off the host's is followed, not
+gapped: once a block a PI loop on the FIFO's level (low-passed, against 80 ms; gains in pcm-out.c)
+nudges the resampler's step by at most +-2 %, so a source 1.5 % slow or fast plays without gap or
+drop, at the pitch of its own clock (measured x0.985 and x1.015 over 60 s by
+`tests/integration/vnc/check-audio-drift.py`). Past 150 ms (a burst after a stall) the FIFO drops
+back to 80 ms, and run dry it pads the block with silence and primes again, so latency never grows.
+At exit `audio out:` counts blocks, guest frames, drops, underruns and the step's adjustment.
 
 **Clients.** Each format is encoded once per block for all its clients; Opus only while an Opus
 client is connected. Sends never wait: each client socket has a 48 kB send buffer (about 200 ms of

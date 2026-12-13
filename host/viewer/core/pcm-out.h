@@ -10,9 +10,10 @@
  * socket). A thread of its own is the audio clock, every 10 ms: it consumes the media mix
  * (media_fill, media.c's mixer; this clock replaces media's clock thread), adds the guest's audio
  * from a FIFO that absorbs QEMU's timing (filled by audio.c's tap, converted and linearly resampled
- * to 48 kHz), and hands the sum to the sink as 48 kHz s16 stereo. While the sink wants nothing (no
- * listener) it still consumes the media mix on time and skips the rest. The GTK viewer and the
- * headless program never use it: their two SDL devices stay as they are. */
+ * to 48 kHz, its step nudged by up to 2 % from the FIFO's level so a guest clock a little off ours
+ * plays without gaps), and hands the sum to the sink as 48 kHz s16 stereo. While the sink wants
+ * nothing (no listener) it still consumes the media mix on time and skips the rest. The GTK viewer
+ * and the headless program never use it: their two SDL devices stay as they are. */
 struct pcm_out;
 struct pcm_out *pcm_out_start(struct media *media, wv_audio_fn fn, void *data, int wanted);
 /* audio.c's tap, main thread: one Write in the guest's format; pcm NULL: the stream stopped (its

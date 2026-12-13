@@ -20,11 +20,21 @@
 /* The guest FIFO, in 48 kHz frames: playback starts once PREFILL is queued; beyond CAP (QEMU's
  * bursts, or its clock drifting from ours) it drops back to TARGET, so latency never grows; when
  * it runs dry the block is padded with silence and it primes again. */
-#define FIFO    RATE /* 1 s */
-#define PREFILL (RATE * 40 / 1000)
-#define TARGET  (RATE * 60 / 1000)
+#define FIFO    RATE               /* 1 s */
+#define PREFILL (RATE * 80 / 1000) /* the loop's target too: it starts level */
+#define TARGET  (RATE * 80 / 1000)
 #define CAP     (RATE * 150 / 1000)
-#define STALL   100000000ll /* ns behind the clock: restart it from now rather than catch up */
+/* Drift compensation: the resampler's step is nudged by up to +-MAX_ADJ from the FIFO's level, so a
+ * guest clock a little slow or fast against ours plays without a gap or a drop. A PI loop on the
+ * level (low-passed, in seconds, against TARGET) run once a block: ratio = KP * e + integral, the
+ * integral (KI * e per second) taking the steady drift so the level settles on the target; about an
+ * 8 s response, far too slow to be heard as a wobble, and the pitch moves by the drift only. */
+#define MAX_ADJ   0.02
+#define KP        1.0
+#define KI        0.15
+#define LEVEL_TAU 0.5         /* s: the level's low-pass */
+#define SETTLE    1000        /* blocks (10 s) before the ratio's range is recorded */
+#define STALL     100000000ll /* ns behind the clock: restart it from now rather than catch up */
 
 struct pcm_out {
     struct media *media;
@@ -41,8 +51,12 @@ struct pcm_out {
     /* the resampler (main thread): the last input frame and the next output's position after
      * it, in units of 1/RATE of an input frame */
     float prev[2];
-    uint64_t phase;
+    double phase, adj; /* adj (lock): the step's fractional adjustment, 0 at the nominal rate */
     unsigned in_rate;
+    /* the control loop (clock thread, lock) */
+    double level, integral;
+    unsigned long settled;
+    double adj_min, adj_max;
     /* counters */
     unsigned long long blocks, sent, guest_in, guest_dropped, guest_full, underruns, stalls;
 };
@@ -99,6 +113,8 @@ void pcm_out_guest(void *data, const struct audio_out *a, const unsigned char *p
     if (a->freq != p->in_rate) {
         p->in_rate = a->freq;
         p->phase = 0;
+        p->adj = p->integral = 0;
+        p->level = PREFILL;
     }
     float g0 = a->mute ? 0 : a->gain[0], g1 = a->mute ? 0 : a->gain[1];
     size_t frames = len / a->frame;
@@ -106,28 +122,56 @@ void pcm_out_guest(void *data, const struct audio_out *a, const unsigned char *p
     pthread_mutex_lock(&p->lock);
     p->ended = 0;
     p->guest_in += frames;
+    /* output instants per input frame: the nominal in_rate/RATE input frames each, stretched by adj
+     */
+    double step = (double)p->in_rate / RATE * (1 + p->adj);
     for (size_t i = 0; i < frames; i++) {
         const unsigned char *f = pcm + i * a->frame;
         float cur[2] = {sample(a, f) * g0, sample(a, a->channels > 1 ? f + bytes : f) * g1};
         /* linear interpolation between prev and cur at each output instant in (prev, cur] */
-        for (; p->phase <= RATE; p->phase += p->in_rate) {
-            float t = (float)p->phase / RATE;
+        for (; p->phase <= 1; p->phase += step) {
+            float t = (float)p->phase;
             push(p, p->prev[0] + (cur[0] - p->prev[0]) * t, p->prev[1] + (cur[1] - p->prev[1]) * t);
         }
-        p->phase -= RATE;
+        p->phase -= 1;
         p->prev[0] = cur[0];
         p->prev[1] = cur[1];
     }
     pthread_mutex_unlock(&p->lock);
 }
 
+/* The drift loop, once a block while primed. With p->lock held. A level above the target means the
+ * guest is faster than we play: the step grows (adj > 0), fewer output frames per input frame. */
+static void control(struct pcm_out *p)
+{
+    double dt = (double)BLOCK / RATE;
+    p->level += (p->count - p->level) * dt / LEVEL_TAU;
+    double e = (p->level - TARGET) / RATE;
+    p->integral += KI * e * dt;
+    if (p->integral > MAX_ADJ)
+        p->integral = MAX_ADJ;
+    else if (p->integral < -MAX_ADJ)
+        p->integral = -MAX_ADJ;
+    double adj = KP * e + p->integral;
+    p->adj = adj > MAX_ADJ ? MAX_ADJ : adj < -MAX_ADJ ? -MAX_ADJ : adj;
+    if (++p->settled > SETTLE) {
+        if (p->adj < p->adj_min)
+            p->adj_min = p->adj;
+        if (p->adj > p->adj_max)
+            p->adj_max = p->adj;
+    }
+}
+
 /* Adds the guest FIFO's next block to out. With p->lock held. */
 static void guest(struct pcm_out *p, float *out)
 {
-    if (!p->primed && (p->count >= PREFILL || (p->ended && p->count)))
+    if (!p->primed && (p->count >= PREFILL || (p->ended && p->count))) {
         p->primed = 1;
+        p->level = p->count;
+    }
     if (!p->primed)
         return;
+    control(p);
     if (p->count > CAP) {
         unsigned drop = p->count - TARGET;
         p->head = (p->head + drop) % FIFO;
@@ -146,6 +190,7 @@ static void guest(struct pcm_out *p, float *out)
         if (!p->ended)
             p->underruns++;
         p->primed = 0;
+        p->settled = 0; /* a gap's refill is not the drift's doing */
     }
 }
 
@@ -163,6 +208,8 @@ static void *clock_thread(void *arg)
             pthread_mutex_lock(&p->lock);
             p->count = 0;
             p->primed = 0;
+            p->adj = p->integral = 0;
+            p->settled = 0;
             pthread_mutex_unlock(&p->lock);
         }
         was_wanted = wanted;
@@ -204,6 +251,8 @@ struct pcm_out *pcm_out_start(struct media *media, wv_audio_fn fn, void *data, i
     p->fn = fn;
     p->data = data;
     p->wanted = wanted;
+    p->adj_min = 1;
+    p->adj_max = -1;
     p->fifo = calloc(2 * FIFO, sizeof(float));
     pthread_mutex_init(&p->lock, NULL);
     if (!pthread_create(&p->thread, NULL, clock_thread, p))
@@ -230,9 +279,11 @@ void pcm_out_stop(struct pcm_out *p)
         pthread_join(p->thread, NULL);
     fprintf(stderr,
             "audio out: blocks=%llu sent=%llu (%.2f s) guest_frames=%llu guest_dropped=%llu "
-            "guest_overflow=%llu guest_underruns=%llu clock_stalls=%llu\n",
+            "guest_overflow=%llu guest_underruns=%llu clock_stalls=%llu "
+            "rate_adj=[%+.4f,%+.4f] rate_adj_last=%+.4f\n",
             p->blocks, p->sent, p->sent * (double)BLOCK / RATE, p->guest_in, p->guest_dropped,
-            p->guest_full, p->underruns, p->stalls);
+            p->guest_full, p->underruns, p->stalls, p->adj_max < p->adj_min ? 0 : p->adj_min,
+            p->adj_max < p->adj_min ? 0 : p->adj_max, p->adj);
     pthread_mutex_destroy(&p->lock);
     free(p->fifo);
     free(p);
