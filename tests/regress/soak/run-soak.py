@@ -153,7 +153,9 @@ class Remote:
         self.rfb_proc = None
 
     def open(self):
-        beanjar("vnc", "start", self.name)
+        # any free port: the pipes reach the server through beanjar, and a host may have
+        # another VNC server on *:5900 (the Pi 5's libvirt VM)
+        beanjar("vnc", "start", self.name, "--port", "0")
         time.sleep(3)
         self.rfb_proc = Drain(self.name, "pipe", None)
         self.rfb = rfbclient.Rfb(self.rfb_proc.sock, ENCODINGS)
