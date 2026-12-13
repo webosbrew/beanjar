@@ -1509,6 +1509,54 @@ class DrawTest(unittest.TestCase):
         self.assertIn("background", tvsuite.judge_draw("webgl", self.paint("canvas"))[2])
         self.assertEqual(tvsuite.judge_draw("canvas", dict(error="x"))[1], "FAIL")
 
+    def splash(self, spinner=True):
+        from PIL import Image, ImageDraw
+
+        im = Image.new("RGB", (1920, 1080), tvsuite.SPLASH_RGB)
+        if spinner:
+            ImageDraw.Draw(im).ellipse([930, 510, 990, 570], fill=(255, 255, 255))
+        path = os.path.join(self.tmp, "splash.png")
+        im.save(path)
+        return tvsuite.image_facts(path)
+
+    def test_splash_is_detected_and_fails(self):
+        img = self.splash()
+        self.assertTrue(tvsuite.is_splash(img))
+        self.assertFalse(tvsuite.is_splash(self.paint("webgl")))
+        self.assertFalse(tvsuite.is_splash(self.paint("canvas")))
+        self.assertFalse(tvsuite.is_splash(dict(error="x")))
+        self.assertFalse(tvsuite.is_splash(None))
+        item = tvsuite.judge_draw("webgl", img)
+        self.assertEqual(item[1], "FAIL")
+        self.assertIn("never shown", item[2])
+
+    def test_wait_shown(self):
+        clock = [0.0]
+        slept = []
+
+        def sleep(s):
+            slept.append(s)
+            clock[0] += s
+
+        # the splash for 3 grabs, then the pattern: the pattern is judged
+        shots = [self.splash(), self.splash(), self.splash(), self.paint("webgl")]
+        img = tvsuite.wait_shown(lambda: shots.pop(0), 20, lambda: clock[0], sleep)
+        self.assertEqual(len(slept), 3)
+        self.assertNotIn("never_shown", img)
+        self.assertEqual(tvsuite.judge_draw("webgl", img)[1], "PASS")
+        # the splash stays: FAIL after the limit, with the reason
+        clock[0], calls = 0.0, []
+        img = tvsuite.wait_shown(
+            lambda: calls.append(1) or self.splash(), 5, lambda: clock[0], sleep
+        )
+        self.assertEqual(img["never_shown"], 5)
+        self.assertEqual(len(calls), 6)
+        item = tvsuite.judge_draw("webgl", img)
+        self.assertEqual(item[1], "FAIL")
+        self.assertIn("after 5 s", item[2])
+        # an error or no screenshot is returned as it is, no waiting
+        self.assertEqual(tvsuite.wait_shown(lambda: None, 5, lambda: 0.0, sleep), None)
+
     def test_app_and_judge_share_the_pattern(self):
         with open(os.path.join(tvsuite.TEST_APP_DIR, "index.html")) as f:
             html = f.read()

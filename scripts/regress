@@ -2916,9 +2916,14 @@ def tv_draw(h, a, r, out, target, state):
                 (f"draw.{mode}", "FAIL", f"the test app is not in front: {r.text.strip()[-160:]}")
             )
         else:
-            # the pattern once the screen has settled (grab: no new frame for a while)
+            # the pattern once the screen has settled (grab: no new frame for a while) and no
+            # longer shows the launch splash: grabbed again until the display has the app
             facts = tvsuite.parse(r.text)
-            item = tvsuite.judge_draw(mode, grab(h, a, f"{out}/apps/draw-{mode}.png"))
+            shot = tvsuite.wait_shown(
+                lambda: grab(h, a, f"{out}/apps/draw-{mode}.png"),
+                tvsuite.DRAW_SHOWN_LIMIT * a.scale,
+            )
+            item = tvsuite.judge_draw(mode, shot)
             if item[1] == "FAIL" and facts.get("console"):
                 item = (item[0], item[1], f"{item[2]}; the page logged: {facts['console'][:200]}")
             items.append(item)

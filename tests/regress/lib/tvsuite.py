@@ -1070,6 +1070,8 @@ NONBLACK_LEVEL, NONBLACK_MIN = (
     0.005,
 )  # a screenshot is black below 0.5 % of pixels over 24 (W20L's
 # Live TV: a no-signal dialog over black, 1.4 %)
+SPLASH_RGB, SPLASH_TOL = (115, 118, 121), 6  # the launch splash: uniform grey, a small spinner
+DRAW_SHOWN_LIMIT = 20  # s the draw step waits for the app to replace the splash on the display
 DRAW_TOL, DRAW_MIN = 48, 0.9  # a patch: 90 % of its samples within 48 of each channel
 
 
@@ -1578,7 +1580,36 @@ def image_facts(path, pat=None):
     out["bg_median"] = median(bs)
     every = [q for g in ((0, 0, 1, 1),) for q in samples(g, 16)]
     out["nowebgl"] = round(sum(near(q, pat["nowebgl"]) for q in every) / len(every), 3)
+    out["splash"] = round(
+        sum(all(abs(q[k] - SPLASH_RGB[k]) <= SPLASH_TOL for k in range(3)) for q in every)
+        / len(every),
+        3,
+    )
     return out
+
+
+def is_splash(img):
+    """Whether a screenshot's facts (image_facts) show the launch splash, not the app."""
+    return bool(img) and "error" not in img and img.get("splash", 0) >= DRAW_MIN
+
+
+def wait_shown(grab, limit=DRAW_SHOWN_LIMIT, clock=None, sleep=None):
+    """The screenshot (image_facts) of the first grab() that no longer shows the launch splash,
+    grabbed again until limit s have passed (clock: time.monotonic, sleep: time.sleep); the last
+    one where the splash stays, with its "never_shown" set to limit. An error or None ends the
+    wait: there is nothing to look at again."""
+    import time
+
+    clock, sleep = clock or time.monotonic, sleep or time.sleep
+    start = clock()
+    while True:
+        img = grab()
+        if not is_splash(img):
+            return img
+        if clock() - start >= limit:
+            img["never_shown"] = limit
+            return img
+        sleep(1)
 
 
 def judge_draw(mode, img, pat=None):
@@ -1588,6 +1619,13 @@ def judge_draw(mode, img, pat=None):
     if not img or "error" in img:
         return check, "FAIL", f"no screenshot ({(img or {}).get('error', 'none')})"
     pat = pat or pattern()
+    if img.get("never_shown") or is_splash(img):
+        return (
+            check,
+            "FAIL",
+            "app never shown on the display: still the launch splash "
+            f"{list(SPLASH_RGB)} after {img.get('never_shown', 0):g} s",
+        )
     if mode == "webgl" and img.get("nowebgl", 0) >= DRAW_MIN:
         return (
             check,
