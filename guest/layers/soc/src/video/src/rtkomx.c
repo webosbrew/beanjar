@@ -24,7 +24,15 @@
  * add decoder factories under their earlier names (dec_bin_register). W16P's and W17P's
  * gst-omx 1.2.0 names the DVO memory "memory:directvo", and its GstOMXVideoDec has a signal,
  * "svp-handle" (a gulong), which libpf connects to; there is no secure video path here, so it is
- * never emitted. */
+ * never emitted.
+ *
+ * RTK_OMX_SPLIT builds the video half alone, as its own plugin "emuomx" (libgstemuomx.so, beside
+ * the stock libgstomx.so, which then serves the audio decoders over Realtek's audio CPU: the
+ * stockaudio layer, guest/layers/stockaudio): only the sections of component-name omx_vdec, from a
+ * conf of its own (RTK_OMX_SPLIT_CONF_DIR/gstomx.conf, which that layer writes at boot from the
+ * stock gstomx.conf), and every type name of ours prefixed "Emu" (GstEmuOMXVideoDec,
+ * GstEmuOMXH264Dec, ...), so that both plugins load into one process. The factory names stay the
+ * stock ones: the stock plugin's conf then has only the audio sections. */
 #include <gst/gst.h>
 #include <string.h>
 #include <syslog.h>
@@ -48,6 +56,23 @@ GST_DEBUG_CATEGORY_STATIC(omx_debug);
 #endif
 
 enum omx_kind { OMX_VIDEO_DEC, OMX_AUDIO_DEC };
+
+#ifdef RTK_OMX_SPLIT
+#define TYPE_PREFIX "Emu"
+#ifndef RTK_OMX_SPLIT_CONF_DIR
+#error "RTK_OMX_SPLIT_CONF_DIR: the directory of the split plugin's own gstomx.conf"
+#endif
+#else
+#define TYPE_PREFIX ""
+#endif
+
+/* Our GType's name for a stock one ("GstOMXH264Dec" -> "GstEmuOMXH264Dec" when split); g_free */
+static gchar *own_type_name(const gchar *stock)
+{
+    if (!*TYPE_PREFIX || !g_str_has_prefix(stock, "Gst"))
+        return g_strdup(stock);
+    return g_strdup_printf("Gst%s%s", TYPE_PREFIX, stock + 3);
+}
 
 /* A stock class's kind: a video decoder gives video */
 static enum omx_kind stock_kind(const struct stock_factory *f)
@@ -221,9 +246,10 @@ static GType omx_dec_base_type(enum omx_kind kind)
                           0,
                           NULL,
                           NULL};
-        GType t = g_type_register_static(
-            GST_TYPE_ELEMENT, kind == OMX_VIDEO_DEC ? "GstOMXVideoDec" : "GstOMXAudioDec", &info,
-            G_TYPE_FLAG_ABSTRACT);
+        GType t = g_type_register_static(GST_TYPE_ELEMENT,
+                                         kind == OMX_VIDEO_DEC ? "Gst" TYPE_PREFIX "OMXVideoDec"
+                                                               : "Gst" TYPE_PREFIX "OMXAudioDec",
+                                         &info, G_TYPE_FLAG_ABSTRACT);
         g_once_init_leave(&types[kind], t);
     }
     return types[kind];
@@ -243,16 +269,19 @@ static void factory_init(gpointer klass, const gchar *factory)
 static GType factory_type(const gchar *factory, const gchar *type_name)
 {
     const struct stock_factory *f = stock_factory_of_type(type_name);
+    gchar *own;
     GType t;
     if (!f)
         return 0;
-    t = g_type_from_name(type_name);
+    own = own_type_name(type_name);
+    t = g_type_from_name(own);
     if (!t) {
         GTypeInfo info = {
             sizeof(GstOMXDecClass), NULL, NULL, omx_dec_class_init, NULL, f, sizeof(GstOMXDec), 0,
             omx_dec_init,           NULL};
-        t = g_type_register_static(omx_dec_base_type(stock_kind(f)), type_name, &info, 0);
+        t = g_type_register_static(omx_dec_base_type(stock_kind(f)), own, &info, 0);
     }
+    g_free(own);
     return t;
 }
 
@@ -277,7 +306,8 @@ static void dec_bin_register(GstPlugin *plugin, GKeyFile *conf, const gchar *sec
         const struct stock_factory *f = stock_factory(name);
         if ((!g_strcmp0(component, "omx_vdec") || !g_strcmp0(component, "omx_adec")) && f &&
             !strcmp(f->type_name, type_name)) {
-            GType t = g_type_from_name(type_name);
+            gchar *own = own_type_name(type_name);
+            GType t = g_type_from_name(own);
             if (!t) {
                 GTypeQuery q;
                 g_type_query(type, &q);
@@ -287,8 +317,9 @@ static void dec_bin_register(GstPlugin *plugin, GKeyFile *conf, const gchar *sec
                     .class_data = f,
                     .instance_size = q.instance_size,
                 };
-                t = g_type_register_static(type, type_name, &info, 0);
+                t = g_type_register_static(type, own, &info, 0);
             }
+            g_free(own);
             gst_element_register(plugin, name, f->rank, t);
         }
         g_free(type_name);
@@ -302,12 +333,24 @@ static void dec_bin_register(GstPlugin *plugin, GKeyFile *conf, const gchar *sec
 
 static gboolean plugin_init(GstPlugin *plugin)
 {
+#ifdef RTK_OMX_SPLIT
+    GST_DEBUG_CATEGORY_INIT(omx_debug, "emuomx", 0, "Realtek's gst-omx video (emulator)");
+    omx_conf_register(plugin, RTK_OMX_SPLIT_CONF_DIR, "omx_vdec", factory_type, factory_init,
+                      dec_bin_register);
+#else
     GST_DEBUG_CATEGORY_INIT(omx_debug, "omx", 0, "Realtek's gst-omx (emulator)");
-    omx_conf_register(plugin, factory_type, factory_init, dec_bin_register);
+    omx_conf_register(plugin, NULL, NULL, factory_type, factory_init, dec_bin_register);
+#endif
     return TRUE;
 }
 
 #define PACKAGE "beanjar"
+#ifdef RTK_OMX_SPLIT
+GST_PLUGIN_DEFINE(GST_VERSION_MAJOR, GST_VERSION_MINOR, emuomx,
+                  "Realtek's GStreamer OpenMAX video plug-ins for the emulator", plugin_init,
+                  "1.0.0", "LGPL", PACKAGE, "Beanjar")
+#else
 GST_PLUGIN_DEFINE(GST_VERSION_MAJOR, GST_VERSION_MINOR, omx,
                   "Realtek's GStreamer OpenMAX plug-ins for the emulator", plugin_init, "1.0.0",
                   "LGPL", PACKAGE, "Beanjar")
+#endif

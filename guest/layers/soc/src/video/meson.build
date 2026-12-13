@@ -274,6 +274,26 @@ foreach name, srcs : gst_set['plugins']
     guest_test_depends += plugin
   endif
 endforeach
+# The stockaudio layer's video half of our gst-omx (gst_omx_split, the chip's meson.build;
+# guest/layers/stockaudio): src/rtkomx.c as its own plugin, libgstemuomx.so (RTK_OMX_SPLIT), beside
+# the stock libgstomx.so that layer takes back for the audio decoders. Its conf is the one that
+# layer writes at boot.
+if get_variable('gst_omx_split', false)
+  if gst_set['plugins'] != rtk_plugins
+    error('gst_omx_split: only for Realtek\'s gst-omx (rtk-*), not ' + get_variable('gst_elements', ''))
+  endif
+  paths = []
+  foreach f : rtk_plugins['gstomx']
+    paths += 'src' / f
+  endforeach
+  emuomx_plugin = shared_module('gstemuomx', files(paths), gst_headers,
+    c_args: video_args + ['-DSTOCK_TABLE="' + gst_stock + '/gstomx.h"', '-DRTK_OMX_SPLIT',
+                          '-DRTK_OMX_SPLIT_CONF_DIR="/run/emulator/gstomx/emu"'],
+    link_args: video_link, include_directories: include_directories('stock'),
+    link_depends: video_link_depends, dependencies: glib_headers)
+  guest_test_artefacts += {'emuomx_plugin': emuomx_plugin.full_path()}
+  guest_test_depends += emuomx_plugin
+endif
 # K8's Realtek rvscale (W22H: the camera player's PTZ pipeline; src/rvscale.c), where the
 # firmware has the stock plugin: its instance init asserts in se_open without the SoC's scaler.
 if gst_set['plugins'] == rtk_plugins

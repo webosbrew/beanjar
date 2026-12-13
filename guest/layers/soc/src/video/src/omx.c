@@ -783,7 +783,7 @@ static GType factory_type(const gchar *factory, const gchar *type_name)
 static gboolean plugin_init(GstPlugin *plugin)
 {
     GST_DEBUG_CATEGORY_INIT(omx_debug, "omx", 0, "MStar's gst-omx (emulator)");
-    omx_conf_register(plugin, factory_type, factory_init, NULL);
+    omx_conf_register(plugin, NULL, NULL, factory_type, factory_init, NULL);
     return TRUE;
 }
 
