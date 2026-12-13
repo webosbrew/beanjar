@@ -10,3 +10,8 @@ hal_stock += {
   'libhal_vdec_direct': ['libhal_vdec_direct.so', 'libhal_vdec_direct.so.1.0.0', ['libhal_vdec_direct.so.1'], 'bsppart'],
   'libhal_audio_direct': ['libhal_audio_direct.so', 'libhal_audio_direct.so.1.0.0', ['libhal_audio_direct.so.1'], 'bsppart'],
 }
+# The stockaudio layer (guest/layers/stockaudio, per VM, not in the default selection): Realtek's
+# stock audio decoders and rtkalsasink over rtk.ko's audio stand-in, with our video half of gst-omx
+# as its own plugin beside them (src/video/meson.build, RTK_OMX_SPLIT). W20H's alone: the 5.1 Opus
+# study on webOS 5 runs there.
+gst_omx_split = true

@@ -1,0 +1,5 @@
+# The stock plugins this layer runs in place of the soc layer's stand-ins (guest/initramfs/rootfs/init
+# copies them from the firmware's rootfs at boot): Realtek's gst-omx, for its audio decoders, and
+# rtkalsasink.
+usr/lib/gstreamer-1.0/libgstomx.so
+usr/lib/gstreamer-1.0/libgstrtkalsa.so

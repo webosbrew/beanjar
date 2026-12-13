@@ -215,6 +215,7 @@ if guest_lane
       'guest/layers/gl',                 # + guest/layers/gl/mesa: libffi, libdrm, Wayland, Mesa
       'guest/layers/headless',           # the headless layer, built per target
       'guest/layers/rootssh', 'guest/layers/devmode', 'guest/layers/hbchannel',
+      'guest/layers/stockaudio',         # Realtek's stock audio path, where the chip sets gst_omx_split
       'guest/kernel',
       'guest/initramfs',                 # the same for every target: no layers in it; busybox, src/
       'tests/regress/tcg', 'tests/regress/devmode', 'tests/regress/virgl', 'tests/regress/gm', 'tests/regress/tee', 'tests/regress/fence', 'tests/regress/smp', 'tests/regress/ndl', 'tests/regress/histogram', 'tests/regress/capture', 'guest/layers/gl/test',

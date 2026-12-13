@@ -1,0 +1,4 @@
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The stockaudio layer (host/core/beanjar/guestside/layermeta.py reads this file).
+description = "Realtek's stock audio decoders and sink over a logged audio-CPU stand-in; no sound (W20H)"

@@ -1,0 +1,10 @@
+# The stockaudio layer: the two gstomx.conf halves and rtk.ko's write log, before the media server
+[Unit]
+Description=emulator: split gstomx.conf for the stock audio decoders
+DefaultDependencies=no
+Before=umediaserver.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/emulator-stockaudio

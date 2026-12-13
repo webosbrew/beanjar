@@ -1,0 +1,29 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The stockaudio layer's boot step: the firmware's /etc/xdg/gstomx.conf split by component-name, the
+# audio decoders' sections (omx_adec) for the stock libgstomx.so (GST_OMX_CONFIG_DIR,
+# system.conf.d/91-emulator-stockaudio.conf), the video decoders' (omx_vdec) for ours,
+# libgstemuomx.so; and rtk.ko's log of the commands written to its nodes (/proc/rtk/writes) on.
+set -eu
+SRC=${SRC:-/etc/xdg/gstomx.conf}
+OUT=${OUT:-/run/emulator/gstomx}
+LOG=${LOG:-/sys/module/rtk/parameters/write_log}
+split() { # split COMPONENT: the sections of that component-name
+	awk -v want="component-name=$1" '
+		function flush() { if (keep) printf "%s", buf; buf = ""; keep = 0 }
+		/^\[/ { flush() }
+		{ buf = buf $0 "\n"; if ($0 == want) keep = 1 }
+		END { flush() }' "$SRC"
+}
+for half in stock:omx_adec emu:omx_vdec; do
+	dir=$OUT/${half%%:*}
+	mkdir -p "$dir"
+	split "${half#*:}" > "$dir/gstomx.conf.new"
+	mv "$dir/gstomx.conf.new" "$dir/gstomx.conf"
+	echo "emulator-stockaudio: $dir/gstomx.conf: $(grep -c '^\[' "$dir/gstomx.conf") ${half#*:} sections"
+done
+if [ -w "$LOG" ]; then
+	echo 1 > "$LOG"
+	echo "emulator-stockaudio: rtk.ko's write log on (/proc/rtk/writes)"
+fi
