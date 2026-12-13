@@ -42,14 +42,17 @@ def run(tmp_path, log_writable=True):
     src = tmp_path / "gstomx.conf"
     src.write_text(CONF)
     log = tmp_path / "write_log"
+    adsp = tmp_path / "adsp_output"
     if log_writable:
         log.write_text("0\n")
+        adsp.write_text("N\n")
     r = subprocess.run(
         ["sh", SCRIPT],
         env={
             "SRC": str(src),
             "OUT": str(tmp_path / "out"),
             "LOG": str(log),
+            "ADSP": str(adsp),
             "PATH": "/usr/bin:/bin",
         },
         capture_output=True,
@@ -76,11 +79,13 @@ def test_split_by_component(tmp_path):
     assert emu["omxh264dec"]["sink-template-caps"] == "video/x-h264"
     assert "2 omx_adec sections" in out and "2 omx_vdec sections" in out
     assert log.read_text().strip() == "rtkaudio"
+    assert (tmp_path / "adsp_output").read_text().strip() == "1"
 
 
 def test_without_rtk_log(tmp_path):
     out, log = run(tmp_path, log_writable=False)
     assert not log.exists() and "write log" not in out
+    assert not (tmp_path / "adsp_output").exists() and "stands in" not in out
 
 
 def test_layer_takes_back_the_stock_plugins():

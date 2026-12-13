@@ -4,11 +4,13 @@
 # The stockaudio layer's boot step: the firmware's /etc/xdg/gstomx.conf split by component-name, the
 # audio decoders' sections (omx_adec) for the stock libgstomx.so (XDG_CONFIG_DIRS,
 # system.conf.d/91-emulator-stockaudio.conf), the video decoders' (omx_vdec) for ours,
-# libgstemuomx.so; and rtk.ko's log of what is written to /dev/rtkaudio (/proc/rtk/writes) on.
+# libgstemuomx.so; rtk.ko's log of what is written to /dev/rtkaudio (/proc/rtk/writes) on; and
+# rtk.ko's stand-in for the audio CPU's decoder output (silence, rtk-adsp.c) on.
 set -eu
 SRC=${SRC:-/etc/xdg/gstomx.conf}
 OUT=${OUT:-/run/emulator/gstomx}
 LOG=${LOG:-/sys/module/rtk/parameters/write_log}
+ADSP=${ADSP:-/sys/module/rtk/parameters/adsp_output}
 split() { # split COMPONENT: the sections of that component-name
 	awk -v want="component-name=$1" '
 		function flush() { if (keep) printf "%s", buf; buf = ""; keep = 0 }
@@ -26,4 +28,8 @@ done
 if [ -w "$LOG" ]; then
 	echo rtkaudio > "$LOG"
 	echo "emulator-stockaudio: rtk.ko logs the fw@ commands written to /dev/rtkaudio (/proc/rtk/writes)"
+fi
+if [ -w "$ADSP" ]; then
+	echo 1 > "$ADSP"
+	echo "emulator-stockaudio: rtk.ko stands in for the audio CPU's decoder output"
 fi
