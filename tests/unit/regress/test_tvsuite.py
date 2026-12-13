@@ -2233,6 +2233,38 @@ class AudioTest(unittest.TestCase):
         ((_, st, _),) = tvsuite.judge_webaudio(("TV FACTS END", wf), self.ROW, -50.0)
         self.assertEqual(st, "FAIL")
 
+    LAUNCH_CRASHED = (
+        "launch=\nfront_wait=none\nfront_id=\n"
+        'sam_fg={"returnValue":true,"appId":"com.webos.app.livetv","processId":""}\n'
+        'lsm_state={ "returnValue": true, "currentState": "alertView" }\n'
+        "crashes=WebAppMgr.2248 \n"
+        "crashsig.2248=WebAppMgr 6 __libc_do_syscall+0x5 poll+0x38 g_main_loop_run+0xbc\n"
+        "uptime=230.48\nTV FACTS END\n"
+    )
+
+    def test_webaudio_names_crash_and_alert(self):
+        """A launch that failed behind a crash alert names the crashed process, not a backtrace."""
+        web = self.wav([(tvsuite.WEBAUDIO_HZ, 2, -55.1)])
+        wf = tvsuite.tone_facts(web, [tvsuite.WEBAUDIO_HZ])
+        ((_, st, why),) = tvsuite.judge_webaudio((self.LAUNCH_CRASHED, wf), self.ROW, -50.0)
+        self.assertEqual(st, "FAIL")
+        self.assertEqual(
+            why, "the test app is not in front: WebAppMgr crashed (signal 6); an alert is up"
+        )
+
+    def test_front_cause(self):
+        f = tvsuite.parse(self.LAUNCH_CRASHED)
+        self.assertEqual(tvsuite.front_cause(f), "WebAppMgr crashed (signal 6); an alert is up")
+        alert = '{"currentState":"alertView"}'
+        self.assertEqual(
+            tvsuite.front_cause(dict(f, crashes="", lsm_state=alert)), "an alert is up"
+        )
+        home = '{"currentState":"home"}'
+        self.assertEqual(
+            tvsuite.front_cause(dict(f, lsm_state=home)), "WebAppMgr crashed (signal 6)"
+        )
+        self.assertEqual(tvsuite.front_cause(dict(f, crashes="", lsm_state="")), "")
+
     def test_master_readback(self):
         """webOS 5 on: the read-back is master/getVolume's volumeStatus."""
         a = tvsuite.answer(

@@ -1267,6 +1267,20 @@ def crash_sig(facts, cid):
     return v[1], v[2:]
 
 
+def front_cause(facts):
+    """Why the test app is not in front, when the facts show it: the stock processes that crashed
+    (crashd's reports, with their signals) and an alert up in the compositor (debug mode's crash
+    popup), else ""; the launch fails either way, this only names the cause."""
+    parts = []
+    for cid in sorted(crashes(facts)):
+        sig = crash_sig(facts, cid)
+        proc = cid.rsplit(".", 1)[0]
+        parts.append(f"{proc} crashed (signal {sig[0]})" if sig else f"{proc} crashed")
+    if answer(facts.get("lsm_state", "")).get("currentState") == "alertView":
+        return ", ".join(parts) + ("; " if parts else "") + "an alert is up"
+    return ", ".join(parts)
+
+
 # LG's own crashes of a stock app, each confirmed on the target and matched narrowly: the targets, the
 # role, the lane, the signal and frames of the report (each of "frames" among its crashing
 # thread's, as symbol+offset; "top" its first).
@@ -1508,11 +1522,13 @@ def judge_app(role, row, launch, after, close, img=None, lane="graphics", before
             bad.append(f"respawned (pid {e1.get('processid')} -> {e2.get('processid')})")
     else:
         if L.get("front_wait") == "none" or not in_front(L, app_id, kind):
+            cause = front_cause(L)
             return (
                 check,
                 "FAIL",
                 (
-                    f"{name}: not in front after the launch: sam {L.get('sam_fg', '')[:120]}, "
+                    f"{name}: not in front after the launch{f' ({cause})' if cause else ''}: "
+                    f"sam {L.get('sam_fg', '')[:120]}, "
                     f"compositor {L.get('lsm_fg', '')[:120] or L.get('lsm_state', '')[:120]}"
                 ),
             )
@@ -2832,8 +2848,13 @@ def judge_webaudio(web, row, native=None):
         return [("audio.webaudio", "FAIL", f"no recording: {(tf or {}).get('error', 'none')}")]
     sec, db = _tone(tf, WEBAUDIO_HZ)
     if launch and ("front_wait=none" in launch or "TV FACTS END" not in launch):
+        cause = front_cause(parse(launch))
         return [
-            ("audio.webaudio", "FAIL", f"the test app is not in front: {launch.strip()[-160:]}")
+            (
+                "audio.webaudio",
+                "FAIL",
+                f"the test app is not in front: {cause or launch.strip()[-160:]}",
+            )
         ]
     if _heard(tf, WEBAUDIO_HZ):
         how = (
