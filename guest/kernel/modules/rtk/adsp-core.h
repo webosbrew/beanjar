@@ -20,7 +20,11 @@
 #define ADSP_CORE_H
 
 #ifdef __KERNEL__
+#include <linux/limits.h>
 #include <linux/types.h>
+#ifndef INT64_MIN
+#define INT64_MIN S64_MIN /* include/webos-media.h's WEBOS_MEDIA_NONE */
+#endif
 #else
 #include <stdbool.h>
 #include <stddef.h>
@@ -155,5 +159,24 @@ struct adsp_au {
 
 /* the next event of the decoder's input; an access unit longer than au->cap is dropped */
 enum adsp_in_event adsp_in_next(const struct adsp_mem *m, struct adsp_in *in, struct adsp_au *au);
+
+/* ---- to and from the host's decoder (include/webos-media.h's WSM2) ---- */
+
+/* The GstCaps the host's decoder takes for a format record (host/media/decode/caps.c): Opus from
+ * its channels and rate (the host writes the OpusHead), AAC ADTS or LOAS and MPEG audio parsed
+ * from the byte stream, AAC raw from channels and the rate index, LPCM as S16LE; 0, or -1 for a
+ * class the stand-in does not decode. */
+int adsp_caps(const u32 format[12], char *buf, u32 size);
+
+/* one WSM2 message, a header (sequence seq, mono the guest's CLOCK_MONOTONIC, no pipeline clock)
+ * and the payload a then b, into out; its length, or 0 when it does not fit cap */
+u32 adsp_wsm(void *out, u32 cap, u16 type, u32 seq, s64 mono, const void *a, u32 alen,
+             const void *b, u32 blen);
+
+/* The speaker id of each PCM ring (W20H's librpccore and libomx_adec: 1 FL, 2 FR, 3 RL, 4 RR, 5 C,
+ * 6 LFE, 7 SL, 8 SR; 0 none) for channels in the order of the WAVE mask's bits (S16N's): side
+ * channels are the rear pair when the mask has no back ones (5.1 side); a mask of 0 is the
+ * default layout of the count. */
+void adsp_speaker_map(u32 channels, u32 mask, u8 map[ADSP_PCM_RINGS]);
 
 #endif

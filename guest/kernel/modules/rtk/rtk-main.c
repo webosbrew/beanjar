@@ -341,6 +341,7 @@ MODULE_PARM_DESC(adec_table, "the register holding the PA of the audio decoders'
 #define ADEC_TABLE_HEAD  8
 static DECLARE_BITMAP(adec_ids, ADEC_IDS); /* in use; 0 never given */
 static struct adsp_pins adec_pins;         /* under adec_lock */
+static bool adsp_link_added;
 #define ADEC_OP_BITSTREAM     0x15 /* InitRingBufferHeader of the input: {id, 0, header PA, ...} */
 #define ADEC_INFO_PCM_IN_PIN  0x12
 #define ADEC_INFO_PCM_PIN_OFF 0x13
@@ -911,6 +912,12 @@ static int __init rtk_init(void)
         if (err)
             goto fail;
     }
+    if (adec_ioctl) { /* the audio CPU stand-in's way to the host (rtk-adsplink.c) */
+        err = rtk_adsp_link_add();
+        if (err)
+            goto fail;
+        adsp_link_added = true;
+    }
     err = lgemu_cdev_add(&rtk_cdev, 0, 0, MINORS, "rtk", &rtk_fops);
     if (err)
         goto fail;
@@ -972,6 +979,9 @@ static void rtk_exit(void)
         kfree(node_names[i]);
         node_names[i] = NULL;
     }
+    if (adsp_link_added)
+        rtk_adsp_link_remove();
+    adsp_link_added = false;
     rtk_adsp_cleanup();
     rtk_rpc_cleanup();
     rtk_memory_cleanup();

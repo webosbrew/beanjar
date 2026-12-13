@@ -145,6 +145,22 @@ def core(tmp_path_factory):
         ),
         "adsp_msg_eos": ([M, R], ctypes.c_int),
         "adsp_in_next": ([M, ctypes.POINTER(In), ctypes.POINTER(Au)], ctypes.c_int),
+        "adsp_caps": ([P, ctypes.c_char_p, ctypes.c_uint32], ctypes.c_int),
+        "adsp_wsm": (
+            [
+                P,
+                ctypes.c_uint32,
+                ctypes.c_uint16,
+                ctypes.c_uint32,
+                ctypes.c_int64,
+                P,
+                ctypes.c_uint32,
+                P,
+                ctypes.c_uint32,
+            ],
+            ctypes.c_uint32,
+        ),
+        "adsp_speaker_map": ([ctypes.c_uint32, ctypes.c_uint32, P], None),
     }
     for name, (args, res) in sigs.items():
         f = getattr(lib, name)
@@ -332,3 +348,71 @@ def test_flush_and_bad_record(core):
     f._put(f.inp.cmd, struct.pack(">2I", 0, 7))
     assert f.events() == [(ERROR,)]
     assert core.adsp_ring_avail(ctypes.byref(f.inp.cmd), 0) == 0
+
+
+def caps(core, cls, *words):
+    fmt = (ctypes.c_uint32 * 12)(2, 0x30, 0, cls, *words)
+    buf = ctypes.create_string_buffer(256)
+    return buf.value.decode() if core.adsp_caps(fmt, buf, 256) == 0 else None
+
+
+def test_caps_for_the_host(core):
+    """What host/media/decode/caps.c takes for each format record of the first cut."""
+    assert caps(core, 0x2B, 1, 1, 6, 48000) == (
+        "audio/x-opus, rate=(int)48000, channels=(int)6, channel-mapping-family=(int)1"
+    )
+    assert caps(core, 0x2B, 1, 1, 2, 48000).endswith("channel-mapping-family=(int)0")
+    assert "stream-format=(string)adts, parsed=(boolean)false" in caps(core, 6, 0)
+    assert "stream-format=(string)loas" in caps(core, 6, 1)
+    assert caps(core, 0x10, 2, 4) == (
+        "audio/mpeg, mpegversion=(int)4, stream-format=(string)raw, rate=(int)44100, channels=(int)2"
+    )
+    assert caps(core, 1) == "audio/mpeg, mpegversion=(int)1, layer=(int)3, parsed=(boolean)false"
+    assert caps(core, 3, 2, 16, 48000) == (
+        "audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2"
+    )
+    # not in the first cut (AC-3, E-AC-3, DTS...), or not describable: the stand-in goes silent
+    for refused in ((2,), (10,), (4,), (0x10, 2, 13), (3, 2, 24, 48000), (0x2B, 1, 1, 9, 48000)):
+        assert caps(core, *refused) is None
+
+
+def test_wsm_message(core):
+    out = ctypes.create_string_buffer(256)
+    n = core.adsp_wsm(out, 256, 3, 5, 123456789, b"abc", 3, b"de", 2)
+    assert n == 40 + 5
+    magic, kind, flags, size, seq, mono, clock, check = struct.unpack("<IHHIIqqI", out.raw[:36])
+    assert (magic, kind, size, seq, mono, clock) == (0x324D5357, 3, 5, 5, 123456789, -(2**63))
+    words = [
+        magic,
+        kind | flags << 16,
+        size,
+        seq,
+        mono & 0xFFFFFFFF,
+        mono >> 32,
+        clock & 0xFFFFFFFF,
+        (clock >> 32) & 0xFFFFFFFF,
+    ]
+    x = 0x9E3779B9
+    for w in words:
+        x ^= w
+        x = (x * 0x01000193) & 0xFFFFFFFF
+        x ^= x >> 15
+    assert check == x
+    assert out.raw[40:45] == b"abcde"
+    assert core.adsp_wsm(out, 44, 3, 5, 0, b"abc", 3, b"de", 2) == 0
+
+
+def test_speaker_map(core):
+    """S16N's mask order to librpccore's speaker ids (1 FL, 2 FR, 3 RL, 4 RR, 5 C, 6 LFE, 7 SL, 8 SR)."""
+
+    def speakers(channels, mask):
+        m = ctypes.create_string_buffer(8)
+        core.adsp_speaker_map(channels, mask, m)
+        return list(m.raw)
+
+    assert speakers(2, 0x3) == [1, 2, 0, 0, 0, 0, 0, 0]
+    assert speakers(1, 0x4) == [5, 0, 0, 0, 0, 0, 0, 0]
+    assert speakers(6, 0x3F) == [1, 2, 5, 6, 3, 4, 0, 0]  # 5.1 (back)
+    assert speakers(6, 0x60F) == [1, 2, 5, 6, 3, 4, 0, 0]  # 5.1 (side): the sides are the rear pair
+    assert speakers(8, 0x63F) == [1, 2, 5, 6, 3, 4, 7, 8]  # 7.1
+    assert speakers(6, 0) == [1, 2, 5, 6, 3, 4, 0, 0]  # none named: the default of the count

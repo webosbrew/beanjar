@@ -46,6 +46,17 @@ __printf(2, 3) void rtk_adec_note(const char *label, const char *fmt, ...);
 void rtk_adsp_ring(struct file *f, u32 op, u32 hdr_pa);
 void rtk_adsp_release(struct file *f);
 void rtk_adsp_cleanup(void);
+/* its sessions' messages from the host (rtk-adsplink.c's writes): one whole WSM2 message, or a
+ * channel no port was free for; and the pump gone */
+void rtk_adsp_receive(u32 channel, const u8 *msg, u32 len);
+void rtk_adsp_refused(u32 channel);
+void rtk_adsp_link_down(void);
+/* the way to the host (rtk-adsplink.c) */
+int rtk_adsp_link_add(void);
+void rtk_adsp_link_remove(void);
+bool rtk_adsp_link_up(void);
+u32 rtk_adsp_link_room(void);
+int rtk_adsp_send(u32 channel, const void *msg, u32 len);
 
 int rtk_vsc_setup(void);
 int rtk_vsc_index(const char *name);

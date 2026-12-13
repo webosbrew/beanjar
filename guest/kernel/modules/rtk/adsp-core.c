@@ -4,13 +4,16 @@
 
 #ifdef __KERNEL__
 #include <linux/errno.h>
+#include <linux/kernel.h>
 #include <linux/string.h>
 #else
 #include <errno.h>
+#include <stdio.h>
 #include <string.h>
 #endif
 
 #include "adsp-core.h"
+#include "../../../../include/webos-media.h"
 
 #define ADSP_MIN(a, b) ((a) < (b) ? (a) : (b))
 
@@ -438,5 +441,104 @@ enum adsp_in_event adsp_in_next(const struct adsp_mem *m, struct adsp_in *in, st
         case REC_END:
             return ADSP_IN_EOS;
         }
+    }
+}
+
+/* ---- to and from the host's decoder ---- */
+
+int adsp_caps(const u32 format[12], char *buf, u32 size)
+{
+    static const u32 aac_rates[] = {96000, 88200, 64000, 48000, 44100, 32000, 24000,
+                                    22050, 16000, 12000, 11025, 8000,  7350};
+    u32 ch, rate;
+    int n;
+
+    switch (format[3]) {
+    case ADSP_CLASS_OPUS: /* w6 channels, w7 rate */
+        ch = format[6] ? format[6] : 2;
+        rate = format[7] ? format[7] : 48000;
+        if (ch > 8)
+            return -1;
+        n = snprintf(buf, size,
+                     "audio/x-opus, rate=(int)%u, channels=(int)%u, "
+                     "channel-mapping-family=(int)%u",
+                     rate, ch, ch > 2 ? 1 : 0);
+        break;
+    case ADSP_CLASS_AAC: /* ADTS, or LOAS (LATM, w4 1): each frame says its format */
+        n = snprintf(buf, size,
+                     "audio/mpeg, mpegversion=(int)4, stream-format=(string)%s, "
+                     "parsed=(boolean)false",
+                     format[4] == 1 ? "loas" : "adts");
+        break;
+    case ADSP_CLASS_AACRAW: /* w4 channels, w5 the rate index */
+        if (!format[4] || format[4] > 8 || format[5] >= sizeof(aac_rates) / sizeof(aac_rates[0]))
+            return -1;
+        n = snprintf(buf, size,
+                     "audio/mpeg, mpegversion=(int)4, stream-format=(string)raw, rate=(int)%u, "
+                     "channels=(int)%u",
+                     aac_rates[format[5]], format[4]);
+        break;
+    case ADSP_CLASS_MPEG:
+        n = snprintf(buf, size,
+                     "audio/mpeg, mpegversion=(int)1, layer=(int)3, parsed=(boolean)false");
+        break;
+    case ADSP_CLASS_LPCM: /* w4 channels, w5 bits, w6 rate */
+        if (!format[4] || format[4] > 8 || format[5] != 16 || !format[6])
+            return -1;
+        n = snprintf(buf, size,
+                     "audio/x-raw, format=(string)S16LE, layout=(string)interleaved, "
+                     "rate=(int)%u, channels=(int)%u",
+                     format[6], format[4]);
+        break;
+    default:
+        return -1;
+    }
+    return n > 0 && (u32)n < size ? 0 : -1;
+}
+
+u32 adsp_wsm(void *out, u32 cap, u16 type, u32 seq, s64 mono, const void *a, u32 alen,
+             const void *b, u32 blen)
+{
+    struct webos_media_header h = {
+        .magic = WEBOS_MEDIA_MAGIC,
+        .type = type,
+        .size = alen + blen,
+        .sequence = seq,
+        .mono = mono,
+        .clock = WEBOS_MEDIA_NONE,
+    };
+    u32 len = sizeof(h) + alen + blen;
+
+    if (len > cap || alen + blen < alen)
+        return 0;
+    h.check = webos_media_check(&h);
+    memcpy(out, &h, sizeof(h));
+    if (alen)
+        memcpy((u8 *)out + sizeof(h), a, alen);
+    if (blen)
+        memcpy((u8 *)out + sizeof(h) + alen, b, blen);
+    return len;
+}
+
+void adsp_speaker_map(u32 channels, u32 mask, u8 map[ADSP_PCM_RINGS])
+{
+    /* the WAVE mask's bits: FL FR FC LFE BL BR FLC FRC BC SL SR */
+    static const u8 id[11] = {1, 2, 5, 6, 3, 4, 0, 0, 0, 7, 8};
+    static const u32 defaults[9] = {0, 0x4, 0x3, 0x7, 0x33, 0x37, 0x3f, 0x13f, 0x63f};
+    bool back;
+    u32 c = 0;
+
+    memset(map, 0, ADSP_PCM_RINGS);
+    if (channels > ADSP_PCM_RINGS)
+        channels = ADSP_PCM_RINGS;
+    if (!mask)
+        mask = defaults[channels];
+    back = mask & 0x30;
+    for (u32 bit = 0; bit < 32 && c < channels; bit++) {
+        if (!(mask & 1u << bit))
+            continue;
+        if (bit < 11 && id[bit])
+            map[c] = (bit == 9 || bit == 10) && !back ? (bit == 9 ? 3 : 4) : id[bit];
+        c++;
     }
 }
