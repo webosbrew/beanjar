@@ -35,6 +35,8 @@ CHECKS = {
     # QEMU's Disable: a stray one before a scanout keeps the picture, a real one blanks it
     "check-vnc-disable": ("check-disable.py", [], 60),
     # the manager's vnc pipe, remote pipe and remote layout (host/core/beanjar/display/pipe.py)
+    # a sound card 1.5 % slow and 1.5 % fast (fake-qemu --audio-speed): no gap, pitch moves by the drift
+    "check-vnc-audio-drift": ("check-audio-drift.py", [], 300),
     "check-vnc-pipe": ("check-pipe.py", [], 60),
 }
 

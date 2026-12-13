@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """A stand-in for QEMU's D-Bus display, for viewer tests without a VM.
 
-    fake-qemu.py DIR [--size WxH] [--bars] [--audio] [--animate [--2d] [--full | --bar]]
+    fake-qemu.py DIR [--size WxH] [--bars] [--audio [--audio-speed F] [--audio-level DB]] [--animate [--2d] [--full | --bar]]
                  [--dmabuf [--rate N] [--buffers K]] [--reuse-bus]
 
 Its sockets (dbus.sock, cursor.sock, ir.sock) are in DIR, or in the VM's socket directory that DIR/sockets links.
@@ -44,7 +44,8 @@ Without a render node or libgbm it exits 77.
 With --audio it also exports /org/qemu/Display1/Audio, as QEMU's -audiodev dbus: a listener given
 to RegisterOutListener gets Init (44.1 kHz s16 LE stereo, QEMU's fixed audiodev), SetEnabled and,
 on QEMU's timing (as many frames as are due, every 10 ms), Writes of a continuous 1 kHz sine at
--12 dBFS (TONE_HZ, TONE_LEVEL), the same in both channels.
+-12 dBFS (TONE_HZ, TONE_LEVEL; --audio-level DB changes it), the same in both channels. --audio-speed F
+runs the sound card at F times real time (0.985: 1.5 % slow), so the source drifts against the listener.
 """
 
 import math
@@ -148,13 +149,19 @@ def cursor_frame(visible):
     return header + pixels
 
 
+def option(name, default):
+    """The float after --name on the command line, or default."""
+    return float(sys.argv[sys.argv.index(name) + 1]) if name in sys.argv else default
+
+
 def tone_second():
     """One second of the tone, 44.1 kHz s16 LE stereo: a whole number of periods, so it loops."""
     import math
 
+    level = 10 ** (option("--audio-level", 20 * math.log10(TONE_LEVEL)) / 20)
     out = bytearray()
     for i in range(AUDIO_RATE):
-        v = int(round(32767 * TONE_LEVEL * math.sin(2 * math.pi * TONE_HZ * i / AUDIO_RATE)))
+        v = int(round(32767 * level * math.sin(2 * math.pi * TONE_HZ * i / AUDIO_RATE)))
         out += struct.pack("<hh", v, v)
     return bytes(out)
 
@@ -162,6 +169,7 @@ def tone_second():
 def serve_audio(bus, d, log):
     """--audio: QEMU's D-Bus audio, writing the tone to each registered out listener."""
     second = tone_second()
+    speed = option("--audio-speed", 1.0)  # the sound card's clock against real time
     listeners = []
     held_registrations = []
     path = "/org/qemu/Display1/AudioOutListener"
@@ -186,7 +194,7 @@ def serve_audio(bus, d, log):
             if conn.is_closed():
                 listeners.remove(entry)
                 continue
-            due = int((now - start) * AUDIO_RATE) - sent
+            due = int((now - start) * AUDIO_RATE * speed) - sent
             if due <= 0:
                 continue
             o = (sent % AUDIO_RATE) * 4
