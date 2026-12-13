@@ -305,6 +305,8 @@ static int node_alloc_kind(const char *node, unsigned int cmd)
  *      PRIVATEINFO_RETURNVAL {instanceID, info[16]}, gets info[0] = the ring's size, info[1] = its
  *      64-byte header's PA, info[2] = its data's PA, memory as allocs= hands out, freed when the
  *      file closes; librpccore maps both through /dev/rtkmem
+ *   21 the bitstream ring librpccore made itself (its header's PA in payload word 2): noted for
+ *      rtk-adsp.c, the audio CPU's reader of it
  *   4  a PrivateInfo {instanceID, type, ...}, answered in place in word 1 (FUN_0001cdc4 reads it
  *      back): type 0x12 (GET_PCM_IN_PIN, librpccore's InitRingBuf for its half-tunnel type-7
  *      instance) the lowest AO input pin no one has (adsp-core.c), the file's until type 0x13 gives
@@ -339,6 +341,7 @@ MODULE_PARM_DESC(adec_table, "the register holding the PA of the audio decoders'
 #define ADEC_TABLE_HEAD  8
 static DECLARE_BITMAP(adec_ids, ADEC_IDS); /* in use; 0 never given */
 static struct adsp_pins adec_pins;         /* under adec_lock */
+#define ADEC_OP_BITSTREAM     0x15 /* InitRingBufferHeader of the input: {id, 0, header PA, ...} */
 #define ADEC_INFO_PCM_IN_PIN  0x12
 #define ADEC_INFO_PCM_PIN_OFF 0x13
 
@@ -536,6 +539,10 @@ static long adec_mailbox(struct file *file, unsigned long arg)
             return ret;
         rtk_adsp_ring(file, m[0], reply[2]);
         return copy_to_user(compat_ptr(m[1]), reply, m[2]) ? -EFAULT : 0;
+    case ADEC_OP_BITSTREAM:
+        if (m[2] >= 3 * sizeof(u32) && m[2] <= sizeof(reply))
+            rtk_adsp_ring(file, m[0], reply[2]);
+        return 0;
     }
     return 0;
 }

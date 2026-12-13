@@ -248,3 +248,195 @@ int adsp_msg_eos(const struct adsp_mem *m, struct adsp_ring *msg)
 
     return msg_put(m, msg, eos, 4);
 }
+
+/* ---- the decoder's input ---- */
+
+#define AU_MAGIC   0x30307762u /* "00wb" */
+#define REC_MAX    48
+#define REC_PTS    0
+#define REC_NEWSEG 1
+#define REC_FORMAT 2
+#define REC_END    3
+
+/* len bytes at off past reader 0's pointer, which stays */
+static int ring_peek(const struct adsp_mem *m, const struct adsp_ring *r, u32 off, void *buf,
+                     u32 len)
+{
+    if (off + len > adsp_ring_avail(r, 0))
+        return -EAGAIN;
+    return ring_copy(m, r, (r->rp[0] - r->begin + off) % r->size, buf, len, false);
+}
+
+static bool in_framed(const struct adsp_in *in)
+{
+    u32 c = in->format[3];
+
+    return in->have_format &&
+           (c == ADSP_CLASS_OPUS || c == ADSP_CLASS_VORBIS || c == ADSP_CLASS_MPEGH);
+}
+
+static void au_stamp(struct adsp_in *in, struct adsp_au *au)
+{
+    au->has_pts = in->have_pts;
+    au->pts = in->pts;
+    in->have_pts = false;
+}
+
+/* a framed access unit from the limit bytes before the next record (bounded) or all there are */
+static enum adsp_in_event take_framed(const struct adsp_mem *m, struct adsp_in *in,
+                                      struct adsp_au *au, u32 limit, bool bounded)
+{
+    u8 head[8];
+    u32 len;
+
+    while (limit >= 8) {
+        if (ring_peek(m, &in->bs, 0, head, 8))
+            return ADSP_IN_NONE;
+        if (adsp_be32(head) != AU_MAGIC) { /* not at a unit (the end's zeros): look further */
+            adsp_ring_get(m, &in->bs, 0, NULL, 1);
+            in->skipped++;
+            limit--;
+            continue;
+        }
+        len = (u32)head[4] | (u32)head[5] << 8 | (u32)head[6] << 16 | (u32)head[7] << 24;
+        if (len > limit - 8)
+            break;
+        adsp_ring_get(m, &in->bs, 0, NULL, 8);
+        if (len > au->cap) {
+            adsp_ring_get(m, &in->bs, 0, NULL, len);
+            in->skipped += 8 + len;
+            limit -= 8 + len;
+            continue;
+        }
+        if (adsp_ring_get(m, &in->bs, 0, au->buf, len))
+            return ADSP_IN_NONE;
+        au->len = len;
+        au_stamp(in, au);
+        return ADSP_IN_AU;
+    }
+    if (bounded && limit) { /* a torn unit before the record: dropped */
+        adsp_ring_get(m, &in->bs, 0, NULL, limit);
+        in->skipped += limit;
+    }
+    return ADSP_IN_NONE;
+}
+
+/* AAC raw: each unit behind "00wb" alone, so it ends at the next marker or record */
+static enum adsp_in_event take_marked(const struct adsp_mem *m, struct adsp_in *in,
+                                      struct adsp_au *au, u32 limit, bool bounded)
+{
+    u32 n = ADSP_MIN(limit, au->cap), start = 0, end = 0;
+
+    if (!n || ring_peek(m, &in->bs, 0, au->buf, n))
+        return ADSP_IN_NONE;
+    if (n >= 4 && adsp_be32(au->buf) == AU_MAGIC)
+        start = 4;
+    for (u32 i = start; i + 4 <= n && !end; i++)
+        if (adsp_be32(au->buf + i) == AU_MAGIC)
+            end = i;
+    if (!end) {
+        if (bounded && n == limit) {
+            end = n;
+        } else if (n == au->cap) { /* longer than the buffer: dropped */
+            adsp_ring_get(m, &in->bs, 0, NULL, n);
+            in->skipped += n;
+            return ADSP_IN_NONE;
+        } else {
+            return ADSP_IN_NONE; /* its end is not written yet */
+        }
+    }
+    adsp_ring_get(m, &in->bs, 0, NULL, end);
+    memmove(au->buf, au->buf + start, end - start);
+    au->len = end - start;
+    au_stamp(in, au);
+    return au->len ? ADSP_IN_AU : ADSP_IN_NONE;
+}
+
+static enum adsp_in_event take_data(const struct adsp_mem *m, struct adsp_in *in,
+                                    struct adsp_au *au, u32 limit, bool bounded)
+{
+    u32 n;
+
+    if (in_framed(in))
+        return take_framed(m, in, au, limit, bounded);
+    if (in->have_format && in->format[3] == ADSP_CLASS_AACRAW)
+        return take_marked(m, in, au, limit, bounded);
+    n = ADSP_MIN(limit, au->cap);
+    if (!n || adsp_ring_get(m, &in->bs, 0, au->buf, n))
+        return ADSP_IN_NONE;
+    au->len = n;
+    au_stamp(in, au);
+    return ADSP_IN_AU;
+}
+
+enum adsp_in_event adsp_in_next(const struct adsp_mem *m, struct adsp_in *in, struct adsp_au *au)
+{
+    au->len = 0;
+    au->has_pts = false;
+    if (adsp_ring_load(m, &in->bs) || adsp_ring_load(m, &in->cmd))
+        return ADSP_IN_NONE;
+    for (;;) {
+        u8 raw[REC_MAX];
+        u32 rec[REC_MAX / 4], type = 0, len = 0, limit = adsp_ring_avail(&in->bs, 0);
+        u32 have = adsp_ring_avail(&in->cmd, 0);
+        bool record = false;
+        enum adsp_in_event ev;
+
+        if (have >= 8) {
+            if (ring_peek(m, &in->cmd, 0, raw, 8))
+                return ADSP_IN_NONE;
+            type = adsp_be32(raw);
+            len = adsp_be32(raw + 4);
+            if (len < 12 || len > REC_MAX || len % 4) {
+                adsp_ring_drain(m, &in->cmd, 0);
+                return ADSP_IN_ERROR;
+            }
+            if (have < len)
+                return ADSP_IN_NONE; /* being written */
+            if (ring_peek(m, &in->cmd, 0, raw, len))
+                return ADSP_IN_NONE;
+            for (u32 i = 0; i < len / 4; i++)
+                rec[i] = adsp_be32(raw + 4 * i);
+            if (rec[2] - in->bs.begin >= in->bs.size) {
+                adsp_ring_drain(m, &in->cmd, 0);
+                return ADSP_IN_ERROR;
+            }
+            limit = (rec[2] - in->bs.rp[0] + in->bs.size) % in->bs.size;
+            if (limit > adsp_ring_avail(&in->bs, 0))
+                return ADSP_IN_NONE; /* its bytes are not written yet */
+            record = true;
+        } else if (have) {
+            return ADSP_IN_NONE;
+        }
+        if (limit) {
+            ev = take_data(m, in, au, limit, record);
+            if (ev != ADSP_IN_NONE || !record)
+                return ev;
+            if (in->bs.rp[0] != rec[2]) /* take_data waits on a bounded run: drop it */
+                adsp_ring_get(m, &in->bs, 0, NULL,
+                              (rec[2] - in->bs.rp[0] + in->bs.size) % in->bs.size);
+        }
+        if (!record)
+            return ADSP_IN_NONE;
+        adsp_ring_get(m, &in->cmd, 0, NULL, len);
+        switch (type) {
+        case REC_PTS:
+            if (len >= 0x14) {
+                in->have_pts = true;
+                in->pts = (u64)rec[3] << 32 | rec[4];
+            }
+            break;
+        case REC_NEWSEG:
+            in->have_pts = false;
+            return ADSP_IN_FLUSH;
+        case REC_FORMAT:
+            memset(in->format, 0, sizeof(in->format));
+            for (u32 i = 0; i < len / 4 && i < 12; i++)
+                in->format[i] = rec[i];
+            in->have_format = true;
+            return ADSP_IN_FORMAT;
+        case REC_END:
+            return ADSP_IN_EOS;
+        }
+    }
+}

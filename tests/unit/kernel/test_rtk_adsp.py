@@ -28,6 +28,31 @@ class Ring(ctypes.Structure):
     ]
 
 
+class In(ctypes.Structure):
+    _fields_ = [
+        ("bs", Ring),
+        ("cmd", Ring),
+        ("format", ctypes.c_uint32 * 12),
+        ("have_format", ctypes.c_bool),
+        ("have_pts", ctypes.c_bool),
+        ("pts", ctypes.c_uint64),
+        ("skipped", ctypes.c_uint32),
+    ]
+
+
+class Au(ctypes.Structure):
+    _fields_ = [
+        ("buf", ctypes.c_void_p),
+        ("cap", ctypes.c_uint32),
+        ("len", ctypes.c_uint32),
+        ("has_pts", ctypes.c_bool),
+        ("pts", ctypes.c_uint64),
+    ]
+
+
+NONE, FORMAT, AU, FLUSH, EOS, ERROR = range(6)
+
+
 RW = ctypes.CFUNCTYPE(
     ctypes.c_int, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_bool
 )
@@ -119,6 +144,7 @@ def core(tmp_path_factory):
             ctypes.c_int,
         ),
         "adsp_msg_eos": ([M, R], ctypes.c_int),
+        "adsp_in_next": ([M, ctypes.POINTER(In), ctypes.POINTER(Au)], ctypes.c_int),
     }
     for name, (args, res) in sigs.items():
         f = getattr(lib, name)
@@ -196,3 +222,113 @@ def test_format_and_frames(core):
     assert pcm[0].wp == wp and s.word(pcm[0].hdr + 0x10) == wp
     assert core.adsp_msg_eos(s.mem, msg) == 0
     assert struct.unpack(">I", s.read(msg.begin + 84 + 40, 4)) == (3,)
+
+
+class Feeder:
+    """librpccore's side of the input: in-band records stamped with the bitstream's write PA, then
+    the bytes."""
+
+    def __init__(self, core, bs_size=256, cmd_size=512):
+        self.core, self.s = core, Store()
+        self.inp = In(bs=self.s.ring(bs_size), cmd=self.s.ring(cmd_size))
+        self.buf = ctypes.create_string_buffer(4096)
+        self.au = Au(buf=ctypes.cast(self.buf, ctypes.c_void_p), cap=4096)
+
+    def _put(self, ring, data):
+        assert self.core.adsp_ring_load(self.s.mem, ring) == 0
+        assert self.core.adsp_ring_put(self.s.mem, ring, data, len(data)) == 0
+
+    def record(self, kind, *words):
+        self.core.adsp_ring_load(self.s.mem, self.inp.bs)
+        self._put(
+            self.inp.cmd,
+            struct.pack(f">{3 + len(words)}I", kind, 12 + 4 * len(words), self.inp.bs.wp, *words),
+        )
+
+    def data(self, b):
+        self._put(self.inp.bs, b)
+
+    def events(self):
+        out = []
+        while (
+            ev := self.core.adsp_in_next(self.s.mem, ctypes.byref(self.inp), ctypes.byref(self.au))
+        ) != NONE:
+            if ev == AU:
+                out.append(
+                    (AU, self.buf.raw[: self.au.len], self.au.pts if self.au.has_pts else None)
+                )
+            else:
+                out.append((ev,))
+        return out
+
+
+def opus_unit(payload):
+    return b"00wb" + struct.pack("<I", len(payload)) + payload
+
+
+def test_opus_units_across_the_wrap(core):
+    f = Feeder(core)
+    f.record(2, 0x2B, 1, 1, 2, 48000, 0, 0, 0, 0)
+    assert f.events() == [(FORMAT,)] and f.inp.format[3] == 0x2B and f.inp.format[6] == 2
+    got = []
+    for i in range(8):  # 8 units of 50 bytes through a 256-byte ring
+        payload = bytes([i]) * 50
+        f.record(0, 0, 1800 * i)
+        f.data(opus_unit(payload))
+        got += f.events()
+    assert got == [(AU, bytes([i]) * 50, 1800 * i) for i in range(8)]
+    # the end: 0x80 zeros, then its record
+    f.data(bytes(0x80))
+    f.record(3, 0xFFFFFFFF)
+    assert f.events() == [(EOS,)]
+    assert f.inp.skipped == 0x80
+
+
+def test_unit_written_later_waits(core):
+    f = Feeder(core)
+    f.record(2, 0x2B, 1, 1, 2, 48000, 0, 0, 0, 0)
+    f.events()
+    f.record(0, 0, 900)
+    unit = opus_unit(b"x" * 40)
+    f.data(unit[:20])
+    assert f.events() == []
+    f.data(unit[20:])
+    assert f.events() == [(AU, b"x" * 40, 900)]
+
+
+def test_unframed_cut_at_pts(core):
+    """ADTS (class 6): bytes as written, each run from a PTS record carrying it."""
+    f = Feeder(core)
+    f.record(2, 6, 0, 0, 0, 0, 0, 0, 0, 0)
+    f.record(0, 0, 100)
+    f.data(b"A" * 30)
+    f.record(0, 0, 200)
+    f.data(b"B" * 20)
+    assert f.events() == [(FORMAT,), (AU, b"A" * 30, 100), (AU, b"B" * 20, 200)]
+
+
+def test_aac_raw_units(core):
+    """AAC raw (0x10): "00wb" alone before each unit; the last waits for its end."""
+    f = Feeder(core)
+    f.record(2, 0x10, 2, 3, 0x1000000, 0, 0, 0, 0, 0)
+    f.record(0, 0, 10)
+    f.data(b"00wb" + b"a" * 12)
+    f.record(0, 0, 20)
+    f.data(b"00wb" + b"b" * 9)
+    assert f.events() == [(FORMAT,), (AU, b"a" * 12, 10)]
+    f.data(b"00wb" + b"c" * 5)  # a unit without a PTS of its own
+    assert f.events() == [(AU, b"b" * 9, 20)]
+    f.record(3, 1)
+    assert f.events() == [(AU, b"c" * 5, None), (EOS,)]
+
+
+def test_flush_and_bad_record(core):
+    f = Feeder(core)
+    f.record(2, 0x2B, 1, 1, 2, 48000, 0, 0, 0, 0)
+    f.record(0, 0, 5)
+    f.data(opus_unit(b"z" * 8))
+    f.record(1)
+    assert f.events() == [(FORMAT,), (AU, b"z" * 8, 5), (FLUSH,)]
+    f._put(f.inp.cmd, struct.pack(">2I", 0, 7))
+    assert f.events() == [(ERROR,)]
+    assert core.adsp_ring_avail(ctypes.byref(f.inp.cmd), 0) == 0

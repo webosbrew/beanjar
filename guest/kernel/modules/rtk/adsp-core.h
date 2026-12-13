@@ -102,4 +102,58 @@ int adsp_pcm_frame(const struct adsp_mem *m, struct adsp_ring *pcm, u32 nch, str
                    const s16 *samples, u32 n, u64 pts);
 int adsp_msg_eos(const struct adsp_mem *m, struct adsp_ring *msg);
 
+/* ---- the decoder's input: the bitstream ring and the in-band command ring ----
+ * librpccore's decode function writes each access unit's PTS record (DeliverPTS) and then its
+ * bytes to the bitstream ring (DeliverData(0), a ring it allocates itself and hands over with
+ * mailbox op 0x15); every in-band record carries the bitstream's write PA at the time it was
+ * written, so a record applies at that point of the stream. Records, big-endian u32 words:
+ *   {0, 0x14, PA, PTS high, PTS low}      a PTS (90 kHz), for the bytes from PA on
+ *   {1, 0xc, PA}                          a new segment (after decoder_flush)
+ *   {2, 0x30, PA, class, w4..w11}         the format (DeliverAudioFormat): Opus class 0x2b, w6
+ *                                         channels, w7 rate; AAC raw 0x10, w4 channels, w5 rate
+ *                                         index; LPCM 3, w4 channels, w5 bits, w6 rate
+ *   {3, 0x10, PA, flag}                   the end of the stream, after 0x80 zero bytes
+ *   {5, 0x20, ...}                        a decode command (not traced; skipped)
+ * Access units: Opus (0xd2), Vorbis (0x21) and MPEG-H (0xd5) each behind "00wb" and a
+ * little-endian u32 length; AAC raw (0x20) behind "00wb" alone; the others (ADTS, LATM, AC-3,
+ * E-AC-3, MPEG audio, LPCM) unframed, cut here at the PTS records only (the host's parser frames
+ * them). */
+#define ADSP_CLASS_MPEG   1
+#define ADSP_CLASS_AC3    2
+#define ADSP_CLASS_LPCM   3
+#define ADSP_CLASS_AAC    6
+#define ADSP_CLASS_VORBIS 7
+#define ADSP_CLASS_EAC3   10
+#define ADSP_CLASS_AACRAW 0x10
+#define ADSP_CLASS_OPUS   0x2b
+#define ADSP_CLASS_MPEGH  0x2e
+
+enum adsp_in_event {
+    ADSP_IN_NONE,   /* nothing more for now */
+    ADSP_IN_FORMAT, /* in->format holds the new format record */
+    ADSP_IN_AU,     /* the access unit (or, unframed, a run of bytes) in au */
+    ADSP_IN_FLUSH,  /* a new segment: what was sent before is dropped */
+    ADSP_IN_EOS,    /* the end of the stream */
+    ADSP_IN_ERROR,  /* a record the parser cannot read: the command ring was dropped */
+};
+
+struct adsp_in {
+    struct adsp_ring bs, cmd; /* hdr set by the caller; loaded by adsp_in_next */
+    u32 format[12];           /* the last format record's words, format[3] the class */
+    bool have_format;
+    bool have_pts; /* a PTS applies to the next access unit */
+    u64 pts;
+    u32 skipped; /* bytes dropped looking for "00wb" */
+};
+
+struct adsp_au {
+    u8 *buf; /* the caller's, cap bytes */
+    u32 cap, len;
+    bool has_pts;
+    u64 pts;
+};
+
+/* the next event of the decoder's input; an access unit longer than au->cap is dropped */
+enum adsp_in_event adsp_in_next(const struct adsp_mem *m, struct adsp_in *in, struct adsp_au *au);
+
 #endif
