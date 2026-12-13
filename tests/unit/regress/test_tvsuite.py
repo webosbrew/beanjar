@@ -190,6 +190,110 @@ class LunaTest(unittest.TestCase):
         r = items_of(tvsuite.judge_luna(facts(sysinfo("UHD", "true")), c))
         self.assertEqual(r["sysinfo.UHD"][0], "FAIL")
 
+    def test_uhd_unresolved_is_not_the_model_names_guess(self):
+        """A row with a value_source and no value (the TOML drops a None) fails as unresolved."""
+        c = ctx()
+        c["expect"]["checks"]["sysinfo.UHD"] = dict(
+            present=True, source="test", value_source="panelResolution '8K'"
+        )
+        r = items_of(tvsuite.judge_luna(facts(sysinfo("UHD", "true")), c))  # a U model: true
+        self.assertEqual(r["sysinfo.UHD"][0], "FAIL")
+        self.assertIn("expectation unresolved", r["sysinfo.UHD"][1])
+
+    def test_uhd_panels_has_8k(self):
+        self.assertEqual(gen.UHD_PANELS["8K"], "true")
+
+    def test_board_type_exact_where_the_table_has_a_value(self):
+        """W15H's tvservice names BOARD_H15_DVB_EU H15_ATSC_EU: compared exactly, the naming
+        rule (broadcast token) not applied."""
+        c = ctx()
+        c["expect"]["checks"]["sysinfo.boardType"] = dict(
+            present=True, source="test", value="K7LP_ATSC_EU", value_source="table"
+        )
+        r = items_of(tvsuite.judge_luna(facts(sysinfo("boardType", "K7LP_ATSC_EU")), c))
+        self.assertEqual(r["sysinfo.boardType"][0], "PASS", r["sysinfo.boardType"])
+        r = items_of(tvsuite.judge_luna(facts(sysinfo("boardType", "K7LP_DVB_EU")), c))
+        self.assertEqual(r["sysinfo.boardType"][0], "FAIL")
+        self.assertIn("K7LP_ATSC_EU", r["sysinfo.boardType"][1])
+
+    def test_board_type_table_of_a_tvservice(self):
+        """board_type_of reads the board name table by RELEASE.cfg's board number."""
+        table = (
+            b"x\0H13_ATSC_KR\0H13_ATSC_US\0H13_DVB_EU\0\0H13_DVB_ETC\0"
+            + b"".join(
+                n + b"\0\0"
+                for n in (
+                    b"M14_ATSC_KR",
+                    b"M14_ATSC_US",
+                    b"M14_ATSC_BRZ",
+                    b"M14_DVB_EU",
+                    b"M14_DVB_CN",
+                    b"M14_DVB_ETC",
+                    b"H15_ATSC_KR",
+                    b"H15_ATSC_EU",
+                )
+            )
+            + b"stand-by\0"
+        )
+
+        class Fw:
+            paks = ["p.pak"]
+
+            def files(self, pak):
+                return {"mnt/lg/model/RELEASE.cfg": None}
+
+            def read(self, pak, path):
+                return b"eMainBoardType,BOARD_H15_DVB_EU\n"
+
+        r = gen.board_type_of(Fw(), [("tvservice", table)])
+        self.assertEqual(r["value"], "H15_ATSC_EU")
+        self.assertIn("BOARD_H15_DVB_EU", r["value_source"])
+        Fw.read = lambda self, pak, path: b"eMainBoardType,BOARD_K7LP_DVB_EU\n"
+        self.assertIsNone(gen.board_type_of(Fw(), [("tvservice", table)]))
+
+    def test_nyx_board_type_gap_is_expected_with_its_evidence(self):
+        """A board nyx cannot name (NYX_BOARD_GAPS): error 8 is the stock result, said in the reason."""
+        c = ctx()
+        lines = [
+            "nyx.DeviceInfo.keys=board_type",
+            "nyx.DeviceInfo.board_type=rc=1 ",
+            "nyx.DeviceInfo.board_type.err=Error: Error 8 in executing query",
+        ]
+        r = items_of(tvsuite.judge_luna(facts(*lines), c))
+        self.assertEqual(r["nyx.DeviceInfo.board_type"][0], "FAIL")
+        c["expect"]["checks"]["nyx.DeviceInfo.board_type"]["stock_error"] = "no name for 0xb"
+        r = items_of(tvsuite.judge_luna(facts(*lines), c))
+        self.assertEqual(r["nyx.DeviceInfo.board_type"][0], "PASS")
+        self.assertIn("expected, no name for 0xb", r["nyx.DeviceInfo.board_type"][1])
+        # only error 8: any other failure still fails
+        lines[2] = "nyx.DeviceInfo.board_type.err=Error: Error 5 in executing query"
+        r = items_of(tvsuite.judge_luna(facts(*lines), c))
+        self.assertEqual(r["nyx.DeviceInfo.board_type"][0], "FAIL")
+
+    def test_nyx_board_type_suffix_by_country_group_of_dreadlocks(self):
+        """The dreadlocks nyx module: group 1 _ATSC, 18 _ARIB, any other (the US, 2) _DVB; later
+        releases follow the broadcast."""
+        group = 'tvsp.getCurrentCountryGroup={"returnValue":true,"groupCode":%d,"shortName":"US"}'
+        key = "nyx.DeviceInfo.board_type"
+
+        def run(codename, code, value, broadcast="atsc"):
+            c = ctx(broadcast=broadcast)
+            c["expect"]["release"]["codename"] = codename
+            lines = ["nyx.DeviceInfo.keys=board_type", f"{key}=rc=0 {value}"]
+            r = items_of(tvsuite.judge_luna(facts(group % code, *lines), c))
+            return r[key][0]
+
+        self.assertEqual(run("dreadlocks-digya", 2, "K2L_DVB"), "PASS")
+        self.assertEqual(run("dreadlocks-digya", 2, "K2L_ATSC"), "FAIL")
+        self.assertEqual(run("dreadlocks-digya", 1, "K2L_ATSC"), "PASS")
+        self.assertEqual(run("dreadlocks-digya", 18, "K2L_ARIB", "arib"), "PASS")
+        self.assertEqual(run("dreadlocks-digya", 18, "K2L_DVB", "arib"), "FAIL")
+        # other releases: the target's broadcast, the US an ATSC area
+        self.assertEqual(run("kisscurl-kolovesi", 2, "K7LP_ATSC"), "PASS")
+        self.assertEqual(run("kisscurl-kolovesi", 2, "K7LP_DVB"), "FAIL")
+        self.assertEqual(run("dreadlocks2-dudhwa", 2, "K3LP_ATSC"), "PASS")
+        self.assertLessEqual(tvsuite.NYX_GROUP_SUFFIX_RELEASES, set(targets.WEBOS_ORDER))
+
     def test_settings_and_region(self):
         text = facts(
             'settings.option.country={"settings":{"country":"GBR"},"returnValue":true}',

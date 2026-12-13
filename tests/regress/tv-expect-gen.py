@@ -304,7 +304,7 @@ class Code:
         return (s["st_value"] & ~1, s["st_size"]) if s else None
 
     def disassemble(self, start=None, stop=None):
-        path = "/tmp/tv-expect-gen-code.elf"
+        path = f"/tmp/tv-expect-gen-code-{os.getpid()}.elf"
         with open(path, "wb") as f:
             f.write(self.data)
         span = (
@@ -2336,10 +2336,10 @@ def apps_of(fw, pak_order, blocked=None):
 # getSystemInfo's UHD where tvservicemock answers it (the lowlevelstorage releases, webOS 5 on):
 # requestUHD reads configd's tv.hw.panelResolution, which the firmware's hw-option-gen writes from
 # the board's line at boot (tvconfig-gen), and cb_requestUHD answers "true" for "UD" (K8HP's
-# PmLog: "cb_requestUHD panelresolution:UD", then "UHD:true"). Panel values seen on our boards:
-# UD, FHD, HD; any other one is left for a person to look at.
+# PmLog: "cb_requestUHD panelresolution:UD", then "UHD:true"; 8K, E60N's, answers true as well).
+# Panel values seen on our boards: UD, 8K, FHD, HD; any other one is left for a person to look at.
 UHD_CONFIG = "tv.hw.panelResolution"
-UHD_PANELS = {"UD": "true", "FHD": "false", "HD": "false"}
+UHD_PANELS = {"UD": "true", "8K": "true", "FHD": "false", "HD": "false"}
 
 
 def uhd_of(target, fw_dir, bins):
@@ -2374,6 +2374,49 @@ def uhd_of(target, fw_dir, bins):
         value_source=f"{reads}; the firmware's hw-option-gen gives panelResolution {panel} for "
         f"{board}'s line (beanjar.board.lls.tvconfig)",
     )
+
+
+def main_board_of(fw):
+    """The firmware's RELEASE.cfg eMainBoardType (BOARD_H15_DVB_EU), or None."""
+    for pak in fw.paks:
+        for path in fw.files(pak):
+            if path.endswith("/RELEASE.cfg") or path == "RELEASE.cfg":
+                m = re.search(rb"^eMainBoardType,(\w+)", fw.read(pak, path), re.M)
+                if m:
+                    return m.group(1).decode()
+    return None
+
+
+BOARD_NAME = rb"[A-Z0-9]+_(?:ATSC|DVB)_[A-Z]+"
+
+
+def board_type_of(fw, bins):
+    """{value, value_source} of sysinfo.boardType where the firmware's tvservice names the board
+    by its own table, which the naming rule (SoC_BROADCAST_AREA) does not follow: the table is the
+    run of names after LG1210 (H13_ATSC_KR, ..., H15_ATSC_KR, H15_ATSC_EU, ...) in the enum's order,
+    and RELEASE.cfg's eMainBoardType is libdile_boardinfo's number for it (checklist.NYX_BOARD_GAPS
+    has those numbers); None for any other board or where the table is not there."""
+    import checklist
+
+    main = main_board_of(fw)
+    if main not in checklist.NYX_BOARD_GAPS:
+        return None
+    n = int(checklist.NYX_BOARD_GAPS[main], 16)
+    for label, data in bins:
+        i = data.find(b"H13_ATSC_KR\0")
+        if i < 0:
+            continue
+        names, pos = [], i
+        while (m := re.compile(rb"(" + BOARD_NAME + rb")\0+").match(data, pos)) is not None:
+            names.append(m.group(1).decode())
+            pos = m.end()
+        if n < len(names):
+            return dict(
+                value=names[n],
+                value_source=f"{label}'s board name table entry {n} ({checklist.NYX_BOARD_GAPS[main]}) "
+                f"for RELEASE.cfg's eMainBoardType {main}",
+            )
+    return None
 
 
 def target_row(target, fw_name, fw_dir):
@@ -2465,6 +2508,8 @@ def target_row(target, fw_name, fw_dir):
         )
         if cid == "sysinfo.UHD":
             checks[cid].update(uhd_of(target, fw.dir, bins) or {})
+        if cid == "sysinfo.boardType":
+            checks[cid].update(board_type_of(fw, bins) or {})
     teardown = kadp_teardown(fw, pak_order)
     checks["nyx.DeviceInfo.output"] = (
         dict(present=True, accept=teardown[0], source=teardown[1])
@@ -2481,6 +2526,16 @@ def target_row(target, fw_name, fw_dir):
                 tvsuite.DESIGN_REASON_WIFI if cid == tvsuite.WIFI_ADDR else tvsuite.DESIGN_REASON
             )
             checks[cid] = dict(present=False, design=True, source=f"{reason} ({src})")
+    # a board whose nyx has no name for it: board_type answers error 8, on the stock set too
+    import checklist
+
+    main = main_board_of(fw)
+    row = checks.get("nyx.DeviceInfo.board_type")
+    if main in checklist.NYX_BOARD_GAPS and row and row["present"]:
+        row["stock_error"] = (
+            f"the firmware's nyx has no board name for RELEASE.cfg's {main} "
+            f"({checklist.NYX_BOARD_GAPS[main]}), so board_type fails with error 8 on the stock set too"
+        )
     # the firmware's model_id.json; a firmware before it (jhericurl) names it only in its paks
     broadcast = targets.firmware_broadcast(fw_dir) or targets.broadcast_of_paks(list(fw.paks))
     return dict(

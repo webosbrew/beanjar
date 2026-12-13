@@ -486,6 +486,30 @@ def region_broadcast(value, kind):
     return "dvb"
 
 
+# The country groups (group codes of tvservice's getCurrentCountryGroup) that the DeviceInfo
+# module's board_type turns into a broadcast suffix, by release family. The dreadlocks-generation
+# module (nyxDeviceInfoMain.module of W16P and W16K, read in the firmware) names only group 1 (KR)
+# _ATSC and 18 (JP) _ARIB, every other group, the US (2) included, _DVB; the later modules map the
+# US to _ATSC as well, so a release not listed here follows the target's broadcast. Only
+# dreadlocks is verified; the codenames are checked against targets.WEBOS_ORDER by the unit tests.
+NYX_GROUP_SUFFIX_RELEASES = {"dreadlocks"}
+NYX_GROUP_SUFFIX = {1: "ATSC", 18: "ARIB"}
+
+
+def release_family(codename):
+    """The codename family of a release's name ("dreadlocks-digya": dreadlocks)."""
+    return (codename or "").split("-")[0]
+
+
+def nyx_board_suffix(codename, group_code, broadcast):
+    """The _SUFFIX the DeviceInfo module's board_type ends in: by the country group where the
+    release's module maps groups (NYX_GROUP_SUFFIX_RELEASES) and the group is known, else by the
+    target's broadcast standard."""
+    if release_family(codename) in NYX_GROUP_SUFFIX_RELEASES and group_code is not None:
+        return NYX_GROUP_SUFFIX.get(group_code, "DVB")
+    return (broadcast or "?").upper()
+
+
 def chip_name(chip):
     """The board's chip without its revision: H13B0 -> H13, K5LPA0 -> K5LP."""
     return re.sub(r"[A-Z]\d$", "", chip)
@@ -510,6 +534,11 @@ def _value_sysinfo(key, v, ctx):
         want = ".".join(rel.get("version", "?").split(".")[:2])
         return ".".join(v.split(".")[:2]) == want, f"release {rel.get('version')} ({want}.x)"
     if key == "boardType":
+        spec = ctx["expect"].get("checks", {}).get("sysinfo.boardType", {})
+        if "value" in spec:
+            # the firmware's own name for the board, where it breaks the naming rule below
+            # (tv-expect-gen.py board_type_of: W15H's H15_ATSC_EU for a DVB board)
+            return v == spec["value"], f"{spec['value']} ({spec['value_source']})"
         # webOS 5+: the SoC name of the firmware's tv.hw.json (tv.sh's soc_chip); before it, tvservice
         # takes the board's chip= without its revision
         soc = ctx.get("soc_chip") or chip_name(ctx["chip"])
@@ -531,6 +560,10 @@ def _value_sysinfo(key, v, ctx):
         if "value" in spec:
             want = spec["value"]
             return want is not None and v == want, f"{want} ({spec['value_source']})"
+        if "value_source" in spec:
+            # the table could not give the board's panel (a None value is not stored): not a case
+            # for the model-name guess, which is tvservice's rule
+            return False, f"expectation unresolved: {spec['value_source']}"
         return v == uhd_of_model(ctx["model"]), f"{uhd_of_model(ctx['model'])} for a {ctx['model']}"
     if key == "_3d":
         return v in ("true", "false"), "true or false"
@@ -668,6 +701,9 @@ def _check_nyx(module, key, value, err, ctx):
     if rc is None:
         return False, "no answer"
     if rc != 0:
+        gap = ctx["expect"].get("checks", {}).get(f"nyx.{module}.{key}", {}).get("stock_error")
+        if gap and "Error 8 " in v:
+            return True, f"{v.strip()}: expected, {gap}"
         return False, v.strip() or f"exit {rc}"
     if v.startswith("Unknown item:"):
         return False, v  # webOS 26's nyx-cmd: no such key, exit 0 all the same
@@ -699,8 +735,9 @@ def _check_nyx(module, key, value, err, ctx):
             want = ctx["mac"]
             v = v.lower()
         elif key == "board_type":
-            ok = f"_{(ctx['broadcast'] or '?').upper()}" in v
-            return ok, f"{v}" + ("" if ok else f", not of the {ctx['broadcast']} standard")
+            suffix = nyx_board_suffix(rel.get("codename"), ctx.get("group_code"), ctx["broadcast"])
+            ok = f"_{suffix}" in v
+            return ok, f"{v}" + ("" if ok else f", expected a _{suffix} name")
         elif key == "ram_size":
             m = re.fullmatch(r"([\d.]+) GB", v)
             ok = bool(m) and float(m.group(1)) * 1024 == ctx["ram"]
@@ -717,8 +754,13 @@ def judge_luna(text, ctx):
     facts = parse(text)
     if "TV FACTS END" not in text:
         return [("luna-info", "FAIL", "the guest's facts are incomplete")]
+    group = answer(facts.get("tvsp.getCurrentCountryGroup", "")).get("groupCode")
     ctx = dict(
-        ctx, uname=facts.get("uname"), soc_chip=facts.get("soc_chip"), ota_id=facts.get("ota_id")
+        ctx,
+        uname=facts.get("uname"),
+        soc_chip=facts.get("soc_chip"),
+        ota_id=facts.get("ota_id"),
+        group_code=group if isinstance(group, int) else None,
     )
     if facts.get("bootdone_wait") == "none":
         out_first = [("boot-done", "FAIL", "no boot-done from bootd before the calls")]
