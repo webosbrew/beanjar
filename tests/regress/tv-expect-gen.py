@@ -718,27 +718,40 @@ def kadp_teardown(fw, pak_order):
 
 
 def kadp_init(fw, pak_order):
-    """([kinds of init text libkadaptor.so prints (tvsuite.KADP_INIT) on its own], source) of the
-    firmware, or None: every process that loads it prints them on stdout, nyx-cmd's around its value."""
-    for pak in pak_order + [p for p in fw.paks if p not in pak_order]:
-        for f, t in sorted(fw.files(pak).items()):
-            if t is None and re.search(r"/libkadaptor\.so[.0-9]*$", f):
-                data = fw.read(pak, f)
-                kinds = [
-                    k for k, (strs, _) in tvsuite.KADP_INIT.items() if all(x in data for x in strs)
-                ]
-                if not kinds:
-                    return None
-                has = "; ".join(
-                    f"{k}: "
-                    + " and ".join(repr(x.decode().strip()) for x in tvsuite.KADP_INIT[k][0])
-                    for k in kinds
-                )
-                return kinds, (
-                    f"{pak}:/{f} has {has}: its statically linked KADP init prints those lines on "
-                    "stdout in every process, nyx-cmd's around its value"
-                )
-    return None
+    """([kinds of init text the firmware's libraries print (tvsuite.KADP_INIT) on their own], source)
+    of the firmware, or None: a kind is there when every library it names has all its strings. Every
+    process that loads them prints the lines on stdout, nyx-cmd's around its value."""
+    found = {}  # kind: [(pak, file, strings)]
+    for kind, (libs, _) in tvsuite.KADP_INIT.items():
+        for name, strs in libs:
+            for pak in pak_order + [p for p in fw.paks if p not in pak_order]:
+                hit = None
+                for f, t in sorted(fw.files(pak).items()):
+                    if t is None and re.search(rf"/{name}$", f):
+                        data = fw.read(pak, f)
+                        if all(x in data for x in strs):
+                            hit = (pak, f, strs)
+                            break
+                if hit:
+                    found.setdefault(kind, []).append(hit)
+                    break
+    kinds = [k for k in tvsuite.KADP_INIT if len(found.get(k, ())) == len(tvsuite.KADP_INIT[k][0])]
+    if not kinds:
+        return None
+
+    def said(strs):
+        return " and ".join(repr(x.decode().strip()) for x in strs)
+
+    has = "; ".join(
+        f"{found[k][0][0]}:/{found[k][0][1]} has {k}: {said(found[k][0][2])}"
+        if len(found[k]) == 1
+        else f"{k}: " + " and ".join(f"{pak}:/{f} has {said(strs)}" for pak, f, strs in found[k])
+        for k in kinds
+    )
+    return kinds, (
+        f"{has}: its statically linked KADP init prints those lines on stdout in every process, "
+        "nyx-cmd's around its value"
+    )
 
 
 TEE_DEV = b"/dev/tee"  # OP-TEE's client devices, /dev/tee%zu and /dev/teepriv%zu

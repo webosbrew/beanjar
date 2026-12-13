@@ -34,7 +34,7 @@ url = "http://lgtvonline.lge.com/"
 "nyx.DeviceInfo.keyboard_type" = { present = true, source = "nyxDeviceInfoMain-module-case-7-73a962" }
 "nyx.DeviceInfo.modem_present" = { present = true, source = "nyxDeviceInfoMain-module-case-9-936b48" }
 "nyx.DeviceInfo.nduid" = { present = true, source = "nyxDeviceInfoMain-module-case-10-e1c610" }
-"nyx.DeviceInfo.output" = { present = true, source = "nyx-cmd-prints-its-05b03e" }
+"nyx.DeviceInfo.output" = { kadp_init = ["mediatek"], present = true, source = "mediatek-libhal_crypto-so-0-6a2705" }
 "nyx.DeviceInfo.product_id" = { present = true, source = "nyxDeviceInfoMain-module-case-11-e18303" }
 "nyx.DeviceInfo.radio_type" = { present = false, source = "nyxDeviceInfoMain-module-05827f" }
 "nyx.DeviceInfo.ram_size" = { present = true, source = "nyxDeviceInfoMain-module-case-13-def2e4" }
@@ -257,6 +257,7 @@ getSensorState-no-string-ef160d = "com.webos.service.mrcu/sensor2/getSensorState
 libnyxcmdModuleDeviceInfo-so-has-8f6804 = "rootfs.pak:/usr/lib/nyx/nyxcmd/libnyxcmdModuleDeviceInfo.so has no query wired_addr"
 libnyxcmdModuleOSInfo-so-has-no-242053 = "rootfs.pak:/usr/lib/nyx/nyxcmd/libnyxcmdModuleOSInfo.so has no query webos_build_datetime"
 libnyxcmdModuleOSInfo-so-has-no-e5c25f = "rootfs.pak:/usr/lib/nyx/nyxcmd/libnyxcmdModuleOSInfo.so has no query webos_release_platformcode"
+mediatek-libhal_crypto-so-0-6a2705 = "mediatek: rootfs.pak:/usr/lib/libhal_crypto.so.0.1.0 has 'Debug: inside HAL_CRYPTO_ReadSecureData.' and '[HAL_Crypto][SE_CHECK]' and rootfs.pak:/usr/lib/libmtal.so has '[SESTORE] Debug: read sestore partition.' and '[SESTORE] Debug: wrong magic string in %s' and '[SESTORE] Debug: in MTTZ_SESTORE_ReadSecureData, SeStore init fail.': its statically linked KADP init prints those lines on stdout in every process, nyx-cmd's around its value"
 no-role-or-services-c59a94 = "no role or services.d file provides com.webos.service.blegatt (usr/share/ls2/roles, usr/share/luna-service2/roles.d, services.d); LG API reference: BLE GATT on webOS TV 2.x: No; note: webOS TV 24 or higher"
 no-role-or-services-f9329d = "no role or services.d file provides com.webos.service.camera (usr/share/ls2/roles, usr/share/luna-service2/roles.d, services.d); LG API reference: Camera on webOS TV 2.x: Yes"
 nyx-cmd-prints-its-05b03e = "nyx-cmd prints its value only"

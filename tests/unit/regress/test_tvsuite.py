@@ -534,6 +534,46 @@ class LunaTest(unittest.TestCase):
         r = items_of(tvsuite.judge_luna(text, ctx()))
         self.assertEqual(r["nyx.DeviceInfo.output"][0], "FAIL")
 
+    def test_mediatek_hal_crypto_lines(self):
+        """MediaTek's libhal_crypto and libmtal print the HAL_CRYPTO and SeStore lines before the
+        value (wave-1214b's W15L lines): the value is what is left of them, the output row
+        accepts exactly them where the table says so (kadp_init)."""
+        first = (
+            "rc=0 [>>>>>>> HAL_CRYPTO_ReadSecureData(), Line : 1651]\tDebug: inside "
+            "HAL_CRYPTO_ReadSecureData."
+        )
+        more = (
+            " [SESTORE] Debug: read sestore partition. [SESTORE] Debug: wrong magic string in "
+            "/dev/mmcblk0p19 [SESTORE] Debug: read sestore partition (backup_area). [SESTORE] "
+            "Debug: wrong magic string in /dev/mmcblk0p19 [SESTORE] Debug: read sedata partition. "
+            "[SESTORE] Debug: wrong magic string in /dev/mmcblk0p20 [SESTORE] Debug: fail to read "
+            "sedata partition, please check sedata partition. [SESTORE] Debug: in "
+            "MTTZ_SESTORE_ReadSecureData, SeStore init fail. [>>>>>>> HAL_CRYPTO_ReadSecureData(), "
+            "Line : 1660]\tDebug: finish HAL_CRYPTO_ReadSecureData.  [>>>>>>> "
+            "HAL_CRYPTO_ReadMskToSecureStore(), Line : 1722]\t[HAL_Crypto][SE_CHECK] "
+            "src/crypto/hal_crypto.c(1722)  VALUE"
+        )
+        base = [
+            "nyx.DeviceInfo.keys=device_name",
+            f"nyx.DeviceInfo.device_name={first}",
+            f"nyx.DeviceInfo.device_name.more={more.replace('VALUE', 'mtka5lr')}",
+        ]
+        row = {"nyx.DeviceInfo.output": dict(present=True, kadp_init=["mediatek"], source="x")}
+        r = items_of(tvsuite.judge_luna(facts(*base), ctx(row)))
+        self.assertEqual(r["nyx.DeviceInfo.output"][0], "PASS", r["nyx.DeviceInfo.output"])
+        self.assertEqual(
+            r["nyx.DeviceInfo.device_name"][0], "PASS", r["nyx.DeviceInfo.device_name"]
+        )
+        # any other line fails the output row
+        extra = [x.replace("Debug: read sedata", "Debug: oops read sedata") for x in base]
+        r = items_of(tvsuite.judge_luna(facts(*extra), ctx(row)))
+        self.assertEqual(r["nyx.DeviceInfo.output"][0], "FAIL")
+        self.assertIn("oops", r["nyx.DeviceInfo.output"][1])
+        # a table without the row's kadp_init is the strict one
+        plain = {"nyx.DeviceInfo.output": dict(present=True, source="x")}
+        r = items_of(tvsuite.judge_luna(facts(*base), ctx(plain)))
+        self.assertEqual(r["nyx.DeviceInfo.output"][0], "FAIL")
+
     def test_wifi_bt_absent_by_design(self):
         """No radio in the VM (qemu-user, or a release without one): Wi-Fi is absent like
         Bluetooth, and an answer fails."""

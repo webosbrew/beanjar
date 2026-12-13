@@ -277,14 +277,15 @@ def design_absent(cid, ctx):
 MULTILINE = ("core_os_kernel_config",)
 
 # the init text libkadaptor.so (MStar's KADP: its TEE client and MSOS/utopia linked in statically, or
-# the CA session library) prints on stdout in every process that loads it, nyx-cmd's before or after
-# its value, by its stock code (tv-expect-gen's kadp_init rows): per kind, the strings of the library
-# that say it has it (bytes) and the patterns of the lines, each one line of the joined text with
-# its colour codes removed
+# the CA session library) and the HAL_CRYPTO path (MediaTek's libhal_crypto and the SeStore code of
+# libmtal) print on stdout in every process that loads them, nyx-cmd's before or after its value, by
+# their stock code (tv-expect-gen's kadp_init rows): per kind, the libraries (a file name regex) with
+# the strings that say they have it (bytes) and the patterns of the lines, each one line of the
+# joined text with its colour codes removed
 KADP_COLOUR = re.compile(r"\x1b?\[[0-9;]*m|\x01")
 KADP_INIT = {
     "mstar": (
-        (b"libTEEClient.so ", b"[MSOS_PRINT]"),
+        ((r"libkadaptor\.so[.0-9]*", (b"libTEEClient.so ", b"[MSOS_PRINT]")),),
         tuple(
             re.compile(x)
             for x in (
@@ -303,7 +304,37 @@ KADP_INIT = {
             )
         ),
     ),
-    "ca": ((b"[CA]session does exist",), (re.compile(r"\[CA\]session does exist"),)),
+    "ca": (
+        ((r"libkadaptor\.so[.0-9]*", (b"[CA]session does exist",)),),
+        (re.compile(r"\[CA\]session does exist"),),
+    ),
+    "mediatek": (
+        (
+            (
+                r"libhal_crypto\.so[.0-9]*",
+                (b"Debug: inside HAL_CRYPTO_ReadSecureData.", b"[HAL_Crypto][SE_CHECK]"),
+            ),
+            (
+                r"libmtal\.so[.0-9]*",
+                (
+                    b"[SESTORE] Debug: read sestore partition.",
+                    b"[SESTORE] Debug: wrong magic string in %s",
+                    b"[SESTORE] Debug: in MTTZ_SESTORE_ReadSecureData, SeStore init fail.",
+                ),
+            ),
+        ),
+        tuple(
+            re.compile(x)
+            for x in (
+                r"\[>{7} HAL_CRYPTO_\w+\(\), Line : \d+\]\s+(?:Debug: (?:inside|finish) "
+                r"HAL_CRYPTO_ReadSecureData\.|\[HAL_Crypto\]\[SE_CHECK\] src/crypto/hal_crypto\.c\(\d+\))",
+                r"\[SESTORE\] Debug: (?:read (?:sestore partition(?: \(backup_area\))?|sedata partition)\."
+                r"|wrong magic string in /dev/\w+"
+                r"|fail to read sedata partition, please check sedata partition\."
+                r"|in MTTZ_SESTORE_ReadSecureData, SeStore init fail\.)",
+            )
+        ),
+    ),
 }
 
 
