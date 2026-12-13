@@ -397,6 +397,7 @@ IDENTITY_PY = os.path.join(TOP, "packaging", "identity.py")
 sys.path.insert(0, os.path.join(TOP, "host", "core"))
 sys.path.insert(0, os.path.join(TOP, "tests", "regress", "lib"))
 sys.path.insert(0, os.path.join(TOP, "scripts"))
+import bootdstall  # noqa: E402
 import buildlock  # noqa: E402
 import checklist  # noqa: E402
 import device_census  # noqa: E402
@@ -4249,6 +4250,8 @@ def boot_and_check(h, a, r, out, rel, target, fw):
             say(f"{target}: ready on {r.ready_on}")
     else:
         r.boot_done = r.steps[boot] = "TIMEOUT" if rc == 124 else "FAIL"
+        if rc != 124 and bootdstall.stalled_boot(r.text):
+            bootd_stall_capture(h, a, r, out, target)
         return
     if not wam_check(h, a, r, out, target, boot):
         return
@@ -4330,6 +4333,37 @@ def boot_and_check(h, a, r, out, rel, target, fw):
     with r.timeline.step("standby"):
         standby(h, a, r, out, rel, target)
     return
+
+
+def bootd_stall_capture(h, a, r, out, target):
+    """The boot step ended with no boot-done: where the guest's process list has a defunct
+    resourcemon under bootd, run the live check of docs/research/w22h-child-watch-stall.md before the
+    VM is stopped (bootdstall.capture) and keep it as out/bootd-stall.txt. The boot step stays FAILed;
+    nothing is forced. A guest that does not answer, or a process list without the zombie (a
+    resourcemon that is alive, no bootd), leaves nothing."""
+    if a.dry_run:
+        return
+    boot_text = r.text
+    with r.timeline.step("bootd-stall"):
+        rc = guest_step(h, a, r, "bootd-ps", "", out)
+        if rc != 0:
+            return
+
+        def guest(step, arg):
+            rc = guest_step(h, a, r, step, arg, out, save=bootdstall.FILE)
+            return rc, r.text
+
+        line = bootdstall.capture(
+            guest,
+            r.text,
+            lambda: h.run(
+                "host/scripts/vm-launcher put tests/regress/bootd-stall.sh >/dev/null", 60
+            ),
+        )
+    r.text = boot_text
+    if line:
+        r.boot_reason = bootdstall.REASON
+        say(f"{target}: {line} ({bootdstall.FILE}.txt)")
 
 
 def wam_check(h, a, r, out, target, boot):

@@ -1,0 +1,4 @@
+    PID    PPID USER     GROUP    STAT   RSS     ELAPSED COMMAND
+      1       0 root     root     Ss    5412       05:57 /sbin/init
+   1089       1 root     root     S<Lsl 7568       05:53 /usr/sbin/bootd
+   2826    1089 root     root     Z<       0       05:46 [resourcemon] <defunct>

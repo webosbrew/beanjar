@@ -97,6 +97,10 @@
 #   sh /host/tests/regress/guest.sh ndl ID SECONDS PARAMS  scripts/regress --tv's ndl step: tests/regress/tv.sh
 #                                                     ndl (the direct media check app's run and its lines)
 #   sh /host/tests/regress/guest.sh acb [--mark|LINE]  tests/regress/tv.sh acb (the ndl step's area test)
+#   sh /host/tests/regress/guest.sh bootd-ps          the process list (ps.txt's columns), for the bootd stall check
+#   sh /host/tests/regress/guest.sh bootd-stall BOOTD ZOMBIE  bootd's thread signal masks, SIGCHLD
+#                                                     to it and whether boot-done then comes
+#                                                     (tests/regress/bootd-stall.sh, lib/bootdstall.py)
 #   sh /host/tests/regress/guest.sh idle-cpu SECONDS WINDOWS  every process's and thread's CPU and
 #                                                     context switches, WINDOWS+1 snapshots SECONDS
 #                                                     apart (judged by tests/regress/lib/idlecpu.py)
@@ -784,6 +788,8 @@ ready) ready "${2:-300}" ;;
 tv-ready) tv_ready "${2:-60}" ;;
 wam) wam ;;
 fence) wt $((60 * scale)) sh /mnt/host/tests/regress/fence/fence-state.sh </dev/null ;;
+bootd-ps) wt $((20 * scale)) sh -c 'ps -eo pid,ppid,user,group,stat,rss,etime,args 2>&1 || ps' </dev/null ;;
+bootd-stall) wt $((90 * scale)) sh /mnt/host/tests/regress/bootd-stall.sh $2 $3 </dev/null ;;
 tvservice) tvservice "$2" ;;
 home-idle) home_idle "${2:-60}" ;;
 standby-prep) standby_prep ;;
