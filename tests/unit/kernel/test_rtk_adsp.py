@@ -141,11 +141,12 @@ def core(tmp_path_factory):
         "adsp_ring_follow": ([M, R, ctypes.c_uint32, ctypes.c_uint32], ctypes.c_int),
         "adsp_msg_format": ([M, R, ctypes.c_uint32, P], ctypes.c_int),
         "adsp_pcm_frame": (
-            [M, R, ctypes.c_uint32, R, P, ctypes.c_uint32, ctypes.c_uint64],
+            [M, R, ctypes.c_uint32, ctypes.c_uint32, R, P, ctypes.c_uint32, ctypes.c_uint64],
             ctypes.c_int,
         ),
         "adsp_msg_eos": ([M, R], ctypes.c_int),
         "adsp_in_next": ([M, ctypes.POINTER(In), ctypes.POINTER(Au)], ctypes.c_int),
+        "adsp_in_ready": ([M, ctypes.POINTER(In)], ctypes.c_bool),
         "adsp_caps": ([P, ctypes.c_char_p, ctypes.c_uint32], ctypes.c_int),
         "adsp_wsm": (
             [
@@ -258,15 +259,19 @@ def test_format_and_frames(core):
     assert s.read(msg.begin + 68, 8) == stereo
 
     samples = (ctypes.c_int16 * 6)(100, -100, 32767, -32768, 0, 1)
-    assert core.adsp_pcm_frame(s.mem, pcm, 2, msg, samples, 3, 0x123456789) == 0
+    assert core.adsp_pcm_frame(s.mem, pcm, PCM_RINGS, 2, msg, samples, 3, 0x123456789) == 0
     assert struct.unpack(">3i", s.read(pcm[0].begin, 12)) == (100 << 9, 32767 << 9, 0)
     assert struct.unpack(">3i", s.read(pcm[1].begin, 12)) == (-100 << 9, -32768 << 9, 1 << 9)
     assert struct.unpack(">5I", s.read(msg.begin + 84, 20)) == (0, 0, 12, 1, 0x23456789)
+    # the rings past the channels take the frame too, as zeros: librpccore's reader moves all
+    for r in pcm[2:]:
+        assert r.wp == r.begin + 12 and s.word(r.hdr + 0x10) == r.begin + 12
+        assert s.read(r.begin, 12) == bytes(12)
     # silence, and no room: nothing is written
-    assert core.adsp_pcm_frame(s.mem, pcm, 2, msg, None, 1024, 0) == 0
+    assert core.adsp_pcm_frame(s.mem, pcm, PCM_RINGS, 2, msg, None, 1024, 0) == 0
     assert s.read(pcm[0].begin + 12, 4096) == bytes(4096)
     wp = pcm[0].wp
-    assert core.adsp_pcm_frame(s.mem, pcm, 2, msg, None, 1024, 0) != 0
+    assert core.adsp_pcm_frame(s.mem, pcm, PCM_RINGS, 2, msg, None, 1024, 0) != 0
     assert pcm[0].wp == wp and s.word(pcm[0].hdr + 0x10) == wp
     assert core.adsp_msg_eos(s.mem, msg) == 0
     assert struct.unpack(">I", s.read(msg.begin + 84 + 40, 4)) == (3,)
@@ -330,6 +335,21 @@ def test_opus_units_across_the_wrap(core):
     f.record(3, 0xFFFFFFFF)
     assert f.events() == [(EOS,)]
     assert f.inp.skipped == 0x80
+
+
+def test_idle_decoder_sees_its_input(core):
+    """A decoder whose rings only have their headers set (as the mailbox gives them) sees what the
+    host already wrote: the readiness check loads the rings itself."""
+    f = Feeder(core)
+    fresh = In(bs=Ring(hdr=f.inp.bs.hdr), cmd=Ring(hdr=f.inp.cmd.hdr))
+    assert not core.adsp_in_ready(f.s.mem, ctypes.byref(fresh))
+    f.record(2, 0x2B, 1, 1, 2, 48000, 0, 0, 0, 0)
+    fresh = In(bs=Ring(hdr=f.inp.bs.hdr), cmd=Ring(hdr=f.inp.cmd.hdr))
+    assert core.adsp_in_ready(f.s.mem, ctypes.byref(fresh))
+    fresh = In(bs=Ring(hdr=f.inp.bs.hdr), cmd=Ring(hdr=f.inp.cmd.hdr))
+    f.events()  # the record taken: bitstream bytes alone count too
+    f.data(opus_unit(b"q" * 4))
+    assert core.adsp_in_ready(f.s.mem, ctypes.byref(fresh))
 
 
 def test_unit_written_later_waits(core):

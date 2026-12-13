@@ -221,25 +221,26 @@ int adsp_msg_format(const struct adsp_mem *m, struct adsp_ring *msg, u32 rate,
 
 #define PCM_CHUNK 128 /* words converted at a time */
 
-int adsp_pcm_frame(const struct adsp_mem *m, struct adsp_ring *pcm, u32 nch, struct adsp_ring *msg,
-                   const s16 *samples, u32 n, u64 pts)
+int adsp_pcm_frame(const struct adsp_mem *m, struct adsp_ring *pcm, u32 nrings, u32 nch,
+                   struct adsp_ring *msg, const s16 *samples, u32 n, u64 pts)
 {
     u32 rec[5] = {0, 0, n * 4, (u32)(pts >> 32), (u32)pts};
     u8 buf[PCM_CHUNK * 4];
 
-    if (!nch || nch > ADSP_PCM_RINGS || adsp_ring_room(msg) < sizeof(rec))
+    if (!nch || nch > nrings || nrings > ADSP_PCM_RINGS || adsp_ring_room(msg) < sizeof(rec))
         return -ENOSPC;
-    for (u32 c = 0; c < nch; c++)
+    for (u32 c = 0; c < nrings; c++)
         if (adsp_ring_room(&pcm[c]) < n * 4)
             return -ENOSPC;
-    for (u32 c = 0; c < nch; c++) {
+    for (u32 c = 0; c < nrings; c++) {
         for (u32 i = 0; i < n; i += PCM_CHUNK) {
             u32 k = ADSP_MIN(n - i, (u32)PCM_CHUNK);
             int ret;
 
             for (u32 j = 0; j < k; j++)
-                adsp_put_be32(buf + 4 * j,
-                              samples ? (u32)((s32)samples[(i + j) * nch + c] * 512) : 0);
+                adsp_put_be32(buf + 4 * j, samples && c < nch
+                                               ? (u32)((s32)samples[(i + j) * nch + c] * 512)
+                                               : 0);
             ret = adsp_ring_put(m, &pcm[c], buf, k * 4);
             if (ret)
                 return ret;
@@ -373,6 +374,13 @@ static enum adsp_in_event take_data(const struct adsp_mem *m, struct adsp_in *in
     au->len = n;
     au_stamp(in, au);
     return ADSP_IN_AU;
+}
+
+bool adsp_in_ready(const struct adsp_mem *m, struct adsp_in *in)
+{
+    if (adsp_ring_load(m, &in->bs) || adsp_ring_load(m, &in->cmd))
+        return false;
+    return adsp_ring_avail(&in->cmd, 0) || adsp_ring_avail(&in->bs, 0);
 }
 
 enum adsp_in_event adsp_in_next(const struct adsp_mem *m, struct adsp_in *in, struct adsp_au *au)

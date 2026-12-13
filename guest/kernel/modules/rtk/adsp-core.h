@@ -99,11 +99,14 @@ void adsp_put_be32(void *p, u32 v);
 /* the format record: rate, and a speaker id per ring (0: none) */
 int adsp_msg_format(const struct adsp_mem *m, struct adsp_ring *msg, u32 rate,
                     const u8 map[ADSP_PCM_RINGS]);
-/* n frames of nch channels (interleaved s16; NULL: silence) into the first nch PCM rings, then
- * their record with pts (90 kHz); -ENOSPC, nothing written, when a ring or the message ring lacks
- * room. The rings are loaded by the caller. */
-int adsp_pcm_frame(const struct adsp_mem *m, struct adsp_ring *pcm, u32 nch, struct adsp_ring *msg,
-                   const s16 *samples, u32 n, u64 pts);
+/* n frames of nch channels (interleaved s16; NULL: silence) into the first nch of the nrings PCM
+ * rings, zeros into the others, then their record with pts (90 kHz); -ENOSPC, nothing written,
+ * when a ring or the message ring lacks room. Every ring gets the frame: librpccore's frame reader
+ * moves all of its rings' read pointers by the record's bytes, whatever the channel count (W20H,
+ * seen in a VM: a ring left behind is read past its write pointer and fills). The rings are loaded
+ * by the caller. */
+int adsp_pcm_frame(const struct adsp_mem *m, struct adsp_ring *pcm, u32 nrings, u32 nch,
+                   struct adsp_ring *msg, const s16 *samples, u32 n, u64 pts);
 int adsp_msg_eos(const struct adsp_mem *m, struct adsp_ring *msg);
 
 /* ---- the decoder's input: the bitstream ring and the in-band command ring ----
@@ -157,6 +160,9 @@ struct adsp_au {
     u64 pts;
 };
 
+/* whether the host has written anything yet, commands or bitstream (the rings loaded here: the
+ * caller sets only their headers) */
+bool adsp_in_ready(const struct adsp_mem *m, struct adsp_in *in);
 /* the next event of the decoder's input; an access unit longer than au->cap is dropped */
 enum adsp_in_event adsp_in_next(const struct adsp_mem *m, struct adsp_in *in, struct adsp_au *au);
 

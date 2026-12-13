@@ -131,6 +131,8 @@ struct adsp_dec {
     u64 await_ns;
     bool eos_wait;
     u64 pictures, pcm_frames, pcm_dropped, lost;
+    u64 stall_ns, stall_told; /* the input waiting with bytes in the bitstream, since */
+    u32 stalls;
     /* the AO's reading (reader 0, from op 6) */
     u8 map[ADSP_PCM_RINGS]; /* as announced */
     u64 written, consumed;  /* frames per ring written, and read by the AO */
@@ -164,9 +166,13 @@ static void adsp_announce(struct adsp_dec *d, u32 rate, u32 channels, const u8 *
 }
 
 /* the AO reads this decoder's reader 0 */
+static bool ao_pin_started(const struct adsp_dec *d);
+
+/* the AO reads this decoder's reader 0: from its Run (op 6), or once "fw@ gststate" has started
+ * its AO pin's refclock (W20H's half-tunnel playback sends no op 6) */
 static bool adsp_rendered(const struct adsp_dec *d)
 {
-    return d->render && d->stage && d->announced && d->pcm[0].readers > 1;
+    return (d->render || ao_pin_started(d)) && d->stage && d->announced && d->pcm[0].readers > 1;
 }
 
 /* the PCM rings loaded; a ring with two readers (librpccore gives it two for its half-tunnel
@@ -204,8 +210,8 @@ static bool adsp_silent_frame(struct adsp_dec *d)
 {
     u64 pts = div_u64(d->frames * ADSP_FRAME * 90000, d->rate);
 
-    if (!adsp_rings(d) ||
-        adsp_pcm_frame(&adsp_mem, d->pcm, d->channels, &d->msg, NULL, ADSP_FRAME, pts))
+    if (!adsp_rings(d) || adsp_pcm_frame(&adsp_mem, d->pcm, d->pcm_count, d->channels, &d->msg,
+                                         NULL, ADSP_FRAME, pts))
         return false;
     if (!d->frames)
         rtk_adec_note("adsp", "first frame of silence, %u samples", ADSP_FRAME);
@@ -272,19 +278,62 @@ static void adsp_open(struct adsp_dec *d)
     rtk_adec_note("adsp", "channel %u: %s", d->channel, caps);
 }
 
-static bool adsp_room(struct adsp_dec *d)
+/* NULL when the next unit's answers have room; else what is short of it */
+static const char *adsp_room(struct adsp_dec *d)
 {
     if (rtk_adsp_link_room() < ADSP_MSG_MAX + 2 * sizeof(struct rtk_adsp_frame) + 1024)
-        return false;
+        return "the pump";
     if (!adsp_rings(d))
-        return false;
+        return "the rings";
     for (int c = 0; c < d->pcm_count; c++)
         if (adsp_ring_room(&d->pcm[c]) < ADSP_ROOM)
-            return false;
-    return adsp_ring_room(&d->msg) >= 64;
+            return "PCM ring room";
+    return adsp_ring_room(&d->msg) >= 64 ? NULL : "message ring room";
 }
 
 /* the input to the host: one event at a time, a unit only when the last one's answers are in */
+/* the input not taken while the bitstream holds bytes: logged (at most a few times) when it lasts
+ * a second, with the rings' state */
+static void adsp_stalled(struct adsp_dec *d, const char *why)
+{
+    u64 now = ktime_get_ns();
+    u8 bs[16] = {0}, cmd[16] = {0};
+    u32 n;
+
+    if (adsp_ring_load(&adsp_mem, &d->in.bs) || !adsp_ring_avail(&d->in.bs, 0)) {
+        d->stall_ns = 0;
+        return;
+    }
+    if (!d->stall_ns) {
+        d->stall_ns = now;
+        return;
+    }
+    if (now - d->stall_ns < NSEC_PER_SEC || d->stalls >= 4 || d->stall_told == d->stall_ns)
+        return;
+    d->stall_told = d->stall_ns;
+    d->stalls++;
+    adsp_ring_load(&adsp_mem, &d->in.cmd);
+    n = min_t(u32, adsp_ring_avail(&d->in.bs, 0), sizeof(bs));
+    rtk_store_rw(d->in.bs.rp[0], bs, n, false);
+    n = min_t(u32, adsp_ring_avail(&d->in.cmd, 0), sizeof(cmd));
+    rtk_store_rw(d->in.cmd.rp[0], cmd, n, false);
+    rtk_adec_note("adsp", "ch %u waits on %s: bs %#x/%u %*ph", d->channel, why, d->in.bs.rp[0],
+                  adsp_ring_avail(&d->in.bs, 0), 16, bs);
+    rtk_adec_note("adsp", "ch %u: cmd %#x/%u %*ph aw %u", d->channel, d->in.cmd.rp[0],
+                  adsp_ring_avail(&d->in.cmd, 0), 16, cmd, d->awaiting);
+    {
+        struct adsp_ring *p = &d->pcm[0], *m = &d->msg;
+
+        for (int c = 1; c < d->pcm_count; c++)
+            if (adsp_ring_room(&d->pcm[c]) < adsp_ring_room(p))
+                p = &d->pcm[c];
+        rtk_adec_note("adsp",
+                      "ch %u: pcm%d %#x+%#x r%u wp %#x rp %#x %#x %#x %#x; msg wp %#x rp %#x",
+                      d->channel, (int)(p - d->pcm), p->begin, p->size, p->readers, p->wp, p->rp[0],
+                      p->rp[1], p->rp[2], p->rp[3], m->wp, m->rp[0]);
+    }
+}
+
 static void adsp_host(struct adsp_dec *d)
 {
     struct adsp_au au = {.buf = d->au_buf, .cap = ADSP_AU_MAX};
@@ -296,12 +345,23 @@ static void adsp_host(struct adsp_dec *d)
                           d->awaiting);
         d->awaiting = 0;
     }
-    while (d->mode == ADSP_HOST && !d->awaiting && adsp_room(d)) {
-        if (d->in.have_format && d->in.format[3] == ADSP_CLASS_LPCM)
-            au.cap = ADSP_PCM_AU;
-        ev = adsp_in_next(&adsp_mem, &d->in, &au);
-        if (ev == ADSP_IN_NONE)
+    for (;;) {
+        const char *why = d->mode != ADSP_HOST ? NULL : d->awaiting ? "an answer" : adsp_room(d);
+
+        if (!why && d->mode == ADSP_HOST) {
+            if (d->in.have_format && d->in.format[3] == ADSP_CLASS_LPCM)
+                au.cap = ADSP_PCM_AU;
+            ev = adsp_in_next(&adsp_mem, &d->in, &au);
+            if (ev == ADSP_IN_NONE)
+                why = "input";
+        }
+        if (why) {
+            adsp_stalled(d, why);
             return;
+        }
+        if (d->mode != ADSP_HOST)
+            return;
+        d->stall_ns = 0;
         switch (ev) {
         case ADSP_IN_FORMAT:
             adsp_open(d);
@@ -384,7 +444,7 @@ static void adsp_feed(struct adsp_dec *d)
         return;
     }
     if (d->mode == ADSP_IDLE) {
-        if (!adsp_rings(d) || (!adsp_ring_avail(&d->in.cmd, 0) && !adsp_ring_avail(&d->in.bs, 0)))
+        if (!adsp_rings(d) || !adsp_in_ready(&adsp_mem, &d->in))
             return;
         d->fed = true;
         d->channel = ++adsp_channels ? adsp_channels : ++adsp_channels;
@@ -420,6 +480,7 @@ struct ao_ref {
     u32 pa;
     int pin; /* -1: none */
     bool armed, paused;
+    bool started; /* a gststate has run it */
 };
 
 static struct {
@@ -490,6 +551,14 @@ static struct ao_ref *ao_ref_by_pin(int pin)
 }
 
 /* a decoder the AO reads, and not paused */
+static bool ao_pin_started(const struct adsp_dec *d)
+{
+    int pin = rtk_adec_pin(d->file);
+    struct ao_ref *ref = pin >= 0 ? ao_ref_by_pin(pin) : NULL;
+
+    return ref && ref->started;
+}
+
 static bool ao_main_active(struct adsp_dec *d, struct ao_ref **ref)
 {
     int pin;
@@ -511,14 +580,19 @@ static void ao_main_fill(struct adsp_dec *d, u32 need)
     need = min_t(u32, need, AO_STAGE);
     if (d->have >= need)
         return;
-    for (u32 c = 0; c < d->channels; c++)
+    for (int c = 0; c < d->pcm_count; c++)
         avail = min(avail, adsp_ring_avail(&d->pcm[c], 0) / 4);
     k = min(need - d->have, avail);
     if (!k)
         return;
-    for (u32 c = 0; c < d->channels; c++) {
+    /* every ring moves: the frames fill all of them (adsp_pcm_frame), the unused with zeros */
+    for (int c = 0; c < d->pcm_count; c++) {
         s32 *to = d->stage + c * AO_STAGE + d->have;
 
+        if ((u32)c >= d->channels) {
+            adsp_ring_get(&adsp_mem, &d->pcm[c], 0, NULL, k * 4);
+            continue;
+        }
         if (adsp_ring_get(&adsp_mem, &d->pcm[c], 0, ao_raw, k * 4))
             return;
         for (u32 i = 0; i < k; i++)
@@ -841,8 +915,8 @@ static void adsp_picture(struct adsp_dec *d, const struct webos_media_picture *p
             if (!d->pcm_dropped++)
                 rtk_adec_note("adsp", "channel %u: %u Hz %u channels after %u Hz %u: dropped",
                               d->channel, p->stride[1], ch, d->rate, d->channels);
-        } else if (!adsp_rings(d) ||
-                   adsp_pcm_frame(&adsp_mem, d->pcm, ch, &d->msg, (const s16 *)samples, n, pts)) {
+        } else if (!adsp_rings(d) || adsp_pcm_frame(&adsp_mem, d->pcm, d->pcm_count, ch, &d->msg,
+                                                    (const s16 *)samples, n, pts)) {
             if (!d->pcm_dropped++)
                 rtk_adec_note("adsp", "channel %u: no room for %u frames: dropped", d->channel, n);
         } else {
@@ -975,15 +1049,18 @@ void rtk_adsp_release(struct file *f)
 
             adsp_ring_load(&adsp_mem, p);
             adsp_ring_load(&adsp_mem, m);
+            /* the log keeps WRITE_LOG_TEXT bytes a line */
             rtk_adec_note("adsp",
                           "channel %u released: %llu units (%llu bytes, %u skipped), %llu "
-                          "pictures, %llu PCM frames (%llu dropped, %llu answers lost), %llu "
-                          "silent frames, %u command bytes; PCM 0 wp %#x rp %#x rp1 %#x, "
-                          "messages wp %#x rp %#x",
+                          "pictures, %llu PCM frames (%llu dropped, %llu lost)",
                           d->channel, d->units, d->unit_bytes, d->in.skipped, d->pictures,
-                          d->pcm_frames, d->pcm_dropped, d->lost, d->frames, d->cmd_seen, p->wp,
-                          p->rp[0], p->readers > 1 ? p->rp[1] : 0, m->wp, m->rp[0]);
-            if (d->render)
+                          d->pcm_frames, d->pcm_dropped, d->lost);
+            rtk_adec_note("adsp",
+                          "channel %u: %llu silent frames, %u command bytes; PCM 0 wp %#x rp "
+                          "%#x rp1 %#x, messages wp %#x rp %#x",
+                          d->channel, d->frames, d->cmd_seen, p->wp, p->rp[0],
+                          p->readers > 1 ? p->rp[1] : 0, m->wp, m->rp[0]);
+            if (d->rendering)
                 rtk_adec_note("ao",
                               "channel %u: %llu frames written, %llu rendered, %llu "
                               "chunks short",
@@ -1050,6 +1127,7 @@ void rtk_adsp_command(const char *text, size_t len)
         ref->pin = fw.a[0];
         ref->armed = true;
         ref->paused = false;
+        ref->started = false; /* a new decoder's: it runs at its own gststate */
         break;
     case ADSP_FW_FOCUS:
         if (fw.a[0] < -1 || fw.a[0] >= (int)ARRAY_SIZE(ao.hybrid))
@@ -1073,6 +1151,9 @@ void rtk_adsp_command(const char *text, size_t len)
         ref = ao_ref_by_pa(fw.pa, true);
         ref->armed = true;
         ref->paused = !fw.a[1];
+        if (!ref->paused && !ref->started && ref->pin >= 0)
+            rtk_adec_note("ao", "pin %d runs: the AO reads its decoder", ref->pin);
+        ref->started |= !ref->paused;
         if (ref->paused)
             adsp_ref_pause(&adsp_mem, ref->pa);
         else
