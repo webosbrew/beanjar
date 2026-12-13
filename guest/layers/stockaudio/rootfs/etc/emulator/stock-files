@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The stock plugins this layer runs in place of the soc layer's stand-ins (guest/initramfs/rootfs/init
 # copies them from the firmware's rootfs at boot): Realtek's gst-omx, for its audio decoders, and
 # rtkalsasink.
