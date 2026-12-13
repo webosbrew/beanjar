@@ -8,6 +8,7 @@
 rtk_dir = kernel_root / 'rtk'
 rtk_inputs = kbuild + [files('Kbuild', 'rtk-main.c', 'rtk-memory.c', 'rtk-rpc.c', 'rtk-vsc.c',
     'rtk-vt.c', 'rtk-graphics.c', 'rtk-control.c', 'rtk-adsp.c', 'rtk-adsplink.c', 'adsp-core.c', 'adsp-core.h', 'rtk-internal.h', 'tee-ta.c',
+    'pli-core.c', 'pli-core.h',
     '../../../../include/webos-media.h', '../../../../include/rtk-adsp-link.h'), lgemu_h]
 rtk_ko = custom_target('rtk',
   output: 'rtk.ko',

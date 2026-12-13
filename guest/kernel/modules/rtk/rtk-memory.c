@@ -32,6 +32,7 @@
 #include "lgemu-drv.h"
 #include "lgemu-i2c.h"
 #include "rtk-internal.h"
+#include "pli-core.h"
 #include "../../../../include/webos-video.h"
 
 static unsigned int rbus_phys, rbus_size;
@@ -40,17 +41,11 @@ MODULE_PARM_DESC(rbus_phys, "the register window's physical address (RBUS_BASE_P
 module_param(rbus_size, uint, 0444);
 MODULE_PARM_DESC(rbus_size, "the register window's size");
 
-/* KADP's PLI address space in a process (/dev/auth): MAP looks for a base from pli_base to pli_max
- * in steps of pli_step, and maps RBUS at base + pli_rbus; ALLOC maps a block at base + offset
- * (offsets within pli_window, pli_pad after each block) and again at base + pli_uncached + offset.
- */
-static unsigned int pli_base, pli_max, pli_step, pli_rbus, pli_window, pli_uncached, pli_pad;
-module_param(pli_base, uint, 0444);
-MODULE_PARM_DESC(pli_base, "the first PLI base MAP tries (DEF_MAP_ADDR)");
-module_param(pli_max, uint, 0444);
-MODULE_PARM_DESC(pli_max, "the last PLI base MAP tries (MAX_MAP_ADDR)");
-module_param(pli_step, uint, 0444);
-MODULE_PARM_DESC(pli_step, "the distance between the PLI bases MAP tries");
+/* KADP's PLI address space in a process (/dev/auth): MAP holds pli_rbus + rbus_size bytes at a
+ * base of its choosing (pli-core.h) and maps RBUS at base + pli_rbus; ALLOC maps a block at
+ * base + offset (offsets within pli_window, pli_pad after each block) and again at
+ * base + pli_uncached + offset. */
+static unsigned int pli_rbus, pli_window, pli_uncached, pli_pad;
 module_param(pli_rbus, uint, 0444);
 MODULE_PARM_DESC(pli_rbus, "RBUS's offset from the PLI base");
 module_param(pli_window, uint, 0444);
@@ -118,8 +113,9 @@ static const struct file_operations store_fops = {.mmap = store_mmap};
 static struct file *store_file;
 
 /* A translated process (qemu-user, docs/dev/architecture/qemu-user-bridge.md, "Mappings a driver
- * places itself"): qemu-arm reserves the whole 4 GiB guest space with PROT_NONE mappings, which
- * MAP and ALLOC map over and an unmap puts back; natively nothing changes. */
+ * places itself"): qemu-arm reserves the whole 4 GiB guest space with PROT_NONE mappings, in which
+ * MAP places the PLI space; natively MAP makes such a reservation itself. ALLOC maps over it, an
+ * unmap puts it back. */
 static bool translated(void)
 {
     return current->mm->task_size > SZ_4G;
@@ -152,23 +148,52 @@ static bool range_free(unsigned long start, unsigned long end)
     return free;
 }
 
-static unsigned long store_map(unsigned long va, unsigned long size, u64 pa)
-{
-    unsigned long flags = MAP_SHARED | MAP_FIXED_NOREPLACE;
+#define PLI_RESERVE (MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE)
 
-    if (translated()) {
-        if (!range_free(va, va + size))
-            return -EEXIST;
-        flags = MAP_SHARED | MAP_FIXED;
+/* MAP's place for a PLI space of span bytes, held (with a reservation like qemu's), or 0. Natively
+ * the kernel places it as any mapping; translated, the highest stretch of qemu's reservation that
+ * holds it (pli-core.h), as qemu does not know of the space and would place the guest's own
+ * mappings over it. */
+static unsigned long pli_place(unsigned long span)
+{
+    struct mm_struct *mm = current->mm;
+    struct vm_area_struct *vma;
+    struct pli_fit fit;
+    unsigned long va;
+    VMA_ITERATOR(vmi, mm, 0);
+
+    if (!translated()) {
+        va = vm_mmap(NULL, 0, span, PROT_NONE, PLI_RESERVE, 0);
+        return IS_ERR_VALUE(va) ? 0 : va;
     }
-    return vm_mmap(store_file, va, size, PROT_READ | PROT_WRITE, flags, pa);
+    pli_fit_init(&fit, span, SZ_64K, 0xffff0000UL); /* below the vectors page */
+    mmap_read_lock(mm);
+    for_each_vma_range(vmi, vma, SZ_4G)
+        pli_fit_add(&fit, vma->vm_start, vma->vm_end, reservation(vma));
+    mmap_read_unlock(mm);
+    return fit.base;
 }
 
+/* the space back: natively unmapped, translated qemu's reservation put back */
+static void pli_drop(unsigned long base, unsigned long span)
+{
+    if (!translated() ||
+        IS_ERR_VALUE(vm_mmap(NULL, base, span, PROT_NONE, PLI_RESERVE | MAP_FIXED, 0)))
+        vm_munmap(base, span);
+}
+
+/* into the space MAP holds; translated, the guest may have mapped over it since */
+static unsigned long store_map(unsigned long va, unsigned long size, u64 pa)
+{
+    if (translated() && !range_free(va, va + size))
+        return -EEXIST;
+    return vm_mmap(store_file, va, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, pa);
+}
+
+/* the reservation back, so the space stays held */
 static void store_unmap(unsigned long va, unsigned long size)
 {
-    const unsigned long reserve = MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE;
-
-    if (!translated() || IS_ERR_VALUE(vm_mmap(NULL, va, size, PROT_NONE, reserve, 0)))
+    if (IS_ERR_VALUE(vm_mmap(NULL, va, size, PROT_NONE, PLI_RESERVE | MAP_FIXED, 0)))
         vm_munmap(va, size);
 }
 
@@ -387,19 +412,19 @@ static int auth_open(struct inode *inode, struct file *file)
     return 0;
 }
 
-/* Release unmaps the RBUS window MAP put in, as Realtek's auth_release does (rtktlb_munmap, in
- * the process closing the file; at exit the address space is already gone). KADP's
- * rhal_rpcdev_exit closes /dev/auth (pli_close) each time its count drops to 0, and the next
- * rhal_rpcdev_init opens and MAPs it again: the window must be free for that, or every cycle
- * takes the next base until none is left, MAP fails, and pli_init sets the PLI base to 0, from
- * which the next register read faults (W22H wpa_supplicant's SStore thread, every 2 s). */
+/* Release gives the PLI space back, as Realtek's auth_release unmaps RBUS (rtktlb_munmap, in the
+ * process closing the file; at exit the address space is already gone), with the blocks still
+ * mapped in it, whose pages go back to their DCU. KADP's rhal_rpcdev_exit closes /dev/auth
+ * (pli_close) each time its count drops to 0, and the next rhal_rpcdev_init opens and MAPs it
+ * again: without that every cycle would take another space until none was left (W22H
+ * wpa_supplicant's SStore thread, every 2 s). */
 static int auth_release(struct inode *inode, struct file *file)
 {
     struct auth_file *f = file->private_data;
 
     if (f->mm) {
         if (current->mm == f->mm)
-            store_unmap(f->base + pli_rbus, rbus_size);
+            pli_drop(f->base, pli_rbus + rbus_size);
         mmdrop(f->mm);
     }
     blocks_release(file);
@@ -408,32 +433,29 @@ static int auth_release(struct inode *inode, struct file *file)
     return 0;
 }
 
-/* MAP: the first base whose PLI space (the two block windows and RBUS) is unused; RBUS mapped
- * there. Realtek's driver checks only RBUS's place; the blocks go in later with MAP_FIXED. */
+/* MAP: the PLI space (the two block windows, RBUS above them) placed and held, RBUS mapped in it;
+ * the base, or 0 as Realtek's driver fails it: libkadaptor's pli_init reports only 0 as a failure
+ * and would take an error number for a base. */
 static long auth_map(struct auth_file *f)
 {
-    unsigned long addr, ret = 0;
+    unsigned long span = pli_rbus + rbus_size, base, got, ret = 0;
 
     mutex_lock(&f->lock);
     if (f->base) {
         ret = f->base;
         goto out;
     }
-    for (addr = pli_base; addr <= pli_max; addr += pli_step) {
-        unsigned long rbus = addr + pli_rbus, got;
-
-        if (!range_free(addr, max(addr + pli_uncached + pli_window, rbus + rbus_size)))
-            continue;
-        got = store_map(rbus, rbus_size, rbus_phys);
-        if (got == rbus) {
-            f->base = ret = addr;
-            f->mm = current->mm;
-            mmgrab(f->mm);
-            break;
-        }
-        if (!IS_ERR_VALUE(got))
-            store_unmap(got, rbus_size);
+    base = pli_place(span);
+    if (!base)
+        goto out;
+    got = store_map(base + pli_rbus, rbus_size, rbus_phys);
+    if (got != base + pli_rbus) {
+        pli_drop(base, span);
+        goto out;
     }
+    f->base = ret = base;
+    f->mm = current->mm;
+    mmgrab(f->mm);
 out:
     mutex_unlock(&f->lock);
     if (!ret)
@@ -792,11 +814,10 @@ static long md_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 
 int rtk_memory_params_check(void)
 {
-    if (!rbus_phys || !rbus_size || rbus_phys % PAGE_SIZE || rbus_size % PAGE_SIZE || !pli_base ||
-        pli_max < pli_base || !pli_step || !pli_window || !pli_rbus || pli_base % PAGE_SIZE ||
-        pli_step % PAGE_SIZE || pli_window % PAGE_SIZE || pli_uncached % PAGE_SIZE ||
-        pli_pad % PAGE_SIZE || pli_rbus % PAGE_SIZE || pli_uncached < pli_window ||
-        pli_rbus < pli_uncached + pli_window || (u64)pli_max + pli_rbus + rbus_size > 0xffff0000ULL)
+    if (!rbus_phys || !rbus_size || rbus_phys % PAGE_SIZE || rbus_size % PAGE_SIZE || !pli_window ||
+        !pli_rbus || pli_window % PAGE_SIZE || pli_uncached % PAGE_SIZE || pli_pad % PAGE_SIZE ||
+        pli_rbus % PAGE_SIZE || pli_uncached < pli_window || pli_rbus < pli_uncached + pli_window ||
+        (u64)pli_rbus + rbus_size >= SZ_2G)
         return -EINVAL;
     return 0;
 }

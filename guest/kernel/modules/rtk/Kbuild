@@ -4,5 +4,5 @@
 # stand-in TAs (tee-ta.c) behind lgemu.ko's TEE (lgemu-tee.h), which the firmware's OP-TEE client opens. The internal
 # micom's UCOM calls lgemu.ko's micom (lgemu-i2c.h; kbuild.sh gives modpost lgemu's Module.symvers).
 obj-m := rtk.o
-rtk-y := rtk-main.o rtk-memory.o rtk-rpc.o rtk-vsc.o rtk-vt.o rtk-graphics.o rtk-control.o rtk-adsp.o rtk-adsplink.o adsp-core.o tee-ta.o
+rtk-y := rtk-main.o rtk-memory.o rtk-rpc.o rtk-vsc.o rtk-vt.o rtk-graphics.o rtk-control.o rtk-adsp.o rtk-adsplink.o adsp-core.o pli-core.o tee-ta.o
 ccflags-y := -I$(src)/../lgemu
