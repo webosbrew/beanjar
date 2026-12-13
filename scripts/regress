@@ -71,6 +71,9 @@ With a coordinator configured (coordinator in tests/regress.local.toml, or REGRE
 in the environment for one run; LG_COORDINATOR is ignored), a run claims each VM host's place on the labgrid coordinator (a
 place named as the host, REGRESS_PLACE_PREFIX in front of it) before it touches the host: it queues while
 another run holds the place, keeps the place's comment at the run's progress, and releases at its end;
+a place whose comment names a run (pid N on MACHINE) that is gone (the pid is looked for on that machine,
+by ssh for another one) is released with its reservation cancelled, and the run says so; a holder that
+runs, cannot be checked or has a comment of another form is waited for and named;
 a coordinator that cannot be reached, or no python3-labgrid, fails the start. A run on this machine
 claims the place named after this machine, if the coordinator has one. Without one nothing is
 claimed, and the run says so. labgrid is a development requirement of this script only.
@@ -5234,10 +5237,17 @@ class Coordinator:
         return await rpc(request)
 
     def place(self, name):
-        """{acquired, changed, comment} of the place, None where there is none."""
+        """{acquired, changed, comment, reservation} of the place, None where there is none."""
         p = self.session.places.get(name)
         return (
-            None if p is None else dict(acquired=p.acquired, changed=p.changed, comment=p.comment)
+            None
+            if p is None
+            else dict(
+                acquired=p.acquired,
+                changed=p.changed,
+                comment=p.comment,
+                reservation=getattr(p, "reservation", None),
+            )
         )
 
     def reserve(self, name):
@@ -5287,6 +5297,35 @@ class Coordinator:
             await self.session.close()
 
 
+# the place comment's start: the run, then where its process is (Claims.text, Claims.take_over)
+HOLDER_COMMENT = re.compile(r"^(\S+) \(pid (\d+) on (\S+)\) @")
+
+
+def holder_alive(node, pid, here=None, run=subprocess.run):
+    """Whether the regress run with process PID on machine NODE still runs: True, False, or None
+    where it cannot be told (a machine that cannot be reached). A pid that is another program's now
+    is not the run. here: this machine's name."""
+    here = os.uname().nodename if here is None else here
+    probe = (
+        f"if [ -r /proc/{pid}/cmdline ]; then tr '\\0' ' ' < /proc/{pid}/cmdline; echo; "
+        "else echo GONE; fi"
+    )
+    if node == here:
+        cmd = ["sh", "-c", probe]
+    else:
+        cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", node, probe]
+    try:
+        r = run(cmd, capture_output=True, text=True, timeout=20, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode:
+        return None
+    out = r.stdout.strip()
+    if out == "GONE":
+        return False
+    return True if "regress" in out else (False if out else None)
+
+
 class Claims:
     """The run's claim on its VM hosts' places on the labgrid coordinator (coordinator_address), held
     from the start to the end of the run: two runs never share a board, and `labgrid-client monitor`
@@ -5304,8 +5343,18 @@ class Claims:
     POLL = 2
     PUSH = 2
 
-    def __init__(self, a, connect=Coordinator, env=None, sleep=time.sleep, hostname=None, top=None):
+    def __init__(
+        self,
+        a,
+        connect=Coordinator,
+        env=None,
+        sleep=time.sleep,
+        hostname=None,
+        top=None,
+        alive=None,
+    ):
         self.a, self.connect, self.sleep = a, connect, sleep
+        self.alive = alive or holder_alive
         self.env = os.environ if env is None else env
         # None is this machine in the lanes' host key (Host.host)
         self.local = not a.hosts
@@ -5365,6 +5414,8 @@ class Claims:
             raise ClaimError(
                 f"no place {name} on the labgrid coordinator (labgrid-client -p {name} create)"
             )
+        if info["acquired"] and self.take_over(name, info):
+            info = c.place(name) or info
         if info["acquired"]:
             say(
                 f"waiting for {name}: {self.holder(info)}; if that run is dead, "
@@ -5397,6 +5448,36 @@ class Claims:
         self.held.append((name, token))
         say(f"holding {name} on the labgrid coordinator")
 
+    def take_over(self, name, info):
+        """True when the place's holder is a regress run that is gone, and the place is released
+        (its reservation cancelled) here. The holder is told by the comment every run keeps
+        (RUN (pid N on MACHINE) ...): the pid is looked for on that machine (holder_alive). A holder
+        that is alive, one that cannot be checked and a comment of another form are left as they
+        are (False): the caller waits for them and names them."""
+        m = HOLDER_COMMENT.match(info["comment"] or "")
+        if not m:
+            return False
+        run, pid, node = m.group(1), int(m.group(2)), m.group(3)
+        if self.alive(node, pid) is not False:
+            return False
+        c = self.coord
+        say(
+            f"{name}: its holder, run {run} (pid {pid} on {node}), is gone ({self.holder(info)}): "
+            "releasing the place and cancelling its reservation"
+        )
+        steps = [
+            ("clearing its comment", lambda: c.comment(name, "")),
+            ("releasing it", lambda: c.release(name)),
+        ]
+        if info.get("reservation"):
+            steps.insert(0, ("cancelling its reservation", lambda: c.cancel(info["reservation"])))
+        for what, call in steps:
+            try:
+                call()
+            except Exception as e:  # noqa: BLE001 - each is tried, the wait below says the rest
+                say(f"{name}: {what}: {e}")
+        return not (c.place(name) or {}).get("acquired")
+
     def wait_for(self, what):
         """What the run waits for before its lanes run (a host-wide lock, named with its holders), or
         None once it has it: the place comment says so instead of "idle"."""
@@ -5417,7 +5498,7 @@ class Claims:
                 k = next((i for i, s in enumerate(keys) if r.steps[s] == "-"), len(keys) - 1)
                 here.append(f"{target} {keys[k]} ({k + 1}/{len(keys)})")
             return (
-                f"{a.run} @{commit[:8]}  run {self.done}/{self.total} done, {self.failed} failed"
+                f"{a.run} (pid {os.getpid()} on {os.uname().nodename}) @{commit[:8]}  run {self.done}/{self.total} done, {self.failed} failed"
                 f"  |  here: {'; '.join(here) or (f'waiting for {self.waiting}' if self.waiting else 'idle')}"
             )
 

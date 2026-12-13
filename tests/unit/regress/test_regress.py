@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 import tomllib
+import types
 import unittest
 from unittest import mock
 
@@ -4236,6 +4237,9 @@ class SettingsFileTests(unittest.TestCase):
             self.assertNotIn(key, calls[0][2])
 
 
+ME = f"(pid {os.getpid()} on {os.uname().nodename})"
+
+
 class ClaimsTests(unittest.TestCase):
     def setUp(self):
         # a checkout of their own: no test reads this one's tests/regress.local.toml
@@ -4396,6 +4400,102 @@ class ClaimsTests(unittest.TestCase):
         self.assertIn("old-run @abc", out.getvalue())
         self.assertEqual(sum(1 for c in fake.calls if c[0] == "poll"), 4)
 
+    def stale_place(self, comment, alive, reservation="tok-old", **kw):
+        fake = FakeCoordinator(["t-pi"])
+        fake.places["t-pi"].update(acquired="box/other", comment=comment, reservation=reservation)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.claims(fake, hosts=("pi",), alive=alive, **kw):
+            pass
+        return fake, out.getvalue()
+
+    def test_dead_holder_is_released(self):
+        seen = []
+        fake, out = self.stale_place(
+            "old-run (pid 4242 on box) @abc  run 1/2 done",
+            lambda node, pid: seen.append((node, pid)) or False,
+        )
+        self.assertEqual(seen, [("box", 4242)])
+        self.assertLess(
+            fake.calls.index(("cancel", "tok-old")), fake.calls.index(("release", "t-pi"))
+        )
+        self.assertLess(
+            fake.calls.index(("release", "t-pi")), fake.calls.index(("reserve", "t-pi"))
+        )
+        self.assertIn("its holder, run old-run (pid 4242 on box), is gone", out)
+        self.assertNotIn("waiting for t-pi", out)
+        self.assertIn("holding t-pi", out)
+
+    def test_live_unreachable_or_unknown_holder_is_kept(self):
+        for comment, alive in (
+            ("old-run (pid 4242 on box) @abc  run 1/2 done", lambda n, p: True),
+            ("old-run (pid 4242 on far) @abc  run 1/2 done", lambda n, p: None),
+            ("old-run @abc  run 1/2 done", lambda n, p: False),  # no pid recorded
+            ("someone's note", lambda n, p: False),
+            ("", lambda n, p: False),
+        ):
+            with self.subTest(comment=comment):
+                fake, out = self.stale_place(comment, alive)
+                self.assertNotIn(("cancel", "tok-old"), fake.calls)
+                self.assertNotIn("is gone", out)
+                self.assertIn("waiting for t-pi: held by box/other", out)
+
+    def test_holder_alive(self):
+        def ran(rc, out):
+            return lambda cmd, **kw: types.SimpleNamespace(returncode=rc, stdout=out, cmd=cmd)
+
+        here = "box"
+        self.assertIs(
+            regress.holder_alive("box", 1, here, ran(0, "python3 scripts/regress run x \n")), True
+        )
+        self.assertIs(regress.holder_alive("box", 1, here, ran(0, "GONE\n")), False)
+        self.assertIs(
+            regress.holder_alive("box", 1, here, ran(0, "bash -l \n")), False
+        )  # pid reused
+        self.assertIs(regress.holder_alive("far", 1, here, ran(255, "")), None)  # ssh failed
+        self.assertIs(regress.holder_alive("far", 1, here, ran(0, "GONE\n")), False)
+        calls = []
+        regress.holder_alive(
+            "far", 7, here, lambda cmd, **kw: calls.append(cmd) or ran(0, "GONE")(cmd)
+        )
+        self.assertEqual(calls[0][0], "ssh")
+        self.assertIn("far", calls[0])
+        calls.clear()
+        regress.holder_alive(
+            "box", 7, here, lambda cmd, **kw: calls.append(cmd) or ran(0, "GONE")(cmd)
+        )
+        self.assertEqual(calls[0][0], "sh")
+
+        def boom(cmd, **kw):
+            raise subprocess.TimeoutExpired(cmd, 1)
+
+        self.assertIs(regress.holder_alive("far", 1, here, boom), None)
+
+    def test_holder_alive_on_this_machine(self):
+        self.assertIs(regress.holder_alive(os.uname().nodename, 2**22 + 12345), False)
+
+    def test_host_lock_of_a_dead_holder_is_free(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        dest = os.path.join(d, "checkout")
+        with open(dest + ".lock.who", "w") as f:
+            f.write("scripts/regress run gone (pid 1 on box)\n")
+        cmd = regress.hostsrc.lock_cmd(dest, "run new")
+        run = lambda: subprocess.Popen(
+            ["bash", "-c", cmd], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        )
+        first = run()
+        self.assertEqual(first.stdout.readline().strip(), "LOCKED")
+        second = run()
+        self.assertEqual(second.stdout.readline().strip(), "BUSY")
+        self.assertIn("run new", second.stdout.read())
+        second.wait()
+        first.stdin.close()
+        first.wait()
+        third = run()  # the holder is gone: the stale who file does not make it busy
+        self.assertEqual(third.stdout.readline().strip(), "LOCKED")
+        third.stdin.close()
+        third.wait()
+
     def test_missing_place(self):
         with self.assertRaisesRegex(regress.ClaimError, "no place t-pi"):
             with self.claims(FakeCoordinator([]), hosts=("pi",)):
@@ -4406,7 +4506,7 @@ class ClaimsTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), self.claims(fake, hosts=("pi",)) as c:
             self.assertEqual(
                 fake.places["t-pi"]["comment"],
-                "media-m2 @9286d1de  run 0/26 done, 0 failed  |  here: idle",
+                f"media-m2 {ME} @9286d1de  run 0/26 done, 0 failed  |  here: idle",
             )
             r = regress.Result("k8hp-queue", W15M, "graphics")
             for s in list(r.steps)[:2]:
@@ -4417,7 +4517,7 @@ class ClaimsTests(unittest.TestCase):
             n = len(r.steps)
             self.assertEqual(
                 fake.places["t-pi"]["comment"],
-                f"media-m2 @9286d1de  run 14/26 done, 2 failed  |  here: k8hp-queue tv-ready (3/{n})",
+                f"media-m2 {ME} @9286d1de  run 14/26 done, 2 failed  |  here: k8hp-queue tv-ready (3/{n})",
             )
             before = len(fake.calls)
             c.push()  # nothing changed: no call
@@ -4433,7 +4533,7 @@ class ClaimsTests(unittest.TestCase):
             c.push()
             self.assertEqual(
                 fake.places["t-pi"]["comment"],
-                "media-m2 @9286d1de  run 0/26 done, 0 failed  |  here: waiting for the build lock (media-m1b)",
+                f"media-m2 {ME} @9286d1de  run 0/26 done, 0 failed  |  here: waiting for the build lock (media-m1b)",
             )
             c.wait_for(None)
             c.push()
