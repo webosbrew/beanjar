@@ -653,7 +653,7 @@ class AribTest(unittest.TestCase):
         self.assertIs(antenna.lineup("atsc"), antenna.ATSC)
         self.assertIs(antenna.lineup(None), antenna.ATSC)
         self.assertIs(antenna.lineup("dvb"), antenna.DVB)
-        self.assertEqual((antenna.ARIB.delsys("27"), antenna.ARIB.channels), (8, ["27"]))
+        self.assertEqual((antenna.ARIB.delsys("27"), antenna.ARIB.channels), (8, ["27", "30"]))
         self.assertEqual(antenna.ARIB.center_hz("27"), 557142857)
         self.assertEqual(antenna.lineup_of_systems({8}), antenna.ARIB)
         self.assertEqual(antenna.lineup_of_systems({11, 2}), antenna.ATSC)
@@ -703,7 +703,9 @@ class AribTest(unittest.TestCase):
         with mock.patch.object(antenna, "vm_broadcast", return_value="arib"):
             st = antenna.status(VM())
         self.assertEqual(st["broadcast"], "arib")
-        self.assertEqual([(c["channel"], c["delsys"]) for c in st["channels"]], [("27", 8)])
+        self.assertEqual(
+            [(c["channel"], c["delsys"]) for c in st["channels"]], [("27", 8), ("30", 8)]
+        )
         self.assertEqual(st["channels"][0]["center_hz"], 557142857)
         self.assertIn("ビーンジャー１", st["channels"][0]["services"][0])
         with mock.patch.object(antenna, "vm_broadcast", return_value="atsc"):

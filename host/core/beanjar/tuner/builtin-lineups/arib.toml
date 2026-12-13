@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # The built-in Japanese digital terrestrial (ISDB-T) lineup: the antenna of a VM on an ARIB board
-# unless `beanjar io tuner lineup set` gave it another. One multiplex on UHF 27 with one SD
-# service and its BML data broadcast (the arib-bml folder). The network, TS and area numbers are
+# unless `beanjar io tuner lineup set` gave it another. Two multiplexes, UHF 27 with one SD
+# service and its BML data broadcast (the arib-bml folder) and UHF 30 with one SD service, so a
+# set has another RF to tune to. The network, TS and area numbers are
 # picked in the terrestrial ranges, not taken from a station. docs/user/tuner.md describes the
 # format; host/core/beanjar/tuner/lineup.py reads it.
 
@@ -38,4 +39,27 @@ bml = "arib-bml"
 events = [
   { title = "データ放送テスト", minutes = 60, text = "BML のデータ放送ページを載せた試験放送です。" },
   { title = "試験放送", minutes = 60, text = "カラーバーと試験音。" },
+]
+
+# The second multiplex (key 2): a launch of Live TV on the RF the tuner already holds plays it
+# with no new tune, so the tune check needs one to rotate to.
+[[rf]]
+channel = 30
+network_id = 0x7FD1
+network_name = "ビーンジャー"
+tsid = 0x7FD1
+area_code = 0x5A5
+remote_key = 2
+ts_name = "ビーンジャー２"
+
+[[rf.services]]
+service_id = 0x0410
+name = "ビーンジャー２"
+provider = "ビーンジャー"
+picture = "testsrc2"
+label = false
+sound = { tone = 570 }
+events = [
+  { title = "試験放送２", minutes = 60, text = "二つ目の周波数の試験放送です。" },
+  { title = "カラーパターン", minutes = 60, text = "テストパターンと試験音。" },
 ]
