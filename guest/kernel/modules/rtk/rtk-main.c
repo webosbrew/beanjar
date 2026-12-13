@@ -47,6 +47,7 @@
 #include <linux/poll.h>
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
+#include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/string.h>
@@ -330,8 +331,86 @@ static long node_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
     return 0;
 }
 
+/* ---- what is written to the nodes (Realtek's text commands: "fw@ gstinit ..." to /dev/rtkaudio,
+ * the audio CPU's GST parser) ---- */
+
+/* write_log: each write to a nodes= node, with its time, writer and text, kept for /proc/rtk/writes
+ * (the last WRITE_LOG_N). Off by default (writes are taken whole and dropped, as before); a debug
+ * facility, switched at run time (/sys/module/rtk/parameters/write_log; the stockaudio layer turns
+ * it on). The time is the monotonic clock's (CLOCK_MONOTONIC, ktime_get_ns), the one the guest's
+ * userland stamps with too. */
+static bool write_log;
+module_param(write_log, bool, 0644);
+MODULE_PARM_DESC(write_log, "log what is written to the nodes in /proc/rtk/writes (default off)");
+
+#define WRITE_LOG_N    512
+#define WRITE_LOG_TEXT 160
+static struct write_entry {
+    u64 ns;
+    const char *node; /* node_names[]: lives until unload */
+    pid_t pid;
+    char comm[TASK_COMM_LEN];
+    u32 len; /* the whole write's */
+    char text[WRITE_LOG_TEXT];
+} write_entries[WRITE_LOG_N];
+static u64 write_seq; /* entries ever logged */
+static DEFINE_SPINLOCK(write_lock);
+
+static void write_record(const char *node, const char __user *buf, size_t n)
+{
+    char text[WRITE_LOG_TEXT];
+    size_t k = min_t(size_t, n, sizeof(text) - 1);
+    struct write_entry *e;
+    unsigned long flags;
+
+    if (copy_from_user(text, buf, k))
+        k = 0;
+    text[k] = '\0';
+    for (size_t i = 0; i < k; i++)
+        if (text[i] == '\n' || text[i] == '\r')
+            text[i] = ' ';
+        else if (text[i] == '\0' || (unsigned char)text[i] < 0x20)
+            text[i] = '.';
+    while (k && text[k - 1] == ' ')
+        text[--k] = '\0';
+    spin_lock_irqsave(&write_lock, flags);
+    e = &write_entries[write_seq % WRITE_LOG_N];
+    e->ns = ktime_get_ns();
+    e->node = node;
+    e->pid = task_tgid_nr(current);
+    get_task_comm(e->comm, current);
+    e->len = n;
+    memcpy(e->text, text, k + 1);
+    write_seq++;
+    spin_unlock_irqrestore(&write_lock, flags);
+}
+
+/* /proc/rtk/writes: "<seconds.nanoseconds> <node> <pid> <comm> <length>: <text>", oldest first */
+static int writes_show(struct seq_file *m, void *v)
+{
+    u64 first, last;
+    unsigned long flags;
+
+    spin_lock_irqsave(&write_lock, flags);
+    last = write_seq;
+    spin_unlock_irqrestore(&write_lock, flags);
+    first = last > WRITE_LOG_N ? last - WRITE_LOG_N : 0;
+    for (u64 i = first; i < last; i++) {
+        struct write_entry e;
+
+        spin_lock_irqsave(&write_lock, flags);
+        e = write_entries[i % WRITE_LOG_N];
+        spin_unlock_irqrestore(&write_lock, flags);
+        seq_printf(m, "%llu.%09u %s %d %s %u: %s\n", e.ns / NSEC_PER_SEC,
+                   (u32)(e.ns % NSEC_PER_SEC), e.node, e.pid, e.comm, e.len, e.text);
+    }
+    return 0;
+}
+
 static ssize_t node_write(struct file *file, const char __user *buf, size_t n, loff_t *pos)
 {
+    if (READ_ONCE(write_log) && rtk_vsc_index(file->private_data) < 0)
+        write_record(file->private_data, buf, n);
     return n;
 }
 
@@ -501,7 +580,7 @@ static int __init rtk_init(void)
     proc_dir = proc_mkdir("rtk", NULL);
     if (!proc_dir ||
         !proc_create_data("ioctl", 0444, proc_dir, &lgemu_counts_proc_ops, &ioctl_counts) ||
-        !rtk_rpc_proc_add(proc_dir))
+        !proc_create_single("writes", 0444, proc_dir, writes_show) || !rtk_rpc_proc_add(proc_dir))
         goto fail;
 
     err = rtk_boards_add();
