@@ -305,6 +305,11 @@ static int node_alloc_kind(const char *node, unsigned int cmd)
  *      PRIVATEINFO_RETURNVAL {instanceID, info[16]}, gets info[0] = the ring's size, info[1] = its
  *      64-byte header's PA, info[2] = its data's PA, memory as allocs= hands out, freed when the
  *      file closes; librpccore maps both through /dev/rtkmem
+ *   4  a PrivateInfo {instanceID, type, ...}, answered in place in word 1 (FUN_0001cdc4 reads it
+ *      back): type 0x12 (GET_PCM_IN_PIN, librpccore's InitRingBuf for its half-tunnel type-7
+ *      instance) the lowest AO input pin no one has (adsp-core.c), the file's until type 0x13 gives
+ *      it back (word 2) or the file closes; with none free the call fails, as the audio CPU's
+ *      assertion would. Other types are left alone.
  * Every other op (state, flush, focus, destroy: the caller reads nothing back) answers 0 and leaves
  * msg alone. ADEC_RING is ours: the audio CPU's own ring sizes are not known. */
 static char *adec_ioctl;
@@ -333,6 +338,9 @@ MODULE_PARM_DESC(adec_table, "the register holding the PA of the audio decoders'
 #define ADEC_TABLE_ENTRY 12
 #define ADEC_TABLE_HEAD  8
 static DECLARE_BITMAP(adec_ids, ADEC_IDS); /* in use; 0 never given */
+static struct adsp_pins adec_pins;         /* under adec_lock */
+#define ADEC_INFO_PCM_IN_PIN  0x12
+#define ADEC_INFO_PCM_PIN_OFF 0x13
 
 struct adec_block {
     struct list_head link;
@@ -431,6 +439,7 @@ static void adec_release(struct file *file)
     struct adec_block *b, *n;
 
     mutex_lock(&adec_lock);
+    adsp_pins_drop(&adec_pins, file);
     list_for_each_entry_safe(b, n, &adec_blocks, link)
     {
         if (b->file != file)
@@ -443,6 +452,37 @@ static void adec_release(struct file *file)
         kfree(b);
     }
     mutex_unlock(&adec_lock);
+}
+
+/* op 4, a PrivateInfo: its payload (len bytes) in reply, answered in place; 1 when it is to be
+ * copied back */
+static long adec_info(struct file *file, u32 *reply, u32 len)
+{
+    int pin;
+
+    if (len < 3 * sizeof(u32))
+        return 0;
+    if (reply[1] == ADEC_INFO_PCM_IN_PIN) {
+        mutex_lock(&adec_lock);
+        pin = adsp_pin_get(&adec_pins, file);
+        mutex_unlock(&adec_lock);
+        if (pin < 0) {
+            rtk_adec_note("adec", "GET_PCM_IN_PIN: none free");
+            return -EBUSY;
+        }
+        reply[1] = pin;
+        rtk_adec_note("adec", "GET_PCM_IN_PIN -> %d", pin);
+        return 1;
+    }
+    if (reply[1] == ADEC_INFO_PCM_PIN_OFF) {
+        bool ok;
+
+        mutex_lock(&adec_lock);
+        ok = adsp_pin_put(&adec_pins, reply[2], file);
+        mutex_unlock(&adec_lock);
+        rtk_adec_note("adec", "PCM pin %u off%s", reply[2], ok ? "" : ": not this decoder's");
+    }
+    return 0;
 }
 
 static long adec_mailbox(struct file *file, unsigned long arg)
@@ -468,6 +508,13 @@ static long adec_mailbox(struct file *file, unsigned long arg)
         rtk_adec_note("adec", "op %u %*ph", m[0], min_t(int, m[2], 48), reply);
     }
     switch (m[0]) {
+    case 4:
+        if (!m[2] || m[2] > sizeof(reply) || m[2] % 4)
+            return 0;
+        ret = adec_info(file, reply, m[2]);
+        if (ret <= 0)
+            return ret;
+        return copy_to_user(compat_ptr(m[1]), reply, m[2]) ? -EFAULT : 0;
     case 15:
     case 0:
         ret = adec_id(file, &m[1]);

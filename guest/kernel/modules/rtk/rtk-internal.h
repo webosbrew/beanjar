@@ -8,6 +8,8 @@
 #include <linux/fs.h>
 #include <linux/types.h>
 
+#include "adsp-core.h"
+
 #define NODE_NAME_LEN 32
 #define RPC_CPUS_MAX  4 /* rtk-main.c's rpc_cpus: four minors each, below RPC_CTRL */
 #define RPC_CTRL      100
