@@ -219,8 +219,9 @@ header. What the header does not say:
   (`host/core/beanjar/display/capture_relay.py`), which holds QEMU's port and passes each request
   to the front end that is there. With none, it starts a headless viewer for the captures alone
   (`viewer-headless --capture-sink`: idle, no output drawn, no audio, no IR) and stops it 10 s
-  after the last request, or as soon as the GTK viewer or beanjar-vnc connects; `beanjar viewer open`,
-  `vnc start` and `screenshot` stop it first, since it holds the display's one-client sockets.
+  after the last request (kept while the guest plays video, so that a capture then finds it
+  warm), or as soon as the GTK viewer or beanjar-vnc connects; `beanjar viewer open`, `vnc start`
+  and `screenshot` stop it first, since it holds the display's one-client sockets.
 - **Pointer.** `wv_pointer_blank` hides the host pointer whenever it is inside the displayed TV
   picture, independently of guest cursor visibility or channel connection; controls, remote and
   letterbox bars keep their normal pointer. Only `webos.cursor` supplies cursor pixels; QEMU

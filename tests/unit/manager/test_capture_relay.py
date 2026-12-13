@@ -205,6 +205,27 @@ def test_sink_on_demand_warms_and_idles(tmp_path, fast):
     assert rig.sink_pid() is None  # the relay's end stops its sink
 
 
+def test_sink_kept_while_video_plays(tmp_path, fast):
+    """With a video session open in the media helper (media-streams), the idle sink is kept, warm
+    for the next capture; once the session closes it is stopped IDLE_S after the last request."""
+    streams = os.path.join(tmp_path, cr.MEDIA_STREAMS)
+    os.makedirs(os.path.dirname(streams))
+    with open(streams, "w") as f:
+        f.write("1 audio rasink0\taudio/mpeg\n0 video rvsinkbin0\tvideo/x-h264\n")
+    rig = Rig(tmp_path, sink=(0, 9))
+    try:
+        rig.ask(1)
+        pid = rig.sink_pid()
+        time.sleep(cr.IDLE_S + 0.5)
+        assert rig.sink_pid() == pid and not gone(pid)
+        with open(streams, "w") as f:
+            f.write("1 audio rasink0\taudio/mpeg\n")  # audio alone keeps nothing
+        assert wait_for(lambda: rig.sink_pid() is None, 2.0)
+        assert wait_for(lambda: gone(pid))
+    finally:
+        rig.close()
+
+
 def test_front_end_takes_over(tmp_path, fast):
     """A front end connecting while the sink runs stops the sink and gets the next requests; with
     it gone again, the sink comes back."""

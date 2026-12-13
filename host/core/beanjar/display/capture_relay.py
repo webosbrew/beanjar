@@ -14,7 +14,7 @@ only after a hello) and a capture needs no front end:
 
 - A request goes to the front end that connected last and said hello. The sink is used only when
   no other front end is connected.
-- With none, the relay starts the sink: VIEWER (beanjar-viewer) --headless --capture-sink on the
+- With none, the relay starts the sink: VIEWER (viewer-headless) --headless --capture-sink on the
   VM's display bus (BUS_ADDRESS), which connects here like any front end. Not while the GTK viewer
   or beanjar-vnc has started (RUN_DIR's viewer.pid, vnc.pid) and is still connecting, or a beanjar
   command is starting one (SINK_HOLD names its pid): the request waits for it. Until the sink's
@@ -22,8 +22,11 @@ only after a hello) and a capture needs no front end:
   asked again every RETRY_S.
 - The sink is stopped IDLE_S after the last request, and at once when another front end connects
   (it takes over: the sink holds the display's one-client sockets, cursor and the media hub's).
-  beanjar view, vnc start and screenshot stop it too (library.py, SINK_PIDFILE). Nothing but this
-  relay, idle in select, runs while nobody captures.
+  beanjar view, vnc start and screenshot stop it too (library.py, SINK_PIDFILE). While the guest
+  plays video (a video session in the media helper's RUN_DIR/media/media-streams) the idle sink is
+  kept: a warm sink answers in milliseconds, a cold one only once its GL is up (0.1 s on the PC),
+  and LG's captureservice holds VT_CAPTURE, refusing every other capture client, until it has
+  that answer. Otherwise nothing but this relay, idle in select, runs while nobody captures.
 - A request no provider answers within REPLY_S (below the guest's 3 s) is answered with an error:
   -ENODEV without a provider, -ETIMEDOUT with one; a late answer is dropped.
 
@@ -46,6 +49,8 @@ from .. import base
 
 QEMU_NAME = "capture-qemu.sock"
 SINK_PIDFILE = "capture-sink.pid"
+# the media helper's open sessions (beanjar.runtime.qemu MEDIA_DIR, MEDIA_STREAMS): "PORT KIND ..."
+MEDIA_STREAMS = os.path.join("media", "media-streams")
 # a front end on its way (library.py): the pid of the beanjar command that starts it; while that runs,
 # no sink is started, so that the front end finds the display's sockets free
 SINK_HOLD = "capture-sink.hold"
@@ -58,10 +63,12 @@ VIDEO, OSD = 2, 4  # the modes, WEBOS_CAPTURE_VIDEO to _OSD
 MAX_W, MAX_H = 1920, 1080
 HEADER = struct.Struct("<6Iii")  # magic, sequence, mode, width, height, size, status, reserved
 
-IDLE_S = 10.0  # the sink's life after the last request; above eplmanager's 3 s logo check
+# the sink's life after the last request while no video plays; above eplmanager's 3 s logo check
+IDLE_S = 10.0
 REPLY_S = 2.5  # a request's answer, below the guest bridge's 3 s
 HELLO_S = 1.0  # the guest's hello repeated while idle (QEMU may accept before the guest listens)
-RETRY_S = 0.05  # a warming sink's "no picture" asked again
+# a warming sink's "no picture" asked again: soon, as its start is what the guest waits for
+RETRY_S = 0.01
 SINK_FAIL_S = 5.0  # a sink that fails (a status other than 0) sooner than this...
 SINK_BACKOFF_S = 10.0  # ...and is not started again for this long
 SINK_STOP_S = 5.0  # SIGTERM, then SIGKILL
@@ -308,7 +315,10 @@ class Relay:
         if p.sink:
             p.name = "sink"
         self.providers.append(p)
-        say(f"{p.name} connected (pid {p.pid})")
+        say(
+            f"{p.name} connected (pid {p.pid})"
+            + (f" {time.monotonic() - self.sink_at:.3f} s after its start" if p.sink else "")
+        )
         if not p.sink and self.sink:
             self.stop_sink("a front end connected")
 
@@ -374,6 +384,14 @@ class Relay:
             pass
         say(f"sink started (pid {self.sink.pid})")
 
+    def video_playing(self):
+        """A video session is open in the media helper (its streams file has a video line)."""
+        try:
+            with open(os.path.join(self.run_dir, MEDIA_STREAMS)) as f:
+                return any(line.split()[1:2] == ["video"] for line in f)
+        except OSError:
+            return False
+
     def stop_sink(self, why):
         if not self.sink or self.sink_stopping:
             return
@@ -391,7 +409,12 @@ class Relay:
         if code is None:
             if self.sink_stopping and now - self.sink_stopping > SINK_STOP_S:
                 self.sink.kill()
-            elif not self.sink_stopping and not self.req and now - self.last_request >= IDLE_S:
+            elif (
+                not self.sink_stopping
+                and not self.req
+                and now - self.last_request >= IDLE_S
+                and not self.video_playing()
+            ):
                 self.stop_sink(f"idle {IDLE_S:g} s")
             return
         if self.sink_stopping or not code:
