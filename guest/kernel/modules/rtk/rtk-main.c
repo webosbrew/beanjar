@@ -396,9 +396,8 @@ static long adec_table_make(void)
     return 0;
 }
 
-/* the lowest free instance id, the file's until it closes: librpccore keeps state per id that a
- * new decoder with a never-used id does not find (a second decoder in one boot crashed in
- * InitailizeComponent while ids only grew) */
+/* the lowest free instance id, the file's until it closes, so ids stay small over a boot as an
+ * idle audio CPU's would (the real allocator's scheme is not known) */
 static long adec_id(struct file *file, u32 *id)
 {
     struct adec_block *b = kzalloc(sizeof(*b), GFP_KERNEL);
