@@ -717,6 +717,30 @@ def kadp_teardown(fw, pak_order):
     )
 
 
+def kadp_init(fw, pak_order):
+    """([kinds of init text libkadaptor.so prints (tvsuite.KADP_INIT) on its own], source) of the
+    firmware, or None: every process that loads it prints them on stdout, nyx-cmd's around its value."""
+    for pak in pak_order + [p for p in fw.paks if p not in pak_order]:
+        for f, t in sorted(fw.files(pak).items()):
+            if t is None and re.search(r"/libkadaptor\.so[.0-9]*$", f):
+                data = fw.read(pak, f)
+                kinds = [
+                    k for k, (strs, _) in tvsuite.KADP_INIT.items() if all(x in data for x in strs)
+                ]
+                if not kinds:
+                    return None
+                has = "; ".join(
+                    f"{k}: "
+                    + " and ".join(repr(x.decode().strip()) for x in tvsuite.KADP_INIT[k][0])
+                    for k in kinds
+                )
+                return kinds, (
+                    f"{pak}:/{f} has {has}: its statically linked KADP init prints those lines on "
+                    "stdout in every process, nyx-cmd's around its value"
+                )
+    return None
+
+
 TEE_DEV = b"/dev/tee"  # OP-TEE's client devices, /dev/tee%zu and /dev/teepriv%zu
 # tee-supplicant's TAs, <uuid>.ta: Realtek's firmware keeps them in usr/lib, MStar's in lib
 TA_DIRS = ("usr/lib/optee_armtz", "lib/optee_armtz")
@@ -2511,11 +2535,13 @@ def target_row(target, fw_name, fw_dir):
         if cid == "sysinfo.boardType":
             checks[cid].update(board_type_of(fw, bins) or {})
     teardown = kadp_teardown(fw, pak_order)
-    checks["nyx.DeviceInfo.output"] = (
-        dict(present=True, accept=teardown[0], source=teardown[1])
-        if teardown
-        else dict(present=True, source="nyx-cmd prints its value only")
-    )
+    init = kadp_init(fw, pak_order)
+    row = dict(present=True, source="nyx-cmd prints its value only")
+    if teardown:
+        row = dict(present=True, accept=teardown[0], source=teardown[1])
+    if init:
+        row.update(kadp_init=init[0], source=f"{init[1]}; {row['source']}" if teardown else init[1])
+    checks["nyx.DeviceInfo.output"] = row
     checks["nyx.OSInfo.output"] = dict(present=True, source="nyx-cmd prints its value only")
     for cid, (present, src) in nyx_rows(fw, pak_order).items():
         checks[cid] = dict(present=present, source=src)

@@ -34,7 +34,7 @@ url = "http://lgtvonline.lge.com/"
 "nyx.DeviceInfo.keyboard_type" = { present = true, source = "nyxDeviceInfoMain-module-case-7-0d9157" }
 "nyx.DeviceInfo.modem_present" = { present = true, source = "nyxDeviceInfoMain-module-case-9-c51ee7" }
 "nyx.DeviceInfo.nduid" = { present = true, source = "nyxDeviceInfoMain-module-case-10-0fbe42" }
-"nyx.DeviceInfo.output" = { present = true, source = "nyx-cmd-prints-its-05b03e" }
+"nyx.DeviceInfo.output" = { kadp_init = ["ca"], present = true, source = "libkadaptor-so-0-1-8963dc" }
 "nyx.DeviceInfo.product_id" = { present = true, source = "nyxDeviceInfoMain-module-case-11-29488e" }
 "nyx.DeviceInfo.radio_type" = { present = false, source = "nyxDeviceInfoMain-module-3be255" }
 "nyx.DeviceInfo.ram_size" = { present = true, source = "nyxDeviceInfoMain-module-case-13-b6989b" }
@@ -285,6 +285,7 @@ defaultSettings-json-option-6dc76e = "rootfs.pak:/etc/palm/defaultSettings.json 
 defaultSettings-json-option-bc3c7c = "rootfs.pak:/etc/palm/defaultSettings.json (option.smartServiceCountryCode2)"
 getAPIVersion-no-string-0a54d9 = "com.webos.service.mrcu/getAPIVersion: no string 'getAPIVersion' in rootfs.pak:/usr/sbin/lginput2 (and 8 libraries of the firmware they NEED); LG API reference: Magic Remote on webOS TV 4.x: Partially; note: sensor2 and getAPIVersion: webOS TV 24 or higher"
 getSensorState-no-string-2563b3 = "com.webos.service.mrcu/sensor2/getSensorState: no string 'getSensorState' in rootfs.pak:/usr/sbin/lginput2 (and 8 libraries of the firmware they NEED); LG API reference: Magic Remote on webOS TV 4.x: Partially; note: sensor2 and getAPIVersion: webOS TV 24 or higher"
+libkadaptor-so-0-1-8963dc = "bsppart-atsc.pak:/bsp/usr/lib/libkadaptor.so.0.1.0 has ca: '[CA]session does exist': its statically linked KADP init prints those lines on stdout in every process, nyx-cmd's around its value"
 libnyxcmdModuleOSInfo-so-has-no-3ef8d6 = "rootfs.pak:/usr/lib/nyx/nyxcmd/libnyxcmdModuleOSInfo.so has no query core_os_kernel_config"
 libnyxcmdModuleOSInfo-so-has-no-e5c25f = "rootfs.pak:/usr/lib/nyx/nyxcmd/libnyxcmdModuleOSInfo.so has no query webos_release_platformcode"
 no-role-or-services-17915f = "no role or services.d file provides com.webos.service.tv.systemproperty (usr/share/ls2/roles, usr/share/luna-service2/roles.d, services.d); LG API reference: TV Device Information on webOS TV 4.x: Yes"

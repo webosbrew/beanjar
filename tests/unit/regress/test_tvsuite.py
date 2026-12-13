@@ -456,6 +456,82 @@ class LunaTest(unittest.TestCase):
         r = items_of(tvsuite.judge_luna(facts(*base), ctx()))
         self.assertEqual(r["nyx.DeviceInfo.output"][0], "FAIL")
 
+    def test_mstar_init_lines(self):
+        """MStar's libkadaptor prints its init text before the value (wave-1214b's W15B lines): the
+        value is what is left of them, the output row accepts exactly them where the table says so
+        (kadp_init) and still fails on any other output."""
+        esc = "\x1b"
+        banner = f"{esc}[33m libTEEClient.so Label: 1115774,1196079,1187010,1197662{esc}[0m"
+        more = (
+            "get mmap:/tee/mmap.ini  SHMPhyAddr =27a00000 SHMPhyBufLen =800000 IsSHMBufMIU0 =1 "
+            "[MSOS_PRINT][003301]     ~!~mappd sharemem  @  [MSOS_PRINT][000669]     "
+            "pthread_mutex_init [MSOS_PRINT][000671]     CHIP_InitISR [utopia info] utopia init "
+            f"{esc}[35mFunction = PWSRegisterToUtopia, Line = 436, PWS Register finished{esc}[m "
+            "[utopia info] register module: MODULE_UTOPIA [SEM USER DEBUG][000146]         "
+            "_s32SEMMutex[0] = 1985216513 [MSOS_PRINT][000550]     [MsOS_Init] already inited! "
+            f"{esc}[33m libSema.so Label: 1115774,1196079{esc}[0m Memory attached at 4155256832 "
+            f"{esc}[0;32;31m[CRYPTO][ERROR][HAL_CRYPTO_ReadMskToSecureStore]"
+            f"MAdp_Secure_GetSecureDataEMMC fail {esc}[m VALUE"
+        )
+        base = [
+            "nyx.DeviceInfo.keys=product_id ram_size",
+            f"nyx.DeviceInfo.product_id=rc=0 {banner}",
+            f"nyx.DeviceInfo.product_id.more={more.replace('VALUE', '43UP77009LB')}",
+            f"nyx.DeviceInfo.ram_size=rc=0 {banner}",
+            f"nyx.DeviceInfo.ram_size.more={more.replace('VALUE', '1.5 GB')}",
+        ]
+        row = {"nyx.DeviceInfo.output": dict(present=True, kadp_init=["mstar"], source="x")}
+        r = items_of(tvsuite.judge_luna(facts(*base), ctx(row)))
+        self.assertEqual(r["nyx.DeviceInfo.output"][0], "PASS", r["nyx.DeviceInfo.output"])
+        self.assertEqual(r["nyx.DeviceInfo.product_id"][0], "PASS", r["nyx.DeviceInfo.product_id"])
+        self.assertEqual(r["nyx.DeviceInfo.ram_size"][0], "PASS", r["nyx.DeviceInfo.ram_size"])
+        # any other line fails the output row, and is no part of a valid value
+        extra = [x.replace("Memory attached", "[OGERLOG] fail Memory attached") for x in base]
+        r = items_of(tvsuite.judge_luna(facts(*extra), ctx(row)))
+        self.assertEqual(r["nyx.DeviceInfo.output"][0], "FAIL")
+        self.assertIn("[OGERLOG]", r["nyx.DeviceInfo.output"][1])
+        # a table without the row's kadp_init is the strict one
+        plain = {"nyx.DeviceInfo.output": dict(present=True, source="x")}
+        r = items_of(tvsuite.judge_luna(facts(*base), ctx(plain)))
+        self.assertEqual(r["nyx.DeviceInfo.output"][0], "FAIL")
+
+    def test_mstar_init_variants(self):
+        """W15A's and W15U's lines: a label without a space, with words, and the TEE init error."""
+        esc = "\x1b"
+        for label in ("1352174", "JP Marlin"):
+            banner = f"{esc}[33m libTEEClient.so Label:{label}{esc}[0m"
+            more = (
+                "[MSOS_PRINT][000550]     [MsOS_Init] already inited! "
+                f"{esc}[33m libSema.so Label:{label}{esc}[0m Memory attached at 4152963072 "
+                f"{esc}[0;32;31m[SECURE][ERROR][MAdp_Secure_Init]MstarCustomerTEEInit Fail "
+                f"{esc}[m \x01 43UP77009LB"
+            )
+            text = facts(
+                "nyx.DeviceInfo.keys=product_id",
+                f"nyx.DeviceInfo.product_id=rc=0 {banner}",
+                f"nyx.DeviceInfo.product_id.more={more}",
+            )
+            row = {"nyx.DeviceInfo.output": dict(present=True, kadp_init=["mstar"], source="x")}
+            r = items_of(tvsuite.judge_luna(text, ctx(row)))
+            self.assertEqual(r["nyx.DeviceInfo.output"][0], "PASS", r["nyx.DeviceInfo.output"])
+            self.assertEqual(r["nyx.DeviceInfo.product_id"][0], "PASS", label)
+
+    def test_ca_session_line(self):
+        """W18A's libkadaptor prints a CA line after the value: the value is its first line."""
+        esc = "\x1b"
+        more = f"{esc}[22;34m[CA]session does exist {esc}[0m"
+        text = facts(
+            "nyx.DeviceInfo.keys=product_id",
+            "nyx.DeviceInfo.product_id=rc=0 43UP77009LB",
+            f"nyx.DeviceInfo.product_id.more={more}",
+        )
+        row = {"nyx.DeviceInfo.output": dict(present=True, kadp_init=["ca"], source="x")}
+        r = items_of(tvsuite.judge_luna(text, ctx(row)))
+        self.assertEqual(r["nyx.DeviceInfo.output"][0], "PASS", r["nyx.DeviceInfo.output"])
+        self.assertEqual(r["nyx.DeviceInfo.product_id"][0], "PASS")
+        r = items_of(tvsuite.judge_luna(text, ctx()))
+        self.assertEqual(r["nyx.DeviceInfo.output"][0], "FAIL")
+
     def test_wifi_bt_absent_by_design(self):
         """No radio in the VM (qemu-user, or a release without one): Wi-Fi is absent like
         Bluetooth, and an answer fails."""

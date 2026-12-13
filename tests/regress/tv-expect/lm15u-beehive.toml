@@ -34,7 +34,7 @@ url = "http://lgtvonline.lge.com/"
 "nyx.DeviceInfo.keyboard_type" = { present = true, source = "nyxDeviceInfoMain-module-case-7-73a962" }
 "nyx.DeviceInfo.modem_present" = { present = true, source = "nyxDeviceInfoMain-module-case-9-936b48" }
 "nyx.DeviceInfo.nduid" = { present = true, source = "nyxDeviceInfoMain-module-case-10-e1c610" }
-"nyx.DeviceInfo.output" = { present = true, source = "nyx-cmd-prints-its-05b03e" }
+"nyx.DeviceInfo.output" = { kadp_init = ["mstar"], present = true, source = "libkadaptor-so-1-0-55d390" }
 "nyx.DeviceInfo.product_id" = { present = true, source = "nyxDeviceInfoMain-module-case-11-e18303" }
 "nyx.DeviceInfo.radio_type" = { present = false, source = "nyxDeviceInfoMain-module-05827f" }
 "nyx.DeviceInfo.ram_size" = { present = true, source = "nyxDeviceInfoMain-module-case-13-def2e4" }
@@ -261,6 +261,7 @@ getAPIVersion-no-string-d53ee8 = "com.webos.service.mrcu/getAPIVersion: no strin
 getAppLoadStatus-no-string-94b704 = "com.webos.applicationManager/getAppLoadStatus: no string 'getAppLoadStatus' in rootfs.pak:/usr/sbin/sam (and 10 libraries of the firmware they NEED); LG API reference: Application Manager on webOS TV 2.x: Yes; note: available on webOS TV 4.0 or higher"
 getIDs-no-string-getIDs-89c79b = "com.webos.service.sm/deviceid/getIDs: no string 'getIDs' in rootfs.pak:/usr/sbin/securitymanager (and 20 libraries of the firmware they NEED); LG API reference: Device Unique ID on webOS TV 2.x: No; note: webOS TV 3.0 or later"
 getSensorState-no-string-ef160d = "com.webos.service.mrcu/sensor2/getSensorState: no string 'getSensorState' in rootfs.pak:/usr/sbin/lginput2 (and 11 libraries of the firmware they NEED); LG API reference: Magic Remote on webOS TV 2.x: Partially; note: sensor2 and getAPIVersion: webOS TV 24 or higher"
+libkadaptor-so-1-0-55d390 = "rootfs.pak:/usr/lib/libkadaptor.so.1.0.0 has mstar: 'libTEEClient.so' and '[MSOS_PRINT]': its statically linked KADP init prints those lines on stdout in every process, nyx-cmd's around its value"
 libnyxcmdModuleDeviceInfo-so-has-8f6804 = "rootfs.pak:/usr/lib/nyx/nyxcmd/libnyxcmdModuleDeviceInfo.so has no query wired_addr"
 libnyxcmdModuleOSInfo-so-has-no-242053 = "rootfs.pak:/usr/lib/nyx/nyxcmd/libnyxcmdModuleOSInfo.so has no query webos_build_datetime"
 libnyxcmdModuleOSInfo-so-has-no-e5c25f = "rootfs.pak:/usr/lib/nyx/nyxcmd/libnyxcmdModuleOSInfo.so has no query webos_release_platformcode"

@@ -276,6 +276,51 @@ def design_absent(cid, ctx):
 # nyx queries whose value is many lines (the kernel's config)
 MULTILINE = ("core_os_kernel_config",)
 
+# the init text libkadaptor.so (MStar's KADP: its TEE client and MSOS/utopia linked in statically, or
+# the CA session library) prints on stdout in every process that loads it, nyx-cmd's before or after
+# its value, by its stock code (tv-expect-gen's kadp_init rows): per kind, the strings of the library
+# that say it has it (bytes) and the patterns of the lines, each one line of the joined text with
+# its colour codes removed
+KADP_COLOUR = re.compile(r"\x1b?\[[0-9;]*m|\x01")
+KADP_INIT = {
+    "mstar": (
+        (b"libTEEClient.so ", b"[MSOS_PRINT]"),
+        tuple(
+            re.compile(x)
+            for x in (
+                r"lib\w+\.so Label: ?[^\x1b]*?(?=\x1b\[|$)",
+                r"get mmap:/tee/mmap\.ini\s+SHMPhyAddr =\w+\s+SHMPhyBufLen =\w+\s+IsSHMBufMIU0 =\d+",
+                r"\[MSOS_PRINT\]\[\d+\]\s+(?:~!~mappd sharemem\s+@|pthread_mutex_init|CHIP_InitISR"
+                r"|\[MsOS_Init\] already inited!)",
+                r"\[utopia info\] (?:utopia init|register module: MODULE_\w+)",
+                r"Function = \w+, Line = \d+, (?:PWS Register finished|SEM_Init is opened"
+                r"|SEM Register finished)",
+                r"\[SEM USER DEBUG\]\[\d+\]\s+_s32SEMMutex\[\d+\] = \d+",
+                r"Memory attached at \d+",
+                r"\[SECURE\]\[ERROR\]\[MAdp_Secure_Init\]MstarCustomerTEEInit Fail",
+                r"\[CRYPTO\]\[ERROR\]\[HAL_CRYPTO_ReadMskToSecureStore\]"
+                r"MAdp_Secure_GetSecureDataEMMC fail",
+            )
+        ),
+    ),
+    "ca": ((b"[CA]session does exist",), (re.compile(r"\[CA\]session does exist"),)),
+}
+
+
+def kadp_init_rest(text, kinds):
+    """(text without the init lines of the kinds, how many lines were removed)."""
+    n = 0
+    for colour in (False, True):
+        if colour:
+            text = KADP_COLOUR.sub(" ", text)
+        for kind in kinds:
+            for pat in KADP_INIT[kind][1]:
+                # a pattern naming the colour code that ends its text runs before they are removed
+                if ("\\x1b" in pat.pattern) != colour:
+                    text, k = pat.subn(" ", text)
+                    n += k
+    return text, n
+
 
 def catalogue():
     """{check id: dict(api, service, method, key, category)} of luna-info's Luna checks, in order;
@@ -749,6 +794,28 @@ def _check_nyx(module, key, value, err, ctx):
     return bool(v), f"{v!r}"
 
 
+def kadp_values(facts, checks):
+    """The stock KADP init lines (the table's kadp_init of nyx.DeviceInfo.output) around a nyx-cmd
+    value are not the value: where the first line of stdout is one of them, the value is what is
+    left of the other lines (MStar prints them first, the value last), in facts."""
+    kinds = (checks.get("nyx.DeviceInfo.output") or {}).get("kadp_init")
+    for name, fact in list(facts.items()):
+        m = re.fullmatch(r"nyx\.DeviceInfo\.([a-z_0-9]+)", name)
+        if not (kinds and m):
+            continue
+        rc, first = nyx(fact)
+        if rc is None:
+            continue
+        if not kadp_init_rest(first, kinds)[0].strip():
+            more = facts.get(name + ".more", "")
+            value = " ".join(kadp_init_rest(more, kinds)[0].split())
+            facts[name] = f"rc={rc} {value}"
+            if value and more.rstrip().endswith(value):  # the value is the last line of it
+                facts[name + ".more"] = more.rstrip()[: -len(value)]
+        elif first:
+            facts[name] = f"rc={rc} {' '.join(kadp_init_rest(first, kinds)[0].split())}"
+
+
 def judge_luna(text, ctx):
     """[(check, PASS/FAIL/SKIP, reason)] of luna-info's facts."""
     facts = parse(text)
@@ -770,6 +837,7 @@ def judge_luna(text, ctx):
         ctx["broadcast"] = facts["nyx_system"].lower()  # a global firmware: the board's broadcast
     checks = ctx["expect"].get("checks", {})
     out = out_first
+    kadp_values(facts, checks)
 
     def skip_or(cid, judge):
         exp = checks.get(cid)
@@ -865,6 +933,15 @@ def judge_luna(text, ctx):
         for line in exp.get("accept", ()):
             accepted += sum(n.count(line) for _, n in noisy)
             noisy = [(k, n.replace(line, " ")) for k, n in noisy]
+        if exp.get("kadp_init"):
+            stock = 0
+            rest = []
+            for k, n in noisy:
+                n, cnt = kadp_init_rest(n, exp["kadp_init"])
+                stock += cnt
+                rest.append((k, n))
+            noisy = rest
+            accepted += stock
         noisy = [(k, n) for k, n in noisy if n.strip()]
         out.append(
             (
