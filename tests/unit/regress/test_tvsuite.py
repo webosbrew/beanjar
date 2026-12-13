@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(REGRESS), "..", "host", "core"))
 sys.path.insert(0, os.path.join(REGRESS, "lib"))
 import teeref  # noqa: E402
 import tvsuite  # noqa: E402
-from beanjar.firmware import targets  # noqa: E402
+from beanjar.firmware import probe, targets  # noqa: E402
 
 loader = importlib.machinery.SourceFileLoader(
     "tv_expect_gen", os.path.join(REGRESS, "tv-expect-gen.py")
@@ -1864,12 +1864,38 @@ class TeeTest(unittest.TestCase):
             ("/usr/lib/libkadaptor.so.1.0.0", TEE_ROW["tee"]["tas"]),
         )
 
+    def test_plan_missing_pak(self):
+        """A client in a pak the VM does not attach fails with the pak and path, not as no client."""
+        row = dict(tee=dict(clients=["nosuch.pak:/bsp/usr/lib/libkadaptor.so.0.1.0"], tas=[]))
+        with self.assertRaises(ValueError) as e:
+            tvsuite.tee_plan(row, "k7lp-kisscurl")
+        self.assertIn("nosuch.pak", str(e.exception))
+        self.assertIn("/bsp/usr/lib/libkadaptor.so.0.1.0", str(e.exception))
+
+    def test_plan_firmware_paks(self):
+        """W18A's ATSC firmware names its bsppart pak bsppart-atsc.pak: found among the paks of
+        the firmware, not of the default (DVB) names."""
+        fw = "05.50.70.01-HE_DTV_W18A_AFADATAA"
+        try:
+            probe.find_firmware(fw)
+        except Exception:
+            self.skipTest("firmware not in this host's collections")
+        row = expect_table()["lm18a-goldilocks"]
+        with self.assertRaises(ValueError):
+            tvsuite.tee_plan(row, "lm18a-goldilocks")
+        plan = tvsuite.tee_plan(row, "lm18a-goldilocks", fw)
+        self.assertEqual(plan[0], "/usr/lib/libkadaptor.so.0.1.0")
+
     def test_expect_table_tee(self):
         """Every target's row says whether its firmware has a TEE client, with the evidence."""
         table = expect_table()
         for target, row in table.items():
             self.assertTrue(row["tee"]["source"], target)
-            plan = tvsuite.tee_plan(row, target)
+            try:
+                plan = tvsuite.tee_plan(row, target)
+            except ValueError:  # a firmware line's own pak (ATSC's), test_plan_firmware_paks
+                self.assertTrue(any("-atsc.pak" in c for c in row["tee"]["clients"]), target)
+                continue
             # a row with a client says whether the VM has the node: a chip module's with its TAs
             # (rtk.ko's tee=1), else lgemu.ko's with none where the rootfs has OP-TEE's
             # supplicant (node_tas false), else none

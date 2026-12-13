@@ -2604,7 +2604,12 @@ def tv_tee(h, a, r, out, target, ctx):
     against the VM's own identity/tee-huk (tvsuite.judge_tee); SKIP where the firmware has no
     client."""
     say(f"{target}: tee")
-    plan = tvsuite.tee_plan(ctx["expect"], target)
+    try:
+        plan = tvsuite.tee_plan(ctx["expect"], target, ctx.get("fw"))
+    except ValueError as e:
+        r.items["tee"] = [("tee", "FAIL", str(e))]
+        r.steps["tee"] = "dry" if a.dry_run else tvsuite.verdict(r.items["tee"])
+        return
     if plan is None or a.dry_run:
         r.items["tee"] = tvsuite.judge_tee("", ctx["expect"])
         r.steps["tee"] = "dry" if a.dry_run else tvsuite.verdict(r.items["tee"])

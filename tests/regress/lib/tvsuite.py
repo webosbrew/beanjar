@@ -2796,13 +2796,16 @@ PROBE = dict(
 )
 
 
-def tee_plan(row, target):
+def tee_plan(row, target, fw=None):
     """(the guest path of the firmware's libteec, the TAs' UUIDs) from the target's expected row's tee
-    (tv-expect-gen.py tee_of), or None where the firmware has no TEE client (the step SKIPs)."""
+    (tv-expect-gen.py tee_of), or None where the firmware has no TEE client (the step SKIPs). fw:
+    the firmware's name, whose paks (a firmware line's own, ATSC's bsppart-atsc.pak) the client's
+    pak is looked up among; ValueError naming the pak and path where the table names a client in
+    a pak the target does not attach."""
     import sys
 
     sys.path.insert(0, os.path.join(TOP, "host", "core"))
-    from beanjar.firmware import targets  # noqa: E402
+    from beanjar.firmware import probe, targets  # noqa: E402
 
     tee = row.get("tee") or {}
     libs = [c for c in tee.get("clients", []) if TEE_LIB.search(c)]
@@ -2810,10 +2813,16 @@ def tee_plan(row, target):
         return None
     pak, _, path = libs[0].partition(":")
     p = targets.by_name(target)
-    pk = next((x for x in targets.paks(p) if x.file + ".pak" == pak), None)
+    fw_dir = probe.find_firmware(fw) if fw else None
+    paks = targets.paks(p, fw_dir)
+    pk = next((x for x in paks if x.file + ".pak" == pak), None)
     if pk is None:
-        return None
-    for low in targets.release(p).pak_lowers:
+        raise ValueError(
+            f"the table's TEE client {path} is in {pak}, which {target}'s VM"
+            f"{' of ' + fw if fw else ''} does not attach (its paks: "
+            f"{', '.join(x.file + '.pak' for x in paks)})"
+        )
+    for low in targets.release(p, fw_dir).pak_lowers:
         if low.serial == pk.serial and path.startswith(f"/{low.subdir}/"):
             path = path[len(low.subdir) + 1 :]
     if pk.mount not in ("/", None):
