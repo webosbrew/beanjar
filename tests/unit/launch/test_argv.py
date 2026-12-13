@@ -2046,7 +2046,7 @@ class ArgvTest(unittest.TestCase):
             stderr=subprocess.PIPE,
             text=True,
         )
-        if "missing" in r.stderr:
+        if "missing" in r.stderr or "not built" in r.stderr:
             self.skipTest("the checkout has no guest build")
         self.assertEqual(r.returncode, 0, r.stderr)
         argv = shlex.split(r.stdout.splitlines()[-1])
