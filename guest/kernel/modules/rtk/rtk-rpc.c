@@ -348,6 +348,8 @@ static void rpc_deliver(unsigned int minor, const u8 *msg, size_t n, u32 program
                             program, procedure);
 }
 
+#define RPC_AUDIO 201 /* the audio CPU's program (AUDIO_SYSTEM, libracodec) */
+
 static ssize_t rpc_write(struct file *file, const char __user *buf, size_t n, loff_t *pos)
 {
     unsigned int minor = iminor(file_inode(file)), ring = minor / 2;
@@ -376,6 +378,9 @@ static ssize_t rpc_write(struct file *file, const char __user *buf, size_t n, lo
         lgemu_snd_osd_level(be32_to_cpu(req[RPC_HEADER / 4 + FN009_LEVEL]) & 0xffff);
     rpc_sound_out(program, procedure, req + RPC_HEADER / 4, nargs);
     lgemu_count(&rpc_counts, "rpc", program, procedure);
+    if (program == RPC_AUDIO) /* beside the decoder's mailbox in /proc/rtk/writes, when logged */
+        rtk_adec_note("rpc", "%u:%u %*ph", program, procedure, (int)min_t(u32, nargs, 4) * 4,
+                      req + RPC_HEADER / 4);
     bytes = rpc_result_size(program, procedure, &given);
     if (!given)
         pr_debug("rpc: %u:%u has no size given: %u bytes\n", program, procedure, bytes);

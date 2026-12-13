@@ -317,12 +317,14 @@ static u32 adec_rule[2]; /* cmd, index */
 #define ADEC_RING      (64 << 10)
 #define ADEC_RING_HDR  64
 #define ADEC_REPLY_MAX 72
-static atomic_t adec_ids = ATOMIC_INIT(0);
+#define ADEC_IDS       64
+static DECLARE_BITMAP(adec_ids, ADEC_IDS); /* in use; 0 never given */
 
 struct adec_block {
     struct list_head link;
     struct file *file;
-    u64 pa;
+    u64 pa; /* a ring's memory, or 0 */
+    u32 id; /* an instance id, or 0 */
 };
 static LIST_HEAD(adec_blocks);
 static DEFINE_MUTEX(adec_lock);
@@ -358,6 +360,32 @@ static long adec_block(struct file *file, unsigned long size, u32 *pa)
     return 0;
 }
 
+/* the lowest free instance id, the file's until it closes: librpccore keeps state per id that a
+ * new decoder with a never-used id does not find (a second decoder in one boot crashed in
+ * InitailizeComponent while ids only grew) */
+static long adec_id(struct file *file, u32 *id)
+{
+    struct adec_block *b = kzalloc(sizeof(*b), GFP_KERNEL);
+    unsigned long i;
+
+    if (!b)
+        return -ENOMEM;
+    mutex_lock(&adec_lock);
+    i = find_next_zero_bit(adec_ids, ADEC_IDS, 1);
+    if (i >= ADEC_IDS) {
+        mutex_unlock(&adec_lock);
+        kfree(b);
+        return -EBUSY;
+    }
+    set_bit(i, adec_ids);
+    b->file = file;
+    b->id = i;
+    list_add(&b->link, &adec_blocks);
+    mutex_unlock(&adec_lock);
+    *id = i;
+    return 0;
+}
+
 static void adec_release(struct file *file)
 {
     struct adec_block *b, *n;
@@ -367,7 +395,10 @@ static void adec_release(struct file *file)
     {
         if (b->file != file)
             continue;
-        rtk_node_memory_ioctl(2, b->pa);
+        if (b->id)
+            clear_bit(b->id, adec_ids);
+        else
+            rtk_node_memory_ioctl(2, b->pa);
         list_del(&b->link);
         kfree(b);
     }
@@ -387,25 +418,36 @@ static long adec_mailbox(struct file *file, unsigned long arg)
     msg = compat_ptr(a[1]);
     if (copy_from_user(m, msg, sizeof(m)))
         return -EFAULT;
+    if (m[0] == 11 || m[0] == 16) { /* a plain value */
+        rtk_adec_note("adec", "op %u value %#x", m[0], m[1]);
+        return 0;
+    }
+    if (m[2] && m[2] <= sizeof(reply) && !(m[2] % 4)) {
+        if (copy_from_user(reply, compat_ptr(m[1]), m[2]))
+            return -EFAULT;
+        rtk_adec_note("adec", "op %u %*ph", m[0], min_t(int, m[2], 48), reply);
+    }
     switch (m[0]) {
     case 15:
     case 0:
+        ret = adec_id(file, &m[1]);
+        if (ret)
+            return ret;
         m[0] = ADEC_OK;
-        m[1] = atomic_inc_return(&adec_ids);
+        rtk_adec_note("adec", "-> id %u", m[1]);
         return copy_to_user(msg, m, 2 * sizeof(u32)) ? -EFAULT : 0;
     case 17:
     case 18:
     case 19:
         if (m[2] < 4 * sizeof(u32) || m[2] > sizeof(reply))
             return 0;
-        if (copy_from_user(reply, compat_ptr(m[1]), m[2]))
-            return -EFAULT;
         reply[1] = ADEC_RING;
         ret = adec_block(file, ADEC_RING_HDR, &reply[2]);
         if (!ret)
             ret = adec_block(file, ADEC_RING, &reply[3]);
         if (ret)
             return ret;
+        rtk_adsp_ring(file, m[0], reply[2]);
         return copy_to_user(compat_ptr(m[1]), reply, m[2]) ? -EFAULT : 0;
     }
     return 0;
@@ -491,15 +533,11 @@ static struct write_entry {
 static u64 write_seq; /* entries ever logged */
 static DEFINE_SPINLOCK(write_lock);
 
-static void write_record(const char *node, const char __user *buf, size_t n)
+static void write_add(const char *node, char *text, size_t k, size_t n)
 {
-    char text[WRITE_LOG_TEXT];
-    size_t k = min_t(size_t, n, sizeof(text) - 1);
     struct write_entry *e;
     unsigned long flags;
 
-    if (copy_from_user(text, buf, k))
-        k = 0;
     text[k] = '\0';
     for (size_t i = 0; i < k; i++)
         if (text[i] == '\n' || text[i] == '\r')
@@ -518,6 +556,32 @@ static void write_record(const char *node, const char __user *buf, size_t n)
     memcpy(e->text, text, k + 1);
     write_seq++;
     spin_unlock_irqrestore(&write_lock, flags);
+}
+
+static void write_record(const char *node, const char __user *buf, size_t n)
+{
+    char text[WRITE_LOG_TEXT];
+    size_t k = min_t(size_t, n, sizeof(text) - 1);
+
+    if (copy_from_user(text, buf, k))
+        k = 0;
+    write_add(node, text, k, n);
+}
+
+/* an event of the decoder mailbox's own in the same log, while its node is logged: label in the
+ * node's column (the mailbox's ops, rtk-adsp.c's stand-in for the audio CPU) */
+void rtk_adec_note(const char *label, const char *fmt, ...)
+{
+    char text[WRITE_LOG_TEXT];
+    va_list ap;
+    int k;
+
+    if (!adec_ioctl || !write_logged(adec_node))
+        return;
+    va_start(ap, fmt);
+    k = vscnprintf(text, sizeof(text), fmt, ap);
+    va_end(ap);
+    write_add(label, text, k, k);
 }
 
 /* /proc/rtk/writes: "<seconds.nanoseconds> <node> <pid> <comm> <length>: <text>", oldest first */
@@ -574,8 +638,10 @@ static __poll_t node_poll(struct file *file, struct poll_table_struct *wait)
 
 static int node_release(struct inode *inode, struct file *file)
 {
-    if (adec_ioctl && rtk_vsc_index(file->private_data) < 0)
+    if (adec_ioctl && rtk_vsc_index(file->private_data) < 0) {
+        rtk_adsp_release(file);
         adec_release(file);
+    }
     return rtk_vsc_release(inode, file);
 }
 
@@ -812,6 +878,7 @@ static void rtk_exit(void)
         kfree(node_names[i]);
         node_names[i] = NULL;
     }
+    rtk_adsp_cleanup();
     rtk_rpc_cleanup();
     rtk_memory_cleanup();
 }

@@ -30,6 +30,7 @@ void rtk_memory_log(int nodes_count);
 u64 rtk_dcu_take(int i, unsigned long pages);
 u32 *rtk_reg_ptr(u32 addr);
 long rtk_node_memory_ioctl(int kind, unsigned long arg);
+int rtk_store_rw(u64 pa, void *buf, size_t len, bool write); /* the store's memory at pa */
 ssize_t rtk_zero_read(struct file *file, char __user *buf, size_t n, loff_t *pos);
 extern const struct file_operations rtk_auth_fops, rtk_rtkmem_fops, rtk_md_fops;
 
@@ -37,6 +38,12 @@ int rtk_rpc_rules_parse(void);
 bool rtk_rpc_proc_add(struct proc_dir_entry *dir);
 void rtk_rpc_cleanup(void);
 extern const struct file_operations rtk_rpc_fops;
+
+/* the decoder mailbox's log (rtk-main.c) and the audio CPU's output stand-in (rtk-adsp.c) */
+__printf(2, 3) void rtk_adec_note(const char *label, const char *fmt, ...);
+void rtk_adsp_ring(struct file *f, u32 op, u32 hdr_pa);
+void rtk_adsp_release(struct file *f);
+void rtk_adsp_cleanup(void);
 
 int rtk_vsc_setup(void);
 int rtk_vsc_index(const char *name);

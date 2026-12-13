@@ -99,6 +99,11 @@ static int rtk_store_access(u64 pa, void *buf, size_t len, bool write)
     return 0;
 }
 
+int rtk_store_rw(u64 pa, void *buf, size_t len, bool write)
+{
+    return rtk_store_access(pa, buf, len, write);
+}
+
 /* A mapping of the store: the mmap offset is the PA, as /dev/mem's. Every mapping holds the
  * module (lgemu_store_mmap): a mapping outlives the file that made it. */
 static int store_mmap(struct file *file, struct vm_area_struct *vma)
