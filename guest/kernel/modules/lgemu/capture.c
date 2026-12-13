@@ -30,7 +30,9 @@ bool lgemu_capture_available(void)
 }
 EXPORT_SYMBOL_GPL(lgemu_capture_available);
 
-int lgemu_capture_frame(u32 mode, u32 width, u32 height, u8 *rgba)
+/* cancel, when given, ends the wait for the viewer once it reads true and lgemu_capture_wake() has
+ * run: a stream off must not wait behind a dequeue that waits for the viewer. */
+int lgemu_capture_frame_cancelable(u32 mode, u32 width, u32 height, u8 *rgba, const bool *cancel)
 {
     long left;
     int ret;
@@ -59,16 +61,32 @@ int lgemu_capture_frame(u32 mode, u32 width, u32 height, u8 *rgba)
     result = -ETIMEDOUT;
     mutex_unlock(&lock);
     wake_up_interruptible(&wait);
-    left = wait_event_interruptible_timeout(wait, READ_ONCE(done), 3 * HZ);
+    left = wait_event_interruptible_timeout(wait, READ_ONCE(done) || (cancel && READ_ONCE(*cancel)),
+                                            3 * HZ);
     mutex_lock(&lock);
-    ret = left < 0 ? left : done ? result : -ETIMEDOUT;
+    ret = left < 0                         ? left
+          : done                           ? result
+          : (cancel && READ_ONCE(*cancel)) ? -ECANCELED
+                                           : -ETIMEDOUT;
     destination = NULL;
     pending = sent = done = false;
     mutex_unlock(&lock);
     mutex_unlock(&serial);
     return ret;
 }
+EXPORT_SYMBOL_GPL(lgemu_capture_frame_cancelable);
+
+int lgemu_capture_frame(u32 mode, u32 width, u32 height, u8 *rgba)
+{
+    return lgemu_capture_frame_cancelable(mode, width, height, rgba, NULL);
+}
 EXPORT_SYMBOL_GPL(lgemu_capture_frame);
+
+void lgemu_capture_wake(void)
+{
+    wake_up_interruptible(&wait);
+}
+EXPORT_SYMBOL_GPL(lgemu_capture_wake);
 
 /* Limited-range BT.601, interleaved CbCr. Chroma is averaged over two horizontal pixels (4:2:2)
  * or a 2x2 block (4:2:0). */

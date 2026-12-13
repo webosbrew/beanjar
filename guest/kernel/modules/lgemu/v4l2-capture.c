@@ -90,6 +90,7 @@ struct capture_file {
     ktime_t next_frame;
     int frozen;
     bool streaming, histogram;
+    bool stop; /* a stream off asked for, applied by the next holder of the lock */
 };
 
 static bool charge(size_t bytes)
@@ -200,7 +201,9 @@ static int capture_frame(struct capture_file *f, unsigned int index)
     }
     f->next_frame = ktime_add_ns(ktime_get(), NSEC_PER_SEC / 30);
     b->valid = false;
-    ret = lgemu_capture_frame(f->location, f->width, f->height, f->rgba);
+    ret = lgemu_capture_frame_cancelable(f->location, f->width, f->height, f->rgba, &f->stop);
+    if (ret == -ECANCELED)
+        return -EINVAL; /* a stream off ends a dequeue in flight, as V4L2 does */
     if (ret)
         return ret;
     convert(f, b);
@@ -232,7 +235,7 @@ static int buffer_ioctl(struct file *file, unsigned int cmd, void __user *arg)
         return -EFAULT;
     index = words[0];
     if (cmd == CAP_DQBUF) {
-        if (!f->streaming)
+        if (!f->streaming || READ_ONCE(f->stop))
             return -EINVAL;
         if (!lgemu_capture_available())
             return -ENODEV;
@@ -530,6 +533,43 @@ static int format_ioctl(struct capture_file *f, unsigned int cmd, void __user *a
     return copy_to_user(arg, data, sizeof(data)) ? -EFAULT : 0;
 }
 
+/* The stream off itself, run by whoever takes the lock next: the buffers go back to the client. */
+static void apply_stop(struct capture_file *f)
+{
+    unsigned int i;
+    if (!READ_ONCE(f->stop))
+        return;
+    f->streaming = false;
+    f->frozen = -1;
+    for (i = 0; i < f->count; i++) {
+        f->buffer[i]->queued = false;
+        f->buffer[i]->frozen = false;
+        f->buffer[i]->valid = false;
+    }
+    WRITE_ONCE(f->stop, false);
+}
+
+/* VIDIOC_STREAMOFF. A dequeue in flight holds the lock for as long as the viewer takes to answer
+ * (up to 3 s), and the stock captureservice waits only 2 s for its stream off ("stream off
+ * timeout"), while it holds VT_CAPTURE: so the stream off takes no lock. It ends the dequeue (the
+ * wait for the viewer), which returns -EINVAL as V4L2 does, and the state is reset at once if the
+ * lock is free, else by the next holder of it. */
+static long capture_streamoff(struct capture_file *f, void __user *arg)
+{
+    u32 type;
+    if (copy_from_user(&type, arg, sizeof(type)))
+        return -EFAULT;
+    if (type != V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE)
+        return -EINVAL;
+    WRITE_ONCE(f->stop, true);
+    lgemu_capture_wake();
+    if (mutex_trylock(&f->lock)) {
+        apply_stop(f);
+        mutex_unlock(&f->lock);
+    }
+    return 0;
+}
+
 static long capture_ioctl_locked(struct file *file, unsigned int cmd, void __user *arg)
 {
     struct capture_file *f = file->private_data;
@@ -559,33 +599,22 @@ static long capture_ioctl_locked(struct file *file, unsigned int cmd, void __use
     case CAP_S_EXT:
         return extended(file, cmd, arg);
     case CAP_STREAMON:
-    case CAP_STREAMOFF:
         if (copy_from_user(&type, arg, sizeof(type)))
             return -EFAULT;
         if (type != V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE)
             return -EINVAL;
-        if (cmd == CAP_STREAMON) {
-            if (f->streaming)
-                return 0;
-            if (!f->count)
-                return -EINVAL;
-            if (!lgemu_capture_available())
-                return -ENODEV;
-            for (i = 0; i < f->count && !f->buffer[i]->queued; i++)
-                ;
-            if (i == f->count)
-                return -EINVAL;
-            f->streaming = true;
-            f->next_frame = 0;
-        } else {
-            f->streaming = false;
-            f->frozen = -1;
-            for (i = 0; i < f->count; i++) {
-                f->buffer[i]->queued = false;
-                f->buffer[i]->frozen = false;
-                f->buffer[i]->valid = false;
-            }
-        }
+        if (f->streaming)
+            return 0;
+        if (!f->count)
+            return -EINVAL;
+        if (!lgemu_capture_available())
+            return -ENODEV;
+        for (i = 0; i < f->count && !f->buffer[i]->queued; i++)
+            ;
+        if (i == f->count)
+            return -EINVAL;
+        f->streaming = true;
+        f->next_frame = 0;
         return 0;
     case CAP_G_CTRL: {
         u32 control[2];
@@ -609,8 +638,11 @@ static long capture_ioctl(struct file *file, unsigned int cmd, unsigned long arg
     long ret;
     if (!in_compat_syscall())
         return -ENOTTY; /* Explicit ARM32 ABI; never reinterpret native pointers. */
+    if (cmd == CAP_STREAMOFF)
+        return capture_streamoff(f, compat_ptr(arg));
     if (mutex_lock_interruptible(&f->lock))
         return -ERESTARTSYS;
+    apply_stop(f);
     ret = capture_ioctl_locked(file, cmd, compat_ptr(arg));
     mutex_unlock(&f->lock);
     return ret;

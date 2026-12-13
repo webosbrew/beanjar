@@ -226,6 +226,9 @@ void lgemu_video_window(unsigned int idx, const struct lgemu_video_window *w, u3
 /* Fresh host-rendered capture; only the active provider can satisfy it. */
 bool lgemu_capture_available(void);
 int lgemu_capture_frame(u32 mode, u32 width, u32 height, u8 *rgba);
+/* The same, ended early with -ECANCELED once *cancel reads true and lgemu_capture_wake() ran. */
+int lgemu_capture_frame_cancelable(u32 mode, u32 width, u32 height, u8 *rgba, const bool *cancel);
+void lgemu_capture_wake(void);
 /* A capture's RGBA (width x height, packed) as semi-planar YCbCr, the luma at y_plane, the
  * interleaved CbCr at uv_plane, both stride bytes a row: 4:2:0 (yc420) or 4:2:2. width and height
  * even. */
