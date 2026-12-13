@@ -11,6 +11,7 @@ from pathlib import Path
 TOP = Path(__file__).resolve().parents[3]
 LAYER = TOP / "guest/layers/stockaudio"
 SCRIPT = LAYER / "rootfs/usr/sbin/emulator-stockaudio"
+GSTREG = TOP / "guest/layers/soc/k6hp/rootfs/usr/sbin/emulator-gst-registry"
 
 CONF = """[omxh264dec]
 type-name=GstOMXH264Dec
@@ -58,6 +59,7 @@ def run(tmp_path, log_writable=True, conf=CONF):
             "REG": str(tmp_path / "reg"),
             "JAILS": str(tmp_path / "jail"),
             "PLUGINS": "",
+            "GSTREG": str(GSTREG),
             "PATH": "/usr/bin:/bin",
         },
         capture_output=True,

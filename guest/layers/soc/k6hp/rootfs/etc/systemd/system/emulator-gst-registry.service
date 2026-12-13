@@ -1,0 +1,16 @@
+# GStreamer's frozen registries (umediaserver's GST_REGISTRY_UPDATE=no) outlive the plugin set they
+# were built for: one that names libgstemuomx.so (the stockaudio layer's plugin) fails every NDL
+# video path once that layer is off. Dropped here when the plugins or gstomx.conf differ from the
+# last boot's, before any service uses them. The stockaudio layer does the same itself, with its
+# halves, so this skips when that is there.
+[Unit]
+Description=emulator: drop GStreamer's registries built for other plugins
+ConditionPathExists=!/usr/sbin/emulator-stockaudio
+DefaultDependencies=no
+After=mount-readwrite.service
+Before=sysinit.target umediaserver.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/emulator-gst-registry /etc/xdg/gstomx.conf

@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+# emulator-gst-registry [FILE...]: drops GStreamer's frozen registries when what they were built
+# from changed. The registries are frozen (GST_REGISTRY_UPDATE=no) and kept across boots: the
+# services' in REG, and each native app's own, which its jail writes at its first launch under
+# JAILS/<app>/mnt/lg/flash/data. One written for other plugins or gstomx.conf halves maps
+# omxh264dec to a plugin that is not there (or lacks the decoders) for good. So they are dropped
+# whenever the FILEs (the gstomx.conf the plugins read) or the omx plugins (PLUGINS) differ from
+# what STAMP says, and are written again at the next use. The soc layer's boot step
+# (emulator-gst-registry.service) runs it on /etc/xdg/gstomx.conf; the stockaudio layer's
+# (emulator-stockaudio) on its two halves, and the soc one then skips itself.
+set -eu
+REG=${REG:-/mnt/lg/flash/data}
+JAILS=${JAILS:-/var/palm/jail}
+STAMP=.emulator-stockaudio
+PLUGINS=${PLUGINS-/usr/lib/gstreamer-1.0/libgstomx.so /usr/lib/gstreamer-1.0/libgstemuomx.so}
+stamp=$({ [ $# -eq 0 ] || cat "$@"; cat $PLUGINS; } 2>/dev/null | md5sum | cut -d' ' -f1)
+if [ -d "$REG" ] && [ "$(cat "$REG/$STAMP" 2>/dev/null)" != "$stamp" ]; then
+	rm -f "$REG"/gst_1_0_registry.*.bin "$JAILS"/*/mnt/lg/flash/data/gst_1_0_registry.*.bin
+	echo "$stamp" > "$REG/$STAMP"
+	echo "emulator-gst-registry: GStreamer's registries dropped, built again at their next use"
+fi

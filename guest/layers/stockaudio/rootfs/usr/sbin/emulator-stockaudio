@@ -17,10 +17,6 @@ BIND=${BIND-$SRC}
 OUT=${OUT:-/usr/share/emulator/gstomx}
 LOG=${LOG:-/sys/module/rtk/parameters/write_log}
 ADSP=${ADSP:-/sys/module/rtk/parameters/adsp_output}
-REG=${REG:-/mnt/lg/flash/data}
-JAILS=${JAILS:-/var/palm/jail}
-STAMP=.emulator-stockaudio
-PLUGINS=${PLUGINS:-/usr/lib/gstreamer-1.0/libgstomx.so /usr/lib/gstreamer-1.0/libgstemuomx.so}
 split() { # split COMPONENT: the sections of that component-name
 	awk -v want="component-name=$1" '
 		function flush() { if (keep) printf "%s", buf; buf = ""; keep = 0 }
@@ -41,17 +37,11 @@ if [ -n "$BIND" ]; then
 	mount --bind "$OUT/stock/gstomx.conf" "$BIND"
 	echo "emulator-stockaudio: $BIND: the omx_adec sections only"
 fi
-# GStreamer's registry caches are frozen (GST_REGISTRY_UPDATE=no) and kept across boots: the
-# services' in REG, and each native app's own, which its jail writes at its first launch under
-# JAILS/<app>/mnt/lg/flash/data. One written before these halves (or other plugins) has the stock
-# plugin's video decoders, or ours missing, for good. So they are dropped whenever the halves or the
-# two plugins differ from what they were built with (STAMP), and are written again at the next use.
-stamp=$(cat "$OUT/stock/gstomx.conf" "$OUT/emu/gstomx.conf" $PLUGINS 2>/dev/null | md5sum | cut -d' ' -f1)
-if [ -d "$REG" ] && [ "$(cat "$REG/$STAMP" 2>/dev/null)" != "$stamp" ]; then
-	rm -f "$REG"/gst_1_0_registry.*.bin "$JAILS"/*/mnt/lg/flash/data/gst_1_0_registry.*.bin
-	echo "$stamp" > "$REG/$STAMP"
-	echo "emulator-stockaudio: GStreamer's registries dropped, built again at their next use"
-fi
+# GStreamer's registry caches (REG, JAILS, PLUGINS are the soc layer's script's, from the environment)
+# are dropped when these halves or the two plugins differ from what they were built with. The soc
+# layer's boot step does that for its own gstomx.conf and skips itself where this is installed;
+# both keep the one stamp.
+"${GSTREG:-/usr/sbin/emulator-gst-registry}" "$OUT/stock/gstomx.conf" "$OUT/emu/gstomx.conf"
 if [ -w "$LOG" ]; then
 	echo rtkaudio > "$LOG"
 	echo "emulator-stockaudio: rtk.ko logs the fw@ commands written to /dev/rtkaudio (/proc/rtk/writes)"
