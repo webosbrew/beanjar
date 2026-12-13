@@ -13,6 +13,7 @@
 #include "media.h"
 #include "peer.h"
 #include "capture.h"
+#include "scanout-wait.h"
 #include "pace.h"
 #include "disable.h"
 #include "sound-status.h"
@@ -162,6 +163,8 @@ struct wv {
     /* a dmabuf scanout not yet copied, waiting for the UpdateDMABUF QEMU sends after it (the
      * guest's flush): since when, and the timer that draws it anyway if none comes */
     int awaiting;
+    /* replay: no update since RegisterListener, whose scanout is not awaited (scanout-wait.h) */
+    int replay;
     gint64 scanout_at;
     guint scanout_timer;
     unsigned skipped;
@@ -966,7 +969,6 @@ static void drop_image(struct wv *v)
     glGenTextures(1, &v->source_tex);
     texture(v->source_tex);
 }
-#define SCANOUT_WAIT_US 50000
 static void changed(struct wv *v);
 static gboolean scanout_late(gpointer data)
 {
@@ -1269,7 +1271,7 @@ static void update_map(struct wv *v, GVariant *params)
  * surface (or the 2D shadow) uploaded, or the dmabuf copied as it is now. */
 static void refresh(struct wv *v)
 {
-    if (!v->stale || (v->awaiting && g_get_monotonic_time() - v->scanout_at < SCANOUT_WAIT_US))
+    if (!scanout_copy_due(v->stale, v->awaiting, v->replay, g_get_monotonic_time(), v->scanout_at))
         return; /* a scanout whose update is about to copy it */
     v->stale = 0;
     v->awaiting = 0;
@@ -1364,6 +1366,8 @@ static void method(GDBusConnection *conn, const gchar *sender, const gchar *path
     gint64 since = g_get_monotonic_time();
     int dmabuf = !strcmp(name, "UpdateDMABUF");
     v->dmabuf_updates += dmabuf;
+    if (!strncmp(name, "Update", 6))
+        v->replay = 0;
     current(v);
     int fence = -1; /* the reply waits for it */
     if (disable_pending(&v->disable) && (!strcmp(name, "ScanoutDMABUF") ||
@@ -1526,6 +1530,7 @@ static int attach_display(struct wv *v, GError **error)
     }
     g_dbus_node_info_unref(info);
     g_signal_connect(v->peer, "closed", G_CALLBACK(display_lost), v);
+    v->replay = 1;
     g_dbus_connection_start_message_processing(v->peer);
     return 1;
 }

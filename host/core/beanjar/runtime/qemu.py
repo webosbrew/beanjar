@@ -1526,8 +1526,9 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
     if display_backend != "none" and not dry:
         say(gl_renderer_line(node, {**os.environ, **env, **p.env}))
     if p.capture_relay and display_backend == "dbus":
-        # the relay's sink: the headless viewer on the display's bus
-        viewer = env.get("BEANJAR_VIEWER") or tree.build("viewer", "beanjar-viewer")
+        # the relay's sink: the headless viewer on the display's bus, the program itself, not
+        # beanjar-viewer's Python launcher, whose start each cold sink would wait for
+        viewer = env.get("BEANJAR_VIEWER") or tree.build("viewer", "viewer-headless")
         p.capture_relay = (*p.capture_relay[:2], (viewer, dbus_addr))
     if gpu and render_driver(node) in INTEGER_INPUT_DRIVERS:
         p.env.setdefault("VIRGL_USE_INTEGER", "1")

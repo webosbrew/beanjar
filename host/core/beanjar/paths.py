@@ -124,6 +124,8 @@ class Tree:
                 return os.path.join("/usr/share/beanjar", *p[2:])
             if p == ("viewer", "beanjar-viewer"):
                 return "/usr/bin/beanjar-viewer"
+            if p == ("viewer", "viewer-headless"):
+                return "/usr/libexec/beanjar/viewer-headless"
             if p == ("viewer", "libbeanjar-viewer-core.so"):
                 return os.path.join(self.top, *p)
             if p == ("vnc", "beanjar-vnc"):

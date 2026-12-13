@@ -171,6 +171,11 @@ test('check-input', check_input, suite: ['unit', 'viewer'], timeout: 10)
 check_disable = executable('check-disable', 'viewer/check-disable.c',
   override_options: ['c_std=c11', 'warning_level=2', 'werror=true'])
 test('check-disable', check_disable, suite: ['unit', 'viewer'], timeout: 10)
+# when a dmabuf scanout is copied (host/viewer/core/scanout-wait.h): a flip's waits for its update,
+# the one QEMU replays at RegisterListener is copied at once
+check_scanout_wait = executable('check-scanout-wait', 'viewer/check-scanout-wait.c',
+  override_options: ['c_std=c11', 'warning_level=2', 'werror=true'])
+test('check-scanout-wait', check_scanout_wait, suite: ['unit', 'viewer'], timeout: 10)
 # a scaler window's placement (host/viewer/core/video-place.h): the source crop (overscan, picture
 # size) fills the window, the rest of the source clipped
 check_video_place = executable('check-video-place', 'viewer/check-video-place.c',
