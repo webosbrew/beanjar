@@ -277,7 +277,7 @@ endforeach
 # The stockaudio layer's video half of our gst-omx (gst_omx_split, the chip's meson.build;
 # guest/layers/stockaudio): src/rtkomx.c as its own plugin, libgstemuomx.so (RTK_OMX_SPLIT), beside
 # the stock libgstomx.so that layer takes back for the audio decoders. Its conf is the one that
-# layer writes at boot.
+# layer writes at boot, under /usr/share, which native apps' jails mount too (/run they do not).
 if get_variable('gst_omx_split', false)
   if gst_set['plugins'] != rtk_plugins
     error('gst_omx_split: only for Realtek\'s gst-omx (rtk-*), not ' + get_variable('gst_elements', ''))
@@ -288,7 +288,7 @@ if get_variable('gst_omx_split', false)
   endforeach
   emuomx_plugin = shared_module('gstemuomx', files(paths), gst_headers,
     c_args: video_args + ['-DSTOCK_TABLE="' + gst_stock + '/gstomx.h"', '-DRTK_OMX_SPLIT',
-                          '-DRTK_OMX_SPLIT_CONF_DIR="/run/emulator/gstomx/emu"'],
+                          '-DRTK_OMX_SPLIT_CONF_DIR="/usr/share/emulator/gstomx/emu"'],
     link_args: video_link, include_directories: include_directories('stock'),
     link_depends: video_link_depends, dependencies: glib_headers)
   guest_test_artefacts += {'emuomx_plugin': emuomx_plugin.full_path()}

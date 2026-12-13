@@ -2,15 +2,25 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The stockaudio layer's boot step: the firmware's /etc/xdg/gstomx.conf split by component-name, the
-# audio decoders' sections (omx_adec) for the stock libgstomx.so (XDG_CONFIG_DIRS,
-# system.conf.d/91-emulator-stockaudio.conf), the video decoders' (omx_vdec) for ours,
-# libgstemuomx.so; rtk.ko's log of what is written to /dev/rtkaudio (/proc/rtk/writes) on; and
+# audio decoders' sections (omx_adec) for the stock libgstomx.so, the video decoders' (omx_vdec) for
+# ours, libgstemuomx.so; rtk.ko's log of what is written to /dev/rtkaudio (/proc/rtk/writes) on; and
 # rtk.ko's stand-in for the audio CPU's decoder output (silence, rtk-adsp.c) on.
+#
+# Both halves must be where native apps read them too: an app's jail (the jailer's
+# /etc/jail_native*.conf) has no /run, copies /etc/xdg/gstomx.conf in, and mounts /usr/share. So the
+# audio half is bound over /etc/xdg/gstomx.conf (BIND; the firmware's file stays under it, and is
+# what a second run splits again), and the video half is written to /usr/share/emulator/gstomx
+# (OUT/emu, the directory libgstemuomx.so is built to read: guest/layers/soc/src/video/meson.build).
 set -eu
 SRC=${SRC:-/etc/xdg/gstomx.conf}
-OUT=${OUT:-/run/emulator/gstomx}
+BIND=${BIND-$SRC}
+OUT=${OUT:-/usr/share/emulator/gstomx}
 LOG=${LOG:-/sys/module/rtk/parameters/write_log}
 ADSP=${ADSP:-/sys/module/rtk/parameters/adsp_output}
+REG=${REG:-/mnt/lg/flash/data}
+JAILS=${JAILS:-/var/palm/jail}
+STAMP=.emulator-stockaudio
+PLUGINS=${PLUGINS:-/usr/lib/gstreamer-1.0/libgstomx.so /usr/lib/gstreamer-1.0/libgstemuomx.so}
 split() { # split COMPONENT: the sections of that component-name
 	awk -v want="component-name=$1" '
 		function flush() { if (keep) printf "%s", buf; buf = ""; keep = 0 }
@@ -18,6 +28,8 @@ split() { # split COMPONENT: the sections of that component-name
 		{ buf = buf $0 "\n"; if ($0 == want) keep = 1 }
 		END { flush() }' "$SRC"
 }
+# the firmware's file again, not our half, if this ran before in this boot
+[ -z "$BIND" ] || ! grep -q " $BIND " /proc/self/mounts || umount "$BIND"
 for half in stock:omx_adec emu:omx_vdec; do
 	dir=$OUT/${half%%:*}
 	mkdir -p "$dir"
@@ -25,6 +37,21 @@ for half in stock:omx_adec emu:omx_vdec; do
 	mv "$dir/gstomx.conf.new" "$dir/gstomx.conf"
 	echo "emulator-stockaudio: $dir/gstomx.conf: $(grep -c '^\[' "$dir/gstomx.conf") ${half#*:} sections"
 done
+if [ -n "$BIND" ]; then
+	mount --bind "$OUT/stock/gstomx.conf" "$BIND"
+	echo "emulator-stockaudio: $BIND: the omx_adec sections only"
+fi
+# GStreamer's registry caches are frozen (GST_REGISTRY_UPDATE=no) and kept across boots: the
+# services' in REG, and each native app's own, which its jail writes at its first launch under
+# JAILS/<app>/mnt/lg/flash/data. One written before these halves (or other plugins) has the stock
+# plugin's video decoders, or ours missing, for good. So they are dropped whenever the halves or the
+# two plugins differ from what they were built with (STAMP), and are written again at the next use.
+stamp=$(cat "$OUT/stock/gstomx.conf" "$OUT/emu/gstomx.conf" $PLUGINS 2>/dev/null | md5sum | cut -d' ' -f1)
+if [ -d "$REG" ] && [ "$(cat "$REG/$STAMP" 2>/dev/null)" != "$stamp" ]; then
+	rm -f "$REG"/gst_1_0_registry.*.bin "$JAILS"/*/mnt/lg/flash/data/gst_1_0_registry.*.bin
+	echo "$stamp" > "$REG/$STAMP"
+	echo "emulator-stockaudio: GStreamer's registries dropped, built again at their next use"
+fi
 if [ -w "$LOG" ]; then
 	echo rtkaudio > "$LOG"
 	echo "emulator-stockaudio: rtk.ko logs the fw@ commands written to /dev/rtkaudio (/proc/rtk/writes)"

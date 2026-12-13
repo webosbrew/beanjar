@@ -38,9 +38,10 @@ rank=257
 """
 
 
-def run(tmp_path, log_writable=True):
+def run(tmp_path, log_writable=True, conf=CONF):
     src = tmp_path / "gstomx.conf"
-    src.write_text(CONF)
+    src.write_text(conf)
+    (tmp_path / "reg").mkdir(exist_ok=True)
     log = tmp_path / "write_log"
     adsp = tmp_path / "adsp_output"
     if log_writable:
@@ -53,6 +54,10 @@ def run(tmp_path, log_writable=True):
             "OUT": str(tmp_path / "out"),
             "LOG": str(log),
             "ADSP": str(adsp),
+            "BIND": "",
+            "REG": str(tmp_path / "reg"),
+            "JAILS": str(tmp_path / "jail"),
+            "PLUGINS": "",
             "PATH": "/usr/bin:/bin",
         },
         capture_output=True,
@@ -95,5 +100,44 @@ def test_layer_takes_back_the_stock_plugins():
         "usr/lib/gstreamer-1.0/libgstomx.so",
         "usr/lib/gstreamer-1.0/libgstrtkalsa.so",
     ]
-    env = (LAYER / "rootfs/etc/systemd/system.conf.d/91-emulator-stockaudio.conf").read_text()
-    assert "XDG_CONFIG_DIRS=/run/emulator/gstomx/stock:/etc/xdg" in env
+
+
+def test_registries_dropped_when_the_halves_change(tmp_path):
+    reg = tmp_path / "reg"
+    jail = tmp_path / "jail/com.example.app/mnt/lg/flash/data"
+    jail.mkdir(parents=True)
+
+    def caches():
+        for d in (reg, jail):
+            (d / "gst_1_0_registry.arm.bin").write_text("cache")
+        (jail / "other").write_text("kept")
+
+    def left():
+        return sorted(str(f.relative_to(tmp_path)) for f in tmp_path.rglob("*registry*"))
+
+    reg.mkdir()
+    caches()
+    out, _ = run(tmp_path)
+    assert "registries dropped" in out and left() == []
+    assert (jail / "other").read_text() == "kept"
+    # the same halves at the next boot: the caches built since stay
+    caches()
+    out, _ = run(tmp_path)
+    assert "registries dropped" not in out and len(left()) == 2
+    # other halves: dropped again
+    out, _ = run(tmp_path, conf=CONF.replace("rank=257", "rank=256"))
+    assert "registries dropped" in out and left() == []
+
+
+def test_halves_where_jailed_apps_read_them():
+    """A native app's jail has no /run: the stock plugin's half is bound over the file the jail
+    copies, ours is where the jail mounts /usr/share and our plugin is built to look."""
+    script = SCRIPT.read_text()
+    assert "OUT=${OUT:-/usr/share/emulator/gstomx}" in script
+    assert "BIND=${BIND-$SRC}" in script and "SRC=${SRC:-/etc/xdg/gstomx.conf}" in script
+    assert 'mount --bind "$OUT/stock/gstomx.conf" "$BIND"' in script
+    video = (TOP / "guest/layers/soc/src/video/meson.build").read_text()
+    assert '-DRTK_OMX_SPLIT_CONF_DIR="/usr/share/emulator/gstomx/emu"' in video
+    assert not (LAYER / "rootfs/etc/systemd/system.conf.d").exists()
+    unit = (LAYER / "rootfs/etc/systemd/system/emulator-stockaudio.service").read_text()
+    assert "After=mount-readwrite.service" in unit

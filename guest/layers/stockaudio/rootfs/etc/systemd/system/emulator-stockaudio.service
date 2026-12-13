@@ -1,10 +1,13 @@
 # The stockaudio layer: the two gstomx.conf halves and rtk.ko's write log, before anything starts
 # GStreamer. The registry is frozen (umediaserver's GST_REGISTRY_UPDATE=no): a process that scans
 # it before the halves exist registers the stock plugin with every section of /etc/xdg/gstomx.conf
-# for good, so this runs in sysinit, before every service.
+# for good, so this runs in sysinit, before every service, once the disk with the registry caches
+# (the services' and the app jails') is mounted: LG's mount-readwrite.service mounts /var and
+# /mnt/lg/flash/data itself, without mount units.
 [Unit]
 Description=emulator: split gstomx.conf for the stock audio decoders
 DefaultDependencies=no
+After=mount-readwrite.service
 Before=sysinit.target umediaserver.service
 
 [Service]

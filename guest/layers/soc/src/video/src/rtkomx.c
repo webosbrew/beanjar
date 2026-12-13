@@ -30,9 +30,11 @@
  * the stock libgstomx.so, which then serves the audio decoders over Realtek's audio CPU: the
  * stockaudio layer, guest/layers/stockaudio): only the sections of component-name omx_vdec, from a
  * conf of its own (RTK_OMX_SPLIT_CONF_DIR/gstomx.conf, which that layer writes at boot from the
- * stock gstomx.conf), and every type name of ours prefixed "Emu" (GstEmuOMXVideoDec,
- * GstEmuOMXH264Dec, ...), so that both plugins load into one process. The factory names stay the
- * stock ones: the stock plugin's conf then has only the audio sections. */
+ * stock gstomx.conf, in a directory that native apps' jails mount as well), and every type name of
+ * ours prefixed "Emu" (GstEmuOMXVideoDec, GstEmuOMXH264Dec, ...), so that both plugins load into
+ * one process. The factory names stay the stock ones: the stock plugin's conf, /etc/xdg/gstomx.conf
+ * there, has only the audio sections; with the video ones in it, the stock plugin would register
+ * its own video decoders over ours whenever it is loaded after ours. */
 #include <gst/gst.h>
 #include <string.h>
 #include <syslog.h>
