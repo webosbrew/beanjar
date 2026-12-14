@@ -8,14 +8,9 @@ class BeanjarQemu < Formula
   desc "Beanjar's patched QEMU for webOS TV virtual machines"
   homepage "https://github.com/mariotaku/beanjar-vendor"
   url "https://download.qemu.org/qemu-10.0.2.tar.xz"
-  version "10.0.2+beanjar2"
+  version "10.0.2+beanjar3"
   sha256 "ef786f2398cb5184600f69aef4d5d691efd44576a3cff4126d38d4c6fec87759"
   license "GPL-2.0-only"
-
-  bottle do
-    root_url "https://github.com/mariotaku/beanjar-vendor/releases/download/beanjar-qemu-10.0.2%2Bbeanjar2"
-    sha256 arm64_sequoia: "36b02c75f05fed5f2742a7deca25912852c1487118e38a0995edad191b874edd"
-  end
 
   keg_only "it is Beanjar's own build and would clash with Homebrew's qemu"
 
@@ -72,6 +67,11 @@ class BeanjarQemu < Formula
   patch do
     url "https://raw.githubusercontent.com/mariotaku/beanjar-vendor/325003ce9244229fa3b63b30531fb11561ef7a6e/qemu/patches/0004-ui-dbus-drop-a-listener-when-its-connection-closes.patch"
     sha256 "7478c58a43a42179d608f7b01a3e713764a03200419ddb4220a2bda77c2582e0"
+  end
+
+  patch do
+    url "https://raw.githubusercontent.com/mariotaku/beanjar-vendor/ebf1b02f0c06a008d8b7213d8e7c16b8a0099d0b/qemu/patches/0005-contrib-vhost-user-gpu-take-a-new-display-socket-aft.patch"
+    sha256 "3bc8defbf18546065cbb809d62077001123640f889e9cd2446a03af42455c00c"
   end
 
   def install

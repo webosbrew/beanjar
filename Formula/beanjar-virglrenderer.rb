@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # virglrenderer on OpenGL ES (ANGLE), built as beanjar-vendor's virglrenderer/build.sh builds
 # it: the commit of main in beanjar-vendor's virglrenderer/sources, with its seven patches for
-# OpenGL ES hosts, vrend only (no Venus, video or DRM renderers).
+# OpenGL ES hosts and its fence fix, vrend only (no Venus, video or DRM renderers).
 class BeanjarVirglrenderer < Formula
   include Language::Python::Virtualenv
 
@@ -11,13 +11,8 @@ class BeanjarVirglrenderer < Formula
   # GitLab's generated archives have no stable checksum; the commit pins the source
   url "https://gitlab.freedesktop.org/virgl/virglrenderer.git",
       revision: "01637fc76f59a6a4ccb622de0a1d7530c7073917"
-  version "1.3.0+git20261111.01637fc7+beanjar1"
+  version "1.3.0+git20261111.01637fc7+beanjar2"
   license "MIT"
-
-  bottle do
-    root_url "https://github.com/mariotaku/beanjar-vendor/releases/download/beanjar-virglrenderer-1.3.0%2Bgit20261111.01637fc7%2Bbeanjar1"
-    sha256 cellar: :any, arm64_sequoia: "2c8bb856e1c942068cb79ce7d59fd365115336d7a342000d3992ba71e9c55c98"
-  end
 
   keg_only "it is Beanjar's own build, used only by Beanjar's QEMU"
 
@@ -78,6 +73,13 @@ class BeanjarVirglrenderer < Formula
   patch do
     url "https://raw.githubusercontent.com/mariotaku/beanjar-vendor/325003ce9244229fa3b63b30531fb11561ef7a6e/virglrenderer/patches/virglrenderer/0007-vrend-take-the-closest-wrap-mode-an-OpenGL-ES-host-h.patch"
     sha256 "46af48d92c8f966edc0206b911fad983e8f78f31d14c1f8b18bbbb351c30dabb"
+  end
+
+  # Beanjar's fence fix: a context destroyed while the sync thread waits on another context's
+  # fence no longer drops that fence
+  patch do
+    url "https://raw.githubusercontent.com/mariotaku/beanjar-vendor/ebf1b02f0c06a008d8b7213d8e7c16b8a0099d0b/virglrenderer/patches/virglrenderer/0008-vrend-only-drop-the-waited-on-fence-of-the-context-d.patch"
+    sha256 "3d45b6408b5a3bf29752c286dd8f41ab8658f908cd61ff0c78234145767a01d1"
   end
 
   def install

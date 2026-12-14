@@ -230,7 +230,7 @@ and users add it with `brew tap webosbrew/beanjar https://github.com/webosbrew/b
 |---|---|---|
 | `beanjar-angle` | ANGLE's `libEGL` and `libGLESv2`, Metal backend only | ANGLE's source archive (below); Chromium's clang and gn as ANGLE's DEPS pins them, per architecture |
 | `beanjar-libepoxy` | libepoxy with EGL, loading ANGLE by `@rpath` with a run path to `beanjar-angle` | a GitHub archive of the libepoxy commit, beanjar-vendor's patch |
-| `beanjar-virglrenderer` | virglrenderer, vrend only, on OpenGL ES | the virglrenderer commit (git), beanjar-vendor's seven OpenGL ES host patches |
+| `beanjar-virglrenderer` | virglrenderer, vrend only, on OpenGL ES | the virglrenderer commit (git), beanjar-vendor's seven OpenGL ES host patches and its fence fix |
 | `beanjar-qemu` | QEMU, aarch64-softmmu, D-Bus display, CoreAudio, slirp, virtfs, OpenGL and virgl | QEMU's release tarball, beanjar-vendor's patches |
 
 Why a tap rather than tarballs: beanjar-vendor's macOS tarballs link Homebrew's GLib, pixman,
