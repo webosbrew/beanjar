@@ -80,11 +80,13 @@ QEMU_DEPENDS = "beanjar-qemu | qemu-system-arm, beanjar-qemu | qemu-system-modul
 # as they are: build/qemu, build/ffmpeg, build/ffmpeg-helper and build/neatvnc (meson/vendor.py). Their packages
 # depend on what each tree's BUILDINFO says its binaries need (dpkg-shlibdeps where they were
 # built), less the libraries the private copies replace: Debian's FFmpeg, which neatvnc was built
-# against and which no Beanjar process may load beside the private one, and neatvnc and aml.
+# against and which no Beanjar process may load beside the private one, neatvnc and aml, and
+# virglrenderer, which QEMU (beanjar-qemu's, or Debian's) loads from beanjar's private copy
+# (qemu.virglrenderer_path).
 VENDOR_REPOSITORY = "https://github.com/mariotaku/beanjar-vendor"
 PRIVATE_LIBRARY_PACKAGES = re.compile(
     r"(libavcodec|libavdevice|libavfilter|libavformat|libavutil|libpostproc|libswresample"
-    r"|libswscale|libneatvnc|libaml)[0-9]"
+    r"|libswscale|libneatvnc|libaml|libvirglrenderer)[0-9]"
 )
 # The camera (beanjar io usb attach --camera) runs GStreamer as a child: gst-launch-1.0 with
 # videotestsrc and videoconvert (plugins-base), timeoverlay (pango, in gstreamer1.0-x) and jpegenc
@@ -112,6 +114,17 @@ Comment: FFmpeg {version} with only the media helper's decoders and the V4L2 Req
  ffmpeg-helper-{version}-source.tar.xz is the corresponding source). FFmpeg's licence texts and
  NOTICE are in /usr/share/doc/beanjar/ffmpeg-helper, with the build's BUILDINFO. On Debian
  systems the LGPL is in /usr/share/common-licenses/LGPL-2.1.
+"""
+# beanjar's virglrenderer, MIT (not among Debian's common licences: COPYING is shipped).
+HOST_VIRGLRENDERER_COPYRIGHT = """
+Files: usr/lib/beanjar/virglrenderer/*
+Copyright: Red Hat Inc., Collabora Ltd, Chromium and the virglrenderer contributors
+License: MIT
+Comment: virglrenderer {version}, as Debian 13 configures it, with Beanjar's fence fix, as
+ beanjar-vendor builds it ({repository}, release {tag}). QEMU loads it in place of Debian's
+ libvirglrenderer1. Its COPYING, and NOTICE for the code it includes from elsewhere under the
+ BSD-3-Clause and Boost licences, are in /usr/share/doc/beanjar/virglrenderer, with the build's
+ BUILDINFO.
 """
 # beanjar-vnc's: neatvnc and aml, ISC (not among Debian's common licences: the texts are shipped),
 # and the full FFmpeg build (VNC_FFMPEG_COPYRIGHT).
@@ -688,11 +701,20 @@ def stage_host(work, hp, arch, ident):
         0o755,
     )
     # the media helper's FFmpeg (beanjar), and the full FFmpeg and neatvnc with aml (beanjar-vnc),
-    # each found through its programs' RUNPATH /usr/lib/beanjar/<program>/lib, with its licence
-    # texts and BUILDINFO in the package's doc
-    for root, program in ((host, "ffmpeg-helper"), (vnc, "ffmpeg"), (vnc, "neatvnc")):
+    # each found through its programs' RUNPATH /usr/lib/beanjar/<program>/lib, and virglrenderer
+    # (beanjar), which the launcher puts on QEMU's LD_LIBRARY_PATH (qemu.virglrenderer_path), with
+    # Venus' render server, which it starts from /usr/lib/beanjar/virglrenderer/libexec; each with
+    # its licence texts and BUILDINFO in the package's doc
+    for root, program in (
+        (host, "ffmpeg-helper"),
+        (host, "virglrenderer"),
+        (vnc, "ffmpeg"),
+        (vnc, "neatvnc"),
+    ):
         tree, info = vendor_tree(hp, program, arch)
         stage_libraries(tree, root / PREFIX / program / "lib")
+        if (tree / "libexec").is_dir():
+            copy(tree / "libexec", root / PREFIX / program / "libexec")
         for doc in sorted((tree / "share/doc").iterdir()):
             copy(doc, root / "usr/share/doc" / root.name / doc.name)
         copy(tree / "BUILDINFO", root / "usr/share/doc" / root.name / program / "BUILDINFO")
@@ -700,7 +722,8 @@ def stage_host(work, hp, arch, ident):
         copy(TOP / "packaging/debian/README.md", root / "usr/share/doc" / root.name / "README.md")
     write(
         host / "usr/share/doc/beanjar/copyright",
-        vendor_licence(HOST_COPYRIGHT, vendor_tree(hp, "ffmpeg-helper", arch)[1]),
+        vendor_licence(HOST_COPYRIGHT, vendor_tree(hp, "ffmpeg-helper", arch)[1])
+        + vendor_licence(HOST_VIRGLRENDERER_COPYRIGHT, vendor_tree(hp, "virglrenderer", arch)[1]),
     )
     write(
         vnc / "usr/share/doc/beanjar-vnc/copyright",
@@ -1031,13 +1054,15 @@ def main():
         host, vnc = stage_host(work, hp, arch, host_ident)
         audit_private(host, vnc)
         helper_ffmpeg = host / PREFIX / "ffmpeg-helper/lib"
+        virglrenderer = host / PREFIX / "virglrenderer"
         libs = merge_depends(
             (
                 shlibs_depends(a.shlibs_file.read_text(), a.shlibs_file)
                 if a.shlibs_file
-                else native_dependencies(host, arch, private=[helper_ffmpeg])
+                else native_dependencies(host, arch, private=[helper_ffmpeg, virglrenderer])
             ),
             vendor_tree(hp, "ffmpeg-helper", arch)[1]["Depends"],
+            vendor_tree(hp, "virglrenderer", arch)[1]["Depends"],
         )
         control(
             host,

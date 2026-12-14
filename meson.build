@@ -12,7 +12,8 @@
 #                publishes them to the same build/Image, build/initramfs.cpio.gz and build/lgemu.ko
 #   build/host   native (x86_64 workstation or aarch64 Pi): the viewer, the VM manager's GUI
 #                layouts, the firmware cache, the network helpers, the unit tests, and the
-#                prebuilt QEMU, FFmpeg and neatvnc (packaging/vendor.toml) published beside them
+#                prebuilt QEMU, FFmpeg, neatvnc and virglrenderer (packaging/vendor.toml) published
+#                beside them
 #   build/host-arm64
 #                the same programs cross-built on the PC for arm64 (meson/cross/debian-arm64.ini)
 #                against Debian's arm64 libraries, for the arm64 packages; its tests are built,
@@ -331,9 +332,9 @@ else
     ]
     subdir(module)
   endforeach
-  # The prebuilt programs (meson/meson.build), as they are: the launcher runs build/qemu, and
-  # build/ffmpeg, build/ffmpeg-helper and build/neatvnc are the libraries the programs above find
-  # through their RUNPATH
+  # The prebuilt programs (meson/meson.build), as they are: the launcher runs build/qemu with
+  # build/virglrenderer's library, and build/ffmpeg, build/ffmpeg-helper and build/neatvnc are the
+  # libraries the programs above find through their RUNPATH
   foreach program : vendor.keys()
     published += [['tree', vendor[program], program]]
   endforeach

@@ -4,8 +4,9 @@ The Python code is three packages, each with its own `pyproject.toml` and Debian
 `beanjar` (`host/core`: the core, the CLI and the host runtime, no GTK), `beanjar_ui`
 (`host/ui`: the VM manager's and the viewer's GTK windows) and `beanjar_web` (`host/web`).
 The native `beanjar` package contains the core, the viewer's native core (`libbeanjar-viewer-core.so`,
-`viewer-headless`), the host helpers and the media helper's own FFmpeg, which it decodes with
-(`/usr/lib/beanjar/ffmpeg-helper`, below), and recommends `beanjar-ui`.
+`viewer-headless`), the host helpers, the media helper's own FFmpeg, which it decodes with
+(`/usr/lib/beanjar/ffmpeg-helper`, below), and the virglrenderer QEMU loads
+(`/usr/lib/beanjar/virglrenderer`, below), and recommends `beanjar-ui`.
 `beanjar-ui` (architecture all, `/usr/bin/beanjar-ui`) is the windows: `beanjar_ui`, its layouts
 (both GResource bundles), the desktop entry and the icon, over GTK 4 and libadwaita for Python.
 `beanjar-guest` contains the same ARM guest payload for arm64 and amd64 hosts, and the board
@@ -36,14 +37,14 @@ on an x86-64 build machine (meson option `x86_64_kernel`); the Guest workflow re
 
 ### The prebuilt programs
 
-QEMU, FFmpeg (twice: the full build and the media helper's) and neatvnc with aml are not built
-here: they are the prebuilt tarballs that
+QEMU, FFmpeg (twice: the full build and the media helper's), neatvnc with aml and virglrenderer
+are not built here: they are the prebuilt tarballs that
 [beanjar-vendor](https://github.com/mariotaku/beanjar-vendor) releases for Debian 13 on amd64 and
 arm64, with their patches and build scripts. `packaging/vendor.toml` pins each one's release tag
 and the SHA-256 of each architecture's tarball. The host build (`meson/vendor.py`) downloads them
 into `build/vendor/download`, checks them against the pin and unpacks them into `build/vendor`,
 links the libraries through their own pkg-config files and publishes the trees as they are
-(`build/qemu`, `build/ffmpeg`, `build/ffmpeg-helper`, `build/neatvnc`); `build.py` packages them from the host publish
+(`build/qemu`, `build/ffmpeg`, `build/ffmpeg-helper`, `build/neatvnc`, `build/virglrenderer`); `build.py` packages them from the host publish
 directory. There is no other source: no system package or local build stands in for them. A new
 version is a new beanjar-vendor release and a new pin: its tag and the two hashes from the
 release's `SHA256SUMS`, checked against a download; the host build reconfigures by itself. If the
@@ -55,6 +56,13 @@ roles `host` and `host-arm64` (`packaging/debian/build-deps`) to match.
   `/usr/lib/beanjar/ffmpeg-helper/lib`; the media helper links it through that RUNPATH. Its
   decoder list is the helper's own (`scripts/media-helper-decoders`;
   `tests/unit/media/test_helper_decoders.py` checks the pinned build against the code).
+- `beanjar` ships virglrenderer 1.1.0, Debian 13's version and configuration with a fix for a
+  fence lost when the guest destroys a GL context (beanjar-vendor's `virglrenderer/linux/`), in
+  `/usr/lib/beanjar/virglrenderer/lib`, with Venus' render server in its `libexec`. QEMU is a
+  prebuilt binary without a run path, so the launcher puts that directory first on the
+  `LD_LIBRARY_PATH` of every QEMU it starts and of the vhost-user-gpu backend, `beanjar-qemu`'s or
+  Debian's (`qemu.virglrenderer_path`), and refuses to start without it. Debian's
+  `libvirglrenderer1` stays installed for Debian's own QEMU and anything else.
 - `beanjar-vnc` ships the full FFmpeg in `/usr/lib/beanjar/ffmpeg/lib` and `libneatvnc` and
   `libaml` in `/usr/lib/beanjar/neatvnc/lib`, beside Debian's `libneatvnc0` and `libaml0t64`
   (Weston's). It links the full FFmpeg through RUNPATH `/usr/lib/beanjar/ffmpeg/lib`, and each
@@ -67,9 +75,10 @@ roles `host` and `host-arm64` (`packaging/debian/build-deps`) to match.
 
 Each package depends on what its own binaries need (dpkg-shlibdeps, with the private libraries
 on its search path and adding no dependency) and on what the prebuilt tree's `BUILDINFO` says the
-private libraries need, less Debian's FFmpeg, neatvnc and aml libraries that the private copies
-replace (dpkg-shlibdeps names those too where the build machine has them installed: it prefers a
-library that belongs to a package); `beanjar-qemu`'s Depends is its `BUILDINFO`'s. Each tree's
+private libraries need, less Debian's FFmpeg, neatvnc, aml and virglrenderer libraries that the
+private copies replace (dpkg-shlibdeps names those too where the build machine has them installed: it prefers a
+library that belongs to a package); `beanjar-qemu`'s Depends is its `BUILDINFO`'s, less
+`libvirglrenderer1`. Each tree's
 licence texts, `NOTICE` and `BUILDINFO` go to the package's `/usr/share/doc/<package>/<program>`
 (`beanjar-qemu`'s to `/usr/share/doc/beanjar-qemu`), with a stanza in its `copyright` naming the
 release, whose assets carry the corresponding source of the GPL and LGPL programs.

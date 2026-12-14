@@ -46,6 +46,14 @@ tag = "neatvnc-1.0.4+beanjar2"
 amd64 = "89f04fc26f789c30fd0c38d71b5679674bab42a6e63a1130168365ffc434afb4"
 arm64 = "318eb4694cb0fb36a06567a15cd149d9199e18263ca36e82ec78cf6ad7f5285c"
 
+# virglrenderer 1.1.0 (Debian 13's) with the fence fix, /usr/lib/beanjar/virglrenderer: the library
+# every QEMU a launch runs loads in place of Debian's, through LD_LIBRARY_PATH
+# (beanjar.runtime.qemu.virglrenderer_path), shipped in beanjar
+[virglrenderer]
+tag = "virglrenderer-1.1.0+beanjar1"
+amd64 = "6d21c7827eddb37341792c8f6ea727e7ab7ffe5ca45220ec62c1265589b2ea7f"
+arm64 = "aa666a36d65a558fc4d4a0dbedf3dd260baf6a3e6903913c89d236e02d7c1820"
+
 # The test guest's userland, Buildroot's: scripts/testguest-setup, docs/dev/architecture/test-guest.md
 [testguest]
 tag = "testguest-2026.02.3+beanjar2"

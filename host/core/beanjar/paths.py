@@ -140,6 +140,8 @@ class Tree:
                 return "/usr/libexec/beanjar/beanjar-virtpad"
             if p[:1] == ("virtcam",):
                 return os.path.join("/usr/lib/beanjar/virtcam", *p[1:])
+            if p[:1] == ("virglrenderer",):
+                return os.path.join("/usr/lib/beanjar/virglrenderer", *p[1:])
             if p == ("manager", "beanjar.gresource") or p == ("viewer", "beanjar-viewer.gresource"):
                 return os.path.join("/usr/share/beanjar/ui", p[1])
             return self.cache(*p)
@@ -148,6 +150,12 @@ class Tree:
     def vendored_qemu(self):
         """The tree's own patched qemu-system-aarch64 (build/qemu, or beanjar-qemu's when installed)."""
         return self.build("qemu", "bin", "qemu-system-aarch64")
+
+    def virglrenderer_lib(self):
+        """The directory of beanjar-vendor's virglrenderer, with its fence fix, which every QEMU a
+        launch runs loads in place of Debian's libvirglrenderer1 (qemu.plan sets LD_LIBRARY_PATH):
+        build/virglrenderer/lib, or /usr/lib/beanjar/virglrenderer/lib when installed."""
+        return self.build("virglrenderer", "lib")
 
     def qemu(self, env=None):
         """(binary, args): the qemu-system-aarch64 every launch runs and the arguments it needs.

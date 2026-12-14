@@ -471,7 +471,7 @@ def test_board_definitions_ship_with_the_guest(tmp_path):
     # the host package, staged from a stand-in publish directory (its native artifacts and prebuilt
     # trees are not there, so only the source tree's files are copied): no board definitions
     hp, arch = tmp_path / "publish", "amd64"
-    for program in ("ffmpeg", "ffmpeg-helper", "neatvnc"):
+    for program in ("ffmpeg", "ffmpeg-helper", "virglrenderer", "neatvnc"):
         (hp / program / "share/doc").mkdir(parents=True)
     copy, sources = build.copy, []
 

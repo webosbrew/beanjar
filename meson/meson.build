@@ -77,20 +77,21 @@ if not guest_lane
   blueprint = find_program('blueprint-compiler', version: '>= 0.16', required: have_gtk)
   gnome = import('gnome')
 
-  # The prebuilt third-party programs (meson/vendor.py): QEMU, FFmpeg, the media helper's FFmpeg
-  # and neatvnc with aml, as beanjar-vendor releases them for this architecture, pinned in
-  # packaging/vendor.toml (reading it here reconfigures when the pin changes). Each is unpacked
-  # once into build/vendor and published as it is to publish_dir (build/qemu, build/ffmpeg,
-  # build/ffmpeg-helper, build/neatvnc), where the
-  # launcher runs QEMU from and the programs linking the libraries find them; the packages ship
-  # the same trees (packaging/debian/build.py).
+  # The prebuilt third-party programs (meson/vendor.py): QEMU, FFmpeg, the media helper's FFmpeg,
+  # neatvnc with aml and virglrenderer, as beanjar-vendor releases them for this architecture,
+  # pinned in packaging/vendor.toml (reading it here reconfigures when the pin changes). Each is
+  # unpacked once into build/vendor and published as it is to publish_dir (build/qemu,
+  # build/ffmpeg, build/ffmpeg-helper, build/neatvnc, build/virglrenderer), where the launcher
+  # runs QEMU from, with build/virglrenderer/lib on its LD_LIBRARY_PATH (qemu.virglrenderer_path),
+  # and the programs linking the libraries find them; the packages ship the same trees
+  # (packaging/debian/build.py).
   vendor_arch = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(host_machine.cpu_family(), '')
   if vendor_arch == ''
     error('beanjar-vendor has no prebuilt programs for ' + host_machine.cpu_family() +
           ' (amd64 and arm64 only)')
   endif
   fs.read(top / 'packaging/vendor.toml')
-  vendor_programs = ['qemu', 'ffmpeg', 'ffmpeg-helper', 'neatvnc']
+  vendor_programs = ['qemu', 'ffmpeg', 'ffmpeg-helper', 'neatvnc', 'virglrenderer']
   # qemu-user's qemu-arm (the compat bridge, docs/dev/architecture/qemu-user-bridge.md) runs in the
   # guest: its arm64 tarball, once vendor.toml pins it (or BEANJAR_VENDOR_QEMU_USER names one), is
   # published as build/qemu-user; on an amd64 host also its amd64 one, qemu-user:amd64, for the
@@ -160,6 +161,7 @@ if not guest_lane
     vendor_rpath += {program: '$ORIGIN/../' + program + '/lib:/usr/lib/beanjar/' + program + '/lib'}
   endforeach
   summary({'QEMU': vendor['qemu'], 'FFmpeg': vendor['ffmpeg'],
-           'FFmpeg (media helper)': vendor['ffmpeg-helper'], 'neatvnc': vendor['neatvnc']},
+           'FFmpeg (media helper)': vendor['ffmpeg-helper'], 'neatvnc': vendor['neatvnc'],
+           'virglrenderer': vendor['virglrenderer']},
           section: 'Prebuilt (packaging/vendor.toml)')
 endif

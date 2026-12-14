@@ -44,10 +44,16 @@ def fake_tree(root):
         "build/network",
         "build/qemu/bin",
         "build/qemu/libexec",
+        "build/virglrenderer/lib",
         "guest/layers/soc/h13/rootfs/etc/emulator",
     ):
         os.makedirs(os.path.join(top, d))
-    for f in ("build/Image", "build/initramfs.cpio.gz"):
+    # beanjar-vendor's virglrenderer, which a launch puts on QEMU's LD_LIBRARY_PATH
+    for f in (
+        "build/Image",
+        "build/initramfs.cpio.gz",
+        "build/virglrenderer/lib/libvirglrenderer.so.1",
+    ):
         open(os.path.join(top, f), "w").close()
     os.makedirs(os.path.join(top, "identity"))  # a VM's identity directory with a model key
     from beanjar.vm import sestore

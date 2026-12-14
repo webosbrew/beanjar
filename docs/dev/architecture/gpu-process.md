@@ -101,9 +101,30 @@ Every VM, whatever its GPU, runs this way under its unit (`beanjar/runtime/lifec
   half broken. Before beanjar-vendor's QEMU 10.0.2+beanjar3, a paused VM with vhost-user-gpu would
   never have shown a picture again (below).
 
+## A fence lost with a GL context
+
+virglrenderer 1.1.0 (Debian 13's) and `main` lose a fence when the guest destroys a GL context
+while the sync thread waits on a fence of another context: `vrend_free_fences_for_context()`
+marks the waited-on fence invalid whatever context it belongs to, and
+`vrend_renderer_check_fences()` then frees it without calling `write_fence`. The backend creates
+all its fences on context 0, so the command the fence belongs to (a `SUBMIT_3D`) stays unanswered
+until a later fence is written back; on an idle guest that took minutes, with the guest's
+compositor blocked in a page flip (`SETCRTC` waiting on the plane's fence) and the picture frozen.
+Seen on the Raspberry Pi 4 in 2 of 100 Live TV close and relaunch cycles; a fence logger showed
+a fence created, then `CTX_DETACH_RESOURCE` and `CTX_DESTROY`, and that fence answered only 124.6 s
+later, by the write-back of the fence two after it.
+
+Every QEMU the launcher starts, so the backend too, loads beanjar-vendor's virglrenderer instead:
+the same 1.1.0, configured as Debian's, with a patch that marks the waited-on fence only when it
+belongs to the context being destroyed (`virglrenderer/linux/` there). The launcher puts its
+`lib/` first on `LD_LIBRARY_PATH` (`qemu.virglrenderer_path`: `build/virglrenderer/lib` in a
+checkout, `/usr/lib/beanjar/virglrenderer/lib` from the `beanjar` package) and refuses to start
+QEMU without it; `/proc/<pid>/maps` of `vhost-user-gpu` shows which copy it mapped.
+
 ## virgl_fence_set_fd: failed err=-9
 
-The backend logs this now and then. It is virglrenderer 1.1.0's, harmless, and does not occur
+The backend logs this now and then. It is virglrenderer 1.1.0's (beanjar-vendor's copy
+too), harmless, and does not occur
 with virgl in QEMU. The backend initialises virglrenderer with `VIRGL_RENDERER_THREAD_SYNC` (QEMU's
 in-process virgl does not), so a sync thread waits on each fence. `vrend_renderer_create_fence`
 then exports the new fence's sync file into virglrenderer's fence table

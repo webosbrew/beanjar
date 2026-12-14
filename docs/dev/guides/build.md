@@ -7,7 +7,7 @@ target and the host build. `meson.build` and `meson.options` describe both; the 
 | Directory     | Machine                         | Builds                                                   |
 |---------------|---------------------------------|----------------------------------------------------------|
 | `build/guest-<chip>-<release>` (WT1H: `build/guest-h13-afro`) | cross, `meson/cross/webos-sdk.ini` for webOS/SimpleSmart or `meson/cross/lgtv-sdk.ini` for NetCast 4.5 (x86_64 SDKs), `-Dsoc=<chip> -Dwebos=<release>` | target-specific 32-bit ARM layers and tools, and the arm64 kernel with its modules (`guest/kernel/modules/`), busybox and initramfs |
-| `build/host`  | native (x86_64 or the Pi's aarch64) | the viewer, the GTK layouts (viewer, VM manager), the firmware cache, the network helpers, the unit tests; the prebuilt QEMU, FFmpeg and neatvnc published beside them |
+| `build/host`  | native (x86_64 or the Pi's aarch64) | the viewer, the GTK layouts (viewer, VM manager), the firmware cache, the network helpers, the unit tests; the prebuilt QEMU, FFmpeg, neatvnc and virglrenderer published beside them |
 | `build/host-arm64` | cross on the x86_64 PC, `meson/cross/debian-arm64.ini` (Debian's aarch64 GCC and Debian's arm64 libraries, multiarch) | the host build's programs for arm64, published to `build/publish-arm64` for the arm64 packages; its tests are built, not run; no firmware cache |
 
 ## Commands
@@ -107,12 +107,13 @@ the guest lane. Its default `publish_dir` is `build/publish-arm64`, never `build
 programs and tests are not run on the PC. There opus, GBM and the virtual camera's libraries are
 required, so a missing one fails the configure instead of dropping `beanjar-vnc` or a part of it.
 
-**The prebuilt programs.** QEMU, FFmpeg and neatvnc (with aml) are not built here: every host
+**The prebuilt programs.** QEMU, FFmpeg, neatvnc (with aml) and virglrenderer are not built here: every host
 build takes beanjar-vendor's release tarballs for its architecture, pinned in
 `packaging/vendor.toml` (`packaging/debian/README.md`, "The prebuilt programs"). `meson/vendor.py`
 downloads, hash-checks and unpacks them at `meson setup` into `build/vendor/`, and the build
 fails if one cannot be had; taking a new version is a new pin. The publish step copies the trees
-to `build/qemu`, `build/ffmpeg` and `build/neatvnc`.
+to `build/qemu`, `build/ffmpeg`, `build/ffmpeg-helper`, `build/neatvnc` and `build/virglrenderer`; the
+launcher runs `build/qemu` with `build/virglrenderer/lib` first on its `LD_LIBRARY_PATH`.
 
 **The build lock.** `build/.build.lock` keeps a build from replacing outputs that another command
 is reading. The tools take it themselves (`scripts/build.sh` exclusive, `scripts/regress` shared
@@ -441,7 +442,8 @@ What is not a package, and why:
   packages. Without it a mitm VM goes out directly, and the tests that need it skip
   ([testing](testing.md)).
 - **QEMU** (for its patches), **FFmpeg** (for the V4L2 Request API hwaccels Debian's lacks) and
-  **neatvnc** with **aml** (which trixie does not have) are beanjar-vendor's prebuilt tarballs.
+  **neatvnc** with **aml** (which trixie does not have) and **virglrenderer** (trixie's 1.1.0 with
+  a fence fix) are beanjar-vendor's prebuilt tarballs.
   Their patches, build scripts and the reasons for each are in
   [beanjar-vendor](https://github.com/mariotaku/beanjar-vendor).
 

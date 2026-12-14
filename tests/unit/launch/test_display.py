@@ -128,6 +128,38 @@ class GpuProcessTest(unittest.TestCase):
                     self.decide(env, node=node, backend=backend)
 
 
+class VirglrendererPathTest(unittest.TestCase):
+    """qemu.virglrenderer_path: beanjar-vendor's virglrenderer first on QEMU's LD_LIBRARY_PATH,
+    build/virglrenderer/lib in a checkout and /usr/lib/beanjar/virglrenderer/lib installed; a
+    launch without it fails rather than load Debian's."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.tree = qemu.paths.Tree(self.tmp)
+        self.lib = os.path.join(self.tmp, "build/virglrenderer/lib")
+
+    def test_first_once(self):
+        os.makedirs(self.lib)
+        open(os.path.join(self.lib, "libvirglrenderer.so.1"), "w").close()
+        self.assertEqual(qemu.virglrenderer_path({}, self.tree), self.lib)
+        # the unit's launcher plans again with the path it was given: the copy stays first, once
+        env = {"LD_LIBRARY_PATH": f"/opt/x:{self.lib}::/opt/y"}
+        self.assertEqual(qemu.virglrenderer_path(env, self.tree), f"{self.lib}:/opt/x:/opt/y")
+
+    def test_missing(self):
+        with self.assertRaisesRegex(
+            qemu.Error, "libvirglrenderer.so.1 in .*build/virglrenderer/lib"
+        ):
+            qemu.virglrenderer_path({}, self.tree)
+        # a dry plan builds and checks nothing
+        self.assertEqual(qemu.virglrenderer_path({}, self.tree, dry=True), self.lib)
+
+    def test_installed(self):
+        open(os.path.join(self.tmp, "installation.toml"), "w").close()
+        self.assertEqual(self.tree.virglrenderer_lib(), "/usr/lib/beanjar/virglrenderer/lib")
+
+
 class GlRendererLineTest(unittest.TestCase):
     """qemu.parse_eglinfo_renderer and gl_renderer_line: the launch log's GL renderer line."""
 

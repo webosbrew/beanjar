@@ -8,7 +8,7 @@ tap for the programs a VM needs from outside Beanjar ("macOS: the Homebrew tap")
 
 | Package | Architecture | Contents |
 |---|---|---|
-| `beanjar` | arm64, amd64 | Manager library and CLI, the viewer's native core and headless entry point, native media helper and host helpers, the private FFmpeg; recommends `beanjar-ui` |
+| `beanjar` | arm64, amd64 | Manager library and CLI, the viewer's native core and headless entry point, native media helper and host helpers, the private FFmpeg, the private virglrenderer QEMU loads; recommends `beanjar-ui` |
 | `beanjar-ui` | all | GTK manager and viewer windows, desktop entry and icon |
 | `beanjar-vnc` | arm64, amd64 | VNC server for the TV picture, sound and H.264 video, with its private neatvnc and aml |
 | `beanjar-web` | all | Web viewer |
@@ -25,10 +25,13 @@ QEMU whenever it is installed, for every accelerator and display, and Debian's
 otherwise; hosts such as WSL need the patched one for surfaceless graphics, and
 every host for its D-Bus display fix.
 
-QEMU, FFmpeg and neatvnc with aml are third-party programs Beanjar patches or needs newer than
-Debian 13 has. They are not built with Beanjar: beanjar-vendor builds and releases them as
+QEMU, FFmpeg, neatvnc with aml and virglrenderer are third-party programs Beanjar patches or
+needs newer than Debian 13 has. They are not built with Beanjar: beanjar-vendor builds and releases them as
 tarballs for amd64 and arm64, `packaging/vendor.toml` pins the releases, and the packages are
-made from those trees (packaging/debian/README.md, "The prebuilt programs").
+made from those trees (packaging/debian/README.md, "The prebuilt programs"). virglrenderer is
+Debian 13's 1.1.0 with a fence fix; every QEMU the launcher starts, the patched one or Debian's,
+gets it through `LD_LIBRARY_PATH` instead of Debian's `libvirglrenderer1` (`gpu-process.md`, "A
+fence lost with a GL context").
 
 The guest package is architecture-independent with respect to the host: both
 host architectures use the same virtual ARM TV payload.
@@ -66,7 +69,7 @@ remain under `scripts/`.
 
 The installed layout is whatever `packaging/debian/build.py` stages; the shape is: `/usr/bin` holds
 the user's commands, `/usr/lib/beanjar/` the Python packages, the viewer's native library, the
-private FFmpeg and neatvnc, the host helpers and `installation.toml` (version, commit and
+private FFmpeg, neatvnc and virglrenderer, the host helpers and `installation.toml` (version, commit and
 architecture, the installed-layout marker), `/usr/libexec/beanjar/` the host executables
 (launcher, headless viewer, media helper and the patched QEMU programs), and
 `/usr/share/beanjar/` the guest payload (`guest/`: kernel, initramfs, modules, `layers/`,

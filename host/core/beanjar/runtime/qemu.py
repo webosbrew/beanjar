@@ -222,6 +222,8 @@ MEDIA_POOL = "media-pool"  # the media pool's file (WEBOS_MEDIA_POOL_SIZE), the 
 MEDIA_POOL_SOCK = "media-pool.sock"  # its ivshmem server, the helper on the launcher's socket
 # the GPU process's vhost-user socket, the launcher's listening one
 GPU_SOCK = "vhost-user-gpu.sock"
+# beanjar-vendor's virglrenderer, which QEMU loads in place of Debian's (virglrenderer_path)
+VIRGLRENDERER_SONAME = "libvirglrenderer.so.1"
 # seconds between the balloon's guest memory statistics (the viewer's memory meter)
 BALLOON_STATS_S = 2
 MEDIA_HELPER = (
@@ -1474,6 +1476,7 @@ def plan(env, words=(), accel=None, tree=paths.TREE, say=None, dry=False):
             )
     else:
         qemu, qemu_args = tree.qemu(env)
+    p.env["LD_LIBRARY_PATH"] = virglrenderer_path(p.env, tree, dry)
     if accel == "tcg":
         threads = _get(env, "TCG_THREADS", "multi")
         if threads not in ("single", "multi"):
@@ -1795,6 +1798,26 @@ def render_driver(node):
     """The kernel driver of a render node (panfrost, v3d, ...), "" for surfaceless or unknown."""
     dev = f"/sys/class/drm/{os.path.basename(node)}/device/driver"
     return os.path.basename(os.path.realpath(dev)) if os.path.exists(dev) else ""
+
+
+def virglrenderer_path(env, tree=paths.TREE, dry=False):
+    """env's LD_LIBRARY_PATH with beanjar-vendor's virglrenderer first (paths.Tree.virglrenderer_lib),
+    for QEMU and its vhost-user-gpu backend, which get the plan's environment. Debian's 1.1.0
+    loses a fence when a guest destroys a GL context while the sync thread waits on another
+    context's fence, and the backend's guest then stalls in a page flip (beanjar-vendor's
+    virglrenderer/linux/README.md); the private copy has the fix. QEMU is beanjar-vendor's prebuilt
+    binary, linked against libvirglrenderer.so.1 with no run path of its own, so the launcher
+    points the loader there, for the vendored QEMU and any other (QEMU, VHOST_USER_GPU, Debian's).
+    Error when the copy is missing (not dry): the loader would quietly take Debian's."""
+    lib = tree.virglrenderer_lib()
+    if not dry and not os.path.isfile(os.path.join(lib, VIRGLRENDERER_SONAME)):
+        raise Error(
+            f"no {VIRGLRENDERER_SONAME} in {lib}: QEMU needs beanjar-vendor's virglrenderer "
+            "(scripts/build.sh host publishes build/virglrenderer; the beanjar package installs "
+            "/usr/lib/beanjar/virglrenderer)"
+        )
+    rest = [d for d in (env.get("LD_LIBRARY_PATH") or "").split(os.pathsep) if d and d != lib]
+    return os.pathsep.join([lib, *rest])
 
 
 def gpu_backend(env, qemu, tree=paths.TREE):
