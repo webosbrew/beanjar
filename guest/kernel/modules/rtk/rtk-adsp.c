@@ -467,7 +467,7 @@ static void adsp_feed(struct adsp_dec *d)
 struct ao_flash {
     u32 inst, channels, rate, reader;
     struct adsp_ring ring;
-    bool running, directmedia, told;
+    bool running;
     struct adsp_rs rs;
     u32 rs_rate;
     s32 *stage; /* ADSP_PCM_RINGS * AO_STAGE, made with the ring */
@@ -496,6 +496,8 @@ static struct {
     struct ao_flash flash[AO_FLASH_PINS];
     struct ao_ref refs[AO_REFS];
     s32 sync_delay_ms;                /* gstsyncoffset */
+    bool directmedia[AO_FLASH_PINS];  /* gstdirectmediasink's, by mixer port, until gstapptype 0 */
+    struct adsp_dout dout;            /* the digital output's mode */
     int focus;                        /* gstfocus, gstupdate: -1 none */
     bool hybrid[ADSP_AO_PINS + 2];    /* gstupdate's flag, cleared by gstfocus */
     int hybrid_mix[ADSP_AO_PINS + 2]; /* gstupdate's flash mixer of each pp */
@@ -505,7 +507,7 @@ static struct {
     char level_node[16];
     bool level_parsed, level_ok;
     u32 level; /* 90 kHz ticks */
-} ao = {.focus = -1};
+} ao = {.focus = -1, .dout = {ADSP_DOUT_INIT, 2, false}};
 
 /* the render's work buffers (adsp_lock) */
 static s32 ao_l[AO_CHUNK], ao_r[AO_CHUNK], ao_out[ADSP_PCM_RINGS * AO_CHUNK],
@@ -749,13 +751,6 @@ static void ao_chunk(u64 at_ns)
         f->frames += ao_resample(&f->rs, &f->rs_rate, f->rate, f->stage, &f->have, ch, &made);
         if (made < AO_CHUNK)
             f->underruns++;
-        if (f->directmedia && ch == 6 && !f->told) {
-            f->told = true;
-            rtk_adec_note("ao",
-                          "flash pin %d: 6-channel directmedia, mixed to stereo (the "
-                          "8-channel tap is not made)",
-                          AO_FLASH_PIN + i);
-        }
         if (i == muted)
             continue;
         for (u32 c = 0; c < ch; c++)
@@ -816,11 +811,37 @@ static void ao_set_level(u32 ticks)
         WRITE_ONCE(*ao.level_reg, ticks);
 }
 
+/* the digital output's mode, as the audio CPU's AO loop sets it, logged as its lines are */
+static void ao_dout(void)
+{
+    struct adsp_dec *d;
+    struct ao_ref *ref;
+    u32 decoders = 0, ports = 0, dm = 0;
+    enum adsp_dout_format was = ao.dout.format;
+
+    list_for_each_entry(d, &adsp_decs, link) decoders += ao_main_active(d, &ref);
+    for (int i = 0; i < AO_FLASH_PINS; i++) {
+        if (!ao.flash[i].running || !ao.flash[i].ring.hdr)
+            continue;
+        ports++;
+        dm += ao.directmedia[i] && ao.flash[i].channels == 6;
+    }
+    if (!adsp_dout_mode(&ao.dout, decoders, ports, dm))
+        return;
+    if (ao.dout.format != was)
+        rtk_adec_note("ao", "[AO] [NON-PCM] raw_out_format %s -> %s", adsp_dout_name(was),
+                      adsp_dout_name(ao.dout.format));
+    rtk_adec_note("ao", "[AO] [eARC] DPHY: nonpcm(%d), ch(%u), source_sel(0)", ao.dout.nonpcm,
+                  ao.dout.channels);
+}
+
 /* the output at real time: chunks up to WEBOS_MEDIA_LEAD_NS ahead while a pin plays */
 static bool ao_tick(void)
 {
     u64 now = ktime_get_ns();
     int n = 0;
+
+    ao_dout();
 
     if (!ao_any()) {
         if (ao.active) {
@@ -1170,9 +1191,20 @@ void rtk_adsp_command(const char *text, size_t len)
     case ADSP_FW_SYNCOFFSET:
         ao.sync_delay_ms = fw.a[0];
         break;
-    case ADSP_FW_DIRECTMEDIA:
-        if (fw.a[0] >= 0 && fw.a[0] < AO_FLASH_PINS)
-            ao.flash[fw.a[0]].directmedia = true;
+    case ADSP_FW_DIRECTMEDIA: /* 9 (no mixer port) is taken and does nothing */
+        if (fw.a[0] >= 0 && fw.a[0] < AO_FLASH_PINS) {
+            ao.directmedia[fw.a[0]] = true;
+            rtk_adec_note("ao",
+                          "[ADSP] gst enable directmedia sink, mixer_port(%d), reset Digital "
+                          "config for PCM format",
+                          fw.a[0]);
+        }
+        break;
+    case ADSP_FW_APPTYPE:
+        if (!fw.a[0]) {
+            memset(ao.directmedia, 0, sizeof(ao.directmedia));
+            rtk_adec_note("ao", "reset gstapptype 0");
+        }
         break;
     default:
         break;

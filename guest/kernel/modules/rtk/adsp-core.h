@@ -245,7 +245,9 @@ u32 adsp_rs_need(const struct adsp_rs *rs, u32 n_out);
  *   gststate <app> <0|1> <refclock PA>  pause (0) or resume (1) of the pin with that refclock
  *   gstsync <pos> <stc> <dec+1> <mix+1> <nonblock> <skipRCD> <refclock PA>  (rtkalsasink)
  *   gstsyncoffset <ms>                  GstSyncDly [I: the argument's form is not read]
- *   gstdirectmediasink <mixer+1>        the flash mixer feeds a 6-channel tap (not made here) */
+ *   gstdirectmediasink <mixer+1>        flags that mixer port: while it runs with 6 channels the
+ *                                       digital output is 2-channel PCM (adsp_dout_mode)
+ *   gstapptype <type>                   the app type; 0 resets the ports' directmedia flags */
 enum adsp_fw_kind {
     ADSP_FW_NONE,
     ADSP_FW_INIT,   /* a[0] pin, pa */
@@ -255,6 +257,7 @@ enum adsp_fw_kind {
     ADSP_FW_SYNC,   /* pos, stc, a[0] dec, a[1] mix (as written), a[2] nonblock, a[3] skip, pa */
     ADSP_FW_SYNCOFFSET,  /* a[0] ms */
     ADSP_FW_DIRECTMEDIA, /* a[0] mixer (as written - 1) */
+    ADSP_FW_APPTYPE,     /* a[0] app type */
 };
 struct adsp_fw {
     enum adsp_fw_kind kind;
@@ -264,6 +267,29 @@ struct adsp_fw {
 };
 /* the command in text (len bytes, not NUL-terminated); ADSP_FW_NONE for any other text */
 enum adsp_fw_kind adsp_fw_parse(const char *text, u32 len, struct adsp_fw *fw);
+
+/* ---- the digital output (HDMI eARC/ARC, SPDIF): AO_UpdateDigitalOutMode (acpu 0x9a5dc108),
+ * re-run on each AO loop ----
+ * A running decoder pin (tunnel: the audio CPU decodes and renders) goes out undecoded,
+ * re-encoded by the transcoder: MAT(AO_TRANSENC), 8 channels over eARC, the stream's own channels
+ * inside. A running 6-channel mixer port that `gstdirectmediasink` flagged (acpu 0x9a5ce558), or
+ * mixer ports running without a decoder pin (0x9a5ce4f4), force 2-channel PCM: INIT(PASSTHROUGH).
+ * Nothing running keeps the mode. On an LG BX (K6HP, 04.64.00, eARC): audio-only tunnel Opus 5.1
+ * stays MAT, ch(8); with `gstdirectmediasink 5` it goes to INIT(PASSTHROUGH), ch(2) (the DSP's
+ * "[AO] [eARC] DPHY: nonpcm(0), ch(2)"). */
+enum adsp_dout_format {
+    ADSP_DOUT_INIT, /* "INIT(PASSTHROUGH)": PCM */
+    ADSP_DOUT_MAT,  /* "MAT(AO_TRANSENC)": the transcoder's multichannel */
+};
+struct adsp_dout {
+    enum adsp_dout_format format;
+    u32 channels; /* on the link: 2 (PCM) or 8 (MAT) */
+    bool nonpcm;
+};
+/* the mode for this loop: decoders running, mixer ports running, of which flagged with 6
+ * channels; *mode is kept when nothing runs. True when it changed. */
+bool adsp_dout_mode(struct adsp_dout *mode, u32 decoders, u32 ports, u32 directmedia_6ch);
+const char *adsp_dout_name(enum adsp_dout_format f);
 
 /* ---- the refclock (0xe0 bytes the stock code allocates; the audio CPU writes big-endian s64s)
  * ---- +0x00 RCD (audio PTS - STC, 90 kHz; -1 invalid), +0x10 GPTSTimeout, +0x20 PTS, +0x50

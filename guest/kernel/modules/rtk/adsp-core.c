@@ -713,6 +713,7 @@ enum adsp_fw_kind adsp_fw_parse(const char *text, u32 len, struct adsp_fw *fw)
         {"gstsync", ADSP_FW_SYNC},
         {"gstsyncoffset", ADSP_FW_SYNCOFFSET},
         {"gstdirectmediasink", ADSP_FW_DIRECTMEDIA},
+        {"gstapptype", ADSP_FW_APPTYPE},
     };
     char t[160], *args = NULL;
     unsigned long long pos, stc, pa;
@@ -782,11 +783,38 @@ enum adsp_fw_kind adsp_fw_parse(const char *text, u32 len, struct adsp_fw *fw)
             return ADSP_FW_NONE;
         fw->a[0] = a - 1;
         break;
+    case ADSP_FW_APPTYPE:
+        if (sscanf(args, "%d", &a) != 1)
+            return ADSP_FW_NONE;
+        fw->a[0] = a;
+        break;
     default:
         return ADSP_FW_NONE;
     }
     fw->kind = words[w].kind;
     return fw->kind;
+}
+
+/* ---- the digital output ---- */
+
+bool adsp_dout_mode(struct adsp_dout *mode, u32 decoders, u32 ports, u32 directmedia_6ch)
+{
+    struct adsp_dout next = *mode;
+
+    if (directmedia_6ch || (ports && !decoders))
+        next = (struct adsp_dout){ADSP_DOUT_INIT, 2, false};
+    else if (decoders)
+        next = (struct adsp_dout){ADSP_DOUT_MAT, 8, true};
+    if (next.format == mode->format && next.channels == mode->channels &&
+        next.nonpcm == mode->nonpcm)
+        return false;
+    *mode = next;
+    return true;
+}
+
+const char *adsp_dout_name(enum adsp_dout_format f)
+{
+    return f == ADSP_DOUT_MAT ? "MAT(AO_TRANSENC)" : "INIT(PASSTHROUGH)";
 }
 
 /* ---- the refclock ---- */

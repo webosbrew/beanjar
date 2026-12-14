@@ -186,6 +186,10 @@ def core(tmp_path_factory):
             ctypes.c_uint32,
         ),
         "adsp_fw_parse": ([ctypes.c_char_p, ctypes.c_uint32, P], ctypes.c_int),
+        "adsp_dout_mode": (
+            [P, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32],
+            ctypes.c_bool,
+        ),
         "adsp_ref_render": ([M, ctypes.c_uint32, ctypes.c_int64, ctypes.c_int64], ctypes.c_int),
         "adsp_ref_pause": ([M, ctypes.c_uint32], ctypes.c_int),
         "adsp_ref_resume": ([M, ctypes.c_uint32, ctypes.c_int64], ctypes.c_int),
@@ -672,7 +676,9 @@ class Fw(ctypes.Structure):
     ]
 
 
-FW = dict(NONE=0, INIT=1, FOCUS=2, UPDATE=3, STATE=4, SYNC=5, SYNCOFFSET=6, DIRECTMEDIA=7)
+FW = dict(
+    NONE=0, INIT=1, FOCUS=2, UPDATE=3, STATE=4, SYNC=5, SYNCOFFSET=6, DIRECTMEDIA=7, APPTYPE=8
+)
 
 
 def fw(core, text):
@@ -704,8 +710,40 @@ def test_gst_commands(core):
     assert fw(core, "fw@ gstsyncoffset 40").kind == FW["SYNCOFFSET"]
     f = fw(core, "fw@ gstdirectmediasink 5")
     assert (f.kind, f.a[0]) == (FW["DIRECTMEDIA"], 4)
+    f = fw(core, "fw@ gstapptype 0 ")
+    assert (f.kind, f.a[0]) == (FW["APPTYPE"], 0)
     for text in ("fw@ gstupdatenontunnel 1 5", "fw@ gstinit", "gstinit 9 1000", "fw@ gstfocusx 9"):
         assert fw(core, text).kind == FW["NONE"], text
+
+
+class Dout(ctypes.Structure):
+    _fields_ = [("format", ctypes.c_int), ("channels", ctypes.c_uint32), ("nonpcm", ctypes.c_bool)]
+
+
+INIT, MAT = 0, 1
+
+
+def test_digital_out(core):
+    """The digital output as an LG BX's DSP logs it: tunnel (a decoder pin) is MAT, 8 channels;
+    a running 6-channel port flagged by gstdirectmediasink, or ports without a decoder, PCM 2;
+    nothing running keeps the mode."""
+    d = Dout(INIT, 2, False)
+
+    def mode(dec, ports, dm):
+        changed = core.adsp_dout_mode(ctypes.byref(d), dec, ports, dm)
+        return changed, (d.format, d.channels, d.nonpcm)
+
+    assert mode(0, 0, 0) == (False, (INIT, 2, False))
+    # audio-only tunnel Opus: the decoder pin and the sink's port (fed zeros) run
+    assert mode(1, 1, 0) == (True, (MAT, 8, True))
+    assert mode(1, 1, 0) == (False, (MAT, 8, True))
+    # A/V: the sink wrote gstdirectmediasink for its 6-channel port
+    assert mode(1, 1, 1) == (True, (INIT, 2, False))
+    # stopped: kept
+    assert mode(0, 0, 0) == (False, (INIT, 2, False))
+    # non-tunnel (MP3): only the sink's port
+    d.format, d.channels, d.nonpcm = MAT, 8, True
+    assert mode(0, 1, 0) == (True, (INIT, 2, False))
 
 
 def test_refclock(core):
