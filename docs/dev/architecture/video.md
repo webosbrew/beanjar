@@ -49,6 +49,15 @@ viewer core of the VM runs as with `--no-media`; there is no compressed decoder 
 The helper decodes with the private FFmpeg (beanjar-vendor's, with the V4L2 Request API hwaccels;
 docs/dev/guides/build.md, "The prebuilt programs").
 
+A sink that stands in for one whose preroll waits for a decoded picture (Realtek's
+dvovideosink, `picture_notice` in essink.c) asks for the first picture in its OPEN
+(`WEBOS_MEDIA_OPEN_PICTURE_NOTICE`, include/webos-media.h, "The first picture"). The helper then
+answers the first shown BUFFER after OPEN and after each FLUSH with one PICTURE {LAST, no picture}
+once a picture of the session is decoded, and the sink's preroll, which sent that buffer, waits for
+it (500 ms at most, logged once a session when it runs out), so the pipeline prerolls when the
+first picture exists, as on a set. On a ROCK Pi 4 (hardware H.264, 720p) the answer came 48 to
+109 ms after the buffer.
+
 A guest decoder whose output goes to a consumer that needs pixels (media-standins.md, "Decoding
 for the guest") opens a DECODE session instead. The helper decodes it (hardware first) and
 answers each input on the same port with PICTURE messages in NV12 or YUY2, the last one marked

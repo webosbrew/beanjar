@@ -42,6 +42,9 @@ struct media_port {
     gint64 untimed_next;     /* sync off: where the next audio buffer starts, or NONE */
     media_clock_fn clock;
     gint64 ts_offset; /* the sink's ts-offset property, the lead apart (media_lead_set) */
+    guint16
+        open_flags; /* OPEN's header flags (WEBOS_MEDIA_OPEN_PICTURE_NOTICE), set before start */
+    guint32 last_buffer; /* the sequence of the last BUFFER sent, 0 none */
 };
 
 MEDIAPORT_API void media_port_init(struct media_port *p);
@@ -78,8 +81,10 @@ MEDIAPORT_API void media_port_caps(struct media_port *p, GstElement *element, Gs
 /* A buffer, with its times turned into running time with the sink's segment. A sink whose sync
  * is off presents on arrival, as the stock sinks do then: video goes untimed, audio is stamped
  * from its arrival on, one buffer after the other. */
-MEDIAPORT_API void media_port_buffer(struct media_port *p, GstBaseSink *sink, GstBuffer *buf,
-                                     guint32 flags);
+/* Sends buf; the BUFFER's sequence, which the host's answers name, or 0 when it was not sent (no
+ * host, waiting for a keyframe, flushing). */
+MEDIAPORT_API guint32 media_port_buffer(struct media_port *p, GstBaseSink *sink, GstBuffer *buf,
+                                        guint32 flags);
 MEDIAPORT_API void media_port_state(struct media_port *p, GstElement *element, gboolean playing);
 
 /* Decoding for the guest (include/webos-media.h): the session's pictures come back on the

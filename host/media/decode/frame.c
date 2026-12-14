@@ -471,6 +471,31 @@ static int64_t frame_pts(const AVFrame *f)
     return f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : f->pts;
 }
 
+/* The first picture (include/webos-media.h): a shown picture decoded after the first buffer since
+ * OPEN or FLUSH of a session that asked, answered once */
+static void first_picture(struct stream *s, unsigned gen)
+{
+    pthread_mutex_lock(&s->lock);
+    uint32_t input = s->notice && !s->notice_sent && gen == s->generation ? s->notice_input : 0;
+    int64_t received = s->notice_received;
+    if (input)
+        s->notice_sent = 1;
+    pthread_mutex_unlock(&s->lock);
+    if (!input)
+        return;
+    struct webos_media_picture p = {.input = input, .flags = WEBOS_MEDIA_PICTURE_LAST, .pts = NONE};
+    size_t len;
+    unsigned char *m = hm_picture(++s->reply_seq, &p, 0, &len);
+    if (!m)
+        return;
+    elog(s->index, "media %d: first picture, %.1f ms after its buffer came", s->index,
+         (mono_ns() - received) / 1e6);
+    if (s->m->reply)
+        s->m->reply(s->m->reply_ctx, (unsigned)s->index, m, len);
+    else
+        free(m);
+}
+
 static void push_frame(struct stream *s, AVFrame *f, unsigned gen)
 {
     int64_t pts = frame_pts(f);
@@ -511,6 +536,7 @@ static void push_frame(struct stream *s, AVFrame *f, unsigned gen)
         av_frame_free(&out);
         return;
     }
+    first_picture(s, gen);
     if (out->format != AV_PIX_FMT_DRM_PRIME && !supported_sw(out->format)) {
         static int warned;
         if (!warned++)

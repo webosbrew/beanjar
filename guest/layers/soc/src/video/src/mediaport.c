@@ -171,6 +171,7 @@ static gboolean send_locked(struct media_port *p, gpointer clk, guint16 type, co
         .type = type,
         .size = (guint32)(alen + blen),
         .sequence = ++p->sequence,
+        .flags = type == WEBOS_MEDIA_OPEN ? p->open_flags : 0,
     };
     struct iovec iov[3] = {{&h, sizeof h}, {(void *)a, alen}, {(void *)b, blen}};
     size_t total = sizeof h + alen + blen, done = 0;
@@ -420,6 +421,7 @@ gboolean media_port_send(struct media_port *p, gpointer clk, const struct webos_
         p->need_keyframe = FALSE;
     }
     sent = send_locked(p, clk, WEBOS_MEDIA_BUFFER, b, sizeof *b, data, size, TRUE);
+    p->last_buffer = sent ? p->sequence : 0;
     g_mutex_unlock(&p->lock);
     return sent;
 }
@@ -594,8 +596,9 @@ static void untimed_locked(struct media_port *p, GstBaseSink *sink, GstBuffer *b
     p->untimed_next = duration != WEBOS_MEDIA_NONE ? b->pts + duration : WEBOS_MEDIA_NONE;
 }
 
-void media_port_buffer(struct media_port *p, GstBaseSink *sink, GstBuffer *buf, guint32 flags)
+guint32 media_port_buffer(struct media_port *p, GstBaseSink *sink, GstBuffer *buf, guint32 flags)
 {
+    guint32 seq = 0;
     struct webos_media_buffer b = {0};
     GstSegment segment;
     GstMapInfo map;
@@ -635,9 +638,14 @@ void media_port_buffer(struct media_port *p, GstBaseSink *sink, GstBuffer *buf, 
     }
     g_mutex_unlock(&p->lock);
     if (gst_buffer_map(buf, &map, GST_MAP_READ)) {
-        media_port_send(p, sink, &b, map.data, map.size);
+        if (media_port_send(p, sink, &b, map.data, map.size)) {
+            g_mutex_lock(&p->lock);
+            seq = p->last_buffer;
+            g_mutex_unlock(&p->lock);
+        }
         gst_buffer_unmap(buf, &map);
     }
+    return seq;
 }
 
 void media_port_state(struct media_port *p, GstElement *element, gboolean playing)

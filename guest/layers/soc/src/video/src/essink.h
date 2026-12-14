@@ -34,6 +34,9 @@ typedef struct {
     GstClock *clock; /* provided as the pipeline clock, if the element does */
     gboolean logged_caps;
     gboolean framed; /* the decoder's buffers are length-prefixed (es_dec_length_prefix) */
+    gboolean
+        await_picture; /* picture_notice: the next preroll waits for the host's first picture */
+    gboolean told_no_picture; /* that the host sent none in time, logged (once a session) */
 } EsSink;
 
 typedef struct {
@@ -43,6 +46,11 @@ typedef struct {
     void (*post_info)(EsSink *self);
     /* Audio: audio-underrun only while the element's app-type is this (NULL: always) */
     const char *underrun_app_type;
+    /* Video: the stock sink prerolls on its decoder's first decoded picture, which the stock
+     * decoder pushes only after the SoC decoded it: preroll waits (ES_SINK_PICTURE_WAIT_MS at
+     * most) for the host's word that it decoded the first buffer (include/webos-media.h, "The
+     * first picture") */
+    gboolean picture_notice;
 } EsSinkClass;
 
 /* The abstract type, registered under a name of the plugin's own (each plugin carries a copy of

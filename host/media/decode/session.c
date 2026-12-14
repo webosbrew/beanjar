@@ -241,6 +241,9 @@ int handle(struct stream *s, const struct webos_media_header *h, const uint8_t *
         s->info.element[sizeof s->info.element - 1] = 0;
         s->open = 1;
         s->ret = 0;
+        s->notice = !!(h->flags & WEBOS_MEDIA_OPEN_PICTURE_NOTICE);
+        s->notice_input = 0;
+        s->notice_sent = 0;
         end_pool_session(s);
         s->inline_only = 0;
         s->slot_drops = 0;
@@ -272,6 +275,15 @@ int handle(struct stream *s, const struct webos_media_header *h, const uint8_t *
             break;
         if (h->type == WEBOS_MEDIA_BUFFER && h->size < sizeof(struct webos_media_buffer))
             break;
+        if (h->type == WEBOS_MEDIA_BUFFER && s->notice && !s->notice_input && !s->ret &&
+            s->info.kind == WEBOS_MEDIA_VIDEO) {
+            struct webos_media_buffer b;
+            memcpy(&b, payload, sizeof b);
+            if (!(b.flags & WEBOS_MEDIA_DECODE_ONLY)) {
+                s->notice_input = h->sequence;
+                s->notice_received = now;
+            }
+        }
         if (h->type == WEBOS_MEDIA_CAPS) {
             /* The caps decide the kind: lpsink links a file's audio to a vdecsink pad too (LG's
              * caps for it list audio/mpeg, ...), and a sink pad can change media type. */
@@ -312,6 +324,8 @@ int handle(struct stream *s, const struct webos_media_header *h, const uint8_t *
             it->generation = s->generation;
         s->need_first = 1;
         s->eos = 0;
+        s->notice_input = 0; /* the first buffer after the flush is answered again */
+        s->notice_sent = 0;
         /* GstBaseSink loses its state on flush-start (async): it is PAUSED until the pipeline
          * plays it again with a new base time, which comes as STATE. Until then nothing is due. */
         s->state.playing = 0;

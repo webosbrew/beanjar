@@ -122,6 +122,12 @@ struct stream {
     AVFrame *frames[FRAME_QUEUE];
     unsigned nframes;
     int need_first, reset_current;
+    /* the first picture (include/webos-media.h): the OPEN asked for it; the first shown BUFFER
+     * after OPEN or FLUSH, whose answer is due once a picture is decoded (0: none), and when it
+     * came; its answer sent */
+    int notice, notice_sent;
+    uint32_t notice_input;
+    int64_t notice_received;
     struct chunk *ahead, *atail;
     int64_t aqueued; /* ns of audio queued */
     char codec_name[32];

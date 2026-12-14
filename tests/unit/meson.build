@@ -68,6 +68,14 @@ check_media_preroll = executable('check-media-preroll',
   override_options: ['c_std=gnu11', 'warning_level=2', 'werror=true'])
 test('check-media-preroll', check_media_preroll, suite: ['unit', 'media'], timeout: 20,
   protocol: 'tap')
+# a sink that asked hears of its first decoded picture after OPEN and each FLUSH (host/media/decode)
+check_media_first_picture = executable('check-media-first-picture',
+  ['media/check-first-picture.c', '../../host/media/ipc.c'] + lease_engine_sources,
+  dependencies: ffmpeg_deps + [dependency('threads')],
+  build_rpath: vendor['ffmpeg-helper'] / 'lib',
+  override_options: ['c_std=gnu11', 'warning_level=2', 'werror=true'])
+test('check-media-first-picture', check_media_first_picture, suite: ['unit', 'media'],
+  timeout: 20, protocol: 'tap')
 # the guest sinks' lead (guest/layers/soc/src/video/src/mediaport.c, media_lead_*) on this machine's
 # GStreamer: renders WEBOS_MEDIA_LEAD_NS early on top of whatever ts-offset the pipeline sets
 gst_check_dep = dependency('gstreamer-check-1.0', required: false)
@@ -79,6 +87,14 @@ if gst_check_dep.found() and gst_app_dep.found()
     override_options: ['c_std=gnu11', 'warning_level=2', 'werror=true'],
     c_args: ['-Wno-unused-parameter'])
   test('check-sink-lead', check_sink_lead, suite: ['unit', 'media'], timeout: 10, protocol: 'tap')
+  # the guest's end of the first picture (mediaport.c): the opt-in, the sequence, the bounded wait
+  check_port_first_picture = executable('check-port-first-picture',
+    ['media/check-port-first-picture.c', '../../guest/layers/soc/src/video/src/mediaport.c'],
+    dependencies: [gst_check_dep, dependency('gstreamer-base-1.0')],
+    override_options: ['c_std=gnu11', 'warning_level=2', 'werror=true'],
+    c_args: ['-Wno-unused-parameter'])
+  test('check-port-first-picture', check_port_first_picture, suite: ['unit', 'media'],
+    timeout: 10, protocol: 'tap')
 endif
 # vdecsink's request pads (guest/layers/soc/src/video/src/vdecsink.c): a bin dropped with its pads
 # still requested touches no freed sink (AddressSanitizer reports one)

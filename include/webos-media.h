@@ -62,6 +62,16 @@
  * FR 0x2, FC 0x4, LFE 0x8, BL 0x10, BR 0x20, SL 0x200, SR 0x400; channels in the order of their
  * bits, 0 when the stream names none).
  *
+ * The first picture. A sink that stands in for one whose preroll waits for a decoded picture
+ * (Realtek's dvovideosink: its decoder pushes nothing before the video CPU's first output) sets
+ * WEBOS_MEDIA_OPEN_PICTURE_NOTICE in its OPEN's header flags. The host then answers the first
+ * BUFFER after OPEN and after each FLUSH, once a picture of the session has been decoded since,
+ * with one PICTURE: `input` that BUFFER's sequence, WEBOS_MEDIA_PICTURE_LAST, format 0 (no
+ * picture follows). Nothing is sent before a picture
+ * is decoded, nor by a host that cannot decode the stream: the sink waits a bounded time and goes
+ * on. A host without this ignores the flag (header flags are not read), and a sink that does not
+ * set it never gets the answer.
+ *
  * The pool. A picture's bytes would cost the port one interrupt round trip per 4 KiB,
  * so a VM run as a systemd unit has a shared memory pool for them: QEMU's stock ivshmem-doorbell
  * (PCI 1af4:1110, one MSI-X vector) whose memory is a WEBOS_MEDIA_POOL_SIZE file in the unit's
@@ -122,6 +132,7 @@ enum webos_media_type {
     WEBOS_MEDIA_POOL,     /* host to guest: struct webos_media_pool, the answer to DECODE */
 };
 enum webos_media_kind { WEBOS_MEDIA_VIDEO = 1, WEBOS_MEDIA_AUDIO = 2 };
+enum { WEBOS_MEDIA_OPEN_PICTURE_NOTICE = 1 }; /* an OPEN's header flags: the first picture */
 enum {
     WEBOS_MEDIA_KEYFRAME = 1,    /* buffer flags */
     WEBOS_MEDIA_DECODE_ONLY = 2, /* before the segment: decode for reference, do not show */

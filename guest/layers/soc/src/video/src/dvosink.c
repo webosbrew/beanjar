@@ -165,6 +165,7 @@ static void gst_dvo_video_sink_class_init(GstDvoVideoSinkClass *klass)
     props_install(gobject, props, N_PROPS);
     klass->parent_class.kind = WEBOS_MEDIA_VIDEO;
     klass->parent_class.post_info = post_info;
+    klass->parent_class.picture_notice = TRUE;
     klass->last_sample = last_sample;
     klass->convert_sample = convert_sample;
     klass->step_next = step_next;

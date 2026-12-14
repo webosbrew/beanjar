@@ -255,16 +255,48 @@ static void drop_before(EsSink *self)
     GST_OBJECT_UNLOCK(self);
 }
 
+/* The first picture: the stock decoder pushes the first picture once the SoC has decoded it, so the
+ * stock sink's preroll completes then (W20H libgstomx 0x1a078: only after the video CPU's first
+ * output; libgstdvo's preroll needs a decoded picture). Here the stream reaches the host through
+ * this sink, so the preroll sends the first buffer and then waits until the host has a picture of
+ * it, for at most this long: on a ROCK Pi 4 (hardware H.264, 720p) the host's first picture came
+ * 48 to 109 ms after its buffer (the first of a boot opens the decoder), so 500 ms is about five
+ * times the slowest, and a host that cannot decode the stream (it never answers) costs a preroll
+ * half a second, logged. Without a host connected the buffer is not sent and nothing waits. */
+#define ES_SINK_PICTURE_WAIT_MS 500
+
+static void await_first_picture(EsSink *self, guint32 sequence)
+{
+    gint64 t0 = g_get_monotonic_time();
+    gboolean got = media_port_answers(&self->port, sequence, ES_SINK_PICTURE_WAIT_MS, NULL, NULL);
+    gint64 ms = (g_get_monotonic_time() - t0) / 1000;
+    if (got) {
+        GST_INFO_OBJECT(self, "first picture decoded by the host after %" G_GINT64_FORMAT " ms",
+                        ms);
+    } else if (!g_atomic_int_get(&self->port.flushing) && !self->told_no_picture) {
+        self->told_no_picture = TRUE;
+        GST_WARNING_OBJECT(self, "no first picture from the host in %d ms: prerolled without it",
+                           ES_SINK_PICTURE_WAIT_MS);
+        syslog(LOG_WARNING, "%s: no first picture from the host in %d ms: prerolled without it",
+               GST_OBJECT_NAME(self), ES_SINK_PICTURE_WAIT_MS);
+    }
+}
+
 static GstFlowReturn es_sink_preroll(GstBaseSink *base, GstBuffer *buf)
 {
     EsSink *self = ES_SINK(base);
+    guint32 sequence;
     if (ES_SINK_GET_CLASS(self)->kind != WEBOS_MEDIA_VIDEO)
         return GST_FLOW_OK;
     take_before(self, buf);
     inspect(self, buf);
     /* The host shows the prerolled frame at once; render() gets the same buffer when PLAYING
      * and does not send it again. */
-    media_port_buffer(&self->port, base, buf, 0);
+    sequence = media_port_buffer(&self->port, base, buf, 0);
+    if (ES_SINK_GET_CLASS(self)->picture_notice && self->await_picture && sequence) {
+        self->await_picture = FALSE;
+        await_first_picture(self, sequence);
+    }
     if (GST_CLOCK_TIME_IS_VALID(GST_BUFFER_PTS(buf))) {
         GST_OBJECT_LOCK(self);
         self->shown_pts =
@@ -330,6 +362,10 @@ static gboolean es_sink_start(GstBaseSink *base)
     GST_OBJECT_LOCK(self);
     ch = self->channel;
     GST_OBJECT_UNLOCK(self);
+    self->port.open_flags =
+        ES_SINK_GET_CLASS(self)->picture_notice ? WEBOS_MEDIA_OPEN_PICTURE_NOTICE : 0;
+    self->await_picture = TRUE;
+    self->told_no_picture = FALSE;
     media_port_start(&self->port, GST_ELEMENT(base), ES_SINK_GET_CLASS(self)->kind, ch > 0 ? ch : 0,
                      0);
     /* which process: starfish-media-pipeline for <video>, the web engine's for MSE */
@@ -379,6 +415,7 @@ static gboolean es_sink_event(GstBaseSink *base, GstEvent *event)
     if (GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_START) {
         drop_before(self);
         media_port_event(&self->port, GST_ELEMENT(base), WEBOS_MEDIA_FLUSH);
+        self->await_picture = TRUE; /* the host answers the first buffer after a flush again */
         gst_buffer_replace(&self->prerolled, NULL);
         GST_OBJECT_LOCK(self);
         frames_reset(self);
