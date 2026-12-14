@@ -20,13 +20,17 @@ from beanjar.display import capture_relay as cr
 H = struct.Struct("<6Iii")
 W, HT = 4, 2
 
-# The fake sink: connects to capture.sock, says hello, answers "no picture" WARM times and then a
-# picture of the value FILL; ends on SIGTERM. argv: capture.sock WARM FILL
+# The fake sink: in standby (--standby, the relay's) until a line on stdin, ending at its end; then
+# connects to capture.sock, says hello, answers "no picture" WARM times and then a picture of the
+# value FILL; ends on SIGTERM. argv: capture.sock WARM FILL --standby
 SINK = r"""
 import os, signal, socket, struct, sys, time
 H = struct.Struct("<6Iii")
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 path, warm, fill = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+assert sys.argv[4:] == ["--standby"]
+if not sys.stdin.readline():
+    sys.exit(0)
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.connect(path)
 s.sendall(H.pack(0x50414357, 0, 0, 0, 0, 0, 0, 0))
@@ -343,5 +347,113 @@ def test_no_busy_wait(tmp_path, fast, monkeypatch):
         assert h[6] == -errno.ETIMEDOUT
         assert len(steps) - n < 50
         fe.close()
+    finally:
+        rig.close()
+
+
+def test_standby_is_prepared_and_asked(tmp_path, fast):
+    """A standby sink is prepared before any request, holding nothing (no pidfile, not connected);
+    the first request asks that very process; once it has answered, the next standby is prepared
+    beside it, and that one serves after the idle stop."""
+    rig = Rig(tmp_path, sink=(0, 9))
+    try:
+        assert wait_for(lambda: rig.relay.standby is not None)
+        first = rig.relay.standby.pid
+        time.sleep(0.3)
+        assert rig.sink_pid() is None and not rig.relay.providers and not gone(first)
+        h, payload = rig.ask(1)
+        assert h[6] == 0 and payload[:1] == b"\x09"
+        assert rig.sink_pid() == first
+        assert wait_for(lambda: rig.relay.standby is not None)
+        second = rig.relay.standby.pid
+        assert second != first
+        assert wait_for(lambda: gone(first), 4.0)  # the idle stop
+        assert not gone(second)
+        h, _ = rig.ask(2)
+        assert h[6] == 0 and rig.sink_pid() == second
+    finally:
+        rig.close()
+
+
+def test_standby_ends_with_the_relay(tmp_path, fast):
+    """The relay's end ends its standby and its sink: no process left."""
+    rig = Rig(tmp_path, sink=(0, 9))
+    assert wait_for(lambda: rig.relay.standby is not None)
+    rig.ask(1)
+    sink = rig.sink_pid()
+    assert wait_for(lambda: rig.relay.standby is not None)
+    standby = rig.relay.standby.pid
+    rig.close()
+    assert wait_for(lambda: gone(sink)) and wait_for(lambda: gone(standby))
+
+
+def test_standby_ends_when_the_relay_is_killed(tmp_path):
+    """A relay killed outright (no close) still leaves no standby: its stdin ends, and
+    PR_SET_PDEATHSIG ends it besides."""
+    sock = os.path.join(tmp_path, "capture.sock")
+    qemu_listen = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    qemu_listen.bind(cr.qemu_path(sock))
+    qemu_listen.listen(1)
+    code = (
+        "import socket, sys, time\n"
+        "from beanjar.display import capture_relay as cr\n"
+        "l = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); l.bind(sys.argv[1]); l.listen(8)\n"
+        "r = cr.Relay(l, cr.qemu_path(sys.argv[1]), sys.argv[2], sys.argv[3:])\n"
+        "r.run()\n"
+    )
+    import subprocess
+
+    relay = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            code,
+            sock,
+            str(tmp_path),
+            sys.executable,
+            "-c",
+            SINK,
+            sock,
+            "0",
+            "9",
+        ],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+    )
+    try:
+        qemu_listen.settimeout(5)
+        qemu, _ = qemu_listen.accept()
+        pids = []
+
+        def standby():
+            out = subprocess.run(
+                ["pgrep", "-P", str(relay.pid)], capture_output=True, text=True
+            ).stdout.split()
+            pids[:] = [int(p) for p in out]
+            return bool(pids)
+
+        assert wait_for(standby)
+        relay.kill()
+        relay.wait()
+        assert all(wait_for(lambda p=p: gone(p)) for p in pids)
+        qemu.close()
+    finally:
+        if relay.poll() is None:
+            relay.kill()
+        qemu_listen.close()
+
+
+def test_no_standby_beside_a_front_end(tmp_path, fast):
+    """A front end connected: the standby ends and none is prepared while it stays; after it has
+    gone, one is prepared again."""
+    rig = Rig(tmp_path, sink=(0, 9))
+    try:
+        assert wait_for(lambda: rig.relay.standby is not None)
+        pid = rig.relay.standby.pid
+        fe = rig.front_end(answer=False)
+        assert wait_for(lambda: gone(pid))
+        time.sleep(1.2)
+        assert rig.relay.standby is None
+        fe.close()
+        assert wait_for(lambda: rig.relay.standby is not None, 3.0)
     finally:
         rig.close()

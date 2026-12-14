@@ -217,11 +217,15 @@ header. What the header does not say:
   converts them to its mapped capture format. Disconnects and timeouts fail capture: no
   screenshot file or retained-frame fallback is used. `capture.sock` is the capture relay's
   (`host/core/beanjar/display/capture_relay.py`), which holds QEMU's port and passes each request
-  to the front end that is there. With none, it starts a headless viewer for the captures alone
+  to the front end that is there. With none, it asks a headless viewer for the captures alone
   (`viewer-headless --capture-sink`: idle, no output drawn, no audio, no IR) and stops it 10 s
   after the last request (kept while the guest plays video, so that a capture then finds it
   warm), or as soon as the GTK viewer or beanjar-vnc connects; `beanjar viewer open`, `vnc start`
-  and `screenshot` stop it first, since it holds the display's one-client sockets.
+  and `screenshot` stop it first, since it holds the display's one-client sockets. The relay keeps
+  the next one prepared (`--standby`: started, EGL and the programs set up, a first draw done,
+  nothing connected, waiting for a line on its stdin), since that start is most of a second on a
+  ROCK Pi 4 (Panfrost) and the guest's capture waits for it
+  ([the cold sink](../../research/capture-service-per-line.md#the-standby-sink-2026-12-14)).
 - **Pointer.** `wv_pointer_blank` hides the host pointer whenever it is inside the displayed TV
   picture, independently of guest cursor visibility or channel connection; controls, remote and
   letterbox bars keep their normal pointer. Only `webos.cursor` supplies cursor pixels; QEMU
@@ -523,7 +527,7 @@ its `.ui` files, or its `.blp` files compiled at start with blueprint-compiler, 
 - **`viewer-headless`.** This is today's `viewer.c` main loop minus the windowed parts, using
   the core. It covers `--headless`, `--replay` (SDL scancode names, as before), `--screenshot`,
   `--screenshot-every`, `--osd-alpha`, `--no-osd`, `--seconds`, `--sdl-audio` and
-  `--capture-sink` (Guest capture, above). SDL's offscreen driver still provides the EGL context.
+  `--capture-sink` with `--standby` (Guest capture, above). SDL's offscreen driver still provides the EGL context.
   - The Python launcher execs it, keeping the same pid, for any of these options. It does this
     before importing `gi`, so hosts without GTK (the Pi today) run every test unchanged.
   - Screenshots use `wv_screenshot`, which renders offscreen at the drawable size and gives the

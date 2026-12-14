@@ -14,8 +14,13 @@ only after a hello) and a capture needs no front end:
 
 - A request goes to the front end that connected last and said hello. The sink is used only when
   no other front end is connected.
-- With none, the relay starts the sink: VIEWER (viewer-headless) --headless --capture-sink on the
-  VM's display bus (BUS_ADDRESS), which connects here like any front end. Not while the GTK viewer
+- With none, the relay asks the sink: VIEWER (viewer-headless) --headless --capture-sink on the
+  VM's display bus (BUS_ADDRESS), which connects here like any front end. The relay keeps one
+  prepared ahead (--standby: its libraries, EGL and programs set up, nothing connected, idle in a
+  read of its stdin; most of a second of start on a ROCK Pi 4, Panfrost, which LG's captureservice
+  would wait for) and asks it with a line on its stdin: it connects then. The next standby is
+  prepared once the sink has answered, never on a request's way. None while another front end is
+  connected. Not while the GTK viewer
   or beanjar-vnc has started (RUN_DIR's viewer.pid, vnc.pid) and is still connecting, or a beanjar
   command is starting one (SINK_HOLD names its pid): the request waits for it. Until the sink's
   first picture, its "no picture" (-ENODATA: no scanout yet, a video window not decoded yet) is
@@ -46,6 +51,7 @@ import sys
 import time
 
 from .. import base
+from ..runtime import cpus
 
 QEMU_NAME = "capture-qemu.sock"
 SINK_PIDFILE = "capture-sink.pid"
@@ -63,6 +69,7 @@ VIDEO, OSD = 2, 4  # the modes, WEBOS_CAPTURE_VIDEO to _OSD
 MAX_W, MAX_H = 1920, 1080
 HEADER = struct.Struct("<6Iii")  # magic, sequence, mode, width, height, size, status, reserved
 
+STANDBY = "--standby"  # viewer-headless prepared, waiting for a line on stdin (core.c standby)
 # the sink's life after the last request while no video plays; above eplmanager's 3 s logo check
 IDLE_S = 10.0
 REPLY_S = 2.5  # a request's answer, below the guest bridge's 3 s
@@ -190,8 +197,14 @@ def peer_pid(sock):
         return None
 
 
-def _die_with_parent():
-    """The sink's preexec: SIGTERM when the relay ends, however it ends (PR_SET_PDEATHSIG)."""
+def _sink_preexec(big):
+    """The sink's preexec: on the biggest cores, as the other front ends (cpus.py; big None:
+    the cores are alike), and SIGTERM when the relay ends, however it ends (PR_SET_PDEATHSIG)."""
+    if big:
+        try:
+            os.sched_setaffinity(0, big)
+        except OSError:
+            pass
     import ctypes
 
     try:
@@ -230,6 +243,9 @@ class Relay:
         self.last_request = 0.0
         self.sink = None  # the sink's Popen
         self.sink_at = 0.0
+        self.standby = None  # the next sink, prepared (STANDBY), not asked yet: its Popen
+        self.big = cpus.big_cpus()
+        self.standby_at = 0.0
         self.sink_stopping = None  # when the SIGTERM went
         self.backoff = 0.0
         self.pidfile = os.path.join(run_dir, SINK_PIDFILE)
@@ -321,6 +337,8 @@ class Relay:
         )
         if not p.sink and self.sink:
             self.stop_sink("a front end connected")
+        if not p.sink and self.standby:
+            self.end_standby("a front end connected")
 
     def drop_provider(self, p, why):
         say(f"{p.name} (pid {p.pid}) gone after {p.answered} answers: {why}")
@@ -347,42 +365,103 @@ class Relay:
         if not status and not p.pictured:
             p.pictured = True
             if p.sink:
-                say(f"sink's first picture {now - self.sink_at:.3f} s after its start")
+                say(f"sink's first picture {now - self.sink_at:.3f} s after it was asked")
         p.answered += 1
         self.answer(HEADER.pack(*h) + payload)
+        self.prepare(time.monotonic())  # the next standby, now the answer is on its way
 
     # the sink
 
-    def want_sink(self, now):
-        if self.sink or now < self.backoff or self.front_end_starting():
-            return
+    def spawn(self, now):
+        """A sink in standby (its Popen, stdin a pipe), or None after a failure (backoff)."""
         try:
             log = open(os.path.join(self.run_dir, SINK_LOG), "ab")
         except OSError as e:
             say(f"no sink: {e}")
             self.backoff = now + SINK_BACKOFF_S
-            return
+            return None
         with log:
             try:
-                self.sink = subprocess.Popen(
-                    self.sink_argv,
-                    stdin=subprocess.DEVNULL,
+                return subprocess.Popen(
+                    [*self.sink_argv, STANDBY],
+                    stdin=subprocess.PIPE,
                     stdout=log,
                     stderr=log,
                     close_fds=True,
-                    preexec_fn=_die_with_parent,
+                    preexec_fn=lambda: _sink_preexec(self.big),
                 )
             except OSError as e:
                 say(f"no sink: {e}")
                 self.backoff = now + SINK_BACKOFF_S
-                return
-        self.sink_at, self.sink_stopping = now, None
+                return None
+
+    def prepare(self, now):
+        """The standby sink, while there is none, QEMU is there and no other front end is
+        connected; while a sink runs, only once it has answered with a picture."""
+        if self.standby or not self.sink_argv or now < self.backoff or not self.qemu:
+            return
+        if any(not p.sink for p in self.providers):
+            return
+        if self.sink and not any(p.sink and p.pictured for p in self.providers):
+            return
+        self.standby = self.spawn(now)
+        if self.standby:
+            self.standby_at = now
+            say(f"standby sink started (pid {self.standby.pid})")
+
+    def end_standby(self, why):
+        """Its stdin closed, the standby ends (SIGTERM, then SIGKILL, if it does not soon)."""
+        p, self.standby = self.standby, None
+        say(f"ending the standby sink (pid {p.pid}): {why}")
         try:
-            with open(self.pidfile, "w") as f:
-                f.write(f"{self.sink.pid}\n")
+            p.stdin.close()
         except OSError:
             pass
-        say(f"sink started (pid {self.sink.pid})")
+        try:
+            p.wait(SINK_STOP_S)
+        except subprocess.TimeoutExpired:
+            p.terminate()
+            try:
+                p.wait(SINK_STOP_S)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+
+    def check_standby(self, now):
+        if not self.standby or self.standby.poll() is None:
+            return
+        say(f"the standby sink ended (status {self.standby.returncode})")
+        if now - self.standby_at < SINK_FAIL_S:
+            self.backoff = now + SINK_BACKOFF_S
+        try:
+            self.standby.stdin.close()
+        except OSError:
+            pass
+        self.standby = None
+
+    def want_sink(self, now):
+        if self.sink or now < self.backoff or self.front_end_starting():
+            return
+        p = self.standby or self.spawn(now)
+        if not p:
+            return
+        prepared = now - self.standby_at if p is self.standby else None
+        self.standby = None
+        try:
+            p.stdin.write(b"\n")
+            p.stdin.close()
+        except OSError:
+            pass  # gone: check_sink finds its status
+        self.sink, self.sink_at, self.sink_stopping = p, now, None
+        try:
+            with open(self.pidfile, "w") as f:
+                f.write(f"{p.pid}\n")
+        except OSError:
+            pass
+        say(
+            f"sink asked (pid {p.pid}, "
+            + (f"prepared {prepared:.1f} s before)" if prepared is not None else "started now)")
+        )
 
     def video_playing(self):
         """A video session is open in the media helper (its streams file has a video line)."""
@@ -440,6 +519,8 @@ class Relay:
         now = time.monotonic()
         self.connect_qemu(now)
         self.check_sink(now)
+        self.check_standby(now)
+        self.prepare(now)
         if self.req:
             if now >= self.req.deadline:
                 status = -errno.ETIMEDOUT if self.req.peer else -errno.ENODEV
@@ -498,6 +579,8 @@ class Relay:
                 self.drop_qemu()
 
     def close(self):
+        if self.standby:
+            self.end_standby("the VM ended")
         if self.sink:
             self.stop_sink("the VM ended")
             try:

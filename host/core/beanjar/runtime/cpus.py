@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """CPU placement on hosts whose cores differ in capacity (big.LITTLE, e.g. RK3399: four Cortex-A53
-and two Cortex-A72; docs/dev/architecture/vnc.md, "CPU placement"). beanjar-vnc and QEMU's main thread
-(the display, virgl) go on the biggest cores; the vCPU threads keep the affinity they have. Hosts
+and two Cortex-A72; docs/dev/architecture/vnc.md, "CPU placement"). beanjar-vnc, the capture relay's sink and QEMU's
+main thread (the display, virgl) go on the biggest cores; the vCPU threads keep the affinity they have. Hosts
 whose cores are all alike are left alone."""
 
 import glob
