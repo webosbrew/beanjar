@@ -1,0 +1,40 @@
+egl/wayland: wait at most a second for the frame callback, as the TV's EGL.
+
+With a swap interval above 0, eglSwapBuffers asks for a wl_surface.frame callback and the next
+swap waits for it with an untimed wl_display_dispatch_queue. LG's surface-manager sends none for a
+surface it hides, so a swap of WebAppMgr's in-process GPU thread while a web app's window closes
+waits forever; Viz and the browser's main thread wait on it (InvalidateFrameSinkId from
+~ui::Compositor) until WAM's watchdog aborts the process. The TV's own EGL (W24P k8lpn, Mesa
+23.2.1 on PowerVR: dri2_wl_swap_buffers_with_damage) polls the display for at most 1000 ms, then
+destroys the callback and goes on with the swap. Do the same.
+--- a/src/egl/drivers/dri2/platform_wayland.c
++++ b/src/egl/drivers/dri2/platform_wayland.c
+@@ -1809,12 +1809,25 @@
+ throttle(struct dri2_egl_display *dri2_dpy,
+          struct dri2_egl_surface *dri2_surf)
+ {
++   struct timespec end_time;
++
+    MESA_TRACE_FUNC();
+ 
+-   while (dri2_surf->throttle_callback != NULL)
+-      if (loader_wayland_dispatch(dri2_dpy->wl_dpy, dri2_surf->wl_queue, NULL) ==
+-          -1)
++   /* At most a second for the frame callback, then on without it, as the TV's EGL: a compositor
++    * sends none for a surface it does not show. */
++   clock_gettime(CLOCK_MONOTONIC, &end_time);
++   end_time.tv_sec += 1;
++   while (dri2_surf->throttle_callback != NULL) {
++      int ret = loader_wayland_dispatch(dri2_dpy->wl_dpy, dri2_surf->wl_queue,
++                                        &end_time);
++
++      if (ret == -1)
+          return -1;
++      if (ret == 0 && dri2_surf->throttle_callback != NULL) {
++         wl_callback_destroy(dri2_surf->throttle_callback);
++         dri2_surf->throttle_callback = NULL;
++      }
++   }
+ 
+    return 0;
+ }
