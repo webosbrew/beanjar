@@ -56,6 +56,8 @@ void rtk_adsp_rpc(u32 program, u32 procedure, const __be32 *args, u32 nargs);
 /* the AO level's ioctl: 1 (and *ret) when answered */
 int rtk_adsp_level_ioctl(const char *node, unsigned int cmd, unsigned long arg, long *ret);
 void rtk_adsp_cleanup(void);
+/* /proc/rtk/dout, the digital output's mode */
+bool rtk_adsp_proc_add(struct proc_dir_entry *dir);
 /* its sessions' messages from the host (rtk-adsplink.c's writes): one whole WSM2 message, or a
  * channel no port was free for; and the pump gone */
 void rtk_adsp_receive(u32 channel, const u8 *msg, u32 len);

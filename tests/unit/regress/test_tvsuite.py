@@ -2041,6 +2041,45 @@ class TeeTest(unittest.TestCase):
         )
 
 
+class DoutTest(unittest.TestCase):
+    """The digital output mode facts (tv.sh dout_fact: /proc/rtk/dout of the Realtek stand-in)."""
+
+    MAT = "format=MAT(AO_TRANSENC) nonpcm=1 channels=8 pcm_port=-1 changes=3 "
+    PCM = "format=INIT(PASSTHROUGH) nonpcm=0 channels=2 pcm_port=0 changes=4 "
+
+    def test_parse(self):
+        f = tvsuite.parse(f"dout.run={self.MAT}\ndout.after={self.PCM}\n")
+        self.assertEqual(
+            tvsuite.dout_mode(f, "run"),
+            {
+                "format": "MAT(AO_TRANSENC)",
+                "nonpcm": 1,
+                "channels": 8,
+                "pcm_port": -1,
+                "changes": 3,
+            },
+        )
+        self.assertEqual(tvsuite.dout_mode(f, "after")["pcm_port"], 0)
+        self.assertEqual(
+            tvsuite.dout_note(f, "run"), "digital out MAT(AO_TRANSENC) 8 ch non-PCM, 3 changes"
+        )
+        self.assertEqual(
+            tvsuite.dout_note(f, "after"),
+            "digital out INIT(PASSTHROUGH) 2 ch PCM (port 0 forced PCM), 4 changes",
+        )
+
+    def test_absent_or_malformed(self):
+        for text in (
+            "",
+            "dout.run=",
+            "dout.run=format=X nonpcm=1",
+            "dout.run=" + self.MAT.replace("=8", "=x"),
+        ):
+            f = tvsuite.parse(text)
+            self.assertIsNone(tvsuite.dout_mode(f, "run"), text)
+            self.assertEqual(tvsuite.dout_note(f, "run"), "")
+
+
 class AudioTest(unittest.TestCase):
     ROW = dict(
         service=tvsuite.AUDIO_SERVICE,

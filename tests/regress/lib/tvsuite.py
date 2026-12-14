@@ -435,6 +435,32 @@ def parse(text, name_re=r"[A-Za-z0-9_.]+"):
     return facts
 
 
+def dout_mode(facts, when):
+    """The digital output's mode a Realtek audio CPU stand-in kept (tv.sh dout_fact: "dout.WHEN=" and
+    /proc/rtk/dout's name=value words) as {format, nonpcm, channels, pcm_port, changes} (the numbers
+    as int); None where the guest has none (other chips) or the line is not that."""
+    words = dict(w.split("=", 1) for w in facts.get(f"dout.{when}", "").split() if "=" in w)
+    if set(words) != {"format", "nonpcm", "channels", "pcm_port", "changes"}:
+        return None
+    try:
+        return {k: v if k == "format" else int(v) for k, v in words.items()}
+    except ValueError:
+        return None
+
+
+def dout_note(facts, when):
+    """The mode in words for a check's reason ("" where there is none): the format, its channels,
+    and the mixer port that forced PCM."""
+    m = dout_mode(facts, when)
+    if not m:
+        return ""
+    return (
+        f"digital out {m['format']} {m['channels']} ch {'non-PCM' if m['nonpcm'] else 'PCM'}"
+        + (f" (port {m['pcm_port']} forced PCM)" if m["pcm_port"] >= 0 else "")
+        + f", {m['changes']} changes"
+    )
+
+
 def answer(value):
     """A luna-send answer as a dict ({} when not JSON)."""
     if not value:
@@ -2759,7 +2785,8 @@ def judge_audio(facts, web, row, lane="graphics"):
                 "audio.native",
                 "PASS",
                 f"paplay's {phases['native']} Hz at {level('native')}, volume "
-                f"{volume_of(vols['native'])[0]}",
+                f"{volume_of(vols['native'])[0]}"
+                + "".join(f"; {n}" for n in [dout_note(f, "after")] if n),
             )
         )
     v = {k: volume_of(vols[k])[0] for k in phases}
@@ -4615,6 +4642,7 @@ def judge_ndl(api, text, media):
         + "".join(f"; {g}" for g in screen_good + heard_good if g)
         + (f" ({media.get('heard_from')})" if media and media.get("heard_from") else "")
         + (f"; A/V {offset:+.0f} ms" if offset is not None else "")
+        + "".join(f"; {n}" for n in [dout_note(f, "run")] if n)
     )
     return (
         (check, "FAIL", "; ".join(bad) + " | " + facts + stack) if bad else (check, "PASS", facts)

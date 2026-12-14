@@ -49,6 +49,8 @@
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/proc_fs.h>
+#include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/workqueue.h>
@@ -498,6 +500,8 @@ static struct {
     s32 sync_delay_ms;                /* gstsyncoffset */
     bool directmedia[AO_FLASH_PINS];  /* gstdirectmediasink's, by mixer port, until gstapptype 0 */
     struct adsp_dout dout;            /* the digital output's mode */
+    int dout_port;                    /* the mixer port that forced PCM, -1 none (MAT or not yet) */
+    u32 dout_changes;                 /* the mode's changes since the module loaded */
     int focus;                        /* gstfocus, gstupdate: -1 none */
     bool hybrid[ADSP_AO_PINS + 2];    /* gstupdate's flag, cleared by gstfocus */
     int hybrid_mix[ADSP_AO_PINS + 2]; /* gstupdate's flash mixer of each pp */
@@ -507,7 +511,7 @@ static struct {
     char level_node[16];
     bool level_parsed, level_ok;
     u32 level; /* 90 kHz ticks */
-} ao = {.focus = -1, .dout = {ADSP_DOUT_INIT, 2, false}};
+} ao = {.focus = -1, .dout = {ADSP_DOUT_INIT, 2, false}, .dout_port = -1};
 
 /* the render's work buffers (adsp_lock) */
 static s32 ao_l[AO_CHUNK], ao_r[AO_CHUNK], ao_out[ADSP_PCM_RINGS * AO_CHUNK],
@@ -817,6 +821,7 @@ static void ao_dout(void)
     struct adsp_dec *d;
     struct ao_ref *ref;
     u32 decoders = 0, ports = 0, dm = 0;
+    int first_port = -1, dm_port = -1;
     enum adsp_dout_format was = ao.dout.format;
 
     list_for_each_entry(d, &adsp_decs, link) decoders += ao_main_active(d, &ref);
@@ -824,15 +829,41 @@ static void ao_dout(void)
         if (!ao.flash[i].running || !ao.flash[i].ring.hdr)
             continue;
         ports++;
-        dm += ao.directmedia[i] && ao.flash[i].channels == 6;
+        if (first_port < 0)
+            first_port = i;
+        if (ao.directmedia[i] && ao.flash[i].channels == 6) {
+            dm++;
+            if (dm_port < 0)
+                dm_port = i;
+        }
     }
     if (!adsp_dout_mode(&ao.dout, decoders, ports, dm))
         return;
+    ao.dout_changes++;
+    ao.dout_port = ao.dout.format == ADSP_DOUT_MAT ? -1 : dm ? dm_port : first_port;
     if (ao.dout.format != was)
         rtk_adec_note("ao", "[AO] [NON-PCM] raw_out_format %s -> %s", adsp_dout_name(was),
                       adsp_dout_name(ao.dout.format));
     rtk_adec_note("ao", "[AO] [eARC] DPHY: nonpcm(%d), ch(%u), source_sel(0)", ao.dout.nonpcm,
                   ao.dout.channels);
+}
+
+/* /proc/rtk/dout: one line of name=value, the digital output's mode as the DSP logs it:
+ * format (the DSP's raw_out_format name), nonpcm (0/1), channels (on the link), pcm_port (the
+ * mixer port that forced PCM, -1 none), changes (the mode's changes since the module loaded) */
+static int dout_show(struct seq_file *m, void *v)
+{
+    mutex_lock(&adsp_lock);
+    seq_printf(m, "format=%s nonpcm=%d channels=%u pcm_port=%d changes=%u\n",
+               adsp_dout_name(ao.dout.format), ao.dout.nonpcm, ao.dout.channels, ao.dout_port,
+               ao.dout_changes);
+    mutex_unlock(&adsp_lock);
+    return 0;
+}
+
+bool rtk_adsp_proc_add(struct proc_dir_entry *dir)
+{
+    return proc_create_single("dout", 0444, dir, dout_show) != NULL;
 }
 
 /* the output at real time: chunks up to WEBOS_MEDIA_LEAD_NS ahead while a pin plays */

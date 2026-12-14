@@ -562,6 +562,12 @@ gles() {
 	echo "TV FACTS END"
 }
 
+# dout_fact NAME: the digital output's mode where a Realtek audio CPU stand-in keeps it
+# (/proc/rtk/dout: format nonpcm channels pcm_port changes), as dout.NAME=...; nothing elsewhere
+dout_fact() {
+	[ -r /proc/rtk/dout ] && echo "dout.$1=$(tr '\n' ' ' </proc/rtk/dout)"
+}
+
 # the audio step: the Audio API's own calls as an app makes them (the public hub where there are
 # two), one tone per phase through PulseAudio (paplay, a native client's path), a pause after each
 # so the host's recording keeps the phases apart; read-back with getVolume after every change
@@ -580,6 +586,7 @@ audio_step() {
 		echo "sound_output=$so"
 		rbp="{\"soundOutput\":\"$so\"}" ;;
 	esac
+	dout_fact before
 	echo "pulse=$(pidof pulseaudio)"
 	echo "sinks=$(pactl list short sinks 2>&1 | awk '{print $2}' | tr '\n' ' ')"
 	echo "default_sink=$(pactl info 2>&1 | sed -n 's/^Default Sink: //p')"
@@ -625,6 +632,7 @@ audio_step() {
 	# the set put back as it was (unmuted, k volumeUp) for the steps after this one, no tone
 	ap unmute $svc/setMuted '{"muted":false}'
 	i=0; while [ $i -lt $k ]; do ap up.$i $svc/volumeUp '{}'; i=$((i + 1)); done
+	dout_fact after
 	echo "TV FACTS END"
 }
 
@@ -689,6 +697,7 @@ ndl() {
 		[ -n "$log" ] || { sleep 1; i=$((i + 1)); }
 	done
 	echo "wait=$i"
+	dout_fact run
 	# without a summary, whichever log has the run's lines
 	[ -n "$log" ] || for f in /var/log/messages /var/log/legacy-log; do
 		ndl_lines $f "$token" | grep -q . && { log=$f; break; }

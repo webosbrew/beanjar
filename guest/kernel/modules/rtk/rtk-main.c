@@ -919,7 +919,8 @@ static int __init rtk_init(void)
     proc_dir = proc_mkdir("rtk", NULL);
     if (!proc_dir ||
         !proc_create_data("ioctl", 0444, proc_dir, &lgemu_counts_proc_ops, &ioctl_counts) ||
-        !proc_create_single("writes", 0444, proc_dir, writes_show) || !rtk_rpc_proc_add(proc_dir))
+        !proc_create_single("writes", 0444, proc_dir, writes_show) || !rtk_rpc_proc_add(proc_dir) ||
+        !rtk_adsp_proc_add(proc_dir))
         goto fail;
 
     err = rtk_boards_add();
