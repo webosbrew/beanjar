@@ -488,6 +488,10 @@ int main(int argc, char **argv)
     SDL_GL_GetDrawableSize(window, &dw, &dh);
     if (shot && wv_counter(v, "valid"))
         wv_screenshot(v, shot, dw, dh);
+    /* QEMU's calls already queued, dispatched (and so answered) before wv_finish closes the
+     * listener: only the core's sources are in this loop */
+    for (int i = 0; i < 256 && g_main_context_iteration(NULL, FALSE); i++) {
+    }
     char *extra = g_strdup_printf(" replay=%u/%u", next, replay ? replay->len : 0);
     int failed = wv_finish(v, extra) || (replay && next < replay->len);
     g_free(extra);

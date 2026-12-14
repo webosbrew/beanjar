@@ -2877,6 +2877,15 @@ int wv_frame(struct wv *v, void *pixels, int w, int h)
     glBindFramebuffer(GL_FRAMEBUFFER, previous);
     return result;
 }
+/* The listener's leave: no call of QEMU's left without its answer. QEMU's display waits for some
+ * (an UpdateDMABUF holds the guest's GL until answered), so the fenced answers are sent now without
+ * their fence (the copy no longer matters) and every answer is written out before the connection
+ * closes. (Calls still queued are the front end's to dispatch first: viewer-headless does.) */
+static void peer_leave(struct wv *v)
+{
+    replies_flush(v);
+    g_dbus_connection_flush_sync(v->peer, NULL, NULL);
+}
 int wv_finish(struct wv *v, const char *extra)
 {
     if (v->scanout_timer) {
@@ -2926,6 +2935,7 @@ int wv_finish(struct wv *v, const char *extra)
     capture_close(&v->capture);
     /* v is freed below: no "closed" callback may reach it */
     if (v->peer) {
+        peer_leave(v);
         g_signal_handlers_disconnect_by_data(v->peer, v);
         g_dbus_connection_close_sync(v->peer, NULL, NULL);
         g_object_unref(v->peer);
