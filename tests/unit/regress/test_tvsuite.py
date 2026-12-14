@@ -2768,6 +2768,38 @@ class DecodeTest(unittest.TestCase):
         )
         self.assertEqual(tvsuite.media_facts("/nonexistent")["error"][:14], "no viewer log:")
 
+    def test_empty_viewer_log_with_sound_on_the_card(self):
+        """An mp3's PCM went to the sound card, so the viewer had no audio session and logged
+        nothing: the card's recording is judged; without sound on the card it is still a failure."""
+        import math
+        import struct
+        import wave
+
+        with tempfile.TemporaryDirectory() as d:
+            for n in ("viewer.log", "media-helper.log"):
+                open(os.path.join(d, n), "w").close()
+            self.assertEqual(
+                tvsuite.media_facts(d)["error"], "the viewer logged nothing while the case played"
+            )
+            with wave.open(os.path.join(d, "card.wav"), "wb") as w:
+                w.setnchannels(2)
+                w.setsampwidth(2)
+                w.setframerate(48000)
+                w.writeframes(b"\0\0" * 2 * 4800)
+            self.assertIn("error", tvsuite.media_facts(d))
+            with wave.open(os.path.join(d, "card.wav"), "wb") as w:
+                w.setnchannels(2)
+                w.setsampwidth(2)
+                w.setframerate(48000)
+                for i in range(48000 * 3):
+                    v = int(8000 * math.sin(i * 0.1)) or 1
+                    w.writeframes(struct.pack("<hh", v, v))
+            m = tvsuite.media_facts(d)
+            self.assertNotIn("error", m)
+            self.assertAlmostEqual(m["card_s"], 3.0, delta=0.1)
+            self.assertLess(m["card_db"], 0)
+            self.assertEqual(m["audio"], [])
+
     def test_codec_claims(self):
         """The generator's evidence: gst-omx's sections and the capability table, or LG's pad caps."""
 

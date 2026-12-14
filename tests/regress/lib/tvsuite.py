@@ -3590,7 +3590,9 @@ def media_facts(d, rect=DECODE_RECT):
             log = f.read()
     except OSError as e:
         return dict(error=f"no viewer log: {e}")
-    if not log.strip():
+    if not log.strip() and not card_facts(os.path.join(d, "card.wav")).get("card_s"):
+        # a viewer with no audio session logs nothing when the stock playsink sends the PCM to the
+        # guest's sound card instead: that recording, if it has sound, is judged below
         return dict(error="the viewer logged nothing while the case played")
     try:
         with open(os.path.join(d, "media-helper.log"), errors="replace") as f:
