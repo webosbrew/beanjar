@@ -401,9 +401,15 @@ int main(int argc, char **argv)
         if (pausing && !paused_seek && i == PAUSE_AT) {
             char ms[16];
             paused_seek = 1;
-            say("%lld pause %d", (long long)(now_ms() - t0), pause_(api));
+            /* "pause"/"seek" are logged BEFORE the call and "paused"/"sought" after it, so the
+             * callback thread's PAUSED/SEEKDONE cannot land above the line that marks the call */
+            say("%lld pause", (long long)(now_ms() - t0));
+            int rc = pause_(api);
+            say("%lld paused %d", (long long)(now_ms() - t0), rc);
             snprintf(ms, sizeof(ms), "%d", SEEK_MS);
-            say("%lld seek %d", (long long)(now_ms() - t0), seek(api, ms));
+            say("%lld seek", (long long)(now_ms() - t0));
+            rc = seek(api, ms);
+            say("%lld sought %d", (long long)(now_ms() - t0), rc);
             resume_at = now_ms() + PAUSE_S * 1000LL;
             i = SEEK_MS * FPS / 1000;
         }

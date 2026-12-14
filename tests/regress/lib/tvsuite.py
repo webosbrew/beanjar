@@ -4403,7 +4403,7 @@ SMP_PAUSED, SMP_SEEKDONE, SMP_PLAYING = 27, 25, 26  # STARFISH_EVENT_STR_STATE_U
 
 def smp_paused(lines):
     """Whether the SMP check app's run (its smp= lines) paused: it called Pause."""
-    return any(re.match(r"-?\d+ pause -?\d+$", ln) for ln in lines)
+    return any(re.match(r"-?\d+ pause$", ln) for ln in lines)
 
 
 def judge_smp_pause(text, media):
@@ -4426,17 +4426,17 @@ def judge_smp_pause(text, media):
     frames = int(dict(kv.split("=", 1) for kv in summary.split() if "=" in kv)["frames"])
     bad, events, call = [], [], {}
     for ln in lines:
-        m = re.match(r"(-?\d+) (pause|seek|resume) (-?\d+)$", ln)
+        # Each call is logged before it ("pause", "seek", "resume") and its answer after
+        # ("paused N", "sought N", "resumed N"), so the callback thread's callback cannot come
+        # above the line that marks the call
+        m = re.match(r"-?\d+ (pause|seek|resume)$", ln)
         if m:
-            call[m.group(2)] = int(m.group(3))
-            events.append(m.group(2))
-        # Play is logged before the call ("resume"), its answer after ("resumed N"), so the
-        # callback thread's PLAYING cannot come above the line that marks the call
-        if re.match(r"-?\d+ resume$", ln):
-            events.append("resume")
-        m = re.match(r"-?\d+ resumed (-?\d+)$", ln)
+            events.append(m.group(1))
+        m = re.match(r"-?\d+ (paused|sought|resumed) (-?\d+)$", ln)
         if m:
-            call["resume"] = int(m.group(1))
+            call[{"paused": "pause", "sought": "seek", "resumed": "resume"}[m.group(1)]] = int(
+                m.group(2)
+            )
         m = re.match(r"-?\d+ cb type=(\d+)", ln)
         if m:
             events.append(int(m.group(1)))

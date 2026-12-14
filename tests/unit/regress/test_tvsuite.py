@@ -3201,10 +3201,12 @@ class SmpTest(unittest.TestCase):
     PAUSE_RUN = (
         "smp=abi new\n"
         "smp=35 cb type=22 num=0 str=true\n"
-        "smp=2966 pause 1\n"
-        "smp=2967 seek 1\n"
+        "smp=2966 pause\n"
+        "smp=2966 paused 1\n"
+        "smp=2967 seek\n"
         "smp=2969 cb type=27 num=0 str=true\n"
         "smp=2969 cb type=25 num=0 str=true\n"
+        "smp=2969 sought 1\n"
         "smp=6976 resume\n"
         "smp=6976 resumed 1\n"
         "smp=6977 cb type=26 num=0 str=true\n"
@@ -3256,7 +3258,7 @@ class SmpTest(unittest.TestCase):
         self.assertEqual(status, "FAIL")
         self.assertIn("no PAUSED callback", why)
         status, why = tvsuite.judge_smp_pause(
-            self.PAUSE_RUN.replace("seek 1", "seek 0"), dict(FULL, codes=held)
+            self.PAUSE_RUN.replace("sought 1", "sought 0"), dict(FULL, codes=held)
         )[1:]
         self.assertIn("Seek answered false", why)
         stopped = before + [[t, "smp", 30] for t in (4, 5, 6)]
@@ -3292,6 +3294,34 @@ class SmpTest(unittest.TestCase):
             self.PAUSE_RUN.replace("resumed 1", "resumed 0"), dict(FULL, codes=held)
         )[1:]
         self.assertIn("Resume answered false", why)
+
+    def test_judge_pause_seek_callbacks_logged_first(self):
+        """Wave-1214 o22n3-ponytail: the callback thread logged PAUSED (cb 27) above the main thread's
+        line after Pause returned ("cb 27, pause 1, seek 1, cb 25"), and the judge read no PAUSED.
+        "pause" and "seek" are now logged before the call, so the callbacks are always below them; a
+        callback above the marker still does not count."""
+        before = [[t, "smp", 20 + 30 * t] for t in range(3)]
+        after = [[7 + t, "smp", 40 + 40 * t] for t in range(5)] + [[13, "smp", 239]]
+        held = before + [[3, None, None]] + [[t, "smp", 30] for t in (4, 5, 6)] + after
+        run = self.PAUSE_RUN
+        # the callbacks between a call's marker and its answer
+        fast = run.replace(
+            "smp=2966 pause\nsmp=2966 paused 1\nsmp=2967 seek\nsmp=2969 cb type=27 num=0 str=true\n"
+            "smp=2969 cb type=25 num=0 str=true\n",
+            "smp=2966 pause\nsmp=2966 cb type=27 num=0 str=true\nsmp=2966 paused 1\n"
+            "smp=2967 seek\nsmp=2967 cb type=25 num=0 str=true\n",
+        )
+        self.assertNotEqual(fast, run)
+        check, status, why = tvsuite.judge_smp_pause(fast, dict(FULL, codes=held))
+        self.assertEqual((check, status), ("smp.pause", "PASS"), why)
+        # PAUSED above the "pause" marker does not count
+        late = run.replace(
+            "smp=2966 pause\n", "smp=2966 cb type=27 num=0 str=true\nsmp=2966 pause\n"
+        )
+        late = late.replace("smp=2969 cb type=27 num=0 str=true\n", "")
+        status, why = tvsuite.judge_smp_pause(late, dict(FULL, codes=held))[1:]
+        self.assertEqual(status, "FAIL")
+        self.assertIn("no PAUSED callback", why)
 
     def test_missing_symbol_fails_where_the_api_is(self):
         """Run (the row says present), the app's own "no symbol" is a FAIL."""
