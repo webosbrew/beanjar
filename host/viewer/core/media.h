@@ -19,6 +19,10 @@ struct media_config {
                            * no SDL device, no clock thread of media's own */
 };
 struct media *media_open(const struct media_config *cfg);
+/* media_open in two steps: media_new does the GL part (its programs; nothing connected),
+ * media_run starts the streams' readers, which connect to the helper's sockets. */
+struct media *media_new(const struct media_config *cfg);
+void media_run(struct media *m);
 /* Main thread, once per loop: moves each video stream to the frame due now. 1 if a picture
  * changed (the window needs a redraw). */
 int media_update(struct media *m);

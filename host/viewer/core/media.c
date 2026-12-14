@@ -668,7 +668,7 @@ int media_decoding(const struct media *m)
     return m && !m->no_decoder;
 }
 
-struct media *media_open(const struct media_config *cfg)
+struct media *media_new(const struct media_config *cfg)
 {
     struct media *m = calloc(1, sizeof *m);
     m->cfg = *cfg;
@@ -681,6 +681,10 @@ struct media *media_open(const struct media_config *cfg)
     pthread_mutex_init(&m->audio_lock, NULL);
     m->probe = getenv("WEBOS_MEDIA_PROBE") && atoi(getenv("WEBOS_MEDIA_PROBE"));
     gl_init(m);
+    return m;
+}
+void media_run(struct media *m)
+{
     m->opened = mono_ns();
     fprintf(stderr, "media: decoded helper transport, %s-<n>.sock, EGL dma-buf import %s\n",
             m->cfg.prefix, m->have_oes ? "yes" : "no");
@@ -696,6 +700,11 @@ struct media *media_open(const struct media_config *cfg)
         if (!pthread_create(&s->reader, NULL, reader, s))
             s->threads |= 1;
     }
+}
+struct media *media_open(const struct media_config *cfg)
+{
+    struct media *m = media_new(cfg);
+    media_run(m);
     return m;
 }
 

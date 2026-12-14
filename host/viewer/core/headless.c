@@ -11,7 +11,9 @@
  * --capture-sink: the on-demand render sink of a VM with no front end (beanjar's capture relay,
  * host/core/beanjar/display/capture_relay.py, starts and stops it): it serves the guest's captures
  * on the capture socket and nothing else. Idle (wv_idle: QEMU's updates are only noted, a capture
- * brings the picture up to date), no output drawn, no audio heard, no IR socket. */
+ * brings the picture up to date), no output drawn, no audio heard, no IR socket.
+ * --standby (with --capture-sink): prepared ahead of the captures, the relay's standby sink: GL and
+ * the programs set up, then nothing connected until a line on stdin asks it (core.c standby). */
 #include "core.h"
 #include "ir.h"
 #include <SDL.h>
@@ -223,7 +225,7 @@ static const char usage[] =
     "[--media-volume 0..2] [--media-mute] [--sound-status PATH] [--tv-volume follow|ignore]\n"
     "  [--no-audio] [--audio-wav OUT.wav] [--sdl-audio] [--media-silent] [--replay FILE]\n"
     "  [--screenshot OUT.ppm [--screenshot-every MS | --screenshot-after MS] [--osd-alpha]] "
-    "[--capture-sink] [--capture-control FILE "
+    "[--capture-sink [--standby]] [--capture-control FILE "
     "--screenshot-every MS] [--no-osd] [--no-cursor] [--hide-planes video,ui,cursor] [--front-end]";
 int main(int argc, char **argv)
 {
@@ -233,7 +235,7 @@ int main(int argc, char **argv)
     long shot_after = -1; /* --screenshot-after MS */
     const char *shot = NULL, *replay_path = NULL, *ctl = NULL, *rotation_file = NULL;
     gint64 rotation_checked = 0;
-    int sink = 0;
+    int sink = 0, prepared = 0;
     wv_signals();
     struct wv *v = wv_new();
     wv_option(v, "headless", NULL);
@@ -255,6 +257,10 @@ int main(int argc, char **argv)
             continue;
         if (!strcmp(a, "--capture-sink")) {
             sink = 1;
+            continue;
+        }
+        if (!strcmp(a, "--standby")) {
+            prepared = 1;
             continue;
         }
         if (!strcmp(a, "--seconds") && i + 1 < argc) {
@@ -315,6 +321,10 @@ int main(int argc, char **argv)
         die(usage);
     if (sink && (shot || replay_path || ctl))
         die("--capture-sink takes no --screenshot, --replay or --capture-control");
+    if (prepared && !sink)
+        die("--standby is for --capture-sink");
+    if (prepared)
+        wv_option(v, "standby-fd", "0");
     if (sink)
         wv_option(v, "front-end", "0"); /* the sink is there for want of a front end */
     if (sink) {

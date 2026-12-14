@@ -143,6 +143,9 @@ struct wv {
      * cursor_serial last counted */
     int no_cursor;
     int no_ir; /* no-ir: the IR socket is not opened (the capture sink sends no keys) */
+    /* standby-fd: wv_start prepares, then waits for a line on it before it connects (standby) */
+    int standby_fd;
+    GDBusConnection *standby_bus; /* the display's bus, opened in standby; connect_display's */
     /* front-end: wv_start serves org.beanjar.Display1 (screenshot_start) as wv_attach does, for
      * the headless viewer, which polls on its own (beanjar remote and screenshot through it) */
     int front_end;
@@ -297,6 +300,7 @@ struct wv *wv_new(void)
     v->tv_mode = -1;
     audio_tv_gain(&v->audio, SOUND_UNITY);
     v->capture.fd = -1;
+    v->standby_fd = -1;
     v->display = EGL_NO_DISPLAY;
     v->context = EGL_NO_CONTEXT;
     v->panel_hz = PANEL_HZ_DEFAULT;
@@ -407,6 +411,14 @@ int wv_option(struct wv *v, const char *name, const char *value)
         if (sscanf(value, "%d%c", &n, &tail) != 1 || n < 0 || n > 100000)
             return -1;
         *(name[7] == 'b' ? &v->remote_bitrate : &v->remote_probe) = n;
+        return 0;
+    }
+    if (!strcmp(name, "standby-fd") && value) {
+        char tail;
+        int fd;
+        if (sscanf(value, "%d%c", &fd, &tail) != 1 || fd < 0)
+            return -1;
+        v->standby_fd = fd;
         return 0;
     }
     if (!strcmp(name, "media-latency") && value) {
@@ -1534,14 +1546,19 @@ static int attach_display(struct wv *v, GError **error)
     g_dbus_connection_start_message_processing(v->peer);
     return 1;
 }
+static GDBusConnection *open_bus(const char *addr, GError **error)
+{
+    return g_dbus_connection_new_for_address_sync(
+        addr,
+        G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
+            G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
+        NULL, NULL, error);
+}
 static void connect_display(struct wv *v, const char *addr)
 {
     GError *error = NULL;
-    GDBusConnection *bus =
-        g_dbus_connection_new_for_address_sync(addr,
-                                               G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
-                                                   G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
-                                               NULL, NULL, &error);
+    GDBusConnection *bus = v->standby_bus ? v->standby_bus : open_bus(addr, &error);
+    v->standby_bus = NULL;
     check_error(error);
     v->input.bus = bus;
     g_dbus_connection_set_exit_on_close(bus, FALSE);
@@ -1743,6 +1760,78 @@ static void remote_start(struct wv *v)
     if (!v->remote)
         die("no picture from the other host");
 }
+/* A first draw and read back on the GPU, as a capture does them (the cache's copy, the blended
+ * quad, glReadPixels) and at a capture's size, which Panfrost keeps compressed (AFBC) as it does
+ * the scanout: the driver's own first-use work, which made the first capture's read back 0.1 s
+ * slower than the next, done before anyone asks. */
+#define WARM_W 480
+#define WARM_H 270
+static void warm(struct wv *v)
+{
+    static const unsigned char px[4] = {0, 0, 0, 255};
+    GLint previous;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
+    GLuint src, dst, fbo;
+    glGenTextures(1, &src);
+    texture(src);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, WARM_W, WARM_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    glGenTextures(1, &dst);
+    texture(dst);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, WARM_W, WARM_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, dst, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+        glViewport(0, 0, WARM_W, WARM_H);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        quad(v, src, 0);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        quad(v, src, 0);
+        glDisable(GL_BLEND);
+        unsigned char *out = malloc((size_t)WARM_W * WARM_H * 4);
+        if (out)
+            glReadPixels(0, 0, WARM_W, WARM_H, GL_RGBA, GL_UNSIGNED_BYTE, out);
+        free(out);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, previous);
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &dst);
+    glDeleteTextures(1, &src);
+    while (glGetError() != GL_NO_ERROR)
+        ;
+}
+/* standby-fd: the capture relay's prepared sink (host/core/beanjar/display/capture_relay.py).
+ * What needs no display (the libraries, EGL, the programs, the GPU's first draw: most of a second
+ * on a ROCK Pi 4) is done before a capture asks; then nothing is connected (the display's sockets
+ * take one client) until a line comes on the descriptor. Its end (the relay gone, or not wanted)
+ * or a signal: the program ends. */
+static void standby(struct wv *v)
+{
+    warm(v);
+    GError *error = NULL;
+    /* the VM's bus, which any number of clients share; the display's listener is registered on
+     * it only once asked */
+    v->standby_bus = open_bus(v->addr, &error);
+    if (!v->standby_bus)
+        g_clear_error(&error); /* connect_display tries again, and says why */
+    fprintf(stderr, "standby: prepared\n");
+    char c;
+    for (;;) {
+        ssize_t n = read(v->standby_fd, &c, 1);
+        if (n == 1)
+            break;
+        if ((n < 0 && errno != EINTR) || n == 0 || signalled) {
+            fprintf(stderr, "standby: not asked, ending\n");
+            exit(0);
+        }
+    }
+    close(v->standby_fd);
+    v->standby_fd = -1;
+    fprintf(stderr, "standby: asked\n");
+}
 static void screenshot_start(struct wv *v);
 void wv_start(struct wv *v)
 {
@@ -1843,8 +1932,12 @@ void wv_start(struct wv *v)
                                   .volume = v->media_volume,
                                   .mute = v->media_mute,
                                   .external_clock = v->sink != NULL};
-        v->video.media = media_open(&mc);
+        v->video.media = media_new(&mc);
     }
+    if (v->standby_fd >= 0)
+        standby(v);
+    if (v->video.media)
+        media_run(v->video.media);
     /* the TV's master volume and speaker mute, which this player applies to the guest's sound and
      * the media mix (the guest's card plays at full scale), in the VM's mode or tv-volume's */
     sound_status_init(&v->sound, v->sound_path, v->tv_mode_path);
