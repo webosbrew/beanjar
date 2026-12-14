@@ -2966,6 +2966,9 @@ int wv_finish(struct wv *v, const char *extra)
         glDeleteTextures(1, &v->ext_tex);
         glDeleteProgram(v->ext_program);
     }
+    /* nothing of ours left on the GPU when the render node closes: V3D (Raspberry Pi 4, Linux
+     * 6.12) oopses in its interrupt handler when a job ends after its file was closed */
+    glFinish();
     readback_free(v->rb);
     g_free(v->rb_pixels);
     g_free(v->rb_device);

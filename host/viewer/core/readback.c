@@ -79,6 +79,7 @@ static void close_display(struct readback *r)
         for (int i = 0; i < 2; i++)
             if (r->program[i])
                 glDeleteProgram(r->program[i]);
+        glFinish(); /* no job of this context running when its display closes (core.c wv_finish) */
     }
     eglMakeCurrent(r->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglDestroyContext(r->display, r->context);
