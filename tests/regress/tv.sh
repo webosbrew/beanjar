@@ -644,18 +644,21 @@ web_log() {
 	echo "TV FACTS END"
 }
 
-# smp_lines LOG: LOG's SMPCHECK lines, with those of its newest rotated file first: the guest
-# rotates /var/log/messages every few minutes, and a rotation inside the check's window would
-# otherwise drop its first lines (LOADCOMPLETED among them)
+# log_all LOG: every rotated file of LOG (LOG.N or LOG.N.gz, the highest N the oldest), then LOG: the
+# guest rotates /var/log/messages by size, every 5-25 s on a busy release, so a check's window can
+# span several files (LOADCOMPLETED lost from its head otherwise)
+log_all() {
+	for f in $(ls "$1".* 2>/dev/null | sed -n 's/.*\.\([0-9][0-9]*\)\(\.gz\)\{0,1\}$/\1 &/p' | sort -rn | cut -d' ' -f2); do
+		case $f in
+		*.gz) zcat "$f" 2>/dev/null ;;
+		*) cat "$f" 2>/dev/null ;;
+		esac
+	done
+	cat "$1" 2>/dev/null
+}
+# smp_lines LOG: LOG's SMPCHECK lines, rotated files included
 smp_lines() {
-	{
-		old=$(ls -t "$1".* 2>/dev/null | head -n 1)
-		case $old in
-		*.gz) zcat "$old" 2>/dev/null ;;
-		?*) cat "$old" 2>/dev/null ;;
-		esac | grep 'SMPCHECK'
-		grep 'SMPCHECK' "$1" 2>/dev/null
-	}
+	log_all "$1" | grep 'SMPCHECK'
 }
 # the SMP check app (tests/regress/smp/smpcheck.c) logs every line with "SMPCHECK" through PmLog and syslog
 # and ends with "SMPCHECK frames=..." (or "SMPCHECK no...": it could not run); PmLog's lines are in
@@ -663,12 +666,7 @@ smp_lines() {
 # ndl_lines LOG TOKEN: LOG's NDLCHECK lines (as smp_lines) from the one of the run TOKEN on: the
 # step launches the app once per API, and the earlier runs' lines are in the same log
 ndl_lines() {
-	old=$(ls -t "$1".* 2>/dev/null | head -n 1)
-	case $old in
-	*.gz) zcat "$old" 2>/dev/null ;;
-	?*) cat "$old" 2>/dev/null ;;
-	esac | grep 'NDLCHECK' | awk -v t="$2" 'index($0, t) { on = 1 } on'
-	grep 'NDLCHECK' "$1" 2>/dev/null | awk -v t="$2" 'index($0, t) { on = 1 } on'
+	log_all "$1" | grep 'NDLCHECK' | awk -v t="$2" 'index($0, t) { on = 1 } on'
 }
 # the direct media check app (tests/regress/ndl/ndlcheck.c) logs as smpcheck does, with "NDLCHECK",
 # its first line the launch parameters, its last "NDLCHECK api=..." (or "NDLCHECK no ...": it could not run)
