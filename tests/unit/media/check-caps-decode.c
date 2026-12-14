@@ -115,6 +115,8 @@ struct result {
     float peak;
 };
 
+static int no_pts; /* run() sends every buffer without a timestamp */
+
 static struct result run(const char *caps, AVPacket *const *pk, int count, int prefix)
 {
     struct result r = {0};
@@ -133,7 +135,9 @@ static struct result run(const char *caps, AVPacket *const *pk, int count, int p
         AVPacket *p = av_packet_alloc();
         p->data = body;
         p->size = body_size;
-        p->pts = pk[i]->pts == AV_NOPTS_VALUE ? (int64_t)i * 20000000 : pk[i]->pts;
+        p->pts = no_pts                         ? AV_NOPTS_VALUE
+                 : pk[i]->pts == AV_NOPTS_VALUE ? (int64_t)i * 20000000
+                                                : pk[i]->pts;
         p->dts = p->pts;
         if (body_size > 0)
             decode_packet(S, p, f, S->generation);
@@ -345,7 +349,8 @@ static void unmapped(const char *caps)
 /* ---- a DECODE session's samples in the stream's own channels (WEBOS_MEDIA_S16N) ---- */
 
 static struct native {
-    int pictures, channels, rate, bad;
+    int pictures, channels, rate, bad, gaps;
+    int64_t first_pts, next_pts; /* the first picture's pts; where the next should start */
     uint32_t mask;
     int16_t *pcm;
     size_t frames, cap; /* frames held, and room for */
@@ -362,6 +367,11 @@ static void native_reply(void *ctx, unsigned port, unsigned char *msg, size_t le
             (nat.pictures && (int)p->height != nat.channels) || n * 2 > len) {
             nat.bad++;
         } else {
+            if (!nat.pictures)
+                nat.first_pts = p->pts;
+            else if (llabs(p->pts - nat.next_pts) > 1000) /* 1 us of rounding */
+                nat.gaps++;
+            nat.next_pts = p->pts + (int64_t)p->width * 1000000000 / (int64_t)p->stride[1];
             nat.pictures++;
             nat.channels = (int)p->height;
             nat.rate = (int)p->stride[1];
@@ -434,6 +444,10 @@ static void native_case(const char *name, const char *file, const char *layout, 
                freq[c], own, db, other);
         }
     }
+    if (no_pts)
+        ok(nat.pictures > 0 && nat.first_pts == 0 && nat.gaps == 0,
+           "%s: buffers without PTS: pictures from %lld on, %d gaps", name,
+           (long long)nat.first_pts, nat.gaps);
     free(nat.pcm);
     nat.pcm = NULL;
     sample_free(&m);
@@ -643,6 +657,15 @@ int main(void)
                     "audio/x-opus, rate=(int)%1$d, channels=(int)%2$d, "
                     "channel-mapping-family=(int)1",
                     AV_CH_LAYOUT_5POINT1_BACK);
+        /* NDL DirectMedia's Opus through rtk.ko: no PTS record after the stream header, so no
+         * buffer has a timestamp; the samples still come back, from 0, without gaps */
+        no_pts = 1;
+        native_case("opus 5.1 native without PTS", "n.ogg", "5.1", 6, 48000, six, -30.0,
+                    "-c:a libopus -b:a 256k",
+                    "audio/x-opus, rate=(int)%1$d, channels=(int)%2$d, "
+                    "channel-mapping-family=(int)1",
+                    AV_CH_LAYOUT_5POINT1_BACK);
+        no_pts = 0;
         native_case("aac stereo native", "o.adts", "stereo", 2, 44100, two, -30.0,
                     "-c:a aac -b:a 128k -f adts",
                     "audio/mpeg, mpegversion=(int)4, stream-format=(string)adts, rate=(int)%1$d, "

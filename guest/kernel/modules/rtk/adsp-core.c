@@ -330,6 +330,16 @@ static enum adsp_in_event take_framed(const struct adsp_mem *m, struct adsp_in *
         }
         if (adsp_ring_get(m, &in->bs, 0, au->buf, len))
             return ADSP_IN_NONE;
+        /* Opus: the audio CPU's ParseFormat (acpu 0x9a53ad74) reads the first unit as the stream
+         * header, without looking for "OpusHead", and decodes from the second; its channels and
+         * rate count only if that rate is 44100 or 48000, else the format record's stand (what
+         * the host decoder is opened with here). NDL DirectMedia's streamHeader is that unit. */
+        if (in->format[3] == ADSP_CLASS_OPUS && !in->header_taken) {
+            in->header_taken = true;
+            in->have_pts = false;
+            limit -= 8 + len;
+            continue;
+        }
         au->len = len;
         au_stamp(in, au);
         return ADSP_IN_AU;
@@ -461,6 +471,7 @@ enum adsp_in_event adsp_in_next(const struct adsp_mem *m, struct adsp_in *in, st
             for (u32 i = 0; i < len / 4 && i < 12; i++)
                 in->format[i] = rec[i];
             in->have_format = true;
+            in->header_taken = false; /* a new decoder parses its header again [I] */
             return ADSP_IN_FORMAT;
         case REC_END:
             return ADSP_IN_EOS;

@@ -38,6 +38,7 @@ class In(ctypes.Structure):
         ("have_pts", ctypes.c_bool),
         ("pts", ctypes.c_uint64),
         ("skipped", ctypes.c_uint32),
+        ("header_taken", ctypes.c_bool),
     ]
 
 
@@ -336,9 +337,20 @@ def opus_unit(payload):
     return b"00wb" + struct.pack("<I", len(payload)) + payload
 
 
+OPUS_HEAD = b"OpusHead\x01\x06\x00"  # NDL DirectMedia's streamHeader, cut at its first zero
+
+
+def opus_start(f):
+    """An Opus decoder's format record and its first unit, the stream header the audio CPU reads
+    (ParseFormat) and does not decode."""
+    f.record(2, 0x2B, 1, 1, 2, 48000, 0, 0, 0, 0)
+    f.record(0, 0, 0)
+    f.data(opus_unit(OPUS_HEAD))
+
+
 def test_opus_units_across_the_wrap(core):
     f = Feeder(core)
-    f.record(2, 0x2B, 1, 1, 2, 48000, 0, 0, 0, 0)
+    opus_start(f)
     assert f.events() == [(FORMAT,)] and f.inp.format[3] == 0x2B and f.inp.format[6] == 2
     got = []
     for i in range(8):  # 8 units of 50 bytes through a 256-byte ring
@@ -369,9 +381,25 @@ def test_idle_decoder_sees_its_input(core):
     assert core.adsp_in_ready(f.s.mem, ctypes.byref(fresh))
 
 
+def test_opus_header_then_units_without_pts(core):
+    """NDL DirectMedia: the streamHeader is the first unit (with the only PTS record), the packets
+    after it come without PTS records. The header is read, not decoded; the packets go on with no
+    PTS, which the host's decoder continues from (host/media/decode/frame.c)."""
+    f = Feeder(core)
+    opus_start(f)
+    f.data(opus_unit(b"a" * 30))
+    f.data(opus_unit(b"b" * 30))
+    assert f.events() == [(FORMAT,), (AU, b"a" * 30, None), (AU, b"b" * 30, None)]
+    # a new format record: a new decoder, whose first unit is its header again
+    f.record(2, 0x2B, 1, 1, 2, 48000, 0, 0, 0, 0)
+    f.data(opus_unit(OPUS_HEAD))
+    f.data(opus_unit(b"c" * 30))
+    assert f.events() == [(FORMAT,), (AU, b"c" * 30, None)]
+
+
 def test_unit_written_later_waits(core):
     f = Feeder(core)
-    f.record(2, 0x2B, 1, 1, 2, 48000, 0, 0, 0, 0)
+    opus_start(f)
     f.events()
     f.record(0, 0, 900)
     unit = opus_unit(b"x" * 40)
@@ -409,7 +437,7 @@ def test_aac_raw_units(core):
 
 def test_flush_and_bad_record(core):
     f = Feeder(core)
-    f.record(2, 0x2B, 1, 1, 2, 48000, 0, 0, 0, 0)
+    opus_start(f)
     f.record(0, 0, 5)
     f.data(opus_unit(b"z" * 8))
     f.record(1)

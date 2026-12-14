@@ -584,6 +584,10 @@ static void push_audio(struct stream *s, AVFrame *f, unsigned gen)
     int64_t pts = f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : f->pts;
     if (pts == AV_NOPTS_VALUE)
         pts = s->next_apts;
+    /* a DECODE session (a decoder stand-in's, as rtk.ko's audio CPU): units without a PTS are
+     * played on from the running position, as the audio CPU plays them; before any PTS, from 0 */
+    if (pts == NONE && s->dec_ret)
+        pts = 0;
     if (pts != NONE && f->sample_rate > 0)
         s->next_apts = pts + (int64_t)f->nb_samples * 1000000000 / f->sample_rate;
     if (pts == NONE)

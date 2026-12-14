@@ -155,7 +155,8 @@ struct adsp_in {
     bool have_format;
     bool have_pts; /* a PTS applies to the next access unit */
     u64 pts;
-    u32 skipped; /* bytes dropped looking for "00wb" */
+    u32 skipped;       /* bytes dropped looking for "00wb" */
+    bool header_taken; /* Opus: the first unit, the stream header, read (not decoded) */
 };
 
 struct adsp_au {
