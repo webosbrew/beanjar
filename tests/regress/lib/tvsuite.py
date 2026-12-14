@@ -1281,6 +1281,12 @@ def front_cause(facts):
     return ", ".join(parts)
 
 
+def not_in_front(launch):
+    """The FAIL text of a test app launch that is not in front: the cause front_cause finds in the
+    launch's facts, else the launch text's tail."""
+    return f"the test app is not in front: {front_cause(parse(launch)) or launch.strip()[-160:]}"
+
+
 # LG's own crashes of a stock app, each confirmed on the target and matched narrowly: the targets, the
 # role, the lane, the signal and frames of the report (each of "frames" among its crashing
 # thread's, as symbol+offset; "top" its first).
@@ -2848,14 +2854,7 @@ def judge_webaudio(web, row, native=None):
         return [("audio.webaudio", "FAIL", f"no recording: {(tf or {}).get('error', 'none')}")]
     sec, db = _tone(tf, WEBAUDIO_HZ)
     if launch and ("front_wait=none" in launch or "TV FACTS END" not in launch):
-        cause = front_cause(parse(launch))
-        return [
-            (
-                "audio.webaudio",
-                "FAIL",
-                f"the test app is not in front: {cause or launch.strip()[-160:]}",
-            )
-        ]
+        return [("audio.webaudio", "FAIL", not_in_front(launch))]
     if _heard(tf, WEBAUDIO_HZ):
         how = (
             f"the test app's WebAudio {WEBAUDIO_HZ} Hz at {db:.2f} dBFS on the card (before the "

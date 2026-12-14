@@ -2252,6 +2252,29 @@ class AudioTest(unittest.TestCase):
             why, "the test app is not in front: WebAppMgr crashed (signal 6); an alert is up"
         )
 
+    LAUNCH_HISTOGRAM = (
+        "present=yes\nTerminated\nlaunch=\nfront_wait=none\nfront_id=\n"
+        'sam_fg={"returnValue":true,"appId":"com.webos.app.livetv","processId":""}\n'
+        'lsm_state={ "returnValue": true, "currentState": "alertView" }\n'
+        "crashes=WebAppMgr.2234 \n"
+        "crashsig.2234=WebAppMgr 6 __libc_do_syscall+0x5 poll+0x38 g_get_monotonic_time+0x624 "
+        "g_main_loop_run+0xbc start_thread+0x11c __clone3+0x28\n"
+        "uptime=234.83\nTV FACTS END\n"
+    )
+
+    def test_not_in_front_names_cause_for_histogram_launch(self):
+        """The histogram launch behind a crash alert names the crash, not the backtrace tail."""
+        self.assertEqual(
+            tvsuite.not_in_front(self.LAUNCH_HISTOGRAM),
+            "the test app is not in front: WebAppMgr crashed (signal 6); an alert is up",
+        )
+
+    def test_not_in_front_falls_back_to_the_tail(self):
+        self.assertEqual(
+            tvsuite.not_in_front("front_wait=none\nTV FACTS END\n"),
+            "the test app is not in front: front_wait=none\nTV FACTS END",
+        )
+
     def test_front_cause(self):
         f = tvsuite.parse(self.LAUNCH_CRASHED)
         self.assertEqual(tvsuite.front_cause(f), "WebAppMgr crashed (signal 6); an alert is up")

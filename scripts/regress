@@ -2917,9 +2917,7 @@ def tv_draw(h, a, r, out, target, state):
             save=f"apps/draw-{mode}.launch",
         )
         if "front_wait=none" in r.text or "TV FACTS END" not in r.text:
-            items.append(
-                (f"draw.{mode}", "FAIL", f"the test app is not in front: {r.text.strip()[-160:]}")
-            )
+            items.append((f"draw.{mode}", "FAIL", tvsuite.not_in_front(r.text)))
         else:
             # the pattern once the screen has settled (grab: no new frame for a while) and no
             # longer shows the launch splash: grabbed again until the display has the app
@@ -2986,13 +2984,7 @@ def tv_histogram(h, a, r, out, target, ctx, state):
             save="apps/histogram.launch",
         )
         if "front_wait=none" in r.text or "TV FACTS END" not in r.text:
-            items.append(
-                (
-                    "histogram.calls",
-                    "FAIL",
-                    f"the test app is not in front: {r.text.strip()[-160:]}",
-                )
-            )
+            items.append(("histogram.calls", "FAIL", tvsuite.not_in_front(r.text)))
         else:
             grab(h, a, f"{out}/apps/histogram.png")  # once the screen has settled
             gstep(h, a, r, out, "histogram", suite)
@@ -3046,7 +3038,7 @@ def capture_step(h, a, r, out, target, ctx, state, step, run):
             save=f"apps/{step}.launch",
         )
         if "front_wait=none" in r.text or "TV FACTS END" not in r.text:
-            why = f"the test app is not in front: {r.text.strip()[-160:]}"
+            why = tvsuite.not_in_front(r.text)
             items.append((f"{key}.blended", "FAIL", why))
         else:
             screen_wait(h, a, f"{out}/capture/{step}-settle.txt")  # the pattern drawn
@@ -3191,7 +3183,7 @@ def vt_video(h, a, r, out):
         )
         launch = r.text
         if "front_wait=none" in launch or "TV FACTS END" not in launch:
-            text = f"TV FACTS END\nerror=the test app is not in front: {launch.strip()[-160:]}"
+            text = f"TV FACTS END\nerror={tvsuite.not_in_front(launch)}"
             return text, None
         w, hh = VT_VIDEO_SIZE
         gstep(
@@ -3517,7 +3509,7 @@ def tv_web(h, a, r, out, target, ctx, state):
         launch = r.text
         launched = True
         if "front_wait=none" in launch or "TV FACTS END" not in launch:
-            why = f"the test app is not in front: {launch.strip()[-160:]}"
+            why = tvsuite.not_in_front(launch)
             items += [(f"web.{x[0]}", "FAIL", why) for x in run]
             run = []
         before = sorted(tvsuite.crashes(tvsuite.parse(launch)))
