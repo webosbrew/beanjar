@@ -6,7 +6,8 @@
  * is the one in front and the video plane shows through), the API initialised as the app, both
  * decoders opened, the video on the whole screen; then the clip's H.264 access units (clip.h264:
  * Annex-B with access unit delimiters, 30 fps) and its sound (clip.pcm: S16LE, 48 kHz stereo; or
- * clip.aac, ADTS, for an API that takes AAC) fed
+ * clip.aac, ADTS, for an API that takes AAC, or clip.opus, 5.1 Opus packets each behind its
+ * little-endian u32 length, for ndl2-opus and ndl2-opus-av) fed
  * in PTS order in real time from the first unit taken, a unit refused offered again; 2 s to
  * drain, the end of the streams where the API has one, the close.
  *
@@ -34,11 +35,13 @@
 #define RATE       48000
 #define CHANNELS   2
 #define CHUNK      1024 /* PCM frames per Play */
+#define OPUS_CHUNK 960  /* frames of an Opus packet (20 ms) */
 #define REFUSED_MS 5000 /* a unit refused this long: the feed gives up */
 #define DRAIN_S    2
 
-static const struct api *const apis[] = {&api_ndl2,     &api_ndl1,         &api_ndl1_area,
-                                         &api_esplayer, &api_esplayer_pcm, &api_lgnc};
+static const struct api *const apis[] = {&api_ndl2,         &api_ndl2_opus, &api_ndl2_opus_av,
+                                         &api_ndl1,         &api_ndl1_area, &api_esplayer,
+                                         &api_esplayer_pcm, &api_lgnc};
 
 int api_rc;
 static int (*pmlog)(void *ctx, int level, const char *msgid, const char *kv, const char *text);
@@ -192,11 +195,19 @@ int main(int argc, char **argv)
         return 1;
     }
     long vlen = 0, alen = 0;
-    unsigned char *clip = slurp(dir, "clip.h264", &vlen);
-    unsigned char *pcm = slurp(dir, api && api->aac ? "clip.aac" : "clip.pcm", &alen);
+    /* the 5.1 Opus runs (ndl2.c): ndl2-opus the sound alone, ndl2-opus-av with the video */
+    int opus = api && !strncmp(api->name, "ndl2-opus", 9);
+    int silent_video = api && !strcmp(api->name, "ndl2-opus");
+    unsigned char *clip = silent_video ? NULL : slurp(dir, "clip.h264", &vlen);
+    unsigned char *pcm = slurp(dir,
+                               opus              ? "clip.opus"
+                               : api && api->aac ? "clip.aac"
+                                                 : "clip.pcm",
+                               &alen);
     if (!api)
-        say("no api: the launch parameters name none of ndl2, ndl1, esplayer, esplayer-pcm, lgnc");
-    if (!api || !clip || !pcm)
+        say("no api: the launch parameters name none of ndl2, ndl2-opus, ndl2-opus-av, ndl1, "
+            "esplayer, esplayer-pcm, lgnc");
+    if (!api || (!clip && !silent_video) || !pcm)
         return 1;
     /* the access units: each starts at its delimiter */
     static const unsigned char aud[] = {0, 0, 0, 1, 9};
@@ -206,10 +217,22 @@ int main(int argc, char **argv)
         if (!memcmp(clip + i, aud, 5))
             starts[frames++] = i;
     starts[frames] = vlen;
+    /* an Opus unit's length in front of it (clip.opus), left out of what is played */
+    const long skip = opus ? 4 : 0;
+    const long per_unit = opus ? OPUS_CHUNK : CHUNK;
     /* the sound's units, CHUNK frames each: PCM chunks, or ADTS frames (AAC's 1024 samples) */
     static long astarts[8192];
     int chunks = 0;
-    if (api->aac) {
+    if (opus) {
+        for (long i = 0; i + 4 <= alen && chunks < 8191;) {
+            unsigned long len =
+                pcm[i] | pcm[i + 1] << 8 | pcm[i + 2] << 16 | (unsigned long)pcm[i + 3] << 24;
+            if (len > (unsigned long)(alen - i - 4))
+                break;
+            astarts[chunks++] = i;
+            i += 4 + (long)len;
+        }
+    } else if (api->aac) {
         for (long i = 0; i + 7 <= alen && chunks < 8191;) {
             long len = (pcm[i + 3] & 3) << 11 | pcm[i + 4] << 3 | pcm[i + 5] >> 5;
             if (pcm[i] != 0xff || (pcm[i + 1] & 0xf0) != 0xf0 || len < 7)
@@ -229,8 +252,11 @@ int main(int argc, char **argv)
     sleep(
         1); /* a duration: sam and ACB learn the app is in front, and nothing tells the app when */
     say("api %s (%s), %d video units, %d %s units", api->name, api->lib, frames, chunks,
-        api->aac ? "AAC" : "PCM");
-    if (api->init(lib, appid) || api->open(1280, 720, RATE, CHANNELS)) {
+        opus       ? "Opus"
+        : api->aac ? "AAC"
+                   : "PCM");
+    if (api->init(lib, appid) ||
+        api->open(silent_video ? 0 : 1280, silent_video ? 0 : 720, RATE, opus ? 6 : CHANNELS)) {
         say("no playback: %s did not open", api->name);
         return 1;
     }
@@ -244,15 +270,16 @@ int main(int argc, char **argv)
     long long origin = 0;
     while (v < frames || a < chunks) {
         int64_t vpts = v < frames ? v * 1000000000LL / FPS : INT64_MAX;
-        int64_t apts = a < chunks ? a * (int64_t)CHUNK * 1000000000LL / RATE : INT64_MAX;
+        int64_t apts = a < chunks ? a * (int64_t)per_unit * 1000000000LL / RATE : INT64_MAX;
         int video = vpts <= apts;
         int64_t pts = video ? vpts : apts;
         if (origin)
             while (ms_now() < origin + pts / 1000000)
                 usleep(2000);
-        int rc =
-            video ? offer(api, 1, clip + starts[v], starts[v + 1] - starts[v], pts, v, &refused)
-                  : offer(api, 0, pcm + astarts[a], astarts[a + 1] - astarts[a], pts, a, &refused);
+        int rc = video
+                     ? offer(api, 1, clip + starts[v], starts[v + 1] - starts[v], pts, v, &refused)
+                     : offer(api, 0, pcm + astarts[a] + skip, astarts[a + 1] - astarts[a] - skip,
+                             pts, a, &refused);
         if (rc) {
             gaveup = 1;
             break;

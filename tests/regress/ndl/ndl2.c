@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* NDL DirectMedia v2 (webOS 5+, libNDL_directmedia): one Load of both streams with an event
  * callback (the starfish pipeline's PF_EVENT_T values: 0x16 load completed, 0x1a playing, 0x1c end
- * of stream), Play with a PTS in nanoseconds, PCM audio only.
+ * of stream), Play with a PTS in nanoseconds; the audio PCM, or (ndl2-opus, ndl2-opus-av) 5.1 Opus
+ * alone or with the video, a packet a Play, the stream header the library's own.
  *
  * The PTS is the GstBuffer's own: libNDL_directmedia_impl's Play writes it unchanged into the
  * feed's JSON ("pts":%lld), StarfishMediaAPIs::Feed reads it back and libpf's
@@ -86,6 +87,25 @@ static int open_(int width, int height, int rate, int channels)
     return 0;
 }
 
+static int open_opus(int width, int height, int rate, int channels)
+{
+    NDL_DIRECTMEDIA_DATA_INFO_T info = {
+        .video = {.width = width,
+                  .height = height,
+                  .type = width ? NDL_VIDEO_TYPE_H264 : (NDL_VIDEO_TYPE)0},
+        .audio = {.opus = {.type = NDL_AUDIO_TYPE_OPUS,
+                           .channels = channels,
+                           .sampleRate = rate / 1000.0}},
+    };
+    if (load(&info, event)) {
+        say("load failed: %s", error());
+        return -1;
+    }
+    if (width)
+        say("area %d", area(0, 0, 1920, 1080));
+    return 0;
+}
+
 static int video(const void *data, size_t size, int64_t pts_ns, int index)
 {
     (void)index;
@@ -105,3 +125,7 @@ static void close_(void)
 
 const struct api api_ndl2 = {
     "ndl2", "libNDL_directmedia.so.1", 1, 0, init, open_, video, audio, NULL, close_};
+const struct api api_ndl2_opus = {
+    "ndl2-opus", "libNDL_directmedia.so.1", 1, 0, init, open_opus, video, audio, NULL, close_};
+const struct api api_ndl2_opus_av = {
+    "ndl2-opus-av", "libNDL_directmedia.so.1", 1, 0, init, open_opus, video, audio, NULL, close_};

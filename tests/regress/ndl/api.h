@@ -20,8 +20,9 @@ struct api {
     int aac;          /* plays the sound as AAC (clip.aac, ADTS) rather than PCM */
     /* looks its symbols up in lib's handle and initialises as the app appid; 0, or -1 (logged) */
     int (*init)(void *lib, const char *appid);
-    /* the decoders: H.264 width x height, the sound (PCM S16LE, or AAC with aac) at rate Hz,
-     * channels; the video on the whole screen (1920x1080, the app's coordinates) */
+    /* the decoders: H.264 width x height (0 x 0 for ndl2-opus, the sound alone), the sound (PCM
+     * S16LE, AAC with aac, or 5.1 Opus for ndl2-opus and ndl2-opus-av) at rate Hz, channels; the
+     * video on the whole screen (1920x1080, the app's coordinates) */
     int (*open)(int width, int height, int rate, int channels);
     /* one access unit or PCM chunk at pts_ns; index: the video unit's number from 0 */
     int (*video)(const void *data, size_t size, int64_t pts_ns, int index);
@@ -30,7 +31,8 @@ struct api {
     void (*close)(void);
 };
 
-extern const struct api api_ndl2, api_ndl1, api_ndl1_area, api_esplayer, api_esplayer_pcm, api_lgnc;
+extern const struct api api_ndl2, api_ndl2_opus, api_ndl2_opus_av, api_ndl1, api_ndl1_area,
+    api_esplayer, api_esplayer_pcm, api_lgnc;
 
 /* the API's own return value of the last video or audio call, for the log */
 extern int api_rc;

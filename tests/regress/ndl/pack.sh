@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Pack the direct media check app (app/, build/tests/regress/ndl/ndlcheck, a 10 s 720p30 H.264 clip
 # with access unit delimiters and a QR code in every picture, and its sound with DTMF marks as raw
-# PCM and as AAC, for NDL Esplayer) with ares-package into OUT_DIR, for the guest's dev/install:
+# PCM and as AAC, for NDL Esplayer; and 5.1 Opus with a tone per channel, for the digital output's
+# checks) with ares-package into OUT_DIR, for the guest's dev/install:
 #   tests/regress/ndl/pack.sh OUT_DIR      (after scripts/build.sh guest; prints the .ipk's path)
 set -e
 top=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -24,6 +25,14 @@ ffmpeg -loglevel error -i "$tmp/raw.mkv" -map 0:a -c:a pcm_s16le -ar 48000 -ac 2
 	"$tmp/app/clip.pcm"
 ffmpeg -loglevel error -i "$tmp/raw.mkv" -map 0:a -c:a aac -b:a 192k -ar 48000 -ac 2 -f adts \
 	"$tmp/app/clip.aac"
+# 5.1 Opus, FL FR FC LFE BL BR each a tone of its own at -30 dBFS (tvsuite.DOUT_TONES), as
+# length-prefixed packets
+a=0.0316228
+expr=
+for f in 440 550 660 60 880 1100; do expr="$expr${expr:+|}$a*sin(2*PI*$f*t)"; done
+ffmpeg -loglevel error -f lavfi -i "aevalsrc=$expr:c=5.1:s=48000:d=10" -c:a libopus -b:a 510k \
+	-mapping_family 1 -frame_duration 20 "$tmp/clip.ogg"
+python3 "$top/tests/regress/ndl/opus-units.py" "$tmp/clip.ogg" "$tmp/app/clip.opus"
 mkdir -p "$out"
 "$tool" -o "$out" "$tmp/app" >&2
 ls "$out"/com.example.ndlcheck_*.ipk

@@ -2081,6 +2081,130 @@ class DoutTest(unittest.TestCase):
             self.assertEqual(tvsuite.dout_note(f, "run"), "")
 
 
+def float_wav(path, rows, mask=0, seconds=10.0):
+    """A float WAV as the viewer writes a digital recording: channel c the sum of rows[c]'s
+    {Hz: dB}."""
+    import array
+    import math
+    import struct
+
+    ch, n = len(rows), int(seconds * 48000)
+    second = []
+    for i in range(48000):
+        for row in rows:
+            second.append(
+                sum(
+                    10 ** (db / 20) * math.sin(2 * math.pi * f * i / 48000) for f, db in row.items()
+                )
+            )
+    body = (array.array("f", second).tobytes() * int(seconds + 1))[: n * ch * 4]
+    fmt = struct.pack("<HHIIHH", 0xFFFE if ch > 2 else 3, ch, 48000, 48000 * 4 * ch, 4 * ch, 32)
+    if ch > 2:
+        fmt += struct.pack("<HHI", 22, 32, mask) + bytes(16)
+    with open(path, "wb") as f:
+        f.write(b"RIFF" + struct.pack("<I", 20 + len(fmt) + len(body)) + b"WAVE")
+        f.write(b"fmt " + struct.pack("<I", len(fmt)) + fmt)
+        f.write(b"data" + struct.pack("<I", len(body)) + body)
+
+
+class DoutJudgeTest(unittest.TestCase):
+    """ndl.dout and ndl.dout-av (judge_ndl_dout) on recordings made here, good and bad."""
+
+    OWN = [{f: -30.0} for f in tvsuite.DOUT_TONES]
+    STEREO = [{f: -30.0 + db for f, db in side.items()} for side in tvsuite.DOUT_DOWNMIX]
+    GAIN = 8231  # about -18 dB
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.made = {}
+
+    def facts(self, rows, mask=0, seconds=8.0):
+        key = repr((rows, mask, seconds))
+        if key not in self.made:
+            path = os.path.join(self.tmp.name, f"dout-{len(self.made)}-{len(rows)}ch.wav")
+            float_wav(path, rows, mask, seconds)
+            self.made[key] = tvsuite.recording_facts(path)
+        return self.made[key]
+
+    def speaker(self, rows=None):
+        down = tvsuite.gain_db(self.GAIN)
+        return self.facts([{f: db + down for f, db in r.items()} for r in rows or self.STEREO])
+
+    def judge(self, check, digital, speaker=None, **media):
+        api = dict(tvsuite.DOUT_RUNS)[check]
+        text = f"ndl=api={api} frames=0 fed_frames=0 chunks=500 fed_chunks=500 gaveup=0\n"
+        facts = dict(
+            digital=digital,
+            speaker=speaker or self.speaker(),
+            gain=self.GAIN,
+            mute=False,
+            video=[dict(codec="h264", decoded=300)],
+        )
+        facts.update(media)
+        return tvsuite.judge_ndl_dout(check, text, facts)
+
+    def test_audio_only_passes(self):
+        got = self.judge("ndl.dout", [self.facts(self.OWN, 0x3F)])
+        self.assertEqual(got[:2], ("ndl.dout", "PASS"), got[2])
+
+    def test_av_passes_on_the_last_pcm_session(self):
+        # the MAT session before the directmedia switch is not the one judged
+        digital = [self.facts(self.OWN, 0x3F, 0.5), self.facts(self.STEREO)]
+        got = self.judge("ndl.dout-av", digital)
+        self.assertEqual(got[:2], ("ndl.dout-av", "PASS"), got[2])
+
+    def test_audio_only_failures(self):
+        swapped = [self.OWN[1], self.OWN[0], *self.OWN[2:]]
+        leak = [{440: -30.0, 550: -55.0}, *self.OWN[1:]]
+        quiet = [{440: -32.0}, *self.OWN[1:]]
+        for digital, why in (
+            ([], "got none"),
+            ([self.facts(self.STEREO)], "got 2 ch"),
+            ([self.facts(self.OWN, 0x3F), self.facts(self.STEREO)], "got 6 ch, 2 ch"),
+            ([self.facts(swapped, 0x3F)], "440 Hz at -200.0"),
+            ([self.facts(leak, 0x3F)], "550 Hz at -55.0 dBFS, not its tone"),
+            ([self.facts(quiet, 0x3F)], "440 Hz at -32.0"),
+            ([self.facts(self.OWN, 0x60F)], "channel mask 0x60f"),
+            ([self.facts(self.OWN, 0x3F, 3.0)], "3.0 s of sound"),
+        ):
+            got = self.judge("ndl.dout", digital)
+            self.assertEqual(got[1], "FAIL", why)
+            self.assertIn(why, got[2])
+
+    def test_speaker_mix_judged(self):
+        # a mix without the centre
+        rows = [{440: -30.0, 880: -36.02}, self.STEREO[1]]
+        got = self.judge("ndl.dout", [self.facts(self.OWN, 0x3F)], self.speaker(rows))
+        self.assertIn("speaker left: 660 Hz", got[2])
+        got = self.judge("ndl.dout", [self.facts(self.OWN, 0x3F)], mute=True)
+        self.assertEqual(got[1], "FAIL")
+
+    def test_av_failures(self):
+        got = self.judge("ndl.dout-av", [self.facts(self.OWN, 0x3F)])
+        self.assertIn("did not end in 2-channel PCM", got[2])
+        got = self.judge("ndl.dout-av", [self.facts([{440: -30.0}, {550: -30.0}])])
+        self.assertIn("digital left: 660 Hz", got[2])
+        got = self.judge("ndl.dout-av", [self.facts(self.STEREO)], video=[])
+        self.assertIn("no H.264", got[2])
+
+    def test_no_summary_fails(self):
+        got = tvsuite.judge_ndl_dout("ndl.dout", "ndl=launch {}\nwait=60\n", {})
+        self.assertEqual(got[1], "FAIL")
+
+    def test_plan(self):
+        full = list(tvsuite.DOUT_RUNS)
+        layers = ["normal", "gl", "devmode", "stockaudio"]
+        self.assertEqual(tvsuite.dout_plan("k6hp", layers, ["ndl2"]), full)
+        for chip, have, run in (
+            ("k6hp", layers[:3], ["ndl2"]),
+            ("k6lp", layers, ["ndl2"]),
+            ("k6hp", layers, ["ndl1"]),
+        ):
+            self.assertEqual(tvsuite.dout_plan(chip, have, run), [])
+
+
 class AudioTest(unittest.TestCase):
     ROW = dict(
         service=tvsuite.AUDIO_SERVICE,

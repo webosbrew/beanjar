@@ -320,7 +320,11 @@ boot checks, in either mode, with NET_LINK=nat NET_MODE=direct (another network 
              ndl.area (tvsuite.judge_ndl_area): the viewer's MAIN window must leave tvservice's full
              screen for the rectangle the app's area makes; AcbService's
              pipeline timing out during the run (tests/regress/video/acb-timeout.sh) is a SKIP, "no
-             result". Headless, or none of the APIs in the firmware: SKIP
+             result". On a VM with the stockaudio layer (LAYERS with stockaudio) of a chip of
+             tvsuite.DOUT_CHIPS, NDL v2 plays twice more, 5.1 Opus with a tone per channel, alone and
+             with H.264, and the viewer records the TV's digital output (--media-wav-digital):
+             ndl.dout and ndl.dout-av (tvsuite.judge_ndl_dout); without the layer neither exists.
+             Headless, or none of the APIs in the firmware: SKIP
   soak       only when --tv-steps names it (TV_ASKED_ONLY): not in the default suite. Graphics:
              tests/regress/soak/run-soak.py samples the VM host's MemAvailable and the PSS of QEMU,
              vhost-user-gpu, the media helper, beanjar-vnc, the viewer and the pipe processes every 10 s
@@ -1965,6 +1969,7 @@ CAPTURE_CTL = "regress-capture.ctl"  # in the run dir: the web step's viewer's c
 VIEWER_WAV = (
     "host/viewer-media.wav"  # in the target's dir: the viewer's media audio, sliced per case
 )
+DOUT_WAVS = "host/dout"  # the digital output's recordings: PREFIX of the viewer's WAV per session
 
 
 def socket_dir(h):
@@ -1973,16 +1978,27 @@ def socket_dir(h):
     return f"$(readlink $PWD/{h.inst.run_dir}/sockets)"
 
 
+def vm_layers(h, a):
+    """The layers of the target's VM."""
+    return (getattr(h, "layers", None) or a.vm_env.get("LAYERS") or "").split(",")
+
+
 def viewer_args(h, out):
     """What the run's viewer (the --viewer window, or the web step's headless one) is given: the
     VM's display without its audio (the recording is QEMU's wavcapture), with the remote on the
     VM's ir.sock (beanjar remote press; the IR relay takes ir-key.py beside it); the media decoded
     and drawn, its audio recorded (out/VIEWER_WAV) at the TV's volume whatever the VM's tv_volume
     (--tv-volume follow), never played; captures (960x540, one a second) while the run dir's
-    CAPTURE_CTL names where (tv_web)."""
+    CAPTURE_CTL names where (tv_web). With the stockaudio layer, each session of the TV's digital
+    output recorded too (out/DOUT_WAVS)."""
+    dout = (
+        f"--media-wav-digital {out}/{DOUT_WAVS} "
+        if tvsuite.DOUT_LAYER in (getattr(h, "layers", None) or "").split(",")
+        else ""
+    )
     return (
         f"unix:path={socket_dir(h)}/dbus.sock --no-audio --media-silent --tv-volume follow "
-        f"--media-wav {out}/{VIEWER_WAV} "
+        f"--media-wav {out}/{VIEWER_WAV} {dout}"
         f"--capture-control $PWD/{h.inst.run_dir}/{CAPTURE_CTL}"
     )
 
@@ -2008,7 +2024,8 @@ def viewer(h, out, start, headless=False, front_end=False):
             )
             size = "--size 1280x720 --capture-every 1000"
         rc, _ = h.run(
-            f"mkdir -p {out}/host && rm -f {h.inst.run_dir}/{CAPTURE_CTL} {out}/{VIEWER_WAV} && "
+            f"mkdir -p {out}/host && rm -f {h.inst.run_dir}/{CAPTURE_CTL} {out}/{VIEWER_WAV} "
+            f"{out}/{DOUT_WAVS}-*.wav && "
             f"{{ {env}setsid build/viewer/beanjar-viewer {viewer_args(h, out)} {size} "
             f"</dev/null >>{out}/host/viewer.log 2>&1 & echo $! > {pid}; }}",
             30,
@@ -4098,6 +4115,8 @@ def tv_ndl(h, a, r, out, target, ctx, state):
         played = []  # (api, its directory, its run's text, the ACB timeout check's)
         # the area test, after NDL v1's run: the chips whose AcbService may time out (NDL_AREA_CHIPS)
         area = target.split("-")[0] in tvsuite.NDL_AREA_CHIPS
+        # the digital output's runs, on a stockaudio VM of a chip that has one
+        dout = tvsuite.dout_plan(target.split("-")[0], vm_layers(h, a), run)
 
         def play(api, tag):
             """One run of the app through api, its captures in ndl/TAG: (api, directory, facts)."""
@@ -4107,6 +4126,8 @@ def tv_ndl(h, a, r, out, target, ctx, state):
             # card's recording while the app runs
             _, mark = h.run(
                 f"rm -rf {d} && mkdir -p {d} && echo $PWD/{d}/shot.ppm > {ctl} && "
+                # the digital output's recordings there are already: this run's are the new ones
+                f"{{ ls {out}/{DOUT_WAVS}-*.wav > {d}/dout.before 2>/dev/null || :; }} && "
                 f"{{ {wav_watch(wav, d)}; {sizes(log, wav, helper_log)}; date +%s.%N; }}; true",
                 30,
             )
@@ -4143,6 +4164,8 @@ def tv_ndl(h, a, r, out, target, ctx, state):
                 f"python3 tests/regress/lib/tvsuite.py slice {log} {start[0]} {d}/viewer.log && "
                 f"python3 tests/regress/lib/tvsuite.py slice {wav} {start[1]} {d}/media.wav {start[3]} {d}/wav-born && "
                 f"python3 tests/regress/lib/tvsuite.py slice {helper_log} {start[2]} {d}/media-helper.log; "
+                f"for w in {out}/{DOUT_WAVS}-*.wav; do "
+                f'[ -f "$w" ] && ! grep -qxF "$w" {d}/dout.before && cp "$w" {d}/; done; '
                 f"tail -c 4096 {h.inst.run_dir}/sound-status > {d}/sound-status 2>/dev/null; true",
                 60,
             )
@@ -4150,6 +4173,7 @@ def tv_ndl(h, a, r, out, target, ctx, state):
 
         for api in run:
             played.append(play(api, api))
+        dplayed = [(check, play(api, api)) for check, api in dout]
         # each API's captures judged once all have played, at once (media_facts)
         facts = media_facts(h, [d for _, d, _, _ in played]) if not a.dry_run else []
         for (api, d, text, acb), media in zip(played, facts, strict=False):
@@ -4165,6 +4189,11 @@ def tv_ndl(h, a, r, out, target, ctx, state):
                 item = (*item[:2], f"{item[2]}; the chip's table has no stand-in for it ({need})")
             items.append(item)
             say(f"{target}:   {api}: {items[-1][1]} {items[-1][2][:200]}")
+        if dplayed and not a.dry_run:
+            facts = media_facts(h, [d for _, (_, d, _, _) in dplayed])
+            for (check, (_, _, text, _)), media in zip(dplayed, facts, strict=False):
+                items.append(tvsuite.judge_ndl_dout(check, text, media))
+                say(f"{target}:   {check}: {items[-1][1]} {items[-1][2][:200]}")
         if area and "ndl1" in run and not a.dry_run:
             # NDL v1 once more with an area larger than the app space (ndl1-area): the area test
             _, _, _, acb = play("ndl1-area", "ndl1-area")

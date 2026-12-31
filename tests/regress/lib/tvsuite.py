@@ -79,7 +79,8 @@ which never fails the run (verdict: FAIL, then GAP, then PASS), or for a present
   ndl        graphics: the direct media check app (tests/regress/ndl: a native app as moonlight-tv's
              player) plays a 10 s H.264 clip with its sound as PCM through the newest direct media
              API the firmware has (NDL_APIS: NDL DirectMedia v2 or v1, NDL Esplayer, LGNC), and
-             through LGNC too where it has that as well (ndl_plan); the clip's QR codes must be on
+             through LGNC too where it has that as well (ndl_plan); on a stockaudio VM (dout_plan)
+            5.1 Opus too, its digital output judged (judge_ndl_dout); the clip's QR codes must be on
              screen, advancing to its end, and its DTMF heard (judge_ndl; an Esplayer run failing with
              LG's MessageLooper startup race's signature, ndl_looper_race, is retried once); SKIP where the expected
              table's ndl row finds none of the APIs' libraries with what the app looks up; headless SKIP
@@ -3734,6 +3735,13 @@ def media_facts(d, rect=DECODE_RECT):
     except OSError:
         st = None
     out["gain"], out["mute"] = st if st else (SOUND_UNITY, False)
+    # the digital output's recordings (the ndl step of a stockaudio VM), and the same measure of
+    # the speakers' mix to compare them with
+    digital = glob.glob(os.path.join(d, "dout-*.wav"))
+    if digital:
+        digital.sort(key=lambda p: int(re.search(r"dout-(\d+)-", p).group(1)))
+        out["digital"] = [recording_facts(p) for p in digital]
+        out["speaker"] = recording_facts(wav) if os.path.exists(wav) else None
     return out
 
 
@@ -4763,6 +4771,208 @@ def ndl_after_retry(first, retry):
         f"retry after the first attempt hit {LOOPER_RACE_WHY} failed too: {why}"
         f" | first attempt: {first[2]}",
     )
+
+
+# --- the digital output ---
+
+# The chips whose stockaudio layer has an audio CPU stand-in that sends the digital output as a
+# session of its own (guest/kernel/modules/rtk/rtk-adsp.c)
+DOUT_CHIPS = ("k6hp",)
+DOUT_LAYER = "stockaudio"
+# (item, ndlcheck's api): NDL v2 with 5.1 Opus alone, then with H.264 in the same load
+DOUT_RUNS = (("ndl.dout", "ndl2-opus"), ("ndl.dout-av", "ndl2-opus-av"))
+DOUT_TONES = (440, 550, 660, 60, 880, 1100)  # pack.sh's clip: FL FR FC LFE BL BR
+DOUT_DBFS = -30.0  # each tone's level in the source
+DOUT_TOLERANCE = 1.0  # dB
+DOUT_ISOLATION = 40.0  # dB below the source level every other tone stays, at the least
+DOUT_SECONDS = 7  # of the clip's 10, at the least
+DOUT_MASK = 0x3F  # WAVE's: FL FR FC LFE BL BR
+# the speakers' Lo and Ro of the clip, dB from the source level per tone: the firmware's main pin
+# coefficients for Opus (docs/research/realtek-dsp-standin.md, "Channel rules"), LFE dropped
+DOUT_DOWNMIX = ({440: 0.0, 660: -4.5, 880: -6.02}, {550: 0.0, 660: -4.5, 1100: -6.02})
+DOUT_WINDOW = 24000  # frames at 48 kHz: a whole number of cycles of every tone
+
+
+def dout_plan(chip, layers, run):
+    """DOUT_RUNS for a chip of DOUT_CHIPS whose VM has the stockaudio layer and whose ndl step plays
+    through NDL v2 (run: ndl_plan's APIs); elsewhere none: the checks do not exist there."""
+    return list(DOUT_RUNS) if chip in DOUT_CHIPS and DOUT_LAYER in layers and "ndl2" in run else []
+
+
+def float_wav(path):
+    """(channels, channel mask, the samples) of a 32-bit float WAV of the viewer's: the data chunk
+    to the end of the file, whatever size a header still being written says."""
+    import array
+    import struct
+
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise ValueError(f"{path}: not a WAV")
+    at, channels, mask = 12, 0, 0
+    while at + 8 <= len(data):
+        tag, size = data[at : at + 4], struct.unpack_from("<I", data, at + 4)[0]
+        if tag == b"fmt ":
+            fmt, channels = struct.unpack_from("<HH", data, at + 8)
+            if fmt == 0xFFFE:
+                mask = struct.unpack_from("<I", data, at + 28)[0]
+        elif tag == b"data":
+            if not channels:
+                break
+            body = data[at + 8 :]
+            x = array.array("f")
+            x.frombytes(body[: len(body) // (4 * channels) * 4 * channels])
+            return channels, mask, x
+        at += 8 + size + (size & 1)
+    raise ValueError(f"{path}: no samples")
+
+
+def recording_facts(path, freqs=DOUT_TONES):
+    """{file, channels, mask, seconds, levels} of a float WAV: seconds of its DOUT_WINDOW windows
+    with any sound, and per channel the median amplitude (dBFS) of each of freqs over those."""
+    out = dict(file=os.path.basename(path), channels=0, mask=0, seconds=0.0, levels=[])
+    try:
+        channels, mask, x = float_wav(path)
+    except (OSError, ValueError) as e:
+        return dict(out, error=str(e))
+    frames = len(x) // channels
+    loud = []
+    for at in range(0, frames - DOUT_WINDOW + 1, DOUT_WINDOW):
+        window = [x[at * channels + c : (at + DOUT_WINDOW) * channels : channels]
+                  for c in range(channels)]  # fmt: skip
+        if any(max(map(abs, w)) > 1e-5 for w in window):
+            loud.append(window)
+    levels = []
+    for c in range(channels if loud else 0):
+        row = []
+        for f in freqs:
+            k = 2 * math.cos(2 * math.pi * f / 48000)
+            amps = []
+            for window in loud:
+                s1 = s2 = 0.0
+                for v in window[c]:
+                    s1, s2 = v + k * s1 - s2, s1
+                power = max(s1 * s1 + s2 * s2 - k * s1 * s2, 0.0)
+                amps.append(2 * math.sqrt(power) / DOUT_WINDOW)
+            amps.sort()
+            middle = amps[len(amps) // 2]
+            row.append(round(20 * math.log10(middle), 2) if middle > 1e-10 else -200.0)
+        levels.append(row)
+    return dict(out, channels=channels, mask=mask,
+                seconds=round(len(loud) * DOUT_WINDOW / 48000, 1), levels=levels)  # fmt: skip
+
+
+def _channel_off(name, levels, want, shift=0.0):
+    """[why] a channel's tones are not want's ({Hz: dB from the source level}) at DOUT_DBFS + shift,
+    every other tone DOUT_ISOLATION below it."""
+    out = []
+    for f, got in zip(DOUT_TONES, levels):
+        if f in want:
+            level = DOUT_DBFS + want[f] + shift
+            if abs(got - level) > DOUT_TOLERANCE:
+                out.append(f"{name}: {f} Hz at {got:.1f} dBFS, {level:.1f} expected")
+        elif got > DOUT_DBFS + shift - DOUT_ISOLATION:
+            out.append(f"{name}: {f} Hz at {got:.1f} dBFS, not its tone")
+    return out
+
+
+def _dout_words(r):
+    return (
+        f"{r['channels']} ch mask {r['mask']:#x} {r['seconds']:.1f} s ["
+        + " ".join(f"{max(row):.1f}" for row in r["levels"])
+        + "]"
+    )
+
+
+def judge_ndl_dout(check, text, media):
+    """(check, PASS/FAIL, why) of one run of DOUT_RUNS (tv.sh native ndl) on a stockaudio VM, by the
+    viewer's recordings of the digital output (media["digital"]) and of the speakers' mix
+    (media["speaker"], at the TV's volume). ndl.dout (5.1 Opus alone, the link MAT): one session
+    with sound, its 6 channels each holding its own tone at the source's level, and the speakers'
+    mix the stereo downmix. ndl.dout-av (with H.264, which leaves the link on PCM): the last
+    session with sound is 2-channel and holds what the speakers' mix holds."""
+    f = parse(text)
+    lines = [ln[len("ndl=") :] for ln in text.splitlines() if ln.startswith("ndl=")]
+    summary = next((ln for ln in reversed(lines) if ln.startswith("api=")), None)
+    if not summary:
+        why = lines[-1] if lines else "nothing logged"
+        return check, "FAIL", f"no summary after {f.get('wait', '?')} s: {why[:200]}"
+    sm = dict(kv.split("=", 1) for kv in summary.split() if "=" in kv)
+    bad = []
+    api = dict(DOUT_RUNS)[check]
+    if sm.get("api") != api:
+        bad.append(f"the app ran {sm.get('api')}, {api} asked")
+    if int(sm["gaveup"]) or sm["fed_frames"] != sm["frames"] or sm["fed_chunks"] != sm["chunks"]:
+        bad.append(
+            f"fed {sm['fed_frames']} of {sm['frames']} video units and {sm['fed_chunks']} of "
+            f"{sm['chunks']} audio units"
+        )
+    before = set(f.get("crashes_before", "").split())
+    crashes = [c for c in f.get("crashes", "").split() if c not in before]
+    if crashes:
+        bad.append(f"crash reports: {' '.join(crashes)}")
+    if not media or "error" in media:
+        bad.append(f"no viewer facts ({(media or {}).get('error', 'none')})")
+        return check, "FAIL", "; ".join(bad)
+    recordings = media.get("digital") or []
+    sound = [r for r in recordings if r["seconds"] > 0]
+    speaker = media.get("speaker") or {}
+    gain = media.get("gain", SOUND_UNITY)
+    mix = None
+    if media.get("mute") or not gain:
+        bad.append("the TV is muted: no speakers' mix to compare")
+    elif speaker.get("channels") != 2 or speaker.get("seconds", 0) < DOUT_SECONDS:
+        bad.append(f"the speakers' mix holds {speaker.get('seconds', 0)} s of sound")
+    else:
+        mix = speaker["levels"]
+    shift = gain_db(gain) if mix else 0.0
+    if check == "ndl.dout":
+        six = [r for r in sound if r["channels"] == 6]
+        if len(six) != 1 or len(sound) != 1:
+            bad.append(
+                f"one digital session of 6 channels expected, got "
+                f"{', '.join(str(r['channels']) + ' ch' for r in sound) or 'none'}"
+            )
+        for r in six[:1]:
+            if r["mask"] != DOUT_MASK:
+                bad.append(f"channel mask {r['mask']:#x}, {DOUT_MASK:#x} expected")
+            if r["seconds"] < DOUT_SECONDS:
+                bad.append(f"{r['seconds']} s of sound on the digital output")
+            for i, row in enumerate(r["levels"]):
+                bad += _channel_off(f"digital channel {i}", row, {DOUT_TONES[i]: 0.0})
+        if mix:
+            for i, side in enumerate(("left", "right")):
+                bad += _channel_off(f"speaker {side}", mix[i], DOUT_DOWNMIX[i], shift)
+    else:
+        last = sound[-1] if sound else None
+        if not last or last["channels"] != 2:
+            bad.append(
+                "the digital output did not end in 2-channel PCM: "
+                + (", ".join(f"{r['channels']} ch" for r in sound) or "no sound")
+            )
+        else:
+            if last["seconds"] < DOUT_SECONDS:
+                bad.append(f"{last['seconds']} s of sound on the digital output")
+            for i, side in enumerate(("left", "right")):
+                bad += _channel_off(f"digital {side}", last["levels"][i], DOUT_DOWNMIX[i])
+                if not mix:
+                    continue
+                for hz, got, heard in zip(DOUT_TONES, last["levels"][i], mix[i]):
+                    if hz in DOUT_DOWNMIX[i] and abs(got - (heard - shift)) > DOUT_TOLERANCE:
+                        bad.append(
+                            f"{side} {hz} Hz: digital {got:.1f} dBFS, the speakers' "
+                            f"{heard - shift:.1f} dBFS before the TV's volume"
+                        )
+        vids = [x for x in media.get("video", []) if x["codec"] == "h264"]
+        if not vids or not max(x["decoded"] for x in vids):
+            bad.append("no H.264 decoded on the host: not an A/V load")
+    facts = (
+        "digital out: "
+        + ("; ".join(_dout_words(r) for r in recordings) or "no recording")
+        + (f"; speakers {_dout_words(speaker)} at {shift:.1f} dB" if mix else "")
+        + "".join(f"; {n}" for n in [dout_note(f, "run")] if n)
+    )
+    return (check, "FAIL", "; ".join(bad[:8]) + " | " + facts) if bad else (check, "PASS", facts)
 
 
 def struct_header(words, inputs_len):
