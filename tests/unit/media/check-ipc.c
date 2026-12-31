@@ -89,6 +89,36 @@ int main(void)
     m.layer[0].plane[0].stride = UINT32_MAX;
     assert(!hm_validate_frame(&m, 1));
     assert(!hm_validate_frame(&m, 0));
+    /* PCM: the speakers' float stereo, and a digital output session's channels */
+    struct host_media_message a = {.magic = HOST_MEDIA_MAGIC,
+                                   .version = HOST_MEDIA_VERSION,
+                                   .type = HM_PCM,
+                                   .generation = 1,
+                                   .token = 1,
+                                   .format = HM_FLOAT_STEREO,
+                                   .samples = 100,
+                                   .objects = 1,
+                                   .object = {{800, 0}}};
+    assert(hm_validate_frame(&a, 1));
+    a.format = HM_FLOAT_CHANNELS;
+    assert(!hm_validate_frame(&a, 1)); /* no channel count */
+    a.width = 6;
+    assert(!hm_validate_frame(&a, 1)); /* the size is for 2 */
+    a.object[0].size = 100 * 6 * 4;
+    assert(hm_validate_frame(&a, 1));
+    a.width = 9;
+    a.object[0].size = 100 * 9 * 4;
+    assert(!hm_validate_frame(&a, 1));
+    a.width = 8;
+    a.samples = HOST_MEDIA_MAX_BYTES / 16; /* fits stereo, not 8 channels */
+    a.object[0].size = (uint64_t)a.samples * 32;
+    assert(!hm_validate_frame(&a, 1));
+    a.width = 0x40000001; /* 4 * width wraps in 32 bits */
+    a.samples = 1;
+    a.object[0].size = 4;
+    assert(!hm_validate_frame(&a, 1));
+    a.format = HM_DRM;
+    assert(!hm_validate_frame(&a, 1));
     assert(send(pair[0], &m, sizeof m - 1, 0) == sizeof m - 1);
     assert(hm_receive(pair[1], &received, fds, &n) == -1 && errno == EPROTO && n == 0);
     unsigned char oversized[sizeof m + 1];

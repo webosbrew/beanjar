@@ -110,6 +110,15 @@ static int open_context(struct stream *s, const char *caps, int allow_hw)
         ctx->sample_rate = p.rate;
         if (p.channels)
             av_channel_layout_default(&ctx->ch_layout, p.channels);
+        /* a digital output session keeps its channels, so its caps' layout counts (the speakers'
+         * sessions are downmixed from the default layout of their count) */
+        pthread_mutex_lock(&s->lock);
+        int digital = s->info.output == WEBOS_MEDIA_OUTPUT_DIGITAL;
+        pthread_mutex_unlock(&s->lock);
+        if (digital && p.channel_mask) {
+            av_channel_layout_uninit(&ctx->ch_layout);
+            av_channel_layout_from_mask(&ctx->ch_layout, p.channel_mask);
+        }
         ctx->block_align = p.block_align;
         ctx->bit_rate = p.bit_rate;
         ctx->bits_per_coded_sample = p.bits;

@@ -157,9 +157,15 @@ struct webos_media_open {
     char element[28]; /* the element's name */
     uint32_t output;  /* video: the scaler input its pictures reach, WEBOS_MEDIA_OUTPUT(type,
                          port) with the HAL's input types (VDEC 3, HDMI 2); 0: VDEC, the
-                         port its channel (vdec-ch) */
+                         port its channel (vdec-ch). Audio: the TV output its samples leave by,
+                         0 the speakers or WEBOS_MEDIA_OUTPUT_DIGITAL */
 };
 #define WEBOS_MEDIA_OUTPUT(type, port) (0x80000000u | (uint32_t)(type) << 8 | (uint32_t)(port))
+/* An audio session of the TV's digital output (HDMI eARC/ARC, SPDIF), a second signal beside the
+ * speakers': decoded to 48 kHz float in its own channels (1..8) and layout, never mixed into
+ * what is heard (the viewer records it, --media-wav-digital). Its raw caps name the layout with
+ * GStreamer's channel-mask. */
+#define WEBOS_MEDIA_OUTPUT_DIGITAL 1u
 struct webos_media_buffer {
     int64_t pts, dts;    /* running time, WEBOS_MEDIA_NONE if not known */
     int64_t duration;    /* ns, WEBOS_MEDIA_NONE if not known */

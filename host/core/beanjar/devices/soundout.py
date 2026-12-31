@@ -182,17 +182,20 @@ def parse_settings(text):
 
 def parse_streams(text):
     """The media helper's open sessions (its --streams file): a list of {port, kind, element,
-    caps, codec, channels, rate}."""
+    caps, codec, channels, rate, output}, output "digital" for a session of the TV's digital
+    output, "speakers" for another audio one, None for video."""
     out = []
     for line in text.splitlines():
         head, _, caps = line.partition("\t")
         words = head.split()
         if len(words) < 2 or not words[0].isdigit():
             continue
+        kind, _, to = words[1].partition(":")
         out.append(
             {
                 "port": int(words[0]),
-                "kind": words[1],
+                "kind": kind,
+                "output": (to or "speakers") if kind == "audio" else None,
                 "element": words[2] if len(words) > 2 else "",
                 "caps": caps,
                 **caps_format(caps),
@@ -221,8 +224,11 @@ def caps_int(caps, field):
 
 
 def one_audio_stream(streams):
-    """The open audio stream when there is exactly one (with caps), else None."""
-    audio = [s for s in streams or () if s["kind"] == "audio" and s["caps"]]
+    """The speakers' open audio stream when there is exactly one (with caps), else None. A
+    session of the digital output is the same sound's other output, not a second stream."""
+    audio = [
+        s for s in streams or () if s["kind"] == "audio" and s["output"] == "speakers" and s["caps"]
+    ]
     return audio[0] if len(audio) == 1 else None
 
 
@@ -455,5 +461,6 @@ def lines(audio):
             fmt += f" {s['channels']} ch"
         if s.get("rate"):
             fmt += f" {s['rate']} Hz"
-        out.append(f"audio stream {s['port']}: {fmt} ({s['element']})")
+        where = ", digital out" if s.get("output") == "digital" else ""
+        out.append(f"audio stream {s['port']}: {fmt} ({s['element']}{where})")
     return out

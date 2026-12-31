@@ -28,7 +28,19 @@ enum host_media_type {
     HM_RELEASE,
     HM_IMPORT_FAILED
 };
-enum host_media_format { HM_YUV420 = 1, HM_YUV422, HM_YUV444, HM_NV12, HM_DRM, HM_FLOAT_STEREO };
+/* HM_PCM's formats: HM_FLOAT_STEREO the speakers' sound; HM_FLOAT_CHANNELS a digital output
+ * session's (open.output WEBOS_MEDIA_OUTPUT_DIGITAL), float interleaved, `width` the channels
+ * (1..HOST_MEDIA_PCM_CHANNELS), `height` the WAVE channel mask (0: none named) */
+enum host_media_format {
+    HM_YUV420 = 1,
+    HM_YUV422,
+    HM_YUV444,
+    HM_NV12,
+    HM_DRM,
+    HM_FLOAT_STEREO,
+    HM_FLOAT_CHANNELS
+};
+#define HOST_MEDIA_PCM_CHANNELS 8
 enum { HM_OPEN = 1, HM_PLAY_STATE = 2, HM_CLOCK = 4, HM_EOS = 8, HM_DECODER_UNAVAILABLE = 16 };
 /* An ACK's status for the HELLO's preference. LOCKED: the helper decodes in software only
  * (--software-only, a VM's hwdec=none) and refused a preference other than none; the ACK's

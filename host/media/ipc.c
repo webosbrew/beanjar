@@ -105,10 +105,17 @@ int hm_validate_frame(const struct host_media_message *m, unsigned nfds)
     }
     if (bytes > HOST_MEDIA_MAX_BYTES)
         return 0;
-    if (m->type == HM_PCM)
-        return m->format == HM_FLOAT_STEREO && nfds == 1 && m->samples > 0 &&
-               m->samples <= HOST_MEDIA_MAX_BYTES / 8 &&
-               m->object[0].size == (uint64_t)m->samples * 8;
+    if (m->type == HM_PCM) {
+        uint32_t channels = 2;
+        if (m->format == HM_FLOAT_CHANNELS) {
+            channels = m->width;
+            if (!channels || channels > HOST_MEDIA_PCM_CHANNELS)
+                return 0;
+        } else if (m->format != HM_FLOAT_STEREO)
+            return 0;
+        return nfds == 1 && m->samples > 0 && m->samples <= HOST_MEDIA_MAX_BYTES / (4 * channels) &&
+               m->object[0].size == (uint64_t)m->samples * 4 * channels;
+    }
     if (m->type != HM_VIDEO || !m->width || !m->height || m->width > HOST_MEDIA_MAX_DIMENSION ||
         m->height > HOST_MEDIA_MAX_DIMENSION || !m->layers || m->layers > HOST_MEDIA_LAYERS)
         return 0;

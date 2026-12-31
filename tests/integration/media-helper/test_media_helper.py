@@ -407,8 +407,8 @@ class HubBase(unittest.TestCase):
     def send(self, port, kind, payload=b""):
         self.guest[f"qemu-media-{port}.sock"].sendall(message(kind, payload))
 
-    def start_stream(self, port, kind, caps, base):
-        self.send(port, OPEN, struct.pack("<IiiI28sI", kind, 42, 1, 0, b"test-out", 0))
+    def start_stream(self, port, kind, caps, base, output=0):
+        self.send(port, OPEN, struct.pack("<IiiI28sI", kind, 42, 1, 0, b"test-out", output))
         self.send(port, CAPS, caps.encode() + b"\0")
         self.send(port, STATE, struct.pack("<IIqqd", 1, 0, base, NONE, 1.0))
 
@@ -492,6 +492,69 @@ class HubBase(unittest.TestCase):
         wait(["1 audio test-out\taudio/x-ac3,?channels=(int)2"])
         self.send(1, CLOSE)
         wait([])
+
+    def pcm_of(self, caps, output, channels, frames=4800):
+        """The helper's HM_PCM of an S16LE raw session: channel c at (c + 1) / 16."""
+        v, ack = self.viewer()
+        if ack.flags & 16:
+            self.skipTest("helper explicitly reports decoder unavailable")
+        self.start_stream(0, 2, caps, time.monotonic_ns(), output)
+        sample = struct.pack(f"<{channels}h", *(2048 * (c + 1) for c in range(channels)))
+        head = struct.pack("<qqqqII", 500_000_000, 500_000_000, 0, 0, 0, 0)
+        self.send(0, BUFFER, head + sample * frames)
+        d, data = self.next_frame(v, PCM)
+        release(v, d)
+        return d, array.array("f", data[0])
+
+    def test_digital_session_keeps_its_channels(self):
+        """A digital output session (output 1) is decoded to float in its own 6 channels, with its
+        layout; media-streams says it is one."""
+        caps = (
+            "audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, "
+            "channels=(int)6, channel-mask=(bitmask)0x000000000000003f"
+        )
+        d, x = self.pcm_of(caps, 1, 6)
+        self.assertEqual((d.format, d.width, d.height), (7, 6, 0x3F))
+        self.assertEqual(len(x), d.samples * 6)
+        for c in range(6):
+            self.assertAlmostEqual(x[6 * 100 + c], (c + 1) / 16, places=4)
+        with open(os.path.join(self.dir.name, "media-streams")) as f:
+            self.assertEqual(f.read(), f"0 audio:digital test-out\t{caps}\n")
+
+    def test_digital_session_side_layout(self):
+        """GStreamer's side positions (bits 10 and 11) become WAVE's (9 and 10)."""
+        caps = (
+            "audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, "
+            "channels=(int)6, channel-mask=(bitmask)0x0000000000000c0f"
+        )
+        d, _ = self.pcm_of(caps, 1, 6)
+        self.assertEqual((d.width, d.height), (6, 0x60F))
+
+    def test_speaker_session_stays_stereo(self):
+        """The speakers' session of the same 6 channels is float stereo, as before."""
+        caps = (
+            "audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, "
+            "channels=(int)6"
+        )
+        d, x = self.pcm_of(caps, 0, 6)
+        self.assertEqual((d.format, d.width, d.height), (6, 0, 0))
+        self.assertEqual(len(x), d.samples * 2)
+
+    def test_digital_session_refuses_nine_channels(self):
+        v, ack = self.viewer()
+        if ack.flags & 16:
+            self.skipTest("helper explicitly reports decoder unavailable")
+        caps = "audio/x-raw, format=(string)S16LE, rate=(int)48000, channels=(int)9"
+        self.start_stream(0, 2, caps, time.monotonic_ns(), 1)
+        head = struct.pack("<qqqqII", 500_000_000, 500_000_000, 0, 0, 0, 0)
+        self.send(0, BUFFER, head + bytes(18 * 480))
+        end = time.monotonic() + 1
+        while time.monotonic() < end:
+            try:
+                d, _ = receive(v, max(0.05, end - time.monotonic()))
+            except TimeoutError:
+                break
+            self.assertNotEqual(d.type, PCM)
 
     def test_no_viewer_never_blocks_the_guest(self):
         g = self.guest["qemu-media-1.sock"]

@@ -200,7 +200,8 @@ __attribute__((format(printf, 2, 3))) static void say(int port, const char *fmt,
 }
 
 /* The open sessions (--streams FILE): one line per media port with an OPEN since its last CLOSE,
- * "PORT KIND ELEMENT<TAB>CAPS", KIND audio or video, CAPS the last caps (empty before any),
+ * "PORT KIND ELEMENT<TAB>CAPS", KIND audio, video or audio:digital (a session of the TV's
+ * digital output; the others are the speakers'), CAPS the last caps (empty before any),
  * rewritten whole (a rename) at each OPEN, new caps and CLOSE. What `beanjar status show` reads
  * for the streams a VM's audio comes from. The guest's element name and caps are made printable
  * (spaces in the name, control and non-ASCII bytes as '?') and cut, so a line stays a line. */
@@ -231,7 +232,10 @@ static void write_streams(void)
         struct webos_media_open o = {0};
         size_t n = c->open_len - sizeof(struct webos_media_header);
         memcpy(&o, c->open + sizeof(struct webos_media_header), n < sizeof o ? n : sizeof o);
-        fprintf(f, "%d %s ", c->index, o.kind == WEBOS_MEDIA_AUDIO ? "audio" : "video");
+        fprintf(f, "%d %s ", c->index,
+                o.kind != WEBOS_MEDIA_AUDIO              ? "video"
+                : o.output == WEBOS_MEDIA_OUTPUT_DIGITAL ? "audio:digital"
+                                                         : "audio");
         printable(f, (const unsigned char *)o.element, sizeof o.element, 0);
         fputc('\t', f);
         if (c->caps && c->caps_len > sizeof(struct webos_media_header))

@@ -189,10 +189,12 @@ int export_audio(struct stream *s, struct chunk *c)
     struct host_media_message m = snapshot(s, HM_PCM);
     m.token = ++s->next_token;
     m.pts = c->rt;
-    m.format = HM_FLOAT_STEREO;
+    m.format = c->channels ? HM_FLOAT_CHANNELS : HM_FLOAT_STEREO;
+    m.width = (uint32_t)c->channels;
+    m.height = c->mask;
     m.samples = c->frames;
     m.objects = 1;
-    m.object[0].size = (uint64_t)c->frames * 8;
+    m.object[0].size = (uint64_t)c->frames * 4 * (c->channels ? c->channels : 2);
     int fd = hm_memfd(c->data, m.object[0].size);
     if (fd < 0)
         return 0;

@@ -623,18 +623,28 @@ static void push_audio(struct stream *s, AVFrame *f, unsigned gen)
     int s16 = s->dec_ret == (int)WEBOS_MEDIA_S16LE  ? 1
               : s->dec_ret == (int)WEBOS_MEDIA_S16N ? 2
                                                     : 0;
+    /* a digital output session: float at OUT_RATE in the stream's own channels */
+    pthread_mutex_lock(&s->lock);
+    int digital = !s16 && s->info.output == WEBOS_MEDIA_OUTPUT_DIGITAL;
+    pthread_mutex_unlock(&s->lock);
+    if (digital && f->ch_layout.nb_channels > HOST_MEDIA_PCM_CHANNELS) {
+        s->errors++;
+        return;
+    }
     if (!s->swr || f->sample_rate != s->swr_rate || f->format != s->swr_format ||
-        s16 != s->swr_s16 || av_channel_layout_compare(&f->ch_layout, &s->swr_layout)) {
+        s16 != s->swr_s16 || digital != s->swr_digital ||
+        av_channel_layout_compare(&f->ch_layout, &s->swr_layout)) {
         AVChannelLayout out = AV_CHANNEL_LAYOUT_STEREO;
         int out_rate = s16 == 2 ? f->sample_rate : s16 ? WEBOS_MEDIA_S16LE_RATE : OUT_RATE;
         /* the stream's own channels, in the order of their mask bits (swr reorders a layout of
          * another order); a stream that names none gets the default layout of its count */
-        if (s16 == 2 && (f->ch_layout.order != AV_CHANNEL_ORDER_NATIVE ||
-                         f->ch_layout.nb_channels > WEBOS_MEDIA_S16N_MAX ||
-                         av_channel_layout_copy(&out, &f->ch_layout) < 0))
+        if ((s16 == 2 || digital) && (f->ch_layout.order != AV_CHANNEL_ORDER_NATIVE ||
+                                      f->ch_layout.nb_channels > WEBOS_MEDIA_S16N_MAX ||
+                                      av_channel_layout_copy(&out, &f->ch_layout) < 0))
             av_channel_layout_default(&out, FFMIN(f->ch_layout.nb_channels, WEBOS_MEDIA_S16N_MAX));
         swr_free(&s->swr);
         s->swr_s16 = s16;
+        s->swr_digital = digital;
         s->swr_out_channels = out.nb_channels;
         s->swr_out_mask = out.order == AV_CHANNEL_ORDER_NATIVE ? out.u.mask : 0;
         int bad =
@@ -654,7 +664,9 @@ static void push_audio(struct stream *s, AVFrame *f, unsigned gen)
     }
     int max = swr_get_out_samples(s->swr, f->nb_samples);
     /* bytes per output frame: float stereo, or S16 of each channel */
-    size_t frame = s16 ? 2 * (size_t)(s16 == 2 ? s->swr_out_channels : 2) : 2 * sizeof(float);
+    size_t frame = s16       ? 2 * (size_t)(s16 == 2 ? s->swr_out_channels : 2)
+                   : digital ? (size_t)s->swr_out_channels * sizeof(float)
+                             : 2 * sizeof(float);
     if (max <= 0 || (size_t)max > HOST_MEDIA_MAX_BYTES / frame)
         return;
     struct chunk *c = malloc(sizeof *c + (size_t)max * frame);
@@ -678,6 +690,8 @@ static void push_audio(struct stream *s, AVFrame *f, unsigned gen)
     c->rt = pts;
     c->frames = n;
     c->pos = 0;
+    c->channels = digital ? s->swr_out_channels : 0;
+    c->mask = digital ? (uint32_t)s->swr_out_mask : 0;
     int64_t dur = (int64_t)n * 1000000000 / OUT_RATE;
     pthread_mutex_lock(&s->lock);
     int64_t t0 = mono_ns();

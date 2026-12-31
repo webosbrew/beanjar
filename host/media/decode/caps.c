@@ -337,6 +337,27 @@ int caps_prepare(const struct codec_params *p, uint8_t **data, int size, uint8_t
     return size - size % w;
 }
 
+/* channel-mask=(bitmask)0x...: GStreamer's positions, which are WAVE's (and FFmpeg's) up to the
+ * rear centre; its sides are bits 10 and 11 (bit 9 the second LFE, not taken). 0 for no mask, or
+ * one that does not name `channels` positions. */
+static uint64_t caps_channel_mask(const struct caps *c, int channels)
+{
+    const char *v = caps_get(c, "channel-mask");
+    if (!v)
+        return 0;
+    const char *hex = strstr(v, "0x");
+    if (!hex)
+        return 0;
+    uint64_t gst = strtoull(hex, NULL, 16);
+    if (gst & ~0xdffull)
+        return 0;
+    uint64_t mask = (gst & 0x1ff) | (gst >> 10 & 3) << 9;
+    int n = 0;
+    for (uint64_t m = mask; m; m &= m - 1)
+        n++;
+    return n == channels ? mask : 0;
+}
+
 void caps_codec(const char *string, struct codec_params *p)
 {
     struct caps c;
@@ -546,6 +567,7 @@ void caps_codec(const char *string, struct codec_params *p)
             }
         if (!caps_is(&c, "layout", "interleaved") && caps_get(&c, "layout"))
             p->id = AV_CODEC_ID_NONE;
+        p->channel_mask = caps_channel_mask(&c, p->channels);
     }
     if (p->id == AV_CODEC_ID_VORBIS || p->id == AV_CODEC_ID_FLAC) {
         if (p->id == AV_CODEC_ID_VORBIS)

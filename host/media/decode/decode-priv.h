@@ -47,6 +47,7 @@ struct caps {
 struct codec_params {
     enum AVCodecID id;
     int width, height, rate, channels, block_align, bit_rate, bits;
+    uint64_t channel_mask; /* raw audio's channel-mask as FFmpeg's AV_CH_* bits, 0 none */
     uint8_t *extradata;
     int extradata_size;
     enum AVSampleFormat pcm;
@@ -75,6 +76,8 @@ struct chunk {
     struct chunk *next;
     int64_t rt;
     int frames, pos;
+    int channels;  /* a digital output session's chunk; 0: float stereo for the speakers */
+    uint32_t mask; /* its WAVE channel mask */
     float data[];
 };
 
@@ -159,6 +162,7 @@ struct stream {
      * stereo at WEBOS_MEDIA_S16LE_RATE (S16LE), 2 S16 in the stream's own channels and rate
      * (S16N: swr_out_channels of mask swr_out_mask) */
     int swr_s16;
+    int swr_digital; /* the output is a digital session's: float in its own channels */
     int swr_out_channels;
     uint64_t swr_out_mask;
     int64_t next_apts;

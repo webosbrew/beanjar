@@ -197,6 +197,22 @@ def test_two_audio_streams_give_no_bypass_codec():
     assert m["outputs"][0]["codec"] is None
 
 
+def test_digital_output_session_is_not_a_second_stream():
+    """A session of the TV's digital output (audio:digital) is reported as such and leaves the
+    speakers' one audio stream the one a bypass takes."""
+    text = AC3_STREAM + "2 audio:digital rtk-dout\taudio/x-raw, rate=(int)48000, channels=(int)6\n"
+    streams = soundout.parse_streams(text)
+    assert [(s["kind"], s["output"], s["channels"]) for s in streams] == [
+        ("audio", "speakers", 6),
+        ("audio", "digital", 6),
+    ]
+    assert soundout.one_audio_stream(streams) == streams[0]
+    audio = soundout.report(None, None, text)
+    assert [s["output"] for s in audio["streams"]] == ["speakers", "digital"]
+    lines = soundout.lines(dict(audio, generation=1, error=None))
+    assert "audio stream 2: pcm 6 ch 48000 Hz (rtk-dout, digital out)" in lines
+
+
 def test_mstar_w18r():
     """W18R: SPDIF SetMode 0 pcm, 4 non-PCM (auto); the outputs stay in the HAL."""
     boot = table(("SPDIF SetMode", five(0)), ("SetSpdifOutputType", five(0)))

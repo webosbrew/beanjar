@@ -266,7 +266,9 @@ int handle(struct stream *s, const struct webos_media_header *h, const uint8_t *
         s->last_report = now;
         elog(s->index, "media %d: open %s %s (pid %d, channel %d, pad %u%s)", s->index,
              kind_name(s), s->info.element, s->info.pid, s->info.channel, s->info.pad,
-             s->info.output == WEBOS_MEDIA_OUTPUT(2, 0) ? ", to HDMI 0" : "");
+             s->info.output == WEBOS_MEDIA_OUTPUT(2, 0)     ? ", to HDMI 0"
+             : s->info.output == WEBOS_MEDIA_OUTPUT_DIGITAL ? ", the digital output"
+                                                            : "");
         break;
     case WEBOS_MEDIA_CAPS:
     case WEBOS_MEDIA_BUFFER:
