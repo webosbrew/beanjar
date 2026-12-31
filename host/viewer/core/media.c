@@ -47,10 +47,23 @@ int64_t due_rt(struct stream *s, int64_t now)
     int64_t off = offset_get(&s->offset);
     if (off == NONE || !s->have_delta)
         return NONE;
-    return now - off - s->clock_delta - s->state.base_time;
+    /* the guest's base time can be anything: wrap rather than overflow */
+    return (int64_t)((uint64_t)now - (uint64_t)off - (uint64_t)s->clock_delta -
+                     (uint64_t)s->state.base_time);
 }
 
 /* ---- audio out ---- */
+
+/* How far a chunk's next frame is ahead of rt (ns, < 0: past), at most AUDIO_FAR either way: the
+ * guest names the times, and what is computed from this must not overflow. */
+static int64_t chunk_ahead(const struct chunk *c, int64_t rt)
+{
+    int64_t d;
+    if (__builtin_sub_overflow(c->rt, rt, &d))
+        d = c->rt > rt ? AUDIO_FAR : -AUDIO_FAR;
+    d = d > AUDIO_FAR ? AUDIO_FAR : d < -AUDIO_FAR ? -AUDIO_FAR : d;
+    return d + (int64_t)c->pos * 1000000000 / OUT_RATE;
+}
 
 static void chunk_pop(struct stream *s)
 {
@@ -190,7 +203,7 @@ static void record(struct stream *s, const struct chunk *c, int64_t rt, int take
         if (!r->file)
             return;
     }
-    int64_t at = llround((double)(rt - r->first_rt) * OUT_RATE / 1e9);
+    int64_t at = llround(((double)rt - (double)r->first_rt) * OUT_RATE / 1e9);
     int64_t gap = at - (int64_t)r->frames;
     const float *data = c->data + (size_t)c->pos * (size_t)c->channels;
     if (gap < -OUT_RATE / 10 || gap > DIGITAL_GAP_MAX) {
@@ -217,26 +230,26 @@ static void digital(struct stream *s, int frames, int64_t when)
     int64_t rt = due_rt(s, when);
     if (!s->open || !s->have_state || !s->state.playing || rt == NONE)
         return;
-    int64_t end = rt + (int64_t)frames * 1000000000 / OUT_RATE;
+    int64_t block = (int64_t)frames * 1000000000 / OUT_RATE;
     int consumed = 0;
     while (s->ahead) {
         struct chunk *c = s->ahead;
-        int64_t cursor = c->rt + (int64_t)c->pos * 1000000000 / OUT_RATE;
-        if (cursor >= end)
+        int64_t ahead = chunk_ahead(c, rt);
+        if (ahead >= block)
             break;
         int left = c->frames - c->pos;
-        int64_t due = ((end - cursor) * OUT_RATE + 999999999) / 1000000000;
+        int64_t due = ((block - ahead) * OUT_RATE + 999999999) / 1000000000;
         int take = due < left ? (int)due : left;
         /* before the recording starts, what is already past is skipped: its first sample is the
          * first due one */
-        int late = !s->rec.file && rt - cursor > 0;
+        int late = !s->rec.file && ahead < 0;
         if (late) {
-            int64_t past = (rt - cursor) * OUT_RATE / 1000000000;
+            int64_t past = -ahead * OUT_RATE / 1000000000;
             take = past < take ? (past > 0 ? (int)past : 0) : take;
             late = take > 0;
         }
         if (!late && c->channels) {
-            record(s, c, cursor, take);
+            record(s, c, (int64_t)((uint64_t)rt + (uint64_t)ahead), take);
             s->audio_frames += (unsigned)take;
         }
         c->pos += take;
@@ -264,8 +277,7 @@ static void mix(struct stream *s, float *out, int frames, int64_t when)
         return;
     }
     struct chunk *c = s->ahead;
-    int64_t cursor = c->rt + (int64_t)c->pos * 1000000000 / OUT_RATE;
-    int64_t slip = cursor - rt; /* > 0: the next sample is not due yet */
+    int64_t slip = chunk_ahead(c, rt); /* > 0: the next sample is not due yet */
     int i = 0, nudge = 0;
     if (slip > MAX_AUDIO_SLIP) {
         int64_t gap = slip * OUT_RATE / 1000000000;

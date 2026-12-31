@@ -32,6 +32,7 @@
 #define DIGITAL_FILES_MAX 256u
 #define DIGITAL_BYTES_MAX (1ull << 31)    /* all recordings of one player */
 #define DIGITAL_GAP_MAX   (10 * OUT_RATE) /* frames of silence filled at once */
+#define AUDIO_FAR         3600000000000ll /* ns: a chunk's distance from now is cut to this */
 #define MAX_AUDIO_SLIP    25000000ll      /* ns: beyond this, resynchronise at once */
 #define MIN_AUDIO_SLIP    2000000ll       /* ns: beyond this, drift one sample per NUDGE */
 #define NUDGE             100             /* one sample in NUDGE: 1 % faster or slower */

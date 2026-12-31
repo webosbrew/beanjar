@@ -190,9 +190,57 @@ static void digital_cases(void)
     assert(!rmdir(dir));
 }
 
+/* the guest names the times: a chunk days, or as far as the type goes, from the time due is not
+ * yet played (kept) or long past (dropped), and touches nothing beside the block and the chunk */
+static void far_times(void)
+{
+    static const int64_t off[] = {
+        384307168202282 - 83400, /* times 48000: 2^64 less 4e9, 4 frames before the block */
+        60 * 3600 * 1000000000ll, 200 * 3600 * 1000000000ll, 1ll << 62, INT64_MAX - 2 * WHEN};
+    float out[FRAMES * 2];
+    for (size_t i = 0; i < 2 * sizeof off / sizeof *off; i++)
+        for (int dig = 0; dig < 2; dig++) {
+            int past = i & 1;
+            setup(1.0, 0);
+            if (dig) {
+                add_digital(0);
+                digital_chunk(0, 6, 0x3f, 0, FRAMES);
+            }
+            m.streams[0].ahead->rt = past ? WHEN - off[i / 2] : WHEN + off[i / 2];
+            fill(&m, out, FRAMES, WHEN);
+            check(out, 0.0f, dig ? "digital, far time" : past ? "long past" : "far ahead");
+            assert(past ? !m.streams[0].ahead : m.streams[0].ahead && !m.streams[0].ahead->pos);
+        }
+    /* the state's base time is the guest's too */
+    setup(1.0, 0);
+    m.streams[0].state.base_time = INT64_MIN;
+    fill(&m, out, FRAMES, WHEN);
+    check(out, 0.0f, "extreme base time");
+
+    /* and so are both, for a recording: the chunk is due, its place in the file counts from it */
+    char dir[] = "/tmp/check-viewer-far-XXXXXX", prefix[64], path[96];
+    assert(mkdtemp(dir));
+    snprintf(prefix, sizeof prefix, "%s/d", dir);
+    setup(1.0, 0);
+    m.cfg.wav_digital = prefix;
+    add_digital(0);
+    digital_chunk(0, 6, 0x3f, 0, FRAMES);
+    digital_chunk(0, 6, 0x3f, 0, FRAMES);
+    m.streams[0].state.base_time = WHEN - INT64_MAX;
+    m.streams[0].ahead->rt = INT64_MAX;
+    m.streams[0].atail->rt = INT64_MIN;
+    fill(&m, out, FRAMES, WHEN);
+    assert(!m.streams[0].ahead);
+    recording_close(&m.streams[0]);
+    snprintf(path, sizeof path, "%s-0-6ch.wav", prefix);
+    assert(!unlink(path) && !rmdir(dir));
+    printf("PASS extreme times recorded\n");
+}
+
 int main(void)
 {
     float out[FRAMES * 2];
+    far_times();
     setup(1.0, 0);
     fill(&m, out, FRAMES, WHEN);
     check(out, 0.5f, "unity mix passes PCM through");
