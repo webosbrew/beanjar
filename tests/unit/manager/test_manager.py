@@ -2050,7 +2050,7 @@ class ManagerTest(unittest.TestCase):
         self.cli("create", "a", "--import", "--firmware", self.fw_src)
         vm = self.lib().vm("a")
         for accel in ("kvm", "tcg"):
-            env = {"ACCEL": accel}
+            env = {"ACCEL": accel, "USERLAND": "native"}  # not what this host's CPU gives
             extra = 1024 if accel == "tcg" else 0
             need = vm.mem() + 896 + extra
             self.assertEqual(capacity.reservation_mib(vm.mem(), env), need)
@@ -2527,6 +2527,7 @@ class ManagerTest(unittest.TestCase):
     def test_admission_by_accelerator(self):
         """A KVM VM needs its RAM and the headroom; a TCG VM also the TB cache (qemu.TCG_TB_DEFAULT_MIB)."""
         self.cli("create", "a", "--import", "--firmware", self.fw_src)
+        self.cli("config", "set", "a", "userland=native")  # not what this host's CPU gives
         mem = self.lib().vm("a").mem()
         tb = __import__("beanjar.runtime.qemu", fromlist=["x"]).TCG_TB_DEFAULT_MIB
         for accel, need in (
@@ -2554,7 +2555,8 @@ class ManagerTest(unittest.TestCase):
         MemTotal is not started, however much is free, and the refusal says what would fit; the
         RAM a new VM may get (host_ram_cap_mib) leaves the reserve too."""
         self.cli("create", "a", "--import", "--firmware", self.fw_src)
-        self.cli("config", "set", "a", "mem=2560")
+        # userland: not what this host's CPU gives
+        self.cli("config", "set", "a", "mem=2560", "userland=native")
         path = os.path.join(self.lib_dir, "vms", "a", "vm.toml")
         with open(path, "a") as f:
             f.write('\n[advanced.env]\nACCEL = "kvm"\n')
