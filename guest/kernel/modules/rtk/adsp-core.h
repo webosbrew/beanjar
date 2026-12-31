@@ -291,6 +291,36 @@ struct adsp_dout {
 bool adsp_dout_mode(struct adsp_dout *mode, u32 decoders, u32 ports, u32 directmedia_6ch);
 const char *adsp_dout_name(enum adsp_dout_format f);
 
+/* ---- the digital output's stream (the AO's second media session) ----
+ * While the link is MAT the stream is the running main pins' own channels, not downmixed and with
+ * no gain; [I] that the set mixes running flash pins in there too. Its layout is a set of the
+ * main pins' speaker ids (bit n: id n; several pins: their union, so the widest one's with any
+ * other position added), its channels in the order of the WAVE mask's bits: FL FR C LFE RL RR SL
+ * SR (ids 1 2 5 6 3 4 7 8), the order a pin's own channels have. The bus below holds one planar
+ * slot of n frames per id, in that order (ADSP_PCM_RINGS * n, cleared by the caller). */
+/* n frames of a main pin's channels (planar: in + c * stride), each in its map's slot at unity;
+ * returns the layout with the pin's ids added */
+u32 adsp_dig_main(u32 ids, const s32 *in, u32 stride, u32 channels, const u8 *map, u32 n, s32 *bus);
+/* n frames of one flash pin (L R C LFE Ls Rs ...; a mono one is both L and R), after every main
+ * pin, so the layout is complete: each channel at its own position, or, where the layout has no
+ * such speaker, the centre in L and R at -3 dB, a surround in the other surround pair of its
+ * side else in the front of its side at -3 dB, L and R in the centre at -3 dB; LFE dropped */
+void adsp_dig_flash(u32 ids, const s32 *in, u32 stride, u32 channels, u32 n, s32 *bus);
+u32 adsp_dig_channels(u32 ids);
+/* the layout's channels of n frames, interleaved and saturated into out; returns their number */
+u32 adsp_dig_pcm(u32 ids, const s32 *bus, u32 n, s16 *out);
+/* the layout's caps: raw S16LE 48 kHz with GStreamer's channel-mask; 0, or -1 when they do not
+ * fit or the layout is empty */
+int adsp_dig_caps(u32 ids, char *buf, u32 size);
+
+/* What a chunk's digital output needs, for the mode and the layout its main pins made (*ids),
+ * beside the session open now (open, and then its open_mode and open_ids): SEND into it, OPEN a
+ * new one first (closing it: one format per session), or NONE (a MAT chunk no decoder was read
+ * in: nothing sent, the session kept). Outside MAT *ids becomes FL FR: the speakers' samples. */
+enum adsp_dig_step { ADSP_DIG_NONE, ADSP_DIG_SEND, ADSP_DIG_OPEN };
+enum adsp_dig_step adsp_dig_step(enum adsp_dout_format mode, u32 *ids, bool open,
+                                 enum adsp_dout_format open_mode, u32 open_ids);
+
 /* ---- the refclock (0xe0 bytes the stock code allocates; the audio CPU writes big-endian s64s)
  * ---- +0x00 RCD (audio PTS - STC, 90 kHz; -1 invalid), +0x10 GPTSTimeout, +0x20 PTS, +0x50
  * masterGPTS (the STC at the update), +0x80 PTS - STC */

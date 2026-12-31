@@ -437,10 +437,11 @@ def parse(text, name_re=r"[A-Za-z0-9_.]+"):
 
 def dout_mode(facts, when):
     """The digital output's mode a Realtek audio CPU stand-in kept (tv.sh dout_fact: "dout.WHEN=" and
-    /proc/rtk/dout's name=value words) as {format, nonpcm, channels, pcm_port, changes} (the numbers
-    as int); None where the guest has none (other chips) or the line is not that."""
+    /proc/rtk/dout's name=value words) as {format, nonpcm, channels, pcm_port, changes,
+    stream_channels} (the numbers as int); None where the guest has none (other chips) or the line
+    is not that."""
     words = dict(w.split("=", 1) for w in facts.get(f"dout.{when}", "").split() if "=" in w)
-    if set(words) != {"format", "nonpcm", "channels", "pcm_port", "changes"}:
+    if set(words) != {"format", "nonpcm", "channels", "pcm_port", "changes", "stream_channels"}:
         return None
     try:
         return {k: v if k == "format" else int(v) for k, v in words.items()}

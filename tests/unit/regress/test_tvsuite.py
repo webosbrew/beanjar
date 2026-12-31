@@ -2044,8 +2044,8 @@ class TeeTest(unittest.TestCase):
 class DoutTest(unittest.TestCase):
     """The digital output mode facts (tv.sh dout_fact: /proc/rtk/dout of the Realtek stand-in)."""
 
-    MAT = "format=MAT(AO_TRANSENC) nonpcm=1 channels=8 pcm_port=-1 changes=3 "
-    PCM = "format=INIT(PASSTHROUGH) nonpcm=0 channels=2 pcm_port=0 changes=4 "
+    MAT = "format=MAT(AO_TRANSENC) nonpcm=1 channels=8 pcm_port=-1 changes=3 stream_channels=6 "
+    PCM = "format=INIT(PASSTHROUGH) nonpcm=0 channels=2 pcm_port=0 changes=4 stream_channels=0 "
 
     def test_parse(self):
         f = tvsuite.parse(f"dout.run={self.MAT}\ndout.after={self.PCM}\n")
@@ -2057,6 +2057,7 @@ class DoutTest(unittest.TestCase):
                 "channels": 8,
                 "pcm_port": -1,
                 "changes": 3,
+                "stream_channels": 6,
             },
         )
         self.assertEqual(tvsuite.dout_mode(f, "after")["pcm_port"], 0)

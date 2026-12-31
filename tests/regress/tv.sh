@@ -563,7 +563,8 @@ gles() {
 }
 
 # dout_fact NAME: the digital output's mode where a Realtek audio CPU stand-in keeps it
-# (/proc/rtk/dout: format nonpcm channels pcm_port changes), as dout.NAME=...; nothing elsewhere
+# (/proc/rtk/dout: format nonpcm channels pcm_port changes stream_channels), as dout.NAME=...;
+# nothing elsewhere
 dout_fact() {
 	[ -r /proc/rtk/dout ] && echo "dout.$1=$(tr '\n' ' ' </proc/rtk/dout)"
 }

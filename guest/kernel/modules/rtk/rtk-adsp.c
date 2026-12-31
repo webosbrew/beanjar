@@ -96,7 +96,11 @@ MODULE_PARM_DESC(ao_level, "the AO's queued time, node:ioctl:register (W20H "
 #define AO_MAX_CHUNKS 64                 /* chunks per tick at most: later, the output restarts */
 #define AO_FLASH_PIN  15                 /* the first flash pin; its mixer is pin - 15 */
 #define AO_FLASH_PINS 8
-#define AO_REFS       8
+/* the digital output's chunk: every channel of one, and the queue room it leaves for the others
+ * (the speakers' session and the decoders' input), so it is what a full queue drops first */
+#define AO_DIG_BYTES   (AO_CHUNK * ADSP_PCM_RINGS * 2)
+#define AO_DIG_RESERVE (256u << 10)
+#define AO_REFS        8
 
 static int adsp_rw(void *ctx, u64 pa, void *buf, u32 len, bool write)
 {
@@ -497,8 +501,16 @@ static struct {
     /* the pins */
     struct ao_flash flash[AO_FLASH_PINS];
     struct ao_ref refs[AO_REFS];
-    s32 sync_delay_ms;                /* gstsyncoffset */
-    bool directmedia[AO_FLASH_PINS];  /* gstdirectmediasink's, by mixer port, until gstapptype 0 */
+    s32 sync_delay_ms;               /* gstsyncoffset */
+    bool directmedia[AO_FLASH_PINS]; /* gstdirectmediasink's, by mixer port, until gstapptype 0 */
+    /* the digital output's session, beside the speakers': its layout (speaker ids, a bit each)
+     * and the mode it was opened in; a change of either makes a new one */
+    struct {
+        u32 channel, seq, ids;
+        enum adsp_dout_format format;
+        int state; /* AO_OFF, AO_OPEN, AO_REFUSED */
+        u64 chunks, sent, dropped;
+    } dig;
     struct adsp_dout dout;            /* the digital output's mode */
     int dout_port;                    /* the mixer port that forced PCM, -1 none (MAT or not yet) */
     u32 dout_changes;                 /* the mode's changes since the module loaded */
@@ -517,6 +529,11 @@ static struct {
 static s32 ao_l[AO_CHUNK], ao_r[AO_CHUNK], ao_out[ADSP_PCM_RINGS * AO_CHUNK],
     ao_bus[ADSP_PCM_RINGS * AO_CHUNK];
 static u8 ao_raw[AO_STAGE * ADSP_PCM_RINGS * 2];
+/* the digital output's mix, samples and message */
+static s32 ao_dig_bus[ADSP_PCM_RINGS * AO_CHUNK];
+static s16 ao_dig_pcm[ADSP_PCM_RINGS * AO_CHUNK];
+static u8 ao_dig_wsm[sizeof(struct webos_media_header) + sizeof(struct webos_media_buffer) +
+                     AO_DIG_BYTES];
 
 static u64 ao_at(u64 frame)
 {
@@ -704,8 +721,98 @@ static void ao_open(void)
     rtk_adec_note("ao", "channel %u: %s", ao.channel, caps);
 }
 
+static int ao_dig_send(u16 type, const void *a, u32 alen, const void *b, u32 blen)
+{
+    s64 now = ktime_get_ns();
+    u32 len =
+        adsp_wsm(ao_dig_wsm, sizeof(ao_dig_wsm), type, ao.dig.seq + 1, now, now, a, alen, b, blen);
+    int ret;
+
+    if (!len)
+        return -EMSGSIZE;
+    ret = rtk_adsp_send(ao.dig.channel, ao_dig_wsm, len);
+    if (!ret)
+        ao.dig.seq++;
+    return ret;
+}
+
+static bool ao_dig_room(void)
+{
+    return rtk_adsp_link_room() >= sizeof(ao_dig_wsm) + AO_DIG_RESERVE;
+}
+
+static void ao_dig_open(u32 ids)
+{
+    struct webos_media_open o = {.kind = WEBOS_MEDIA_AUDIO, .output = WEBOS_MEDIA_OUTPUT_DIGITAL};
+    struct webos_media_state st = {.playing = 1, .base_time = 0, .pause_rt = WEBOS_MEDIA_NONE};
+    static const u64 one = 0x3ff0000000000000ull; /* 1.0 */
+    char caps[192];
+
+    if (adsp_dig_caps(ids, caps, sizeof(caps)))
+        return;
+    memcpy(&st.rate, &one, sizeof(one));
+    ao.dig.channel = ++adsp_channels ? adsp_channels : ++adsp_channels;
+    ao.dig.seq = 0;
+    ao.dig.ids = ids;
+    ao.dig.format = ao.dout.format;
+    ao.dig.chunks = ao.dig.sent = ao.dig.dropped = 0;
+    o.channel = ao.dig.channel;
+    strscpy(o.element, "rtk-dout", sizeof(o.element));
+    if (!ao_dig_room() || ao_dig_send(WEBOS_MEDIA_OPEN, &o, sizeof(o), NULL, 0) ||
+        ao_dig_send(WEBOS_MEDIA_CAPS, caps, strlen(caps) + 1, NULL, 0) ||
+        ao_dig_send(WEBOS_MEDIA_STATE, &st, sizeof(st), NULL, 0)) {
+        rtk_adec_note("ao", "channel %u: the pump's queue is full: no digital output",
+                      ao.dig.channel);
+        ao.dig.state = AO_REFUSED;
+        return;
+    }
+    ao.dig.state = AO_OPEN;
+    rtk_adec_note("ao", "channel %u: digital output: %s", ao.dig.channel, caps);
+}
+
+static void ao_dig_close(void)
+{
+    if (ao.dig.state == AO_OPEN) {
+        ao_dig_send(WEBOS_MEDIA_CLOSE, NULL, 0, NULL, 0);
+        rtk_adec_note("ao", "channel %u closed: %llu chunks, %llu sent, %llu dropped",
+                      ao.dig.channel, ao.dig.chunks, ao.dig.sent, ao.dig.dropped);
+    }
+    ao.dig.state = AO_OFF;
+}
+
+/* the chunk's digital output: the stream's own channels while the link is MAT (mixed into
+ * ao_dig_bus, layout ids), else the speakers' samples (stereo, 2 channels) */
+static void ao_dig_chunk(u32 ids, const s16 *stereo, const struct webos_media_buffer *b)
+{
+    const s16 *pcm = stereo;
+    u32 channels = 2;
+
+    enum adsp_dig_step step =
+        adsp_dig_step(ao.dout.format, &ids, ao.dig.state == AO_OPEN, ao.dig.format, ao.dig.ids);
+
+    if (step == ADSP_DIG_NONE || ao.dig.state == AO_REFUSED)
+        return;
+    if (step == ADSP_DIG_OPEN) {
+        ao_dig_close();
+        ao_dig_open(ids);
+    }
+    if (ao.dig.state != AO_OPEN)
+        return;
+    if (ao.dout.format == ADSP_DOUT_MAT) {
+        channels = adsp_dig_pcm(ids, ao_dig_bus, AO_CHUNK, ao_dig_pcm);
+        pcm = ao_dig_pcm;
+    }
+    ao.dig.chunks++;
+    if (ao_dig_room() &&
+        !ao_dig_send(WEBOS_MEDIA_BUFFER, b, sizeof(*b), pcm, AO_CHUNK * channels * 2))
+        ao.dig.sent++;
+    else if (!ao.dig.dropped++)
+        rtk_adec_note("ao", "channel %u: the pump's queue is full: chunks dropped", ao.dig.channel);
+}
+
 static void ao_close(void)
 {
+    ao_dig_close();
     if (ao.state == AO_OPEN)
         ao_send(WEBOS_MEDIA_CLOSE, NULL, 0, NULL, 0);
     if (ao.state != AO_OFF)
@@ -719,7 +826,8 @@ static void ao_chunk(u64 at_ns)
 {
     struct adsp_dec *d;
     struct ao_ref *ref;
-    u32 flash_max = 0, made;
+    u32 flash_max = 0, made, ids = 0;
+    bool mat = ao.dout.format == ADSP_DOUT_MAT;
     int muted = ao_hybrid_muted();
     u64 end_ns = at_ns + div_u64((u64)AO_CHUNK * NSEC_PER_SEC, AO_RATE);
     s16 *pcm;
@@ -727,6 +835,8 @@ static void ao_chunk(u64 at_ns)
     memset(ao_l, 0, sizeof(ao_l));
     memset(ao_r, 0, sizeof(ao_r));
     memset(ao_bus, 0, sizeof(ao_bus));
+    if (mat)
+        memset(ao_dig_bus, 0, sizeof(ao_dig_bus));
     list_for_each_entry(d, &adsp_decs, link)
     {
         struct adsp_downmix k;
@@ -742,6 +852,8 @@ static void ao_chunk(u64 at_ns)
                           AO_CHUNK);
         adsp_main_coeffs(d->in.format[3], &k);
         adsp_mix_main(&k, ao_out, AO_CHUNK, d->channels, d->map, AO_CHUNK, ao_l, ao_r);
+        if (mat)
+            ids = adsp_dig_main(ids, ao_out, AO_CHUNK, d->channels, d->map, AO_CHUNK, ao_dig_bus);
         if (ref && adsp_ptsq_pts(&d->ptsq, d->consumed, d->rate, &pts))
             adsp_ref_render(&adsp_mem, ref->pa, pts, stc90(end_ns));
     }
@@ -761,6 +873,8 @@ static void ao_chunk(u64 at_ns)
             for (u32 n = 0; n < AO_CHUNK; n++)
                 ao_bus[c * AO_CHUNK + n] += ao_out[c * AO_CHUNK + n];
         flash_max = max(flash_max, ch);
+        if (mat)
+            adsp_dig_flash(ids, ao_out, AO_CHUNK, ch, AO_CHUNK, ao_dig_bus);
     }
     if (flash_max)
         adsp_mix_flash(ao_bus, AO_CHUNK, flash_max, AO_CHUNK, ao_l, ao_r);
@@ -788,6 +902,7 @@ static void ao_chunk(u64 at_ns)
             ao.dropped++;
         else
             ao.sent++;
+        ao_dig_chunk(ids, pcm, &b);
     }
 }
 
@@ -850,13 +965,14 @@ static void ao_dout(void)
 
 /* /proc/rtk/dout: one line of name=value, the digital output's mode as the DSP logs it:
  * format (the DSP's raw_out_format name), nonpcm (0/1), channels (on the link), pcm_port (the
- * mixer port that forced PCM, -1 none), changes (the mode's changes since the module loaded) */
+ * mixer port that forced PCM, -1 none), changes (the mode's changes since the module loaded),
+ * stream_channels (of the digital output's media session, 0 without one) */
 static int dout_show(struct seq_file *m, void *v)
 {
     mutex_lock(&adsp_lock);
-    seq_printf(m, "format=%s nonpcm=%d channels=%u pcm_port=%d changes=%u\n",
+    seq_printf(m, "format=%s nonpcm=%d channels=%u pcm_port=%d changes=%u stream_channels=%u\n",
                adsp_dout_name(ao.dout.format), ao.dout.nonpcm, ao.dout.channels, ao.dout_port,
-               ao.dout_changes);
+               ao.dout_changes, ao.dig.state == AO_OPEN ? adsp_dig_channels(ao.dig.ids) : 0);
     mutex_unlock(&adsp_lock);
     return 0;
 }
@@ -1019,6 +1135,10 @@ void rtk_adsp_refused(u32 channel)
         rtk_adec_note("ao", "channel %u: no webos.media port was free: not heard", channel);
         ao.state = AO_REFUSED;
     }
+    if (channel == ao.dig.channel && ao.dig.state == AO_OPEN) {
+        rtk_adec_note("ao", "channel %u: no webos.media port was free: no digital output", channel);
+        ao.dig.state = AO_REFUSED;
+    }
     mutex_unlock(&adsp_lock);
 }
 
@@ -1033,6 +1153,8 @@ void rtk_adsp_link_down(void)
         rtk_adec_note("ao", "channel %u: the pump went away: not heard", ao.channel);
         ao.state = AO_REFUSED;
     }
+    if (ao.dig.state == AO_OPEN)
+        ao.dig.state = AO_REFUSED;
     mutex_unlock(&adsp_lock);
 }
 

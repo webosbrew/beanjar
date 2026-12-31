@@ -190,6 +190,21 @@ def core(tmp_path_factory):
             [P, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32],
             ctypes.c_bool,
         ),
+        "adsp_dig_main": (
+            [ctypes.c_uint32, P, ctypes.c_uint32, ctypes.c_uint32, P, ctypes.c_uint32, P],
+            ctypes.c_uint32,
+        ),
+        "adsp_dig_flash": (
+            [ctypes.c_uint32, P, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, P],
+            None,
+        ),
+        "adsp_dig_channels": ([ctypes.c_uint32], ctypes.c_uint32),
+        "adsp_dig_pcm": ([ctypes.c_uint32, P, ctypes.c_uint32, P], ctypes.c_uint32),
+        "adsp_dig_caps": ([ctypes.c_uint32, ctypes.c_char_p, ctypes.c_uint32], ctypes.c_int),
+        "adsp_dig_step": (
+            [ctypes.c_int, P, ctypes.c_bool, ctypes.c_int, ctypes.c_uint32],
+            ctypes.c_int,
+        ),
         "adsp_ref_render": ([M, ctypes.c_uint32, ctypes.c_int64, ctypes.c_int64], ctypes.c_int),
         "adsp_ref_pause": ([M, ctypes.c_uint32], ctypes.c_int),
         "adsp_ref_resume": ([M, ctypes.c_uint32, ctypes.c_int64], ctypes.c_int),
@@ -627,6 +642,143 @@ def test_flash_downmix(core):
     l, r = (ctypes.c_int32 * N)(), (ctypes.c_int32 * N)()
     core.adsp_mix_flash(tones([440], N), N, 1, N, l, r)
     assert abs(level(l, 440) - LEVEL) < 0.1 and abs(level(r, 440) - LEVEL) < 0.1
+
+
+def ids_of(*ids):
+    return sum(1 << i for i in ids)
+
+
+FL, FR, RL, RR, C, LFE, SL, SR = range(1, 9)
+EIGHT = [300, 500, 700, 80, 1100, 1300, 1700, 1900]  # FL FR FC LFE BL BR SL SR
+MAP8 = [FL, FR, C, LFE, RL, RR, SL, SR]
+
+
+def dig(core, mains, flashes=()):
+    """The digital output of main pins [(freqs, map)] and flash pins [freqs]: (channel count,
+    the channels' samples, the layout)."""
+    bus = (ctypes.c_int32 * (PCM_RINGS * N))()
+    ids = 0
+    for freqs, ring_map in mains:
+        ids = core.adsp_dig_main(
+            ids, tones(freqs, N), N, len(freqs), bytes(ring_map).ljust(PCM_RINGS, b"\0"), N, bus
+        )
+    for freqs in flashes:
+        core.adsp_dig_flash(ids, tones(freqs, N), N, len(freqs), N, bus)
+    out = (ctypes.c_int16 * (PCM_RINGS * N))()
+    n = core.adsp_dig_pcm(ids, bus, N, out)
+    assert n == core.adsp_dig_channels(ids)
+    return n, [list(out[c : n * N : n]) for c in range(n)], ids
+
+
+def only(channel, freqs, want, tolerance=0.1):
+    """channel holds each freq of want at its level and no other of freqs."""
+    for f in freqs:
+        got = level(channel, f)
+        if f in want:
+            assert abs(got - want[f]) < tolerance, (f, want[f], got)
+        else:
+            assert got < -90, (f, got)
+
+
+@pytest.mark.parametrize(
+    "freqs,ring_map,order",
+    [
+        ([440, 660], [FL, FR], [440, 660]),
+        (SIX, [FL, FR, C, LFE, RL, RR], SIX),
+        (EIGHT, MAP8, EIGHT),
+        # rings in another order come out in the mask's
+        (SIX, [C, FL, FR, RL, RR, LFE], [500, 700, 300, 1300, 80, 1100]),
+    ],
+)
+def test_digital_keeps_the_pins_channels(core, freqs, ring_map, order):
+    """MAT: a main pin's channels at unity, none downmixed, in the WAVE mask's order."""
+    n, channels, _ = dig(core, [(freqs, ring_map)])
+    assert n == len(freqs)
+    for channel, f in zip(channels, order):
+        only(channel, freqs, {f: LEVEL})
+
+
+def test_digital_several_pins_and_flash(core):
+    """A second decoder is added by position to the widest's layout; flash pins at their front
+    left and right, a 6-channel one by position, a mono one in both."""
+    more = [2300, 2900]
+    everything = [*SIX, *more]
+    n, ch, ids = dig(core, [(SIX, [FL, FR, C, LFE, RL, RR]), (more, [FL, FR])])
+    assert n == 6 and ids == ids_of(FL, FR, C, LFE, RL, RR)
+    only(ch[0], everything, {300: LEVEL, 2300: LEVEL})
+    only(ch[1], everything, {500: LEVEL, 2900: LEVEL})
+    only(ch[2], everything, {700: LEVEL})
+    n, ch, _ = dig(core, [(SIX, [FL, FR, C, LFE, RL, RR])], [more])
+    assert n == 6
+    only(ch[0], everything, {300: LEVEL, 2300: LEVEL})
+    only(ch[1], everything, {500: LEVEL, 2900: LEVEL})
+    only(ch[4], everything, {1100: LEVEL})
+    n, ch, _ = dig(core, [(more, [FL, FR])], [[440]])
+    assert n == 2
+    only(ch[0], [*more, 440], {2300: LEVEL, 440: LEVEL})
+    only(ch[1], [*more, 440], {2900: LEVEL, 440: LEVEL})
+    # a silent stereo decoder under a 6-channel flash pin keeps 2 channels: C at -3 dB in both,
+    # each surround in its front at -3 dB, LFE dropped
+    n, ch, _ = dig(core, [(more, [FL, FR])], [SIX])
+    assert n == 2
+    only(
+        ch[0],
+        [*SIX, *more],
+        {2300: LEVEL, 300: LEVEL, 700: LEVEL - 3.01, 1100: LEVEL - 3.01},
+        0.2,
+    )
+    only(
+        ch[1],
+        [*SIX, *more],
+        {2900: LEVEL, 500: LEVEL, 700: LEVEL - 3.01, 1300: LEVEL - 3.01},
+        0.2,
+    )
+    # a mono decoder stays mono
+    n, ch, ids = dig(core, [([440], [C])], [[660, 880]])
+    assert n == 1 and ids == ids_of(C)
+    only(ch[0], [440, 660, 880], {440: LEVEL, 660: LEVEL - 3.01, 880: LEVEL - 3.01}, 0.2)
+
+
+def test_digital_saturates(core):
+    bus = (ctypes.c_int32 * (PCM_RINGS * 4))()
+    loud = (ctypes.c_int32 * 8)(30000, -30000, 100, 0, 30000, -30000, 0, 0)
+    ids = 0
+    for _ in range(2):
+        ids = core.adsp_dig_main(ids, loud, 4, 2, bytes([FL, FR, 0, 0, 0, 0, 0, 0]), 4, bus)
+    out = (ctypes.c_int16 * 8)()
+    assert core.adsp_dig_pcm(ids, bus, 4, out) == 2
+    assert list(out) == [32767, 32767, -32768, -32768, 200, 0, 0, 0]
+
+
+def test_digital_caps_and_sessions(core):
+    """One format per session: a new one when the mode or the layout changes; PCM is stereo; a
+    MAT chunk without a decoder sends nothing."""
+    buf = ctypes.create_string_buffer(192)
+    assert core.adsp_dig_caps(ids_of(FL, FR, C, LFE, RL, RR), buf, 192) == 0
+    assert buf.value == (
+        b"audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, "
+        b"channels=(int)6, channel-mask=(bitmask)0x000000000000003f"
+    )
+    assert core.adsp_dig_caps(ids_of(*MAP8), buf, 192) == 0
+    assert buf.value.endswith(b"channels=(int)8, channel-mask=(bitmask)0x0000000000000c3f")
+    assert core.adsp_dig_caps(0, buf, 192) == -1
+    assert core.adsp_dig_caps(ids_of(FL, FR), buf, 40) == -1
+    pcm_mode, mat = 0, 1
+    none, send, new = 0, 1, 2
+    five_one = ids_of(FL, FR, C, LFE, RL, RR)
+
+    def step(mode, ids, is_open, open_mode=0, open_ids=0):
+        v = ctypes.c_uint32(ids)
+        return core.adsp_dig_step(mode, ctypes.byref(v), is_open, open_mode, open_ids), v.value
+
+    assert step(mat, five_one, False) == (new, five_one)
+    assert step(mat, five_one, True, mat, five_one) == (send, five_one)
+    assert step(mat, ids_of(FL, FR), True, mat, five_one) == (new, ids_of(FL, FR))
+    assert step(pcm_mode, five_one, True, mat, five_one) == (new, ids_of(FL, FR))
+    assert step(pcm_mode, 0, True, pcm_mode, ids_of(FL, FR)) == (send, ids_of(FL, FR))
+    # the same channels in the other mode are another session too
+    assert step(pcm_mode, 0, True, mat, ids_of(FL, FR)) == (new, ids_of(FL, FR))
+    assert step(mat, 0, True, mat, five_one)[0] == none
 
 
 def test_resampler(core):

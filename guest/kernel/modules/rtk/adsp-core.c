@@ -648,6 +648,130 @@ void adsp_mix_flash(const s32 *in, u32 stride, u32 max_channels, u32 n, s32 *l, 
     }
 }
 
+/* ---- the digital output's stream ---- */
+
+/* the speaker id of each slot, which is also a flash pin's channel order */
+static const u8 dig_id[ADSP_PCM_RINGS] = {1, 2, 5, 6, 3, 4, 7, 8};
+
+static s32 *dig_slot(u32 ids, u32 id, s32 *bus, u32 n)
+{
+    if (!(ids & 1u << id))
+        return NULL;
+    for (u32 k = 0; k < ADSP_PCM_RINGS; k++)
+        if (dig_id[k] == id)
+            return bus + k * n;
+    return NULL;
+}
+
+u32 adsp_dig_main(u32 ids, const s32 *in, u32 stride, u32 channels, const u8 *map, u32 n, s32 *bus)
+{
+    for (u32 c = 0; c < channels && c < ADSP_PCM_RINGS; c++) {
+        s32 *to;
+
+        if (!map[c] || map[c] > 8)
+            continue;
+        ids |= 1u << map[c];
+        to = dig_slot(ids, map[c], bus, n);
+        for (u32 i = 0; i < n; i++)
+            to[i] += in[c * stride + i];
+    }
+    return ids;
+}
+
+static void dig_add(s32 *to, const s32 *in, u32 n, bool half_power)
+{
+    if (to)
+        for (u32 i = 0; i < n; i++)
+            to[i] += half_power ? q15(in[i], Q15_HALF_POWER) : in[i];
+}
+
+/* one flash channel at speaker id, or where the layout lacks it (adsp_dig_flash) */
+static void dig_place(u32 ids, u32 id, const s32 *in, u32 n, s32 *bus)
+{
+    /* by id: the other surround of its side, and the front of its side */
+    static const u8 other[9] = {0, 0, 0, 7, 8, 0, 0, 3, 4};
+    static const u8 front[9] = {0, 0, 0, 1, 2, 0, 0, 1, 2};
+    s32 *to = dig_slot(ids, id, bus, n);
+
+    if (to) {
+        dig_add(to, in, n, false);
+    } else if (id == 1 || id == 2) {
+        dig_add(dig_slot(ids, 5, bus, n), in, n, true);
+    } else if (id == 5) {
+        dig_add(dig_slot(ids, 1, bus, n), in, n, true);
+        dig_add(dig_slot(ids, 2, bus, n), in, n, true);
+    } else if (other[id]) {
+        to = dig_slot(ids, other[id], bus, n);
+        if (to)
+            dig_add(to, in, n, false);
+        else
+            dig_add(dig_slot(ids, front[id], bus, n), in, n, true);
+    }
+}
+
+void adsp_dig_flash(u32 ids, const s32 *in, u32 stride, u32 channels, u32 n, s32 *bus)
+{
+    if (channels == 1) {
+        dig_place(ids, 1, in, n, bus);
+        dig_place(ids, 2, in, n, bus);
+        return;
+    }
+    for (u32 c = 0; c < channels && c < ADSP_PCM_RINGS; c++)
+        dig_place(ids, dig_id[c], in + c * stride, n, bus);
+}
+
+u32 adsp_dig_channels(u32 ids)
+{
+    u32 channels = 0;
+
+    for (u32 k = 0; k < ADSP_PCM_RINGS; k++)
+        channels += !!(ids & 1u << dig_id[k]);
+    return channels;
+}
+
+u32 adsp_dig_pcm(u32 ids, const s32 *bus, u32 n, s16 *out)
+{
+    u32 channels = adsp_dig_channels(ids), c = 0;
+
+    for (u32 k = 0; k < ADSP_PCM_RINGS; k++) {
+        if (!(ids & 1u << dig_id[k]))
+            continue;
+        for (u32 i = 0; i < n; i++)
+            out[i * channels + c] = adsp_sat16(bus[k * n + i]);
+        c++;
+    }
+    return channels;
+}
+
+int adsp_dig_caps(u32 ids, char *buf, u32 size)
+{
+    /* GStreamer's position of each slot: WAVE's but for the sides, its 10 and 11 */
+    static const u8 bit[ADSP_PCM_RINGS] = {0, 1, 2, 3, 4, 5, 10, 11};
+    u32 mask = 0, channels = adsp_dig_channels(ids);
+    int len;
+
+    for (u32 k = 0; k < ADSP_PCM_RINGS; k++)
+        if (ids & 1u << dig_id[k])
+            mask |= 1u << bit[k];
+    if (!channels)
+        return -1;
+    len = snprintf(buf, size,
+                   "audio/x-raw, format=(string)S16LE, layout=(string)interleaved, "
+                   "rate=(int)48000, channels=(int)%u, channel-mask=(bitmask)0x%016x",
+                   channels, mask);
+    return len > 0 && (u32)len < size ? 0 : -1;
+}
+
+enum adsp_dig_step adsp_dig_step(enum adsp_dout_format mode, u32 *ids, bool open,
+                                 enum adsp_dout_format open_mode, u32 open_ids)
+{
+    if (mode != ADSP_DOUT_MAT)
+        *ids = 1u << 1 | 1u << 2;
+    else if (!*ids)
+        return ADSP_DIG_NONE;
+    return open && open_mode == mode && open_ids == *ids ? ADSP_DIG_SEND : ADSP_DIG_OPEN;
+}
+
 void adsp_rs_init(struct adsp_rs *rs, u32 in_rate, u32 out_rate)
 {
     memset(rs, 0, sizeof(*rs));
