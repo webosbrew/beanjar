@@ -323,7 +323,9 @@ boot checks, in either mode, with NET_LINK=nat NET_MODE=direct (another network 
              result". On a VM with the stockaudio layer (LAYERS with stockaudio) of a chip of
              tvsuite.DOUT_CHIPS, NDL v2 plays twice more, 5.1 Opus with a tone per channel, alone and
              with H.264, and the viewer records the TV's digital output (--media-wav-digital):
-             ndl.dout and ndl.dout-av (tvsuite.judge_ndl_dout); without the layer neither exists.
+             ndl.dout, ndl.dout-av and ndl.dout-av-pcm (tvsuite.judge_ndl_dout); without the layer
+             none of them exists. ndl.dout-av-pcm, that the A/V load ends on 2-channel PCM, is a
+             SKIP when a qemu-user userland ended on MAT: it was not exercised.
              Headless, or none of the APIs in the firmware: SKIP
   soak       only when --tv-steps names it (TV_ASKED_ONLY): not in the default suite. Graphics:
              tests/regress/soak/run-soak.py samples the VM host's MemAvailable and the PSS of QEMU,
