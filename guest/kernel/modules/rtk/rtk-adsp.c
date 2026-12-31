@@ -767,7 +767,9 @@ static void ao_dig_open(u32 ids)
         return;
     }
     ao.dig.state = AO_OPEN;
-    rtk_adec_note("ao", "channel %u: digital output: %s", ao.dig.channel, caps);
+    /* the log keeps 160 bytes a line: the caps' layout alone */
+    rtk_adec_note("ao", "channel %u: digital output: %u channels, %s", ao.dig.channel,
+                  adsp_dig_channels(ids), strstr(caps, "channel-mask"));
 }
 
 static void ao_dig_close(void)

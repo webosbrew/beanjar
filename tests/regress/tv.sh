@@ -569,6 +569,15 @@ dout_fact() {
 	[ -r /proc/rtk/dout ] && echo "dout.$1=$(tr '\n' ' ' </proc/rtk/dout)"
 }
 
+# dout_events SINCE: what that stand-in noted after SINCE (its log's own time) in /proc/rtk/writes,
+# which the stockaudio layer turns on: the digital output's modes and sessions in order, as
+# dout.ev=TIME TEXT
+dout_events() {
+	[ -r /proc/rtk/writes ] || return 0
+	awk -v t="$1" '$2 == "ao" && $1 + 0 > t + 0 && /DPHY|channel [0-9]+/ && match($0, / [0-9]+: /) {
+		print "dout.ev=" $1 " " substr($0, RSTART + RLENGTH) }' /proc/rtk/writes
+}
+
 # the audio step: the Audio API's own calls as an app makes them (the public hub where there are
 # two), one tone per phase through PulseAudio (paplay, a native client's path), a pause after each
 # so the host's recording keeps the phases apart; read-back with getVolume after every change
@@ -683,6 +692,9 @@ ndl() {
 	id=$1 secs=$2 params=$3
 	token=$(echo "$params" | sed -n 's/.*"run":"\([^"]*\)".*/\1/p')
 	echo "crashes_before=$(ls /var/log/reports/librdx 2>/dev/null | sed -n 's/^RDXDErr[0-9]*_\([^_]*\)__.*\.\([0-9][0-9]*\)\.[^.]*\.gz$/\1.\2/p' | tr '\n' ' ')"
+	# the digital output's mode, and its stand-in's log so far
+	dout_fact start
+	mark=$([ -r /proc/rtk/writes ] && tail -n 1 /proc/rtk/writes | cut -d' ' -f1)
 	# the summary line as the logs get it (their tail, from before the launch), then which log has it
 	t0=$(cs)
 	ndl_end() { case $1 in *"NDLCHECK api="* | *"NDLCHECK no "*) return 0 ;; esac; return 1; }
@@ -699,6 +711,7 @@ ndl() {
 	done
 	echo "wait=$i"
 	dout_fact run
+	dout_events "${mark:-0}"
 	# without a summary, whichever log has the run's lines
 	[ -n "$log" ] || for f in /var/log/messages /var/log/legacy-log; do
 		ndl_lines $f "$token" | grep -q . && { log=$f; break; }

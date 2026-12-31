@@ -4791,6 +4791,10 @@ DOUT_MASK = 0x3F  # WAVE's: FL FR FC LFE BL BR
 # coefficients for Opus (docs/research/realtek-dsp-standin.md, "Channel rules"), LFE dropped
 DOUT_DOWNMIX = ({440: 0.0, 660: -4.5, 880: -6.02}, {550: 0.0, 660: -4.5, 1100: -6.02})
 DOUT_WINDOW = 24000  # frames at 48 kHz: a whole number of cycles of every tone
+# (channels, WAVE mask) of a session by the mode's nonpcm: PCM stereo, MAT the clip's 5.1
+DOUT_LAYOUT = {0: (2, 0x3), 1: (6, DOUT_MASK)}
+DOUT_SWITCH = 0.5  # s a session may stay after a mode change
+DOUT_PCM_ITEM = "ndl.dout-av-pcm"
 
 
 def dout_plan(chip, layers, run):
@@ -4884,19 +4888,75 @@ def _dout_words(r):
     )
 
 
-def judge_ndl_dout(check, text, media):
-    """(check, PASS/FAIL, why) of one run of DOUT_RUNS (tv.sh native ndl) on a stockaudio VM, by the
-    viewer's recordings of the digital output (media["digital"]) and of the speakers' mix
-    (media["speaker"], at the TV's volume). ndl.dout (5.1 Opus alone, the link MAT): one session
-    with sound, its 6 channels each holding its own tone at the source's level, and the speakers'
-    mix the stereo downmix. ndl.dout-av (with H.264, which leaves the link on PCM): the last
-    session with sound is 2-channel and holds what the speakers' mix holds."""
+def dout_sessions(text):
+    """(sessions, bad): the digital output's sessions of one run, in order, by the stand-in's log
+    (tv.sh dout_events), each {channel, channels, mask, nonpcm} with the mode in force when it
+    opened; and where a session does not fit its mode: its layout, or one kept past a change."""
+    start = re.search(r"^dout\.start=.*\bnonpcm=([01])", text, re.M)
+    mode = int(start[1]) if start else None
+    sessions, bad, open_, stale = [], [], None, None
+    for ln in text.splitlines():
+        if not ln.startswith("dout.ev="):
+            continue
+        at, _, ev = ln[len("dout.ev=") :].partition(" ")
+        if m := re.search(r"DPHY: nonpcm\((\d)\)", ev):
+            mode = int(m[1])
+            if open_:
+                stale = None if mode == open_["nonpcm"] else stale or float(at)
+        elif m := re.match(
+            r"channel (\d+): digital output: (\d+) channels, channel-mask=\(bitmask\)(\S+)", ev
+        ):
+            if open_:
+                bad.append(f"channel {m[1]} opened while channel {open_['channel']} was open")
+            open_ = dict(channel=m[1], channels=int(m[2]), mask=int(m[3], 16), nonpcm=mode)
+            stale = None
+            sessions.append(open_)
+            want = DOUT_LAYOUT.get(mode)
+            if want != (open_["channels"], open_["mask"]):
+                bad.append(
+                    f"channel {m[1]} opened with {m[2]} channels, mask {open_['mask']:#x}, "
+                    f"the mode {'unknown' if mode is None else ('PCM', 'MAT')[mode]}"
+                )
+        elif open_ and ev.startswith(f"channel {open_['channel']} closed"):
+            if stale is not None and float(at) - stale > DOUT_SWITCH:
+                bad.append(
+                    f"channel {open_['channel']} kept {float(at) - stale:.1f} s past a change"
+                )
+            open_ = stale = None
+    if stale is not None:
+        bad.append(f"channel {open_['channel']} was kept when the mode changed")
+    if not sessions:
+        bad.append("the stand-in's log shows no digital session")
+    end = re.search(r"^dout\.run=.*\bnonpcm=([01])", text, re.M)
+    if not end or (mode is not None and int(end[1]) != mode):
+        bad.append(
+            f"/proc/rtk/dout ends with nonpcm={end[1] if end else '?'}, its log with nonpcm={mode}"
+        )
+    return sessions, bad
+
+
+def judge_ndl_dout(check, text, media, userland="native"):
+    """[(item, PASS/FAIL/SKIP, why)] of one run of DOUT_RUNS (tv.sh native ndl) on a stockaudio VM,
+    by the stand-in's log of the digital output's modes and sessions, and the viewer's recordings
+    of the digital output (media["digital"]) and of the speakers' mix (media["speaker"], at the
+    TV's volume). The item named check, on any host: each session has the layout of the mode it
+    opened in and a change of mode ends it; a recording of 6 channels holds each channel's own tone
+    at the source's level, one of 2 channels holds what the speakers' mix holds; the speakers' mix
+    is the stereo downmix. ndl.dout (5.1 Opus alone) is one 6-channel session, on MAT.
+    ndl.dout-av (with H.264) may end on either mode by §5a's race, so that it ends on 2-channel PCM
+    is its own item, DOUT_PCM_ITEM: a SKIP under a qemu-user userland that ended on MAT, which is
+    slow enough to lose the race."""
     f = parse(text)
+    av = check == "ndl.dout-av"
     lines = [ln[len("ndl=") :] for ln in text.splitlines() if ln.startswith("ndl=")]
     summary = next((ln for ln in reversed(lines) if ln.startswith("api=")), None)
+
+    def fail(why):
+        return [(check, "FAIL", why)] + ([(DOUT_PCM_ITEM, "FAIL", why)] if av else [])
+
     if not summary:
         why = lines[-1] if lines else "nothing logged"
-        return check, "FAIL", f"no summary after {f.get('wait', '?')} s: {why[:200]}"
+        return fail(f"no summary after {f.get('wait', '?')} s: {why[:200]}")
     sm = dict(kv.split("=", 1) for kv in summary.split() if "=" in kv)
     bad = []
     api = dict(DOUT_RUNS)[check]
@@ -4912,8 +4972,9 @@ def judge_ndl_dout(check, text, media):
     if crashes:
         bad.append(f"crash reports: {' '.join(crashes)}")
     if not media or "error" in media:
-        bad.append(f"no viewer facts ({(media or {}).get('error', 'none')})")
-        return check, "FAIL", "; ".join(bad)
+        return fail("; ".join(bad + [f"no viewer facts ({(media or {}).get('error', 'none')})"]))
+    sessions, off = dout_sessions(text)
+    bad += off
     recordings = media.get("digital") or []
     sound = [r for r in recordings if r["seconds"] > 0]
     speaker = media.get("speaker") or {}
@@ -4926,53 +4987,67 @@ def judge_ndl_dout(check, text, media):
     else:
         mix = speaker["levels"]
     shift = gain_db(gain) if mix else 0.0
-    if check == "ndl.dout":
+    if mix:
+        for i, side in enumerate(("left", "right")):
+            bad += _channel_off(f"speaker {side}", mix[i], DOUT_DOWNMIX[i], shift)
+    if not av:
         six = [r for r in sound if r["channels"] == 6]
         if len(six) != 1 or len(sound) != 1:
             bad.append(
                 f"one digital session of 6 channels expected, got "
                 f"{', '.join(str(r['channels']) + ' ch' for r in sound) or 'none'}"
             )
-        for r in six[:1]:
+    elif not sound:
+        bad.append("no sound on the digital output")
+    if sound and sound[-1]["seconds"] < DOUT_SECONDS:
+        bad.append(f"{sound[-1]['seconds']} s of sound on the digital output")
+    # the recordings are the sessions that had something due, in the sessions' order
+    left = iter(sessions)
+    for r in sound:
+        if not any(s["channels"] == r["channels"] for s in left):
+            bad.append(f"a {r['channels']} ch recording without a session of its layout")
+        if r["channels"] == 6:
             if r["mask"] != DOUT_MASK:
                 bad.append(f"channel mask {r['mask']:#x}, {DOUT_MASK:#x} expected")
-            if r["seconds"] < DOUT_SECONDS:
-                bad.append(f"{r['seconds']} s of sound on the digital output")
             for i, row in enumerate(r["levels"]):
                 bad += _channel_off(f"digital channel {i}", row, {DOUT_TONES[i]: 0.0})
-        if mix:
+        elif r["channels"] == 2:
             for i, side in enumerate(("left", "right")):
-                bad += _channel_off(f"speaker {side}", mix[i], DOUT_DOWNMIX[i], shift)
-    else:
-        last = sound[-1] if sound else None
-        if not last or last["channels"] != 2:
-            bad.append(
-                "the digital output did not end in 2-channel PCM: "
-                + (", ".join(f"{r['channels']} ch" for r in sound) or "no sound")
-            )
-        else:
-            if last["seconds"] < DOUT_SECONDS:
-                bad.append(f"{last['seconds']} s of sound on the digital output")
-            for i, side in enumerate(("left", "right")):
-                bad += _channel_off(f"digital {side}", last["levels"][i], DOUT_DOWNMIX[i])
+                bad += _channel_off(f"digital {side}", r["levels"][i], DOUT_DOWNMIX[i])
                 if not mix:
                     continue
-                for hz, got, heard in zip(DOUT_TONES, last["levels"][i], mix[i]):
+                for hz, got, heard in zip(DOUT_TONES, r["levels"][i], mix[i]):
                     if hz in DOUT_DOWNMIX[i] and abs(got - (heard - shift)) > DOUT_TOLERANCE:
                         bad.append(
                             f"{side} {hz} Hz: digital {got:.1f} dBFS, the speakers' "
                             f"{heard - shift:.1f} dBFS before the TV's volume"
                         )
+        else:
+            bad.append(f"a recording of {r['channels']} channels")
+    if av:
         vids = [x for x in media.get("video", []) if x["codec"] == "h264"]
         if not vids or not max(x["decoded"] for x in vids):
             bad.append("no H.264 decoded on the host: not an A/V load")
+    note = dout_note(f, "run")
     facts = (
         "digital out: "
         + ("; ".join(_dout_words(r) for r in recordings) or "no recording")
         + (f"; speakers {_dout_words(speaker)} at {shift:.1f} dB" if mix else "")
-        + "".join(f"; {n}" for n in [dout_note(f, "run")] if n)
+        + "".join(f"; {n}" for n in [note] if n)
     )
-    return (check, "FAIL", "; ".join(bad[:8]) + " | " + facts) if bad else (check, "PASS", facts)
+    out = [(check, "FAIL", "; ".join(bad[:8]) + " | " + facts) if bad else (check, "PASS", facts)]
+    if not av:
+        return out
+    mode = dout_mode(f, "run")
+    words = note or "no /proc/rtk/dout fact"
+    if mode and not mode["nonpcm"] and sound and sound[-1]["channels"] == 2:
+        out.append((DOUT_PCM_ITEM, "PASS", words))
+    elif mode and mode["nonpcm"] and userland == "qemu-user":
+        out.append((DOUT_PCM_ITEM, "SKIP", f"not exercised under qemu-user: {words}"))
+    else:
+        got = f"{sound[-1]['channels']} ch" if sound else "no sound"
+        out.append((DOUT_PCM_ITEM, "FAIL", f"did not end in 2-channel PCM ({got}): {words}"))
+    return out
 
 
 def struct_header(words, inputs_len):

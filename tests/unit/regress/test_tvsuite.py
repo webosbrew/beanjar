@@ -2132,9 +2132,34 @@ class DoutJudgeTest(unittest.TestCase):
         down = tvsuite.gain_db(self.GAIN)
         return self.facts([{f: db + down for f, db in r.items()} for r in rows or self.STEREO])
 
-    def judge(self, check, digital, speaker=None, **media):
+    MAT = "format=MAT(AO_TRANSENC) nonpcm=1 channels=8 pcm_port=-1 changes=1 stream_channels=6"
+    PCM = "format=INIT(PASSTHROUGH) nonpcm=0 channels=2 pcm_port=4 changes=2 stream_channels=2"
+    OPEN6 = "channel 3: digital output: 6 channels, channel-mask=(bitmask)0x000000000000003f"
+    OPEN2 = "channel 4: digital output: 2 channels, channel-mask=(bitmask)0x0000000000000003"
+    TO_MAT = "[AO] [eARC] DPHY: nonpcm(1), ch(8), source_sel(0)"
+    TO_PCM = "[AO] [eARC] DPHY: nonpcm(0), ch(2), source_sel(0)"
+    # the stand-in's log: MAT throughout, and the change to PCM
+    STAYS = [(1.0, TO_MAT), (1.1, OPEN6), (9.0, "channel 3 closed: 9 chunks, 9 sent, 0 dropped")]
+    SWITCHES = [
+        (1.0, TO_MAT),
+        (1.1, OPEN6),
+        (1.3, TO_PCM),
+        (1.31, "channel 3 closed: 2 chunks, 2 sent, 0 dropped"),
+        (1.31, OPEN2),
+        (9.0, "channel 4 closed: 9 chunks, 9 sent, 0 dropped"),
+    ]
+
+    def judge(
+        self, check, digital, events=None, end=None, speaker=None, userland="native", **media
+    ):
+        """{item: (status, why)}"""
         api = dict(tvsuite.DOUT_RUNS)[check]
+        av = check == "ndl.dout-av"
+        events = (self.SWITCHES if av else self.STAYS) if events is None else events
+        end = end or (self.PCM if av else self.MAT)
         text = f"ndl=api={api} frames=0 fed_frames=0 chunks=500 fed_chunks=500 gaveup=0\n"
+        text += f"dout.start={self.PCM}\n" + "".join(f"dout.ev={t} {e}\n" for t, e in events)
+        text += f"dout.run={end}\n"
         facts = dict(
             digital=digital,
             speaker=speaker or self.speaker(),
@@ -2143,17 +2168,66 @@ class DoutJudgeTest(unittest.TestCase):
             video=[dict(codec="h264", decoded=300)],
         )
         facts.update(media)
-        return tvsuite.judge_ndl_dout(check, text, facts)
+        got = tvsuite.judge_ndl_dout(check, text, facts, userland)
+        return {item: (status, why) for item, status, why in got}
+
+    def status(self, got):
+        return {item: v[0] for item, v in got.items()}
 
     def test_audio_only_passes(self):
         got = self.judge("ndl.dout", [self.facts(self.OWN, 0x3F)])
-        self.assertEqual(got[:2], ("ndl.dout", "PASS"), got[2])
+        self.assertEqual(self.status(got), {"ndl.dout": "PASS"}, got)
 
-    def test_av_passes_on_the_last_pcm_session(self):
-        # the MAT session before the directmedia switch is not the one judged
+    def test_av_passes_on_pcm(self):
         digital = [self.facts(self.OWN, 0x3F, 0.5), self.facts(self.STEREO)]
-        got = self.judge("ndl.dout-av", digital)
-        self.assertEqual(got[:2], ("ndl.dout-av", "PASS"), got[2])
+        for userland in ("native", "qemu-user"):
+            got = self.judge("ndl.dout-av", digital, userland=userland)
+            self.assertEqual(
+                self.status(got), {"ndl.dout-av": "PASS", "ndl.dout-av-pcm": "PASS"}, got
+            )
+
+    def test_av_that_stayed_on_mat(self):
+        digital = [self.facts(self.OWN, 0x3F)]
+        for userland, pcm in (("native", "FAIL"), ("qemu-user", "SKIP")):
+            got = self.judge("ndl.dout-av", digital, self.STAYS, self.MAT, userland=userland)
+            self.assertEqual(self.status(got), {"ndl.dout-av": "PASS", "ndl.dout-av-pcm": pcm}, got)
+            self.assertIn("MAT(AO_TRANSENC)", got["ndl.dout-av-pcm"][1])
+        # what is heard on MAT is still judged
+        swapped = [self.OWN[1], self.OWN[0], *self.OWN[2:]]
+        got = self.judge(
+            "ndl.dout-av", [self.facts(swapped, 0x3F)], self.STAYS, self.MAT, userland="qemu-user"
+        )
+        self.assertEqual(got["ndl.dout-av"][0], "FAIL", got)
+
+    def test_sessions_follow_the_mode(self):
+        pcm = self.facts(self.STEREO)
+        closed = (9.0, "channel 4 closed: 9 chunks, 9 sent, 0 dropped")
+        for events, why in (
+            ([], "no digital session"),
+            ([(1.0, self.TO_MAT), (1.1, self.OPEN2), closed], "the mode MAT"),
+            ([(1.0, self.TO_PCM), (1.1, self.OPEN6)], "the mode PCM"),
+            (
+                [(1.0, self.TO_MAT), (1.1, self.OPEN6), (1.3, self.TO_PCM)],
+                "was kept when the mode changed",
+            ),
+            (
+                [
+                    (1.0, self.TO_MAT),
+                    (1.1, self.OPEN6),
+                    (1.3, self.TO_PCM),
+                    (5.0, "channel 3 closed: 9 chunks, 9 sent, 0 dropped"),
+                    (5.0, self.OPEN2),
+                ],
+                "kept 3.7 s past a change",
+            ),
+            ([(1.0, self.TO_PCM), (1.1, self.OPEN6.replace("3f", "3f")), closed], "the mode PCM"),
+        ):
+            got = self.judge("ndl.dout-av", [pcm], events)
+            self.assertEqual(got["ndl.dout-av"][0], "FAIL", why)
+            self.assertIn(why, got["ndl.dout-av"][1])
+        # a recording no session accounts for
+        got = self.judge("ndl.dout-av", [self.facts(self.OWN, 0x3F), pcm], [(1.0, self.OPEN2)])
+        self.assertIn("without a session", got["ndl.dout-av"][1])
 
     def test_audio_only_failures(self):
         swapped = [self.OWN[1], self.OWN[0], *self.OWN[2:]]
@@ -2169,29 +2243,29 @@ class DoutJudgeTest(unittest.TestCase):
             ([self.facts(self.OWN, 0x60F)], "channel mask 0x60f"),
             ([self.facts(self.OWN, 0x3F, 3.0)], "3.0 s of sound"),
         ):
-            got = self.judge("ndl.dout", digital)
-            self.assertEqual(got[1], "FAIL", why)
-            self.assertIn(why, got[2])
+            got = self.judge("ndl.dout", digital)["ndl.dout"]
+            self.assertEqual(got[0], "FAIL", why)
+            self.assertIn(why, got[1])
 
     def test_speaker_mix_judged(self):
         # a mix without the centre
         rows = [{440: -30.0, 880: -36.02}, self.STEREO[1]]
-        got = self.judge("ndl.dout", [self.facts(self.OWN, 0x3F)], self.speaker(rows))
-        self.assertIn("speaker left: 660 Hz", got[2])
-        got = self.judge("ndl.dout", [self.facts(self.OWN, 0x3F)], mute=True)
-        self.assertEqual(got[1], "FAIL")
+        own = [self.facts(self.OWN, 0x3F)]
+        got = self.judge("ndl.dout", own, speaker=self.speaker(rows))
+        self.assertIn("speaker left: 660 Hz", got["ndl.dout"][1])
+        self.assertEqual(self.judge("ndl.dout", own, mute=True)["ndl.dout"][0], "FAIL")
 
     def test_av_failures(self):
         got = self.judge("ndl.dout-av", [self.facts(self.OWN, 0x3F)])
-        self.assertIn("did not end in 2-channel PCM", got[2])
+        self.assertEqual(got["ndl.dout-av-pcm"][0], "FAIL", got)
         got = self.judge("ndl.dout-av", [self.facts([{440: -30.0}, {550: -30.0}])])
-        self.assertIn("digital left: 660 Hz", got[2])
+        self.assertIn("digital left: 660 Hz", got["ndl.dout-av"][1])
         got = self.judge("ndl.dout-av", [self.facts(self.STEREO)], video=[])
-        self.assertIn("no H.264", got[2])
+        self.assertIn("no H.264", got["ndl.dout-av"][1])
 
     def test_no_summary_fails(self):
-        got = tvsuite.judge_ndl_dout("ndl.dout", "ndl=launch {}\nwait=60\n", {})
-        self.assertEqual(got[1], "FAIL")
+        got = tvsuite.judge_ndl_dout("ndl.dout-av", "ndl=launch {}\nwait=60\n", {})
+        self.assertEqual([s for _, s, _ in got], ["FAIL", "FAIL"])
 
     def test_plan(self):
         full = list(tvsuite.DOUT_RUNS)

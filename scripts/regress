@@ -1408,6 +1408,7 @@ def parse(argv, found=None, env=None):
     # left to its GUEST_KERNEL)
     a.userland = qemu.vm_userland(a.vm_env) if a.local else None
     a.scale = qemu.time_scale(a.accel, userland)
+    a.guest_userland = userland
     a.timeout *= a.scale
     found = find_firmwares(firmware_dirs()) if found is None else found
     if a.media:  # the media set, or the --target's alone
@@ -4192,8 +4193,9 @@ def tv_ndl(h, a, r, out, target, ctx, state):
         if dplayed and not a.dry_run:
             facts = media_facts(h, [d for _, (_, d, _, _) in dplayed])
             for (check, (_, _, text, _)), media in zip(dplayed, facts, strict=False):
-                items.append(tvsuite.judge_ndl_dout(check, text, media))
-                say(f"{target}:   {check}: {items[-1][1]} {items[-1][2][:200]}")
+                for item in tvsuite.judge_ndl_dout(check, text, media, a.guest_userland):
+                    items.append(item)
+                    say(f"{target}:   {item[0]}: {item[1]} {item[2][:200]}")
         if area and "ndl1" in run and not a.dry_run:
             # NDL v1 once more with an area larger than the app space (ndl1-area): the area test
             _, _, _, acb = play("ndl1-area", "ndl1-area")
