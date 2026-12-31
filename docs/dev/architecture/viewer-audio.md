@@ -65,6 +65,25 @@ playback and drift correction against the helper's snapshot of the guest pipelin
 Without a sound device the headless path consumes and records samples in real time. The TV's
 volume applies to the final media mix as above.
 
+### The TV's digital output
+
+A set has two audio outputs: the speakers, and the digital output (HDMI eARC/ARC, SPDIF). A media
+audio session says which one its samples leave by (`webos_media_open.output`, 0 the speakers,
+`WEBOS_MEDIA_OUTPUT_DIGITAL`). Today one guest sends a digital one, the Realtek audio CPU stand-in
+on the `stockaudio` layer ([design](../../research/realtek-dsp-standin.md)). The helper decodes it
+to 48 kHz float in its own channels and layout (up to 8), where a speaker session is made stereo,
+and `beanjar status show` lists it with `output: digital`.
+
+Every player drains a digital session at the presentation clock and never mixes it: not into what
+is heard, `--media-wav`, or beanjar-vnc's sound. The TV's volume and mute and the player's own
+`--media-volume` and `--media-mute` do not apply, as an eARC output's level is fixed. The only way
+to read it is the headless player's `--media-wav-digital PREFIX`: one 32-bit float WAV per
+session, `PREFIX-<n>-<N>ch.wav` (`n` counting the player's recordings), in the session's channels,
+with `WAVE_FORMAT_EXTENSIBLE` and its channel mask above two channels. It starts at the session's
+first due sample, keeps silence, and its header is rewritten each second of audio and when the
+session ends. A player makes 256 recordings and 2 GiB of them at most: the sessions and their
+times are the guest's.
+
 The helper continues decoding and retiring expired output without a viewer; the viewer has no
 codec or resampler dependency. `MEDIAHUB=0` supplies no media decoder. See
 [the video architecture](video.md#transport-and-session-ownership)

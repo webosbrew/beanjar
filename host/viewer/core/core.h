@@ -22,25 +22,24 @@ int wv_abi(void);
 struct wv *wv_new(void);
 /* Options by their command-line names (beanjar-viewer --help): "address", "size" (WxH, logical),
  * "straight-alpha", "cursor-socket", "video-socket", "ir-socket", "capture-socket", "media-socket",
- * "no-media", "hwdec", "media-wav", "media-latency", "media-volume" (0 to 2, 1.0 standard),
- * "media-mute", "sound-status" (the TV's master volume and speaker mute, which the player applies
- * to the guest's sound and the media mix, sound-status.h; by default beside a unix bus socket,
- * else none: unity), "tv-volume" ("follow" or "ignore", fixed: whether the TV's volume level
- * applies, or only its speaker mute; by default the VM's config tv_volume, run/tv-volume beside a
- * unix bus socket, followed as it changes), "no-audio", "audio-wav" (the guest's sound after the
- * TV's volume),
- * "sdl-audio", "headless", "osd-alpha", "no-osd", "media-silent", "no-cursor" (the front end shows
- * LG's cursor itself, from wv_cursor: the scene is drawn without it, and neither the pointer nor
- * libim moving it is a change), "hide-planes" (a comma-separated list of "video", "ui" and
- * "cursor", or "none": wv_planes at start), "output-hz" (the pictures a second the redraw callback
- * and wv_poll allow: 0 unpaced; by default the panel's refresh, vm-info.toml's panel_hz, else 60,
- * whatever it is; counters panel_hz, output_hz and pictures, the output's pictures drawn).
- * A VM on another host (remote.h) instead of the bus: "remote-video", "remote-audio", "remote-rfb"
- * and "remote-input", the file descriptors of sockets to `beanjar vnc video-pipe`, `vnc
- * audio-pipe`, `vnc pipe` and `remote pipe` (the core owns them; with remote-video no address is
- * needed and the display's sockets are not opened), "remote-bitrate" (kbit/s) and "remote-probe"
- * (ms: the latency probe); counters remote_*. Flags take NULL or "1". Returns 0, or -1 for an
- * unknown name or a bad value. */
+ * "no-media", "hwdec", "media-wav", "media-wav-digital", "media-latency", "media-volume" (0 to
+ * 2, 1.0 standard), "media-mute", "sound-status" (the TV's master volume and speaker mute, which
+ * the player applies to the guest's sound and the media mix, sound-status.h; by default beside a
+ * unix bus socket, else none: unity), "tv-volume" ("follow" or "ignore", fixed: whether the TV's
+ * volume level applies, or only its speaker mute; by default the VM's config tv_volume,
+ * run/tv-volume beside a unix bus socket, followed as it changes), "no-audio", "audio-wav" (the
+ * guest's sound after the TV's volume), "sdl-audio", "headless", "osd-alpha", "no-osd",
+ * "media-silent", "no-cursor" (the front end shows LG's cursor itself, from wv_cursor: the scene is
+ * drawn without it, and neither the pointer nor libim moving it is a change), "hide-planes" (a
+ * comma-separated list of "video", "ui" and "cursor", or "none": wv_planes at start), "output-hz"
+ * (the pictures a second the redraw callback and wv_poll allow: 0 unpaced; by default the panel's
+ * refresh, vm-info.toml's panel_hz, else 60, whatever it is; counters panel_hz, output_hz and
+ * pictures, the output's pictures drawn). A VM on another host (remote.h) instead of the bus:
+ * "remote-video", "remote-audio", "remote-rfb" and "remote-input", the file descriptors of sockets
+ * to `beanjar vnc video-pipe`, `vnc audio-pipe`, `vnc pipe` and `remote pipe` (the core owns them;
+ * with remote-video no address is needed and the display's sockets are not opened),
+ * "remote-bitrate" (kbit/s) and "remote-probe" (ms: the latency probe); counters remote_*. Flags
+ * take NULL or "1". Returns 0, or -1 for an unknown name or a bad value. */
 int wv_option(struct wv *v, const char *name, const char *value);
 /* make_current: make the GL context the core draws with current (GtkGLArea.make_current); NULL
  * when it always is (headless, VNC). redraw: the composed frame changed (a scanout, the cursor, a

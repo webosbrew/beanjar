@@ -52,11 +52,212 @@ int64_t due_rt(struct stream *s, int64_t now)
 
 /* ---- audio out ---- */
 
+static void chunk_pop(struct stream *s)
+{
+    struct chunk *c = s->ahead;
+    s->ahead = c->next;
+    if (!s->ahead)
+        s->atail = NULL;
+    free(c);
+}
+
+/* ---- the digital output's recordings ---- */
+
+/* the WAV header of the recording so far (WAVE_FORMAT_EXTENSIBLE, with the channel mask, above
+ * two channels), rewritten in place */
+static void recording_header(struct recording *r)
+{
+    static const uint8_t float_guid[16] = {3,    0, 0, 0,    0, 0,    0x10, 0,
+                                           0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71};
+    int extensible = r->channels > 2;
+    uint32_t fmt_size = extensible ? 40 : 16, align = 4 * (uint32_t)r->channels;
+    uint32_t data = (uint32_t)(r->frames * align), v;
+    uint8_t h[68];
+    uint16_t w;
+    size_t n = 0;
+#define PUT(p, len) (memcpy(h + n, p, len), n += (len))
+#define PUT16(x)    (w = (uint16_t)(x), PUT(&w, 2))
+#define PUT32(x)    (v = (uint32_t)(x), PUT(&v, 4))
+    PUT("RIFF", 4);
+    PUT32(4 + 8 + fmt_size + 8 + data);
+    PUT("WAVEfmt ", 8);
+    PUT32(fmt_size);
+    PUT16(extensible ? 0xfffe : 3);
+    PUT16(r->channels);
+    PUT32(OUT_RATE);
+    PUT32(OUT_RATE * align);
+    PUT16(align);
+    PUT16(32);
+    if (extensible) {
+        PUT16(22);
+        PUT16(32);
+        PUT32(r->mask);
+        PUT(float_guid, 16);
+    }
+    PUT("data", 4);
+    PUT32(data);
+#undef PUT
+#undef PUT16
+#undef PUT32
+    fseek(r->file, 0, SEEK_SET);
+    fwrite(h, n, 1, r->file);
+    fseek(r->file, 0, SEEK_END);
+    fflush(r->file);
+    r->flushed = r->frames;
+}
+
+void recording_close(struct stream *s)
+{
+    struct recording *r = &s->rec;
+    if (r->file) {
+        recording_header(r);
+        fclose(r->file);
+        fprintf(stderr, "media: digital wav %s: %d channels, %.2f s\n", r->path, r->channels,
+                r->frames / (double)OUT_RATE);
+    }
+    free(r->path);
+    memset(r, 0, sizeof *r);
+}
+
+/* a file for the session's first due chunk, at running time rt */
+static void recording_open(struct stream *s, const struct chunk *c, int64_t rt)
+{
+    struct media *m = s->m;
+    struct recording *r = &s->rec;
+    pthread_mutex_lock(&m->audio_lock);
+    unsigned n = m->digital_files;
+    if (n < DIGITAL_FILES_MAX)
+        m->digital_files++;
+    pthread_mutex_unlock(&m->audio_lock);
+    if (n >= DIGITAL_FILES_MAX)
+        return;
+    size_t len = strlen(m->cfg.wav_digital) + 32;
+    r->path = malloc(len);
+    if (!r->path)
+        return;
+    snprintf(r->path, len, "%s-%u-%dch.wav", m->cfg.wav_digital, n, c->channels);
+    r->file = fopen(r->path, "wb");
+    if (!r->file) {
+        fprintf(stderr, "media: digital wav %s: %s\n", r->path, strerror(errno));
+        free(r->path);
+        r->path = NULL;
+        return;
+    }
+    r->channels = c->channels;
+    r->mask = c->mask;
+    r->first_rt = rt;
+    recording_header(r);
+}
+
+/* frames of data (NULL: silence) appended; false once the player's bound is reached */
+static int recording_write(struct stream *s, const float *data, uint64_t frames)
+{
+    static const float zeros[4096];
+    struct recording *r = &s->rec;
+    size_t align = 4 * (size_t)r->channels;
+    pthread_mutex_lock(&s->m->audio_lock);
+    int fits = frames <= (DIGITAL_BYTES_MAX - s->m->digital_bytes) / align;
+    if (fits)
+        s->m->digital_bytes += frames * align;
+    pthread_mutex_unlock(&s->m->audio_lock);
+    if (!fits)
+        return 0;
+    while (frames) {
+        uint64_t n = frames;
+        if (!data && n > sizeof zeros / align)
+            n = sizeof zeros / align;
+        if (fwrite(data ? data : zeros, align, (size_t)n, r->file) != n)
+            return 0;
+        r->frames += n;
+        frames -= n;
+    }
+    return 1;
+}
+
+/* The next `take` frames of a chunk, whose first is at running time rt: into the recording at the
+ * place its time gives, silence before it for a gap. A step of a sample or two is rounding; a
+ * jump back (a seek) or further forward than DIGITAL_GAP_MAX moves the recording's time base and
+ * goes on in place. */
+static void record(struct stream *s, const struct chunk *c, int64_t rt, int take)
+{
+    struct recording *r = &s->rec;
+    if (!s->m->cfg.wav_digital)
+        return;
+    if (r->file && (r->channels != c->channels || r->mask != c->mask))
+        recording_close(s);
+    if (!r->file) {
+        recording_open(s, c, rt);
+        if (!r->file)
+            return;
+    }
+    int64_t at = llround((double)(rt - r->first_rt) * OUT_RATE / 1e9);
+    int64_t gap = at - (int64_t)r->frames;
+    const float *data = c->data + (size_t)c->pos * (size_t)c->channels;
+    if (gap < -OUT_RATE / 10 || gap > DIGITAL_GAP_MAX) {
+        r->first_rt = rt - (int64_t)r->frames * 1000000000 / OUT_RATE;
+        gap = 0;
+    }
+    if (gap > 2 && !recording_write(s, NULL, (uint64_t)gap))
+        return;
+    if (gap < -2) { /* overlaps what is written */
+        int skip = -gap < take ? (int)-gap : take;
+        data += (size_t)skip * (size_t)c->channels;
+        take -= skip;
+    }
+    if (take > 0 && !recording_write(s, data, (uint64_t)take))
+        return;
+    if (r->frames - r->flushed >= OUT_RATE)
+        recording_header(r);
+}
+
+/* A digital output session is consumed at the presentation clock, as the speakers' are, and only
+ * recorded: what is due before the end of this block of the mix. With s->lock held. */
+static void digital(struct stream *s, int frames, int64_t when)
+{
+    int64_t rt = due_rt(s, when);
+    if (!s->open || !s->have_state || !s->state.playing || rt == NONE)
+        return;
+    int64_t end = rt + (int64_t)frames * 1000000000 / OUT_RATE;
+    int consumed = 0;
+    while (s->ahead) {
+        struct chunk *c = s->ahead;
+        int64_t cursor = c->rt + (int64_t)c->pos * 1000000000 / OUT_RATE;
+        if (cursor >= end)
+            break;
+        int left = c->frames - c->pos;
+        int64_t due = ((end - cursor) * OUT_RATE + 999999999) / 1000000000;
+        int take = due < left ? (int)due : left;
+        /* before the recording starts, what is already past is skipped: its first sample is the
+         * first due one */
+        int late = !s->rec.file && rt - cursor > 0;
+        if (late) {
+            int64_t past = (rt - cursor) * OUT_RATE / 1000000000;
+            take = past < take ? (past > 0 ? (int)past : 0) : take;
+            late = take > 0;
+        }
+        if (!late && c->channels) {
+            record(s, c, cursor, take);
+            s->audio_frames += (unsigned)take;
+        }
+        c->pos += take;
+        s->aqueued -= (int64_t)take * 1000000000 / OUT_RATE;
+        consumed = 1;
+        if (c->pos >= c->frames)
+            chunk_pop(s);
+        else if (!take)
+            break;
+    }
+    if (consumed)
+        pthread_cond_broadcast(&s->cond);
+}
+
 static void mix(struct stream *s, float *out, int frames, int64_t when)
 {
     int64_t rt = due_rt(s, when);
     if (!s->open || !s->have_state || !s->state.playing || rt == NONE)
         return;
+    while (s->ahead && s->ahead->channels)
+        chunk_pop(s); /* never a digital session's: not mixed */
     if (!s->ahead) {
         if (!s->eos && s->received)
             s->underruns++;
@@ -136,7 +337,10 @@ static void fill(struct media *m, float *out, int frames, int64_t when)
         if (s->info.kind != WEBOS_MEDIA_AUDIO)
             continue;
         pthread_mutex_lock(&s->lock);
-        mix(s, out, frames, when);
+        if (s->info.output == WEBOS_MEDIA_OUTPUT_DIGITAL)
+            digital(s, frames, when);
+        else
+            mix(s, out, frames, when);
         pthread_mutex_unlock(&s->lock);
     }
     /* The virtual AMP: compressed data always flows at standard volume; the
@@ -678,6 +882,7 @@ struct media *media_new(const struct media_config *cfg)
     m->tv_applied = 1.0f;
     m->cfg.prefix = strdup(cfg->prefix);
     m->cfg.wav = cfg->wav ? strdup(cfg->wav) : NULL;
+    m->cfg.wav_digital = cfg->wav_digital ? strdup(cfg->wav_digital) : NULL;
     pthread_mutex_init(&m->audio_lock, NULL);
     m->probe = getenv("WEBOS_MEDIA_PROBE") && atoi(getenv("WEBOS_MEDIA_PROBE"));
     gl_init(m);
@@ -739,6 +944,7 @@ void media_close(struct media *m)
         if (s->info.kind && (s->received || s->open))
             report(s, " (exit)");
         free_frames(s);
+        recording_close(s);
         retire_current(s);
         if (s->image != EGL_NO_IMAGE_KHR)
             m->destroy_image(m->display, s->image);
@@ -766,5 +972,6 @@ void media_close(struct media *m)
         glDeleteProgram(m->oes);
     free((char *)m->cfg.prefix);
     free((char *)m->cfg.wav);
+    free((char *)m->cfg.wav_digital);
     free(m);
 }

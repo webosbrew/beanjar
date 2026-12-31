@@ -72,7 +72,8 @@ static const char listener_xml[] =
 
 struct wv {
     /* options */
-    char *addr, *cursor_path, *video_path, *ir_path, *media_prefix, *hwdec, *audio_wav, *media_wav;
+    char *addr, *cursor_path, *video_path, *ir_path, *media_prefix, *hwdec, *audio_wav, *media_wav,
+        *media_wav_digital;
     char *sound_path, *tv_mode_path;
     /* the TV's master volume and speaker mute for the guest's sound and the media mix, and whether
      * its level applies (sound-status.h); tv_mode: "tv-volume" (-1: the VM's, run/tv-volume) */
@@ -347,6 +348,7 @@ int wv_option(struct wv *v, const char *name, const char *value)
         {"hwdec", &v->hwdec},
         {"audio-wav", &v->audio_wav},
         {"media-wav", &v->media_wav},
+        {"media-wav-digital", &v->media_wav_digital},
         {"sound-status", &v->sound_path},
     };
     struct {
@@ -1927,6 +1929,7 @@ void wv_start(struct wv *v)
         struct media_config mc = {.prefix = v->media_prefix ? v->media_prefix : default_media,
                                   .sdl_audio = (!v->headless || v->sdl_audio) && !v->media_silent,
                                   .wav = v->media_wav,
+                                  .wav_digital = v->media_wav_digital,
                                   .audio_latency_ms = v->media_latency,
                                   .hwdec = v->hwdec,
                                   .volume = v->media_volume,
@@ -2984,6 +2987,7 @@ int wv_finish(struct wv *v, const char *extra)
     g_free(v->hwdec);
     g_free(v->audio_wav);
     g_free(v->media_wav);
+    g_free(v->media_wav_digital);
     g_free(v->sound_path);
     g_free(v->tv_mode_path);
     g_free(v);

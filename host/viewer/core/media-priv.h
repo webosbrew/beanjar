@@ -28,14 +28,18 @@
 #define FRAME_QUEUE        24           /* decoded pictures waiting for their time */
 #define PACKET_BYTES_MAX   (64u << 20)  /* compressed data queued before the reader waits */
 #define AUDIO_QUEUE_MAX_NS 2000000000ll /* decoded audio queued before the decoder waits */
-#define MAX_AUDIO_SLIP     25000000ll   /* ns: beyond this, resynchronise at once */
-#define MIN_AUDIO_SLIP     2000000ll    /* ns: beyond this, drift one sample per NUDGE */
-#define NUDGE              100          /* one sample in NUDGE: 1 % faster or slower */
-#define HW_QUEUE           8            /* pictures queued from a hardware decoder's pool */
-#define OFFSET_BUCKET      2000000000ll /* the offset's minimum is over 2-4 s */
-#define REPORT_NS          5000000000ll
-#define DECODE_ONLY_RING   64
-#define HW_TYPES           32 /* above enum AVHWDeviceType's values */
+/* digital recordings are of guest-controlled sessions and timestamps: bounded */
+#define DIGITAL_FILES_MAX 256u
+#define DIGITAL_BYTES_MAX (1ull << 31)    /* all recordings of one player */
+#define DIGITAL_GAP_MAX   (10 * OUT_RATE) /* frames of silence filled at once */
+#define MAX_AUDIO_SLIP    25000000ll      /* ns: beyond this, resynchronise at once */
+#define MIN_AUDIO_SLIP    2000000ll       /* ns: beyond this, drift one sample per NUDGE */
+#define NUDGE             100             /* one sample in NUDGE: 1 % faster or slower */
+#define HW_QUEUE          8               /* pictures queued from a hardware decoder's pool */
+#define OFFSET_BUCKET     2000000000ll    /* the offset's minimum is over 2-4 s */
+#define REPORT_NS         5000000000ll
+#define DECODE_ONLY_RING  64
+#define HW_TYPES          32 /* above enum AVHWDeviceType's values */
 
 struct received_frame {
     struct host_media_message descriptor;
@@ -50,7 +54,19 @@ struct chunk {
     struct chunk *next;
     int64_t rt;
     int frames, pos;
+    int channels;  /* a digital output session's chunk; 0: float stereo for the speakers */
+    uint32_t mask; /* its WAVE channel mask */
     float data[];
+};
+
+/* one digital output session's recording (--media-wav-digital) */
+struct recording {
+    FILE *file;
+    char *path;
+    int channels;
+    uint32_t mask;
+    int64_t first_rt;         /* the running time of the file's first frame */
+    uint64_t frames, flushed; /* written; at the last header update */
 };
 
 struct offset {
@@ -78,7 +94,8 @@ struct stream {
     unsigned nframes;
     int need_first, reset_current;
     struct chunk *ahead, *atail;
-    int64_t aqueued; /* ns of audio queued */
+    int64_t aqueued;      /* ns of audio queued */
+    struct recording rec; /* (lock) */
     /* main thread only */
     struct received_frame *current;
     int uploaded;
@@ -139,6 +156,9 @@ struct media {
     PFNEGLDESTROYIMAGEKHRPROC destroy_image;
     PFNGLEGLIMAGETARGETTEXTURE2DOESPROC image_target;
     EGLDisplay display;
+    /* digital output recordings made and their bytes (audio_lock) */
+    unsigned digital_files;
+    uint64_t digital_bytes;
 };
 
 int64_t mono_ns(void);
@@ -154,4 +174,5 @@ void free_frames(struct stream *s);
 void report(struct stream *s, const char *why);
 /* media.c: start SDL/clock audio out once an audio stream opens. */
 void start_audio(struct media *m);
+void recording_close(struct stream *s); /* media.c; with s->lock */
 #endif

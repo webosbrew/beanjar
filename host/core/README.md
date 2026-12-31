@@ -641,7 +641,9 @@ The status is `$XDG_RUNTIME_DIR/beanjar-host/status.json`, beside the VMs' `reas
 is off). It is read when asked, over the VM's shell port: the guest's `/proc/lgemu/sound_out`,
 the table where the emulated hardware keeps what the firmware selected for its sound outputs, and
 the TV's own `soundOutput` and `soundOutputDigital` settings; the streams come from the media
-helper's `media-streams` file. `beanjar/devices/soundout.py` decodes the table per line of
+helper's `media-streams` file, each with its `output`, `speakers` or `digital` (a second session
+of the same sound for the TV's digital output, which is not counted as another stream).
+`beanjar/devices/soundout.py` decodes the table per line of
 firmware and its result is the schema of the keys; the per-firmware numbers are in
 [docs/research/tv-sound-outputs.md](../../docs/research/tv-sound-outputs.md). Two caveats: an
 output's `codec` is the one the firmware writes only on webOS 22 (release 7) and later, and on

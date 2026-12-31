@@ -31,7 +31,7 @@ static void add_stream(int n, float sample)
     s->state.playing = 1;
     s->state.base_time = 0;
     s->offset.start = 1;
-    struct chunk *chunk = malloc(sizeof *chunk + FRAMES * 2 * sizeof(float));
+    struct chunk *chunk = calloc(1, sizeof *chunk + FRAMES * 2 * sizeof(float));
     assert(chunk);
     chunk->next = NULL;
     chunk->rt = WHEN - 2000; /* 2 us late: within nudge limits, copied straight */
@@ -62,6 +62,132 @@ static void check(const float *out, float want, const char *what)
             assert(out[i] == want);
         }
     printf("PASS %s\n", what);
+}
+
+/* a digital output session on port n: chunks of `frames` frames, channel c at (c + 1) / 16, each
+ * starting at_frame frames after WHEN */
+static void add_digital(int n)
+{
+    struct stream *s = &m.streams[n];
+    add_stream(n, 0);
+    free(s->ahead);
+    s->ahead = s->atail = NULL;
+    s->aqueued = 0;
+    s->info.output = WEBOS_MEDIA_OUTPUT_DIGITAL;
+}
+
+static void digital_chunk(int n, int channels, uint32_t mask, int at_frame, int frames)
+{
+    struct stream *s = &m.streams[n];
+    struct chunk *c = malloc(sizeof *c + (size_t)frames * (size_t)channels * sizeof(float));
+    assert(c);
+    *c = (struct chunk){.rt = WHEN + (int64_t)at_frame * 1000000000 / OUT_RATE,
+                        .frames = frames,
+                        .channels = channels,
+                        .mask = mask};
+    for (int i = 0; i < frames * channels; i++)
+        c->data[i] = (float)(i % channels + 1) / 16;
+    if (s->atail)
+        s->atail->next = c;
+    else
+        s->ahead = c;
+    s->atail = c;
+    s->aqueued += (int64_t)frames * 1000000000 / OUT_RATE;
+}
+
+static uint32_t le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+/* the whole file; its data chunk's frames at *data */
+static size_t read_wav(const char *path, uint8_t *buf, size_t cap, const float **data,
+                       unsigned *channels)
+{
+    FILE *f = fopen(path, "rb");
+    assert(f);
+    size_t n = fread(buf, 1, cap, f);
+    fclose(f);
+    assert(n > 44 && !memcmp(buf, "RIFF", 4) && le32(buf + 4) == n - 8);
+    *channels = buf[22];
+    uint32_t fmt = le32(buf + 16);
+    size_t at = 20 + fmt;
+    assert(!memcmp(buf + at, "data", 4) && le32(buf + at + 4) == n - at - 8);
+    *data = (const float *)(buf + at + 8);
+    return (n - at - 8) / (4 * *channels);
+}
+
+static void digital_cases(void)
+{
+    static uint8_t buf[1 << 20];
+    char dir[] = "/tmp/check-viewer-mix-XXXXXX", prefix[64], path[96];
+    float out[480 * 2];
+    const float *data;
+    unsigned ch;
+    assert(mkdtemp(dir));
+    snprintf(prefix, sizeof prefix, "%s/d", dir);
+
+    /* beside the speakers' session: never heard, and whatever the AMP and the TV volume do, the
+     * recording has the session's own samples */
+    setup(0.5, 1);
+    m.cfg.wav_digital = prefix;
+    add_digital(1);
+    media_tv_gain(&m, 0);
+    m.tv_applied = 0;
+    digital_chunk(1, 6, 0x3f, 0, 240);
+    digital_chunk(1, 6, 0x3f, 480, 240); /* 240 frames missing before it */
+    for (int block = 0; block < 2; block++) {
+        fill(&m, out, 480, WHEN + block * 10000000ll);
+        for (int i = 0; i < 480 * 2; i++)
+            assert(out[i] == 0);
+    }
+    assert(!m.streams[1].ahead && m.streams[1].aqueued == 0); /* drained */
+    recording_close(&m.streams[1]);
+    snprintf(path, sizeof path, "%s-0-6ch.wav", prefix);
+    size_t frames = read_wav(path, buf, sizeof buf, &data, &ch);
+    assert(ch == 6 && frames == 720);
+    assert(buf[20] == 0xfe && buf[21] == 0xff && le32(buf + 40) == 0x3f); /* extensible, mask */
+    for (size_t i = 0; i < frames; i++)
+        for (unsigned c = 0; c < 6; c++)
+            assert(data[6 * i + c] == (i >= 240 && i < 480 ? 0.0f : (float)(c + 1) / 16));
+    unlink(path);
+    printf("PASS a digital session is recorded, not heard, gaps as silence\n");
+
+    /* unmuted: still only the speakers' session is heard */
+    setup(1.0, 0);
+    add_digital(1);
+    digital_chunk(1, 2, 0x3, 0, FRAMES);
+    fill(&m, out, FRAMES, WHEN);
+    check(out, 0.5f, "a digital session adds nothing to the mix");
+    assert(!m.streams[1].ahead && m.streams[1].audio_frames == FRAMES); /* no recording asked */
+
+    /* two channels: a plain float header; what is past when it starts is not in it, what is not
+     * yet due waits */
+    setup(1.0, 0);
+    m.cfg.wav_digital = prefix;
+    add_digital(1);
+    digital_chunk(1, 2, 0x3, -240, 480);
+    digital_chunk(1, 2, 0x3, 4800, 240);
+    fill(&m, out, 480, WHEN);
+    assert(m.streams[1].ahead && m.streams[1].ahead->pos == 0); /* the later one */
+    recording_close(&m.streams[1]);
+    snprintf(path, sizeof path, "%s-0-2ch.wav", prefix);
+    frames = read_wav(path, buf, sizeof buf, &data, &ch);
+    assert(ch == 2 && frames == 240 && buf[20] == 3 && le32(buf + 16) == 16);
+    unlink(path);
+    free_frames(&m.streams[1]);
+    printf("PASS a digital recording starts at the first due sample\n");
+
+    /* the player's bound on recordings */
+    setup(1.0, 0);
+    m.cfg.wav_digital = prefix;
+    m.digital_files = DIGITAL_FILES_MAX;
+    add_digital(1);
+    digital_chunk(1, 2, 0x3, 0, FRAMES);
+    fill(&m, out, FRAMES, WHEN);
+    assert(!m.streams[1].rec.file && !m.streams[1].ahead);
+    printf("PASS no recording past the bound, the queue still drains\n");
+    assert(!rmdir(dir));
 }
 
 int main(void)
@@ -130,5 +256,6 @@ int main(void)
     add_stream(1, 0.75f);
     fill(&m, out, FRAMES, WHEN);
     check(out, 0.75f, "master gain applies before the clip");
+    digital_cases();
     return 0;
 }

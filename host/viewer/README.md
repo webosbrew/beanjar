@@ -338,6 +338,11 @@ is in docs/dev/architecture/video.md. `MEDIAHUB=0` turns decoding off (`vm-info.
   (`run/tv-volume`; `--tv-volume follow|ignore` fixes it) says whether the level applies or only
   the speaker mute. The viewer's virtual AMP (`--media-volume`, `--media-mute`) multiplies on
   top.
+- A session of the TV's digital output (`webos_media_open.output`
+  `WEBOS_MEDIA_OUTPUT_DIGITAL`) comes in its own channels and is never played or mixed: the
+  player drains it at the presentation clock, and the headless one records it with
+  `--media-wav-digital PREFIX` (docs/dev/architecture/viewer-audio.md, "The TV's digital
+  output").
 - The helper's `RUN_DIR/media/media-helper.log` records codec selection, lifecycle and decoder
   statistics; the viewer records window changes and presentation reports (`present N video
   session=S: ...`). S is the helper's session number for the port (it moves on at every OPEN and

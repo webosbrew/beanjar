@@ -7,9 +7,13 @@
  * plays 48 kHz float stereo PCM. It contains no compressed-media decoder. */
 struct media;
 struct media_config {
-    const char *prefix;   /* sockets <prefix>-<n>.sock */
-    int sdl_audio;        /* play through SDL (else a clock thread consumes the audio) */
-    const char *wav;      /* also record the mixed media audio (48 kHz f32 stereo) */
+    const char *prefix; /* sockets <prefix>-<n>.sock */
+    int sdl_audio;      /* play through SDL (else a clock thread consumes the audio) */
+    const char *wav;    /* also record the mixed media audio (48 kHz f32 stereo) */
+    /* also record each session of the TV's digital output, which is never mixed or heard:
+     * PREFIX-<n>-<channels>ch.wav (n counts this player's recordings), 48 kHz f32 in the session's
+     * own channels, from its first due sample, gaps as silence; NULL: none */
+    const char *wav_digital;
     int audio_latency_ms; /* output latency to compensate, -1: from the SDL buffer size */
     const char *hwdec;    /* helper preference, acknowledged for its next codec-open boundary */
     double volume;        /* the virtual AMP: master gain on the final mix, 1.0 standard

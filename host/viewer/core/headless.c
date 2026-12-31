@@ -221,6 +221,7 @@ static const char usage[] =
     "  [--cursor-socket PATH] [--video-socket PATH] [--ir-socket PATH] [--media-socket PREFIX] "
     "[--capture-socket PATH]\n"
     "  [--rotation-file PATH] [--no-media] [--hwdec auto|none|TYPE] [--media-wav OUT.wav] "
+    "[--media-wav-digital PREFIX] "
     "[--media-latency MS] "
     "[--media-volume 0..2] [--media-mute] [--sound-status PATH] [--tv-volume follow|ignore]\n"
     "  [--no-audio] [--audio-wav OUT.wav] [--sdl-audio] [--media-silent] [--replay FILE]\n"
@@ -239,13 +240,10 @@ int main(int argc, char **argv)
     wv_signals();
     struct wv *v = wv_new();
     wv_option(v, "headless", NULL);
-    static const char *const valued[] = {"cursor-socket",  "video-socket",
-                                         "ir-socket",      "media-socket",
-                                         "capture-socket", "hwdec",
-                                         "media-wav",      "media-latency",
-                                         "media-volume",   "audio-wav",
-                                         "hide-planes",    "sound-status",
-                                         "tv-volume",      NULL};
+    static const char *const valued[] = {
+        "cursor-socket", "video-socket", "ir-socket",     "media-socket",      "capture-socket",
+        "hwdec",         "media-wav",    "media-latency", "media-volume",      "audio-wav",
+        "hide-planes",   "sound-status", "tv-volume",     "media-wav-digital", NULL};
     static const char *const flags[] = {
         "straight-alpha", "no-media",   "no-audio",  "sdl-audio", "osd-alpha", "no-osd",
         "media-silent",   "media-mute", "no-cursor", "front-end", NULL};

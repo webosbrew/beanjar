@@ -55,6 +55,8 @@ void report(struct stream *s, const char *why)
 
 static void update_snapshot(struct stream *s, const struct host_media_message *msg)
 {
+    if (s->session != msg->session || s->info.kind != msg->open.kind || !(msg->flags & HM_OPEN))
+        recording_close(s);
     if (s->session != msg->session || s->info.kind != msg->open.kind) {
         if (s->open)
             report(s, (msg->flags & HM_OPEN) ? " (replaced)" : " (closed)");
@@ -191,16 +193,22 @@ void *reader(void *arg)
                     f = NULL;
                 } else
                     s->late_drops++;
-            } else if (f && msg.type == HM_PCM) {
+            } else if (f && msg.type == HM_PCM &&
+                       (msg.format == HM_FLOAT_CHANNELS) ==
+                           (msg.open.output == WEBOS_MEDIA_OUTPUT_DIGITAL)) {
+                int channels = msg.format == HM_FLOAT_CHANNELS ? (int)msg.width : 0;
+                size_t bytes = (size_t)msg.samples * 4 * (channels ? channels : 2);
                 int64_t duration = (int64_t)msg.samples * 1000000000 / OUT_RATE;
                 if (s->aqueued + duration <= AUDIO_QUEUE_MAX_NS) {
-                    struct chunk *c = malloc(sizeof *c + (size_t)msg.samples * 8);
+                    struct chunk *c = malloc(sizeof *c + bytes);
                     if (c) {
                         c->next = NULL;
                         c->rt = msg.pts;
                         c->frames = msg.samples;
                         c->pos = 0;
-                        memcpy(c->data, f->mapping, (size_t)msg.samples * 8);
+                        c->channels = channels;
+                        c->mask = channels ? msg.height : 0;
+                        memcpy(c->data, f->mapping, bytes);
                         if (s->atail)
                             s->atail->next = c;
                         else
@@ -230,6 +238,7 @@ void *reader(void *arg)
         close(fd);
         pthread_mutex_lock(&s->lock);
         free_frames(s);
+        recording_close(s);
         s->open = 0;
         s->reset_current = 1;
         pthread_mutex_unlock(&s->lock);
