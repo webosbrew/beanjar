@@ -113,6 +113,16 @@ if gst_video_dep.found()
     link_args: ['-fsanitize=address'])
   test('check-vdecsink-release', check_vdecsink_release, suite: ['unit', 'media'], timeout: 10,
     protocol: 'tap')
+  # the sinks' starvation watch (esdec.c): elements torn down as its timer fires touch no freed
+  # memory (AddressSanitizer), with a timer of 2 ms
+  check_starve = executable('check-starve',
+    ['media/check-starve.c', video_src / 'esdec.c', video_src / 'mediaport.c'],
+    dependencies: [gst_video_dep, dependency('gstreamer-base-1.0')],
+    override_options: ['c_std=gnu11', 'warning_level=2', 'werror=true'],
+    c_args: ['-Wno-unused-parameter', '-Wno-missing-field-initializers', '-fsanitize=address',
+             '-DES_STARVE_NS=(2*GST_MSECOND)'],
+    link_args: ['-fsanitize=address'])
+  test('check-starve', check_starve, suite: ['unit', 'media'], timeout: 60, protocol: 'tap')
 endif
 check_media_unavailable = executable('check-media-unavailable', 'media/check-unavailable.c',
   '../../host/media/ipc.c',

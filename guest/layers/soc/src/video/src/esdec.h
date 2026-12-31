@@ -56,12 +56,18 @@ struct es_dec {
 enum { ES_CONSUMER_UNKNOWN, ES_CONSUMER_SINK, ES_CONSUMER_PIXELS };
 
 /* A one-shot starvation watch: armed at each buffer's running time + ES_STARVE_NS on the element's
- * clock; fires once (PLAYING, not ended) when no buffer re-armed it by then. The fields are
- * protected by the owner's object lock. */
+ * clock; fires once (PLAYING, not ended) when no buffer re-armed it by then. Unscheduling a clock
+ * id does not wait for a callback already running on the clock thread, so the watch is counted
+ * (one reference for the owner, one per scheduled id, which the id's destroy notify drops) and
+ * holds its owner weakly: the callback takes a reference for as long as it runs. */
+#ifndef ES_STARVE_NS /* the unit test's is shorter */
 #define ES_STARVE_NS (1000 * GST_MSECOND)
+#endif
 struct es_starve {
-    GstElement *owner;
+    gint refs;
+    GWeakRef owner;
     void (*starved)(GstElement *owner);
+    GMutex lock; /* the fields below */
     GstClockID id;
     gboolean fired, ended;
 };
@@ -92,6 +98,10 @@ ESDEC_API struct es_starve *es_starve_new(GstElement *owner, void (*starved)(Gst
 ESDEC_API void es_starve_free(struct es_starve *w);
 ESDEC_API void es_starve_arm(struct es_starve *w, const GstSegment *segment, GstClockTime pts);
 ESDEC_API void es_starve_reset(struct es_starve *w, gboolean ended);
+/* Drop a reference taken on the clock thread from another thread. The last one finalizes the
+ * element, which may drop the last reference to that very clock, and a clock disposed on its own
+ * thread would join itself. */
+ESDEC_API void es_unref_later(gpointer object);
 /* The stream's own caps from caps made by es_dec (NULL if caps carry none: really raw). */
 ESDEC_API GstCaps *es_caps_from(GstCaps *caps);
 /* An integer field of LG's resource-info structure (video-port, audio-port), whatever its type. */

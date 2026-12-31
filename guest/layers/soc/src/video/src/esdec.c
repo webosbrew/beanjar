@@ -55,76 +55,133 @@ static void push_pending(struct es_dec *d)
     d->held = NULL;
 }
 
+static gpointer unref_object(gpointer object)
+{
+    gst_object_unref(object);
+    return NULL;
+}
+
+void es_unref_later(gpointer object)
+{
+    g_thread_unref(g_thread_new("es-unref", unref_object, object));
+}
+
+static void starve_unref(gpointer data)
+{
+    struct es_starve *w = data;
+    if (!g_atomic_int_dec_and_test(&w->refs))
+        return;
+    g_weak_ref_clear(&w->owner);
+    g_mutex_clear(&w->lock);
+    g_free(w);
+}
+
 static gboolean starve_fire(GstClock *clock, GstClockTime t, GstClockID id, gpointer data)
 {
     struct es_starve *w = data;
-    gboolean fire;
-    GST_OBJECT_LOCK(w->owner);
-    fire = id == w->id && !w->fired && !w->ended && GST_STATE(w->owner) == GST_STATE_PLAYING;
+    GstElement *owner = g_weak_ref_get(&w->owner);
+    gboolean playing, fire;
+    if (!owner)
+        return TRUE;
+    GST_OBJECT_LOCK(owner);
+    playing = GST_STATE(owner) == GST_STATE_PLAYING;
+    GST_OBJECT_UNLOCK(owner);
+    g_mutex_lock(&w->lock);
+    fire = id == w->id && !w->fired && !w->ended && playing;
     if (fire)
         w->fired = TRUE;
-    GST_OBJECT_UNLOCK(w->owner);
+    g_mutex_unlock(&w->lock);
     if (fire)
-        w->starved(w->owner);
+        w->starved(owner);
+    es_unref_later(owner);
     return TRUE;
 }
 
-static void starve_cancel(struct es_starve *w)
+/* The scheduled id, now the caller's to cancel (with w->lock). */
+static GstClockID starve_take(struct es_starve *w)
 {
-    if (w->id) {
-        gst_clock_id_unschedule(w->id);
-        gst_clock_id_unref(w->id);
-        w->id = NULL;
+    GstClockID id = w->id;
+    w->id = NULL;
+    return id;
+}
+
+/* Without w->lock: unref may run the destroy notify at once. */
+static void starve_cancel(GstClockID id)
+{
+    if (id) {
+        gst_clock_id_unschedule(id);
+        gst_clock_id_unref(id);
     }
 }
 
 struct es_starve *es_starve_new(GstElement *owner, void (*starved)(GstElement *owner))
 {
     struct es_starve *w = g_new0(struct es_starve, 1);
-    w->owner = owner;
+    w->refs = 1;
+    g_weak_ref_init(&w->owner, owner);
     w->starved = starved;
+    g_mutex_init(&w->lock);
     return w;
 }
 
 void es_starve_free(struct es_starve *w)
 {
+    GstClockID id;
     if (!w)
         return;
-    GST_OBJECT_LOCK(w->owner);
-    starve_cancel(w);
-    GST_OBJECT_UNLOCK(w->owner);
-    g_free(w);
+    g_mutex_lock(&w->lock);
+    id = starve_take(w);
+    g_mutex_unlock(&w->lock);
+    starve_cancel(id);
+    starve_unref(w);
 }
 
 void es_starve_arm(struct es_starve *w, const GstSegment *segment, GstClockTime pts)
 {
+    GstElement *owner;
     GstClock *clock;
+    GstClockTime base_time;
+    GstClockID old;
     guint64 rt;
     if (!w || !GST_CLOCK_TIME_IS_VALID(pts) || segment->format != GST_FORMAT_TIME)
         return;
+    owner = g_weak_ref_get(&w->owner);
+    if (!owner)
+        return;
     rt = gst_segment_to_running_time(segment, GST_FORMAT_TIME, pts);
-    GST_OBJECT_LOCK(w->owner);
-    starve_cancel(w);
+    GST_OBJECT_LOCK(owner);
+    clock = GST_ELEMENT_CLOCK(owner);
+    if (clock)
+        gst_object_ref(clock);
+    base_time = owner->base_time;
+    GST_OBJECT_UNLOCK(owner);
+    g_mutex_lock(&w->lock);
+    old = starve_take(w);
     w->fired = w->ended = FALSE;
-    clock = GST_ELEMENT_CLOCK(w->owner);
-    if (clock && GST_CLOCK_TIME_IS_VALID(rt)) {
-        w->id = gst_clock_new_single_shot_id(clock, GST_ELEMENT_CAST(w->owner)->base_time + rt +
-                                                        ES_STARVE_NS);
-        /* the owner outlives the watch (es_starve_free in its finalize unschedules it) */
-        gst_clock_id_wait_async(w->id, starve_fire, w, NULL);
+    /* a clock that cannot wait would never run the destroy notify */
+    if (clock && GST_CLOCK_GET_CLASS(clock)->wait_async && GST_CLOCK_TIME_IS_VALID(rt)) {
+        w->id = gst_clock_new_single_shot_id(clock, base_time + rt + ES_STARVE_NS);
+        g_atomic_int_inc(&w->refs);
+        gst_clock_id_wait_async(w->id, starve_fire, w, starve_unref);
     }
-    GST_OBJECT_UNLOCK(w->owner);
+    g_mutex_unlock(&w->lock);
+    starve_cancel(old);
+    if (clock)
+        gst_object_unref(clock);
+    gst_object_unref(owner);
 }
 
 void es_starve_reset(struct es_starve *w, gboolean ended)
 {
+    GstClockID id;
     if (!w)
         return;
-    GST_OBJECT_LOCK(w->owner);
-    starve_cancel(w);
+    g_mutex_lock(&w->lock);
+    id = starve_take(w);
     w->fired = FALSE;
     w->ended = ended;
-    GST_OBJECT_UNLOCK(w->owner);
+    g_mutex_unlock(&w->lock);
+    starve_cancel(id);
 }
 
 /* MStar's gst-omx video decoders: "push buffer underrun event" on input starvation, a serialized
@@ -762,6 +819,8 @@ static gboolean es_dec_activate_mode(GstPad *pad, GstObject *parent, GstPadMode 
     decode_stop(d);
     d->consumer = ES_CONSUMER_UNKNOWN;
     GST_PAD_STREAM_UNLOCK(pad);
+    /* cancelled while its clock is surely there: before 1.16 an id does not keep its clock */
+    es_starve_reset(d->starve, FALSE);
     return TRUE;
 }
 

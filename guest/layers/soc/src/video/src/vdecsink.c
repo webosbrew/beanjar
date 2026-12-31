@@ -466,10 +466,13 @@ static void vdec_stub_class_init(VdecStubClass *klass)
  * one due for ES_STARVE_NS. */
 static void vdec_stub_starved(GstElement *element)
 {
-    VdecStub *sink = (VdecStub *)element;
+    /* not sink->bin: this runs on the clock thread, while the bin may be going away */
+    GstObject *bin = gst_object_get_parent(GST_OBJECT(element));
     GST_INFO_OBJECT(element, "no frame since the last one due: video-underrun");
-    if (sink->bin)
-        g_signal_emit(sink->bin, signals[SIGNAL_VIDEO_UNDERRUN], 0);
+    if (bin) {
+        g_signal_emit(bin, signals[SIGNAL_VIDEO_UNDERRUN], 0);
+        es_unref_later(bin);
+    }
 }
 
 static void vdec_stub_init(VdecStub *sink)

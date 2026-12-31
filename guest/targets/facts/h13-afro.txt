@@ -54,6 +54,8 @@ sym usr/lib/libglib-2.0.so.0 g_str_has_prefix func
 sym usr/lib/libglib-2.0.so.0 g_strdup func
 sym usr/lib/libglib-2.0.so.0 g_strdup_printf func
 sym usr/lib/libglib-2.0.so.0 g_strlcpy func
+sym usr/lib/libglib-2.0.so.0 g_thread_new func
+sym usr/lib/libglib-2.0.so.0 g_thread_unref func
 sym usr/lib/libglib-2.0.so.0 g_timeout_add_seconds func
 sym usr/lib/libgobject-2.0.so.0 __bss_end__ notype
 sym usr/lib/libgobject-2.0.so.0 __bss_start notype
@@ -111,6 +113,9 @@ sym usr/lib/libgobject-2.0.so.0 g_value_set_ulong func
 sym usr/lib/libgobject-2.0.so.0 g_value_transform func
 sym usr/lib/libgobject-2.0.so.0 g_value_type_transformable func
 sym usr/lib/libgobject-2.0.so.0 g_value_unset func
+sym usr/lib/libgobject-2.0.so.0 g_weak_ref_clear func
+sym usr/lib/libgobject-2.0.so.0 g_weak_ref_get func
+sym usr/lib/libgobject-2.0.so.0 g_weak_ref_init func
 sym usr/lib/libgstaudio-1.0.so.0 __bss_end__ notype
 sym usr/lib/libgstaudio-1.0.so.0 __bss_start notype
 sym usr/lib/libgstaudio-1.0.so.0 __bss_start__ notype
@@ -208,6 +213,7 @@ sym usr/lib/libgstreamer-1.0.so.0 gst_message_new_application func
 sym usr/lib/libgstreamer-1.0.so.0 gst_mini_object_ref func
 sym usr/lib/libgstreamer-1.0.so.0 gst_mini_object_replace func
 sym usr/lib/libgstreamer-1.0.so.0 gst_mini_object_unref func
+sym usr/lib/libgstreamer-1.0.so.0 gst_object_get_parent func
 sym usr/lib/libgstreamer-1.0.so.0 gst_object_ref func
 sym usr/lib/libgstreamer-1.0.so.0 gst_object_set_name func
 sym usr/lib/libgstreamer-1.0.so.0 gst_object_unref func

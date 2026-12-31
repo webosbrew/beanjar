@@ -53,6 +53,8 @@ sym usr/lib/libglib-2.0.so.0 g_strdup func
 sym usr/lib/libglib-2.0.so.0 g_strdup_printf func
 sym usr/lib/libglib-2.0.so.0 g_strfreev func
 sym usr/lib/libglib-2.0.so.0 g_strlcpy func
+sym usr/lib/libglib-2.0.so.0 g_thread_new func
+sym usr/lib/libglib-2.0.so.0 g_thread_unref func
 sym usr/lib/libglib-2.0.so.0 g_timeout_add_seconds func
 sym usr/lib/libgobject-2.0.so.0 g_cclosure_marshal_VOID__ULONG func
 sym usr/lib/libgobject-2.0.so.0 g_cclosure_marshal_VOID__VOID func
@@ -105,6 +107,9 @@ sym usr/lib/libgobject-2.0.so.0 g_value_set_ulong func
 sym usr/lib/libgobject-2.0.so.0 g_value_transform func
 sym usr/lib/libgobject-2.0.so.0 g_value_type_transformable func
 sym usr/lib/libgobject-2.0.so.0 g_value_unset func
+sym usr/lib/libgobject-2.0.so.0 g_weak_ref_clear func
+sym usr/lib/libgobject-2.0.so.0 g_weak_ref_get func
+sym usr/lib/libgobject-2.0.so.0 g_weak_ref_init func
 sym usr/lib/libgstaudio-1.0.so.0 gst_audio_base_sink_slave_method_get_type func
 sym usr/lib/libgstbase-1.0.so.0 gst_base_sink_get_type func
 sym usr/lib/libgstbase-1.0.so.0 gst_base_sink_set_qos_enabled func
