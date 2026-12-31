@@ -223,7 +223,13 @@ def test_configure_hwdec(broken_vm):
     assert "hwdec" not in lib.vm("tv").config
 
 
-def test_configure_unset_enum_keys(broken_vm):
+@pytest.fixture
+def x86_64_host(monkeypatch):
+    """This machine as configure sees it: guest_kernel=x86-64 is refused on any other."""
+    monkeypatch.setattr(library.platform_module, "machine", lambda: "x86_64")
+
+
+def test_configure_unset_enum_keys(broken_vm, x86_64_host):
     """config unset (an empty value) removes every enum key that has a default, so the default
     applies, instead of validating the empty value against the enum."""
     lib, toml = broken_vm
@@ -263,7 +269,7 @@ def test_enum_keys_found():
 
 
 @pytest.mark.parametrize("key", enum_keys_with_default())
-def test_configure_unset_resets_every_enum_key(broken_vm, key):
+def test_configure_unset_resets_every_enum_key(broken_vm, x86_64_host, key):
     """Every enum key with a default: set to a value other than the default, config unset (an
     empty value) removes the key from vm.toml, and unsetting again changes nothing."""
     lib, toml = broken_vm

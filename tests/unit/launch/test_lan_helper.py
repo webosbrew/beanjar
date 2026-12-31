@@ -180,7 +180,27 @@ class LanHelperTest(unittest.TestCase):
             with self.subTest(mac=mac):
                 self.refused(("macvlan", "eth0", mac, pid), message)
 
-    def test_pid_must_be_the_callers_and_in_another_namespace(self):
+    def others_pid(self):
+        """A process of another user: PID 1, or where PID 1 is the caller's own (root in a
+        container, as in CI) one started as nobody."""
+        if os.stat("/proc/1").st_uid != os.getuid():
+            return 1
+        try:
+            p = subprocess.Popen(
+                ["sleep", "60"], user=65534, group=65534, extra_groups=[], stdin=subprocess.DEVNULL
+            )
+        except OSError as e:
+            self.skipTest(f"PID 1 is the caller's and no process of another user can be made: {e}")
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        return p.pid
+
+    def test_pid_must_be_the_callers(self):
+        self.refused(
+            ("macvlan", "eth0", MAC, str(self.others_pid())), "not a process of the caller"
+        )
+
+    def test_pid_must_be_a_process_in_another_namespace(self):
         for pid, message in (
             ("", "not a pid"),
             ("12a", "not a pid"),
@@ -188,7 +208,6 @@ class LanHelperTest(unittest.TestCase):
             ("../self", "not a pid"),
             ("12345678901", "not a pid"),
             ("4194305", "no such process"),
-            ("1", "not a process of the caller"),
             (str(os.getpid()), "in the host's network namespace"),
         ):
             with self.subTest(pid=pid):
