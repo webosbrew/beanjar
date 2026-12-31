@@ -26,14 +26,18 @@ def target(pid, fd):
 
 def ppoll_set(pid):
     """(syscall number, [(fd, events, target)]) of the main thread's ppoll; (None, why) when it is not
-    in a system call."""
-    f = open(f"/proc/{pid}/syscall").read().split()
-    if f[0] in ("running", "-1"):
-        return None, f[0]
-    nr, fds, nfds = int(f[0]), int(f[1], 16), int(f[2], 16)
-    with open(f"/proc/{pid}/mem", "rb") as m:
-        m.seek(fds)
-        data = m.read(8 * nfds)
+    in a system call, or the host does not let this process look (its syscall and memory need ptrace
+    access, which Yama's ptrace_scope refuses to all but an ancestor)."""
+    try:
+        f = open(f"/proc/{pid}/syscall").read().split()
+        if f[0] in ("running", "-1"):
+            return None, f[0]
+        nr, fds, nfds = int(f[0]), int(f[1], 16), int(f[2], 16)
+        with open(f"/proc/{pid}/mem", "rb") as m:
+            m.seek(fds)
+            data = m.read(8 * nfds)
+    except PermissionError as e:
+        return None, f"ppoll set unreadable: {e.strerror} (kernel.yama.ptrace_scope)"
     out = []
     for i in range(nfds):
         fd, ev, _ = struct.unpack_from("ihh", data, 8 * i)

@@ -6,8 +6,11 @@ scripts/regress's wam_check with the guest and host calls mocked, and guest.sh's
 stand-in for webOS."""
 
 import argparse
+import contextlib
+import errno
 import importlib.machinery
 import importlib.util
+import io
 import os
 import shutil
 import subprocess
@@ -137,6 +140,27 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual((rc, text.strip()), (0, "kept"))
         with open(os.path.join(out, "fence-host.txt")) as f:
             self.assertIn("== eventfds and sync_files", f.read())
+
+    def test_backend_without_ptrace_access(self):
+        """A host that refuses the backend's syscall and memory (Yama's ptrace_scope) still gets
+        the rest of the report."""
+        hb = load("host_backend", "tests/regress/fence/host-backend.py")
+        proc = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+
+        def refuse(path, *a, **kw):
+            if path == f"/proc/{proc.pid}/syscall":
+                raise PermissionError(errno.EPERM, os.strerror(errno.EPERM), path)
+            return open(path, *a, **kw)
+
+        out = io.StringIO()
+        with mock.patch.object(hb, "open", refuse, create=True), contextlib.redirect_stdout(out):
+            self.assertEqual(hb.main(["host-backend.py", str(proc.pid)]), 0)
+        text = out.getvalue()
+        self.assertIn("ppoll set unreadable: Operation not permitted", text)
+        self.assertIn("== eventfds and sync_files", text)
+        self.assertIn("== all fds", text)
 
     def test_another_vms_backend_is_not_taken(self):
         rc, text, out = self.backend_run("other.out")
