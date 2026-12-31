@@ -675,10 +675,20 @@ static unsigned char *private_read(const char *path, size_t limit, size_t *n, co
         *why = "expected a regular file with owner-only permissions";
         return NULL;
     }
-    unsigned char *data = xalloc(limit + 1);
+    /* sized by the file, not by the limit (64 MiB for the config); grown if the file grows */
+    size_t size = (size_t)st.st_size < limit ? (size_t)st.st_size + 1 : limit + 1;
+    unsigned char *data = xalloc(size);
     size_t done = 0;
     while (done < limit + 1) {
-        ssize_t r = read(fd, data + done, limit + 1 - done);
+        if (done == size) {
+            unsigned char *all = xalloc(limit + 1);
+            memcpy(all, data, done);
+            explicit_bzero(data, done);
+            free(data);
+            data = all;
+            size = limit + 1;
+        }
+        ssize_t r = read(fd, data + done, size - done);
         if (r < 0 && errno == EINTR)
             continue;
         if (r < 0) {

@@ -107,7 +107,11 @@ def _private_read(path, limit=MAX_BYTES):
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
                 raise Error("expected a regular file with owner-only permissions")
-            value = stream.read(limit + 1)
+            # sized by the file first: read(n) allocates n bytes, and the config's limit is 64 MiB
+            first = min(info.st_size, limit) + 1
+            value = stream.read(first)
+            if len(value) == first and first <= limit:  # longer than its size says
+                value += stream.read(limit + 1 - first)
         if len(value) > limit:
             raise Error("file is too large")
         return value

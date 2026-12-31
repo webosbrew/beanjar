@@ -141,6 +141,15 @@ absolute = {{ file = "{absolute}" }}
     assert items["87654321"] == b"\0\xff\r\n" and items["absolute"] == b"abs"
 
 
+def test_file_longer_than_its_size(board, identity):
+    """The reader takes a file's size as a first guess only: /proc says 0 and has more."""
+    write(identity, 'missing = "error"\n[items]\nx = { file = "/proc/self/environ" }\n')
+    r = subprocess.run(
+        [board, "bundle", identity], capture_output=True, env={"K": "v" * 5000}, check=True
+    )
+    assert items_of(r.stdout) == (0, {"x": b"K=" + b"v" * 5000 + b"\0"})
+
+
 # (TOML, the error the host gives: None when both accept it; "unsupported" where only the board
 # says so)
 DOCUMENTS = [
