@@ -366,7 +366,7 @@ int main(int argc, char **argv)
         *(void **)&pause_ = dlsym(h, "_ZN17StarfishMediaAPIs5PauseEv");
         *(void **)&seek = dlsym(h, "_ZN17StarfishMediaAPIs4SeekEPKc");
         pausing = pause_ && seek && !opus;
-        if (!pausing)
+        if (!pausing && !opus) /* "SMPCHECK no" ends the step's wait (tv.sh smp) */
             say("SMPCHECK no Pause or Seek");
     }
     const char *appid = getenv("APPID") ? getenv("APPID") : "com.example.smpcheck";

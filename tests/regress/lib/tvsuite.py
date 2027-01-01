@@ -3744,7 +3744,7 @@ def media_facts(d, rect=DECODE_RECT):
         out["speaker"] = recording_facts(wav) if os.path.exists(wav) else None
     # an Opus layout run (the ndl step's, OPUS_RUNS): the speakers' mix and the layouts the helper says
     if os.path.exists(os.path.join(d, "opus")):
-        out["speaker"] = recording_facts(wav) if os.path.exists(wav) else None
+        out["speaker"] = recording_facts(wav, best=True) if os.path.exists(wav) else None
         out["opus"] = list(dict.fromkeys(re.findall(r"media \d+: Opus: (.*)", helper)))
     return out
 
@@ -4921,9 +4921,11 @@ def float_wav(path):
     raise ValueError(f"{path}: no samples")
 
 
-def recording_facts(path, freqs=DOUT_TONES):
+def recording_facts(path, freqs=DOUT_TONES, best=False):
     """{file, channels, mask, seconds, levels} of a float WAV: seconds of its DOUT_WINDOW windows
-    with any sound, and per channel the median amplitude (dBFS) of each of freqs over those."""
+    with any sound, and per channel the median amplitude (dBFS) of each of freqs over those; best:
+    the largest of each instead (a stream whose clock the viewer followed by nudging its samples:
+    a window with a nudge reads a tone low, the higher the more, and none reads one high)."""
     out = dict(file=os.path.basename(path), channels=0, mask=0, seconds=0.0, levels=[])
     try:
         channels, mask, x = float_wav(path)
@@ -4949,7 +4951,7 @@ def recording_facts(path, freqs=DOUT_TONES):
                 power = max(s1 * s1 + s2 * s2 - k * s1 * s2, 0.0)
                 amps.append(2 * math.sqrt(power) / DOUT_WINDOW)
             amps.sort()
-            middle = amps[len(amps) // 2]
+            middle = amps[-1 if best else len(amps) // 2]
             row.append(round(20 * math.log10(middle), 2) if middle > 1e-10 else -200.0)
         levels.append(row)
     return dict(out, channels=channels, mask=mask,

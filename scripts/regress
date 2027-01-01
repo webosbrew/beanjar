@@ -6571,7 +6571,8 @@ def lanes(a, sel, run, skipped, hosts):
         if not files[-1]:
             say("packing the test app failed")
             return 1
-    if a.tv and "smp" in a.tv_steps and a.mode == "graphics":
+    # the ndl step's Opus header runs play through smpcheck too
+    if a.tv and {"smp", "ndl"} & set(a.tv_steps) and a.mode == "graphics":
         with phase(a, "pack-smp-app"):
             files.append(pack_smp_app(a))
         if not files[-1]:
