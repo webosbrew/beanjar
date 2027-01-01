@@ -723,6 +723,17 @@ static void opus_layouts(void)
                    opus_caps(caps, sizeof caps, 8, ndl51, "sink-channels", 6), SIX "sink");
     opus_layout_is("the sink without a header",
                    opus_caps(caps, sizeof caps, 6, NULL, "sink-channels", 6), TWO "sink");
+    static const char *const named[] = {"header-channels", "sink-channels", "table", "header"};
+    for (int i = 0; i < 4; i++) {
+        struct codec_params p;
+        snprintf(caps, sizeof caps, "audio/x-opus, rate=(int)48000, beanjar-opus-layout=(string)%s",
+                 named[i]);
+        caps_codec(caps, &p);
+        ok(p.id == AV_CODEC_ID_OPUS && p.channels == 2 && p.extradata_size == 19 &&
+               p.extradata[9] == 2,
+           "opus %s: caps without channels are stereo (%s)", named[i], p.note);
+        av_free(p.extradata);
+    }
     opus_layout_is("table ignores the header", opus_caps(caps, sizeof caps, 2, h6, "table", 0),
                    TWO "fixed table");
 #undef SIX

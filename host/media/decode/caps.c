@@ -300,14 +300,20 @@ static uint8_t *caps_opus_head(const struct caps *c, int rate, int channels, int
  * which rule is theirs to know (docs/research/opus-layouts.md). The "fixed table" is RFC 7845's
  * Vorbis-order table of caps_opus_head, by the channel count. The app's header is codec_data, or
  * else the buffers of streamheader joined.
- *   header-channels  fixed table; the channels (byte 9) and rate (bytes 12..13, 48000 or 44100)
- *                    of a usable header, else the caps'
- *   sink-channels    fixed table by the caps' channels; stereo without a header
- *   table            fixed table by the caps' channels; 4 and more than 6 are refused (no sound),
- * and a first buffer starting "OpusHead" is dropped unread header           a header of 19 bytes or
- * more decides streams, coupled count and mapping, the output in the fixed table's channel order;
- * shorter or none: fixed table Without a rule: codec_data as it is, else the caps' own layout or
- * the fixed table. */
+ *
+ * header-channels: the fixed table; the channels (byte 9) and rate (bytes 12..13, 48000 or 44100)
+ * of a usable header, else the caps'.
+ *
+ * sink-channels: the fixed table by the caps' channels; stereo without a header.
+ *
+ * table: the fixed table by the caps' channels; 4 and more than 6 are refused (no sound), and a
+ * first buffer starting "OpusHead" is dropped unread.
+ *
+ * header: a header of 19 bytes or more decides streams, coupled count and mapping, the output in
+ * the fixed table's channel order; shorter or none: the fixed table.
+ *
+ * Without a rule: codec_data as it is, else the caps' own layout or the fixed table. Caps without
+ * channels are stereo under every rule, as the decoder's default is. */
 #define OPUS_LAYOUT_FIELD "beanjar-opus-layout"
 #define OPUS_MAX_FIELD    "beanjar-opus-max-channels"
 
@@ -393,7 +399,7 @@ static void caps_opus(const struct caps *c, struct codec_params *p)
     p->extradata_size = 0;
     int len = 0;
     uint8_t *h = caps_buffer(c, caps_get(c, "codec_data") ? "codec_data" : "streamheader", &len);
-    int channels = p->channels;
+    int channels = p->channels > 0 ? p->channels : 2;
     const char *source = "fixed table";
     if (!strcmp(rule, "header") && len >= 19) {
         const char *why;
