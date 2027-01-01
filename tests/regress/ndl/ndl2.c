@@ -3,7 +3,8 @@
 /* NDL DirectMedia v2 (webOS 5+, libNDL_directmedia): one Load of both streams with an event
  * callback (the starfish pipeline's PF_EVENT_T values: 0x16 load completed, 0x1a playing, 0x1c end
  * of stream), Play with a PTS in nanoseconds; the audio PCM, or (ndl2-opus, ndl2-opus-av) 5.1 Opus
- * alone or with the video, a packet a Play, the stream header the library's own.
+ * alone or with the video, or stereo Opus alone (ndl2-opus-st), a packet a Play, the stream header
+ * the library's own (an app's is a C string, cut at its first zero byte, so none is given).
  *
  * The PTS is the GstBuffer's own: libNDL_directmedia_impl's Play writes it unchanged into the
  * feed's JSON ("pts":%lld), StarfishMediaAPIs::Feed reads it back and libpf's
@@ -127,5 +128,7 @@ const struct api api_ndl2 = {
     "ndl2", "libNDL_directmedia.so.1", 1, 0, init, open_, video, audio, NULL, close_};
 const struct api api_ndl2_opus = {
     "ndl2-opus", "libNDL_directmedia.so.1", 1, 0, init, open_opus, video, audio, NULL, close_};
+const struct api api_ndl2_opus_stereo = {
+    "ndl2-opus-st", "libNDL_directmedia.so.1", 1, 0, init, open_opus, video, audio, NULL, close_};
 const struct api api_ndl2_opus_av = {
     "ndl2-opus-av", "libNDL_directmedia.so.1", 1, 0, init, open_opus, video, audio, NULL, close_};

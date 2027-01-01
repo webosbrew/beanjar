@@ -453,6 +453,285 @@ static void native_case(const char *name, const char *file, const char *layout, 
     sample_free(&m);
 }
 
+/* ---- the rules by which a target's decoder picks an Opus stream's layout (caps.c) ---- */
+
+/* Packets made once, each channel of the source with its own tone (in the source's WAVE order). */
+enum { PK_51, PK_51_MONO, PK_3, PK_50, PK_ST, PK_ST_MONO, PK_N };
+static struct sample opus_pk[PK_N];
+static const double opus_51_hz[] = {300, 500, 700, 80, 1100, 1300};
+static const double opus_st_hz[] = {440, 660};
+/* 3.0 (FL FR FC) and 5.0 (FL FR FC BL BR) take 5.1's tones in that order, 5.0's BL BR as 4 and 5 */
+static const double opus_50_hz[] = {300, 500, 700, 1100, 1300};
+
+static int opus_samples(void)
+{
+    static const struct {
+        const char *file, *layout;
+        int channels, family;
+    } make_of[PK_N] = {{"op51.ogg", "5.1", 6, 1},       /* 4 streams, 2 coupled */
+                       {"op60.ogg", "5.1", 6, 255},     /* 6 mono streams */
+                       {"op30.ogg", "3.0", 3, 1},       /* 2 streams: FL FR, C */
+                       {"op50.ogg", "5.0", 5, 1},       /* 3 streams: FL FR, RL RR, C */
+                       {"op11.ogg", "stereo", 2, 0},    /* 1 stream, coupled */
+                       {"op20.ogg", "stereo", 2, 255}}; /* 2 mono streams */
+    for (int k = 0; k < PK_N; k++) {
+        char src[600], path[512];
+        const double *hz = make_of[k].channels == 2   ? opus_st_hz
+                           : make_of[k].channels == 5 ? opus_50_hz
+                                                      : opus_51_hz;
+        size_t o = (size_t)snprintf(src, sizeof src, "-f lavfi -i \"aevalsrc=");
+        for (int c = 0; c < make_of[k].channels; c++)
+            o += (size_t)snprintf(src + o, sizeof src - o, "%s0.03162*sin(2*PI*%.0f*t)",
+                                  c ? "|" : "", hz[c]);
+        snprintf(src + o, sizeof src - o, ":d=1:s=48000:c=%s\"", make_of[k].layout);
+        make(path, sizeof path, make_of[k].file);
+        if (sh("%s -c:a libopus -b:a 510k -mapping_family %d -f ogg \"%s\"", src, make_of[k].family,
+               path) ||
+            sample_load(&opus_pk[k], path))
+            return -1;
+    }
+    return 0;
+}
+
+/* An OpusHead in hex: family 0 has no mapping after its 19 bytes. */
+static const char *opus_hex(char *out, int channels, int rate, int family, int streams, int coupled,
+                            const uint8_t *map)
+{
+    uint8_t h[32] = "OpusHead";
+    h[8] = 1;
+    h[9] = (uint8_t)channels;
+    put(h + 12, (uint64_t)rate, 4, 0);
+    h[18] = (uint8_t)family;
+    int n = 19;
+    if (family) {
+        h[n++] = (uint8_t)streams;
+        h[n++] = (uint8_t)coupled;
+        for (int c = 0; c < channels; c++)
+            h[n++] = map[c];
+    }
+    for (int i = 0; i < n; i++)
+        sprintf(out + 2 * i, "%02x", h[i]);
+    return out;
+}
+
+/* The caps as the guest's elements send them: the app's header as streamheader, and the rule. */
+static const char *opus_caps(char *out, size_t size, int channels, const char *hex,
+                             const char *rule, int max)
+{
+    size_t o =
+        (size_t)snprintf(out, size, "audio/x-opus, rate=(int)48000, channels=(int)%d", channels);
+    if (hex) /* a full header comes with the tags, a cut one (NDL's) alone */
+        o += (size_t)snprintf(out + o, size - o, ", streamheader=(buffer)< %s%s >", hex,
+                              strlen(hex) >= 38 ? ", 4f70757354616773" : "");
+    if (rule)
+        o += (size_t)snprintf(out + o, size - o, ", beanjar-opus-layout=(string)%s", rule);
+    if (max)
+        snprintf(out + o, size - o, ", beanjar-opus-max-channels=(int)%d", max);
+    return out;
+}
+
+/* Decodes packets pk under caps into the stream's own channels: expect[c] is the source channel
+ * whose tone output channel c must carry, and no other's. expect NULL: a layout the packets do not
+ * fit, what comes of it only reported. */
+static void opus_play(const char *name, int pk, const char *caps, int channels, const int *expect)
+{
+    const double *hz = pk >= PK_ST ? opus_st_hz : pk == PK_50 ? opus_50_hz : opus_51_hz;
+    int sources = pk >= PK_ST ? 2 : pk == PK_50 ? 5 : pk == PK_3 ? 3 : 6;
+    memset(&nat, 0, sizeof nat);
+    S->dec_ret = (int)WEBOS_MEDIA_S16N;
+    decoder_set_reply(S->m, native_reply, NULL);
+    struct result r = run(caps, opus_pk[pk].pk, opus_pk[pk].n, 0);
+    S->dec_ret = 0;
+    decoder_set_reply(S->m, NULL, NULL);
+    size_t skip = 4800;
+    if (!expect) {
+        printf("# %s: opened %d, %llu decoded, %llu errors, %d channels, levels", name, r.opened,
+               r.decoded, r.errors, nat.channels);
+        for (int c = 0; nat.frames > skip && c < nat.channels; c++) {
+            double loud = -200;
+            int of = -1;
+            for (int d = 0; d < sources; d++) {
+                double v = tone_db(c, hz[d], skip);
+                if (v > loud) {
+                    loud = v;
+                    of = d;
+                }
+            }
+            printf(" %d:%.0fdB(source %d)", c, loud, of);
+        }
+        printf("\n");
+        ok(1, "%s: a layout the packets do not fit decodes without a crash", name);
+    } else {
+        int good = r.opened && !r.errors && nat.channels == channels && nat.frames > 24000;
+        char why[200] = "";
+        for (int c = 0; good && c < channels; c++) {
+            double own = tone_db(c, hz[expect[c]], skip), other = -200;
+            for (int d = 0; d < sources; d++)
+                if (d != expect[c])
+                    other = fmax(other, tone_db(c, hz[d], skip));
+            if (fabs(own + 30) > 1.5 || other > -60) {
+                snprintf(why, sizeof why, ": channel %d has source %d at %.1f dB, others %.1f", c,
+                         expect[c], own, other);
+                good = 0;
+            }
+        }
+        ok(good, "%s: %d channels, %llu errors%s", name, nat.channels, r.errors, why);
+    }
+    free(nat.pcm);
+    nat.pcm = NULL;
+}
+
+static void opus_refused(const char *name, const char *caps)
+{
+    struct codec_params p;
+    caps_codec(caps, &p);
+    ok(p.id == AV_CODEC_ID_NONE && !p.extradata, "%s: rejected (%s)", name, p.note);
+    av_free(p.extradata);
+}
+
+static void opus_layout_is(const char *name, const char *caps, const char *note)
+{
+    struct codec_params p;
+    caps_codec(caps, &p);
+    ok(!strcmp(p.note, note), "%s: %s (want %s)", name, p.note, note);
+    av_free(p.extradata);
+}
+
+static void opus_layouts(void)
+{
+    static const uint8_t off51[] = {0, 4, 1, 2, 3, 5}, wav51[] = {0, 1, 4, 5, 2, 3},
+                         mono51[] = {0, 2, 1, 4, 5, 3}, st[] = {0, 1};
+    static const int same[] = {0, 1, 2, 3, 4, 5}, wav_read[] = {0, 2, 1, 5, 3, 4};
+    static const struct {
+        const char *name, *rule;
+        int max;
+    } rules[] = {{"no rule", NULL, 0},
+                 {"header-channels", "header-channels", 0},
+                 {"header-channels, at most 6", "header-channels", 6},
+                 {"sink-channels", "sink-channels", 6},
+                 {"table", "table", 0},
+                 {"header", "header", 0}};
+    char h51[80], hwav[80], hmono[80], hst[80], h2m[80], caps[700], name[120];
+    static const char *ndl51 = "4f70757348656164010600", *ndl2 = "4f70757348656164010200";
+    opus_hex(h51, 6, 48000, 1, 4, 2, off51);
+    opus_hex(hwav, 6, 48000, 1, 4, 2, wav51);
+    opus_hex(hmono, 6, 48000, 1, 6, 0, mono51);
+    opus_hex(hst, 2, 48000, 0, 0, 0, NULL);
+    opus_hex(h2m, 2, 48000, 1, 2, 0, st);
+    if (opus_samples()) {
+        ok(0, "opus layouts: no samples made");
+        return;
+    }
+#define PLAY(what, pk, hex, channels, expect)                                                      \
+    do {                                                                                           \
+        snprintf(name, sizeof name, "opus, %s: %s", rules[i].name, what);                          \
+        opus_play(name, pk,                                                                        \
+                  opus_caps(caps, sizeof caps, channels, hex, rules[i].rule, rules[i].max),        \
+                  channels, expect);                                                               \
+    } while (0)
+    /* what ss4s and moonlight-tv send: NDL's own cut header, or Starfish's full one */
+    for (unsigned i = 0; i < sizeof rules / sizeof *rules; i++) {
+        int header = rules[i].rule && !strcmp(rules[i].rule, "header");
+        int sink = rules[i].rule && !strcmp(rules[i].rule, "sink-channels");
+        if (rules[i].rule) { /* without one, the cut header is the decoder's extradata: none */
+            PLAY("5.1, NDL's header", PK_51, ndl51, 6, same);
+            PLAY("stereo, NDL's header", PK_ST, ndl2, 2, same);
+        }
+        PLAY("5.1, a full header", PK_51, h51, 6, same);
+        PLAY("stereo, a full header", PK_ST, hst, 2, same);
+        /* other headers and packets */
+        PLAY("5.1, no header", PK_51, NULL, 6, sink ? NULL : same);
+        PLAY("stereo, no header", PK_ST, NULL, 2, same);
+        PLAY("5.1, a header in WAVE order", PK_51, hwav, 6, header ? wav_read : same);
+        PLAY("6 mono streams, their header", PK_51_MONO, hmono, 6, header ? same : NULL);
+        PLAY("2 mono streams, their header", PK_ST_MONO, h2m, 2, header ? same : NULL);
+        PLAY("2 mono streams, no header", PK_ST_MONO, NULL, 2, NULL);
+    }
+#undef PLAY
+    /* 3 and 5 channels under the DSP's tables (3ch {0,1,2}, 5ch {0,1,4,2,3} to FL FR C RL RR):
+     * standard packets come out in place */
+    {
+        static const int first5[] = {0, 1, 2, 3, 4};
+        for (int k = PK_3; k <= PK_50; k++) {
+            int channels = k == PK_3 ? 3 : 5;
+            snprintf(name, sizeof name, "opus, table: %d channels", channels);
+            opus_play(name, k, opus_caps(caps, sizeof caps, channels, NULL, "table", 0), channels,
+                      first5);
+        }
+    }
+    /* headers the rule "header" rejects */
+    static const struct {
+        const char *name;
+        int channels, family, streams, coupled;
+        uint8_t map[8];
+    } bad[] = {{"0 streams", 2, 1, 0, 0, {0, 1}},
+               {"9 streams", 2, 1, 9, 0, {0, 1}},
+               {"more coupled than streams", 2, 1, 1, 2, {0, 1}},
+               {"a mapping entry past the streams", 6, 1, 4, 2, {0, 4, 1, 2, 3, 6}},
+               {"family 0 with 6 channels", 6, 0, 0, 0, {0}}};
+    for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++) {
+        char hex[80];
+        opus_hex(hex, bad[i].channels, 48000, bad[i].family, bad[i].streams, bad[i].coupled,
+                 bad[i].map);
+        opus_refused(bad[i].name, opus_caps(caps, sizeof caps, bad[i].channels, hex, "header", 0));
+    }
+    {
+        char hex[80];
+        static const uint8_t silent[] = {0, 4, 1, 2, 3, 255};
+        opus_hex(hex, 6, 48000, 1, 4, 2, silent);
+        opus_layout_is("a silent mapping entry", opus_caps(caps, sizeof caps, 6, hex, "header", 0),
+                       "6 channels, 4 streams (2 coupled), mapping 0 4 1 2 3 255, from the header");
+        snprintf(hex, sizeof hex, "%.36s", hwav); /* 18 bytes */
+        opus_layout_is(
+            "a header of 18 bytes", opus_caps(caps, sizeof caps, 6, hex, "header", 0),
+            "6 channels, 4 streams (2 coupled), mapping 0 4 1 2 3 5, from the fixed table");
+    }
+    /* whose channel count, and the limit */
+#define SIX   "6 channels, 4 streams (2 coupled), mapping 0 4 1 2 3 5, from the "
+#define TWO   "2 channels, 1 streams (1 coupled), mapping 0 1, from the "
+#define EIGHT "8 channels, 5 streams (3 coupled), mapping 0 6 1 2 3 4 5 7, from the "
+    char h6[80], h6low[80], h6cd[80];
+    opus_hex(h6, 6, 48000, 1, 4, 2, wav51);
+    opus_hex(h6low, 6, 32000, 1, 4, 2, wav51);
+    opus_hex(h6cd, 6, 44100, 1, 4, 2, wav51);
+    static const char *hc = "header-channels";
+    opus_layout_is("the header's channels", opus_caps(caps, sizeof caps, 2, h6, hc, 0),
+                   SIX "fixed table");
+    opus_layout_is("44100 Hz is usable", opus_caps(caps, sizeof caps, 2, h6cd, hc, 0),
+                   SIX "fixed table");
+    opus_layout_is("another rate: the caps' channels",
+                   opus_caps(caps, sizeof caps, 2, h6low, hc, 0), TWO "fixed table");
+    /* LG's DSP (NOTES of the disassembly): no layout for 4 or more than 6 channels */
+    opus_refused("table, 4 channels", opus_caps(caps, sizeof caps, 4, NULL, "table", 0));
+    opus_refused("table, 8 channels", opus_caps(caps, sizeof caps, 8, NULL, "table", 0));
+    {
+        struct codec_params p;
+        caps_codec(opus_caps(caps, sizeof caps, 2, NULL, "table", 0), &p);
+        av_free(p.extradata);
+        uint8_t head_unit[] = "OpusHead\x01\x02", other[] = "\xfc\xff\xfe", *owned = NULL;
+        uint8_t *a = head_unit, *b = other, *c = head_unit;
+        int first = caps_prepare(&p, &a, 10, &owned), next = caps_prepare(&p, &b, 3, &owned),
+            later = caps_prepare(&p, &c, 10, &owned);
+        ok(first == 0 && next == 3 && later == 10,
+           "table: only a first buffer starting OpusHead is dropped (%d, %d, %d)", first, next,
+           later);
+    }
+    opus_layout_is("8 channels", opus_caps(caps, sizeof caps, 8, NULL, hc, 0), EIGHT "fixed table");
+    opus_layout_is("8 channels, at most 6", opus_caps(caps, sizeof caps, 8, NULL, hc, 6),
+                   SIX "fixed table");
+    opus_layout_is("the sink's 8 channels",
+                   opus_caps(caps, sizeof caps, 8, ndl51, "sink-channels", 6), SIX "sink");
+    opus_layout_is("the sink without a header",
+                   opus_caps(caps, sizeof caps, 6, NULL, "sink-channels", 6), TWO "sink");
+    opus_layout_is("table ignores the header", opus_caps(caps, sizeof caps, 2, h6, "table", 0),
+                   TWO "fixed table");
+#undef SIX
+#undef TWO
+#undef EIGHT
+    for (int k = 0; k < PK_N; k++)
+        sample_free(&opus_pk[k]);
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/check-caps-decode.XXXXXX";
@@ -672,6 +951,8 @@ int main(void)
                     "channels=(int)%2$d",
                     AV_CH_LAYOUT_STEREO);
     }
+
+    opus_layouts();
 
     /* no FFmpeg decoder: refused cleanly */
     unmapped("audio/x-ac4");

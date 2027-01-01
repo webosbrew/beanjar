@@ -2833,6 +2833,12 @@ def app_needs(a, ctx):
         need["smp"] = [tvsuite.SMP_APP]
     if "ndl" in steps and tvsuite.ndl_plan(expect)[0]:
         need["ndl"] = [tvsuite.NDL_APP]
+        target = ctx.get("target")
+        if target and any(
+            x[1] == "smp"
+            for x in tvsuite.opus_plan(*target.split("-", 1), tvsuite.ndl_plan(expect)[0], [])
+        ):
+            need["ndl"].append(tvsuite.SMP_APP)
     return need
 
 
@@ -4120,15 +4126,22 @@ def tv_ndl(h, a, r, out, target, ctx, state):
         area = target.split("-")[0] in tvsuite.NDL_AREA_CHIPS
         # the digital output's runs, on a stockaudio VM of a chip that has one
         dout = tvsuite.dout_plan(target.split("-")[0], vm_layers(h, a), run)
+        # 5.1 and stereo Opus with a tone per channel, by the layouts apps send (OPUS_RUNS)
+        opus = tvsuite.opus_plan(*target.split("-", 1), run, vm_layers(h, a))
+        if any(app == "smp" for _, app, _, _ in opus):
+            items += first_use(state, tvsuite.SMP_APP)
 
-        def play(api, tag):
-            """One run of the app through api, its captures in ndl/TAG: (api, directory, facts)."""
+        def play(api, tag, app="ndl", args=None):
+            """One run of the app through api, its captures in ndl/TAG: (api, directory, facts).
+            app "smp": smpcheck with args, for the Opus runs; args not None marks an Opus run."""
             say(f"{target}:   {tag}")
             d = f"{out}/ndl/{tag}"
             # the viewer's log, audio and media helper's log from here on, its captures and the
             # card's recording while the app runs
             _, mark = h.run(
                 f"rm -rf {d} && mkdir -p {d} && echo $PWD/{d}/shot.ppm > {ctl} && "
+                + (f"touch {d}/opus && " if args is not None else "")
+                +
                 # the digital output's recordings there are already: this run's are the new ones
                 f"{{ ls {out}/{DOUT_WAVS}-*.wav > {d}/dout.before 2>/dev/null || :; }} && "
                 f"{{ {wav_watch(wav, d)}; {sizes(log, wav, helper_log)}; date +%s.%N; }}; true",
@@ -4141,14 +4154,16 @@ def tv_ndl(h, a, r, out, target, ctx, state):
                 gstep(h, a, r, out, "acb", "--mark", save=f"ndl/{tag}.acb-mark")
                 lines = r.text.split("TV FACTS END")[0].split()
                 acb_from = next((x for x in lines if x.isdigit()), "1")
-            params = json.dumps({"api": api, "run": os.urandom(6).hex()}, separators=(",", ":"))
+            params = json.dumps(
+                {**(args or {"api": api}), "run": os.urandom(6).hex()}, separators=(",", ":")
+            )
             gstep(
                 h,
                 a,
                 r,
                 out,
-                "ndl",
-                tvsuite.NDL_APP,
+                app,
+                tvsuite.SMP_APP if app == "smp" else tvsuite.NDL_APP,
                 tvsuite.NDL_WAIT,
                 params,
                 save=f"ndl/{tag}.run",
@@ -4177,6 +4192,11 @@ def tv_ndl(h, a, r, out, target, ctx, state):
         for api in run:
             played.append(play(api, api))
         dplayed = [(check, play(api, api)) for check, api in dout]
+        oplayed = [
+            (item, play(item, item.split(".", 1)[1], app, args))
+            for item, app, args, _ in opus
+            if app == "ndl" or app_ok(state, tvsuite.SMP_APP) or a.dry_run
+        ]
         # each API's captures judged once all have played, at once (media_facts)
         facts = media_facts(h, [d for _, d, _, _ in played]) if not a.dry_run else []
         for (api, d, text, acb), media in zip(played, facts, strict=False):
@@ -4198,6 +4218,12 @@ def tv_ndl(h, a, r, out, target, ctx, state):
                 for item in tvsuite.judge_ndl_dout(check, text, media, a.guest_userland):
                     items.append(item)
                     say(f"{target}:   {item[0]}: {item[1]} {item[2][:200]}")
+        if oplayed and not a.dry_run:
+            facts = media_facts(h, [d for _, (_, d, _, _) in oplayed])
+            chip, release = target.split("-", 1)
+            for (item, (_, _, text, _)), media in zip(oplayed, facts, strict=False):
+                items.append(tvsuite.judge_opus(item, chip, release, text, media))
+                say(f"{target}:   {item}: {items[-1][1]} {items[-1][2][:200]}")
         if area and "ndl1" in run and not a.dry_run:
             # NDL v1 once more with an area larger than the app space (ndl1-area): the area test
             _, _, _, acb = play("ndl1-area", "ndl1-area")

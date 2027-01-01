@@ -416,6 +416,23 @@ def test_opus_header_then_units_without_pts(core):
     assert f.events() == [(FORMAT,), (AU, b"c" * 30, None)]
 
 
+@pytest.mark.parametrize(
+    "rate, channels",
+    [(48000, 6), (44100, 6), (32000, 2), (48000, 0)],
+)
+def test_opus_header_channels(core, rate, channels):
+    """A header whose rate is usable names the channels: the host's decoder is opened again with
+    them; any other header leaves the format record's."""
+    f = Feeder(core)
+    f.record(2, 0x2B, 1, 1, 2, 48000, 0, 0, 0, 0)
+    f.record(0, 0, 0)
+    f.data(opus_unit(b"OpusHead\x01" + struct.pack("<BHI", channels, 312, rate) + bytes(3)))
+    f.data(opus_unit(b"a" * 30))
+    usable = channels and rate in (44100, 48000)
+    assert f.events() == [(FORMAT,)] * (2 if usable else 1) + [(AU, b"a" * 30, None)]
+    assert f.inp.format[6] == (channels if usable else 2)
+
+
 def test_unit_written_later_waits(core):
     f = Feeder(core)
     opus_start(f)
@@ -475,9 +492,10 @@ def caps(core, cls, *words):
 def test_caps_for_the_host(core):
     """What host/media/decode/caps.c takes for each format record of the first cut."""
     assert caps(core, 0x2B, 1, 1, 6, 48000) == (
-        "audio/x-opus, rate=(int)48000, channels=(int)6, channel-mapping-family=(int)1"
+        "audio/x-opus, rate=(int)48000, channels=(int)6, channel-mapping-family=(int)1, "
+        "beanjar-opus-layout=(string)header-channels"
     )
-    assert caps(core, 0x2B, 1, 1, 2, 48000).endswith("channel-mapping-family=(int)0")
+    assert "channel-mapping-family=(int)0," in caps(core, 0x2B, 1, 1, 2, 48000)
     assert "stream-format=(string)adts, parsed=(boolean)false" in caps(core, 6, 0)
     assert "stream-format=(string)loas" in caps(core, 6, 1)
     assert caps(core, 0x10, 2, 4) == (

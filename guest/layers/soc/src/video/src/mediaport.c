@@ -383,19 +383,42 @@ void media_port_set_channel(struct media_port *p, gint32 channel)
     g_mutex_unlock(&p->lock);
 }
 
+#ifdef OPUS_LAYOUT
+/* The rule by which this target's decoder picks an Opus stream's layout (video/meson.build; the
+ * host applies it, host/media/decode/caps.c), as caps fields. */
+#define OPUS_STR_(x) #x
+#define OPUS_STR(x)  OPUS_STR_(x)
+#ifdef OPUS_MAX_CHANNELS
+#define OPUS_MAX_FIELD ", beanjar-opus-max-channels=(int)" OPUS_STR(OPUS_MAX_CHANNELS)
+#else
+#define OPUS_MAX_FIELD ""
+#endif
+static const char opus_fields[] = ", beanjar-opus-layout=(string)" OPUS_LAYOUT OPUS_MAX_FIELD;
+#endif
+
 void media_port_caps_string(struct media_port *p, gpointer clk, const char *caps,
                             gint64 bytes_per_second)
 {
+    gsize n = strlen(caps), extra = 1;
+#ifdef OPUS_LAYOUT
+    if (!strncmp(caps, "audio/x-opus,", 13))
+        extra = sizeof opus_fields;
+#endif
+    /* not g_strdup: the targets' GLib link sets (guest/targets/facts) have g_new0 and g_strlcpy */
+    gchar *named = g_new0(gchar, n + extra);
+    g_strlcpy(named, caps, n + 1);
+#ifdef OPUS_LAYOUT
+    if (extra > 1)
+        g_strlcpy(named + n, opus_fields, extra);
+#endif
     g_mutex_lock(&p->lock);
-    if (p->caps && !strcmp(p->caps, caps)) {
+    if (p->caps && !strcmp(p->caps, named)) {
         g_mutex_unlock(&p->lock);
+        g_free(named);
         return;
     }
     g_free(p->caps);
-    /* not g_strdup: the targets' GLib link sets (guest/targets/facts) have g_new0 and g_strlcpy */
-    gsize n = strlen(caps) + 1;
-    p->caps = g_new0(gchar, n);
-    g_strlcpy(p->caps, caps, n);
+    p->caps = named;
     p->bytes_per_second = bytes_per_second;
     if (ready_locked(p, clk))
         send_locked(p, clk, WEBOS_MEDIA_CAPS, p->caps, strlen(p->caps) + 1, NULL, 0, FALSE);

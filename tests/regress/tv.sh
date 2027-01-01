@@ -57,7 +57,7 @@
 #                                   console reaches PmLog ("TVSUITE web CASE ..."), the media
 #                                   stack's recent error lines (pipeline, uMediaServer, sinks), the
 #                                   crash reports
-#   tv.sh smp ID SECONDS            the SMP check app (tests/regress/smp, installed as ID): sam's launch,
+#   tv.sh smp ID SECONDS [PARAMS]             the SMP check app (tests/regress/smp, installed as ID): sam's launch,
 #                                   up to SECONDS for its summary line, its PmLog lines (smp=), sam's
 #                                   closeByAppId, the crash reports
 #   tv.sh ndl ID SECONDS PARAMS     the direct media check app (tests/regress/ndl, installed as ID): sam's
@@ -733,28 +733,31 @@ ndl() {
 }
 
 smp() {
-	id=$1 secs=$2
+	id=$1 secs=$2 params=$3
+	# with parameters (a second run in one boot), this run's lines alone: from the one naming its token
+	token=$(echo "$params" | sed -n 's/.*"run":"\([^"]*\)".*/\1/p')
+	run_lines() { if [ "$token" ]; then smp_lines "$1" | awk -v t="$token" 'index($0, t) { on = 1 } on'; else smp_lines "$1"; fi; }
 	echo "crashes_before=$(ls /var/log/reports/librdx 2>/dev/null | sed -n 's/^RDXDErr[0-9]*_\([^_]*\)__.*\.\([0-9][0-9]*\)\.[^.]*\.gz$/\1.\2/p' | tr '\n' ' ')"
 	# the summary line as the logs get it (their tail, from before the launch), then which log has it
 	t0=$(cs)
 	smp_end() { case $1 in *"SMPCHECK frames="* | *"SMPCHECK no"*) return 0 ;; esac; return 1; }
-	WL_START="lq launch $SAM/launch '{\"id\":\"$id\"}'" \
+	WL_START="lq launch $SAM/launch '{\"id\":\"$id\"${params:+,\"params\":$params}}'" \
 		wait_line $((secs * scale)) 0 smp_end tail -n 0 -F /var/log/messages /var/log/legacy-log
 	unset WL_START
 	echo "line_wait=$(since "$t0")"
 	i=0 log=
 	until [ -n "$log" ] || [ $i -ge $((secs * scale)) ]; do
 		for f in /var/log/messages /var/log/legacy-log; do
-			smp_lines $f | grep -q -E 'SMPCHECK (frames=|no)' && { log=$f; break; }
+			run_lines $f | grep -q -E 'SMPCHECK (frames=|no)' && { log=$f; break; }
 		done
 		[ -n "$log" ] || { sleep 1; i=$((i + 1)); }
 	done
 	echo "wait=$i"
 	# without a summary (the app died first), whichever log has its lines
 	[ -n "$log" ] || for f in /var/log/messages /var/log/legacy-log; do
-		smp_lines $f | grep -q . && { log=$f; break; }
+		run_lines $f | grep -q . && { log=$f; break; }
 	done
-	smp_lines ${log:-/var/log/messages} | sed 's/^.* SMPCHECK \({} \)\{0,1\}//; s/^/smp=/' | cut -c1-300 | tail -n 400
+	run_lines ${log:-/var/log/messages} | sed 's/^.* SMPCHECK \({} \)\{0,1\}//; s/^/smp=/' | cut -c1-300 | tail -n 400
 	lq close $SAM/closeByAppId "{\"id\":\"$id\"}"
 	echo "crashes=$(ls /var/log/reports/librdx 2>/dev/null | sed -n 's/^RDXDErr[0-9]*_\([^_]*\)__.*\.\([0-9][0-9]*\)\.[^.]*\.gz$/\1.\2/p' | tr '\n' ' ')"
 	echo "TV FACTS END"
@@ -775,7 +778,7 @@ gles) gles ;;
 audio) audio_step "$2" "$3" "$4" "$5" "$6" ;;
 unmute) ap unmute "$2/setMuted" '{"muted":false}'; ap down "$2/volumeDown" '{}'; ap up "$2/volumeUp" '{}'; echo "TV FACTS END" ;;
 web-log) web_log "$2" ;;
-smp) smp "$2" "$3" ;;
+smp) smp "$2" "$3" "$4" ;;
 ndl) ndl "$2" "$3" "$4" ;;
 acb)
 	sh /mnt/host/tests/regress/video/acb-timeout.sh "$2"

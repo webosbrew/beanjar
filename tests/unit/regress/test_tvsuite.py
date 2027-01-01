@@ -2107,6 +2107,70 @@ def float_wav(path, rows, mask=0, seconds=10.0):
         f.write(b"data" + struct.pack("<I", len(body)) + body)
 
 
+class OpusJudgeTest(unittest.TestCase):
+    """The ndl step's Opus layout runs (judge_opus) on the speakers' mix, made here."""
+
+    NDL = "ndl=api=ndl2-opus frames=0 fed_frames=0 chunks=500 fed_chunks=500 gaveup=0\n"
+    SMP = "smp=opus units=399 refused=0\nsmp=frames=240 fed_ms=7967 gaveup=0\n"
+    # the source channel each output channel carries: in place, and a WAVE-order header as written
+    PLACED = (0, 1, 2, 3, 4, 5)
+    AS_WRITTEN = (0, 2, 1, 5, 3, 4)
+
+    def mix(self, carries, channels=6):
+        tones = tvsuite.DOUT_TONES if channels == 6 else (440, 550)
+        rows = []
+        for side in (0, 1):
+            rows.append(
+                {
+                    tones[s]: -30.0 + tvsuite.OPUS_MIX[channels][out][side]
+                    for out, s in enumerate(carries)
+                    if tvsuite.OPUS_MIX[channels][out][side] is not None
+                }
+            )
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "media.wav")
+            float_wav(path, rows, 0, 8.0)
+            return tvsuite.recording_facts(path)
+
+    def judge(self, item, speaker, chip="o22", release="ombre"):
+        text = self.SMP if "smp" in item else self.NDL
+        media = dict(speaker=speaker, opus=["6 channels, from the header"])
+        return tvsuite.judge_opus(item, chip, release, text, media)
+
+    def test_every_channel_in_place(self):
+        for item, channels in (("ndl.opus-51", 6), ("ndl.opus-smp-20", 2)):
+            got = self.judge(item, self.mix(range(channels), channels))
+            self.assertEqual(got[1], "PASS", got)
+
+    def test_channels_swapped(self):
+        got = self.judge("ndl.opus-smp-51", self.mix(self.AS_WRITTEN))
+        self.assertEqual(got[1], "FAIL", got)
+
+    def test_a_wave_order_header_by_the_target(self):
+        item = "ndl.opus-smp-wav51"
+        placed, written = self.mix(self.PLACED), self.mix(self.AS_WRITTEN)
+        # O22 and M23 from ombre on read the header; before, and the others, they do not
+        for chip, release, want, other in (
+            ("o22", "ombre", written, placed),
+            ("m23", "queue", written, placed),
+            ("o22", "number1", placed, written),
+            ("lm21ann", "ombre", placed, written),
+            ("k8hpp", "queue", placed, written),
+        ):
+            self.assertEqual(self.judge(item, want, chip, release)[1], "PASS", (chip, release))
+            self.assertEqual(self.judge(item, other, chip, release)[1], "FAIL", (chip, release))
+
+    def test_plan(self):
+        plan = tvsuite.opus_plan
+        self.assertEqual(len(plan("o22", "ombre", ["ndl2"], ["normal"])), 5)
+        self.assertEqual(
+            [x[0] for x in plan("lm21ann", "ombre", ["ndl2"], ["normal"])],
+            ["ndl.opus-51", "ndl.opus-20"],
+        )
+        self.assertEqual(plan("o18", "goldilocks", ["ndl1"], ["normal"]), [])
+        self.assertEqual(plan("k6hp", "jhericurl", ["ndl2"], ["normal", "stockaudio"]), [])
+
+
 class DoutJudgeTest(unittest.TestCase):
     """ndl.dout and ndl.dout-av (judge_ndl_dout) on recordings made here, good and bad."""
 

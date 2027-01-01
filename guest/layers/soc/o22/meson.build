@@ -107,3 +107,5 @@ gl_vendor_gl_needs = ['EGL', 'GLESv2', 'GLESv1_CM', 'wayland-egl']
 # on each update (W22O 43.21.89): the vendor library takes them (guest/layers/gl/src/mali-pixmap.c).
 gl_vendor_mali_pixmap = true
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
+# the Opus layout rules (src/video/meson.build): LG's DSP, reading the app's header from ombre on
+opus_decoder = 'lg-o22'

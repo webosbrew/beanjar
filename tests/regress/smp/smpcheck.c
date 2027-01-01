@@ -136,6 +136,43 @@ static void say(const char *fmt, ...)
     fflush(stdout);
 }
 
+/* The launch parameter's value of key ("key":"VALUE"), a short word; 0 without one */
+static int param_word(const char *params, const char *key, char *out, size_t size)
+{
+    char quoted[24];
+    snprintf(quoted, sizeof(quoted), "\"%s\"", key);
+    const char *p = params ? strstr(params, quoted) : NULL;
+    if (!p || !(p = strchr(p + strlen(quoted), '"')))
+        return 0;
+    size_t n = strcspn(p + 1, "\"");
+    if (!n || n >= size || strspn(p + 1, "abcdefghijklmnopqrstuvwxyz0123456789") < n)
+        return 0;
+    memcpy(out, p + 1, n);
+    out[n] = 0;
+    return 1;
+}
+
+/* dir/NAME.SUFFIX whole, a NUL after it; NULL, saying so */
+static unsigned char *slurp(const char *dir, const char *name, const char *suffix, long *len)
+{
+    char path[PATH_MAX + 48];
+    snprintf(path, sizeof(path), "%s/%s.%s", dir, name, suffix);
+    FILE *f = fopen(path, "rb");
+    unsigned char *data = NULL;
+    if (f) {
+        fseek(f, 0, SEEK_END);
+        *len = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        data = calloc(1, (size_t)*len + 1);
+        if (data && fread(data, 1, (size_t)*len, f) != (size_t)*len)
+            data = NULL;
+        fclose(f);
+    }
+    if (!data)
+        say("SMPCHECK no clip %s", path);
+    return data;
+}
+
 static int64_t now_ms(void)
 {
     struct timespec ts;
@@ -268,6 +305,37 @@ int main(int argc, char **argv)
         return 1;
     fclose(f);
 
+    /* {"opus":NAME,"head":NAME}: the sound too, as ss4s's player feeds it, NAME.opus's packets
+     * (each behind its little-endian u32 length, 20 ms each) with the stream header of head's
+     * NAME.head (an OpusHead in base64), to opusInfo.streamHeader */
+    char opus_name[32], head_name[32], opus_info[256] = "";
+    unsigned char *opus = NULL, *head = NULL;
+    long opus_len = 0, head_len = 0;
+    int channels = 0;
+    static long ustarts[1024];
+    int units = 0;
+    if (param_word(params, "opus", opus_name, sizeof(opus_name))) {
+        if (!param_word(params, "head", head_name, sizeof(head_name)) ||
+            !(opus = slurp(dir, opus_name, "opus", &opus_len)) ||
+            !(head = slurp(dir, head_name, "head", &head_len)))
+            return 1;
+        head[strcspn((char *)head, "\r\n")] = 0;
+        channels = strstr(opus_name, "51") ? 6 : 2;
+        for (long i = 0; i + 4 <= opus_len && units < 1023;) {
+            unsigned long n =
+                opus[i] | opus[i + 1] << 8 | opus[i + 2] << 16 | (unsigned long)opus[i + 3] << 24;
+            if (n > (unsigned long)(opus_len - i - 4))
+                break;
+            ustarts[units++] = i;
+            i += 4 + (long)n;
+        }
+        snprintf(opus_info, sizeof(opus_info),
+                 "\"opusInfo\":{\"channels\":%d,\"sampleRate\":48.0,\"streamHeader\":\"%.160s\"},",
+                 channels, (char *)head);
+        say("SMPCHECK opus %s, header %s: %d channels, %d units", opus_name, head_name, channels,
+            units);
+    }
+
     void *h = dlopen("libplayerAPIs.so.1", RTLD_NOW | RTLD_GLOBAL);
     if (!h) {
         say("SMPCHECK no library: %s", dlerror());
@@ -297,7 +365,7 @@ int main(int argc, char **argv)
     if (!old_abi) { /* looked up here alone (tvsuite.smp_needs reads SYM lines) */
         *(void **)&pause_ = dlsym(h, "_ZN17StarfishMediaAPIs5PauseEv");
         *(void **)&seek = dlsym(h, "_ZN17StarfishMediaAPIs4SeekEPKc");
-        pausing = pause_ && seek;
+        pausing = pause_ && seek && !opus;
         if (!pausing)
             say("SMPCHECK no Pause or Seek");
     }
@@ -348,7 +416,7 @@ int main(int argc, char **argv)
         snprintf(
             payload, sizeof(payload),
             "{\"args\":[{\"mediaTransportType\":\"BUFFERSTREAM\",\"option\":{\"appId\":\"%s\",%s"
-            "\"externalStreamingInfo\":{\"contents\":{\"codec\":{\"video\":\"H264\"},"
+            "\"externalStreamingInfo\":{\"contents\":{\"codec\":{\"video\":\"H264\"%s},%s"
             "\"esInfo\":{\"pauseAtDecodeTime\":true,\"ptsToDecode\":0,\"seperatedPTS\":true},"
             "\"format\":\"RAW\",\"provider\":\"Chrome\"},\"streamQualityInfo\":true,"
             "\"audioSync\":true,\"restartStreaming\":false},"
@@ -356,7 +424,7 @@ int main(int argc, char **argv)
             "\"queryPosition\":false,\"lowDelayMode\":true,"
             "\"adaptiveStreaming\":{\"audioOnly\":false,\"maxWidth\":1280,\"maxHeight\":720,"
             "\"maxFrameRate\":%d}}}]}",
-            appid, wopt, FPS);
+            appid, wopt, opus ? ",\"audio\":\"OPUS\"" : "", opus_info, FPS);
     say("SMPCHECK load %d",
         old_abi ? load_old(api, payload, callback_old) : load(api, payload, callback, NULL));
     if (old_abi && !acb) {
@@ -396,7 +464,7 @@ int main(int argc, char **argv)
     /* webOS 3+: from the seek on, fed as fast as taken until Play, then at 30 fps again (due
      * from base: frame at time) */
     int64_t base = t0, resume_at = 0;
-    int at = 0, paused_seek = 0;
+    int at = 0, paused_seek = 0, unit = 0, unit_bad = 0;
     for (int i = 0; i < count; i++) {
         if (pausing && !paused_seek && i == PAUSE_AT) {
             char ms[16];
@@ -423,6 +491,21 @@ int main(int argc, char **argv)
         while (!resume_at && now_ms() < due)
             usleep(2000);
         unsigned long long pts = i * 1000000000ULL / FPS;
+        /* the sound up to this picture, a refused packet offered again */
+        for (; unit < units && unit * 20000000ULL <= pts; unit++) {
+            long n = (unit + 1 < units ? ustarts[unit + 1] : opus_len) - ustarts[unit] - 4;
+            snprintf(payload, sizeof(payload),
+                     "{\"bufferAddr\":\"%p\",\"bufferSize\":%u,\"pts\":%llu,\"esData\":2}",
+                     (void *)(opus + ustarts[unit] + 4), (unsigned)n, unit * 20000000ULL);
+            int tries = 0;
+            for (; tries < 300; tries++) {
+                struct sstr r = feed(api, payload);
+                if (r.p && strstr(r.p, "Ok"))
+                    break;
+                usleep(10000);
+            }
+            unit_bad += tries == 300;
+        }
         snprintf(payload, sizeof(payload),
                  "{\"bufferAddr\":\"%p\",\"bufferSize\":%u,\"pts\":%llu,\"esData\":1}",
                  (void *)(clip + starts[i]), (unsigned)(starts[i + 1] - starts[i]), pts);
@@ -460,6 +543,8 @@ int main(int argc, char **argv)
     }
     int64_t fed_ms = now_ms() - t0;
     feeding = 0;
+    if (opus)
+        say("SMPCHECK opus units=%d refused=%d", unit, unit_bad);
     say("%lld starving", (long long)fed_ms);
     sleep(3);
     ended = 1;

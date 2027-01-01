@@ -7,8 +7,8 @@
  * decoders opened, the video on the whole screen; then the clip's H.264 access units (clip.h264:
  * Annex-B with access unit delimiters, 30 fps) and its sound (clip.pcm: S16LE, 48 kHz stereo; or
  * clip.aac, ADTS, for an API that takes AAC, or clip.opus, 5.1 Opus packets each behind its
- * little-endian u32 length, for ndl2-opus and ndl2-opus-av) fed
- * in PTS order in real time from the first unit taken, a unit refused offered again; 2 s to
+ * little-endian u32 length, for ndl2-opus and ndl2-opus-av; clip20.opus, stereo, for ndl2-opus-st)
+ * fed in PTS order in real time from the first unit taken, a unit refused offered again; 2 s to
  * drain, the end of the streams where the API has one, the close.
  *
  * Every line goes to PmLog and syslog with NDLCHECK (as smpcheck's), each callback with the ms
@@ -39,9 +39,10 @@
 #define REFUSED_MS 5000 /* a unit refused this long: the feed gives up */
 #define DRAIN_S    2
 
-static const struct api *const apis[] = {&api_ndl2,         &api_ndl2_opus, &api_ndl2_opus_av,
-                                         &api_ndl1,         &api_ndl1_area, &api_esplayer,
-                                         &api_esplayer_pcm, &api_lgnc};
+static const struct api *const apis[] = {
+    &api_ndl2, &api_ndl2_opus, &api_ndl2_opus_av, &api_ndl2_opus_stereo,
+    &api_ndl1, &api_ndl1_area, &api_esplayer,     &api_esplayer_pcm,
+    &api_lgnc};
 
 int api_rc;
 static int (*pmlog)(void *ctx, int level, const char *msgid, const char *kv, const char *text);
@@ -197,10 +198,12 @@ int main(int argc, char **argv)
     long vlen = 0, alen = 0;
     /* the 5.1 Opus runs (ndl2.c): ndl2-opus the sound alone, ndl2-opus-av with the video */
     int opus = api && !strncmp(api->name, "ndl2-opus", 9);
-    int silent_video = api && !strcmp(api->name, "ndl2-opus");
+    int stereo = api && !strcmp(api->name, "ndl2-opus-st");
+    int silent_video = stereo || (api && !strcmp(api->name, "ndl2-opus"));
     unsigned char *clip = silent_video ? NULL : slurp(dir, "clip.h264", &vlen);
     unsigned char *pcm = slurp(dir,
-                               opus              ? "clip.opus"
+                               stereo            ? "clip20.opus"
+                               : opus            ? "clip.opus"
                                : api && api->aac ? "clip.aac"
                                                  : "clip.pcm",
                                &alen);
@@ -255,8 +258,8 @@ int main(int argc, char **argv)
         opus       ? "Opus"
         : api->aac ? "AAC"
                    : "PCM");
-    if (api->init(lib, appid) ||
-        api->open(silent_video ? 0 : 1280, silent_video ? 0 : 720, RATE, opus ? 6 : CHANNELS)) {
+    if (api->init(lib, appid) || api->open(silent_video ? 0 : 1280, silent_video ? 0 : 720, RATE,
+                                           opus && !stereo ? 6 : CHANNELS)) {
         say("no playback: %s did not open", api->name);
         return 1;
     }

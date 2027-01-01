@@ -2,11 +2,14 @@
 # SPDX-FileCopyrightText: Mariotaku <git@mariotaku.me> and the Beanjar contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The audio packets of an Ogg Opus file, each behind its little-endian u32 length, without the
-OpusHead and OpusTags packets (RFC 3533's pages, RFC 7845): what ndlcheck's Opus runs play.
+OpusHead and OpusTags packets (RFC 3533's pages, RFC 7845): what ndlcheck's and smpcheck's Opus runs
+play. With HEAD, the file's OpusHead in base64 too (smpcheck's streamHeader), MAPPING (one digit a
+channel) in place of its channel mapping.
 
-opus-units.py IN.ogg OUT
+opus-units.py IN.ogg OUT [HEAD [MAPPING]]
 """
 
+import base64
 import struct
 import sys
 
@@ -34,10 +37,25 @@ def units(data):
     return b"".join(struct.pack("<I", len(p)) + p for p in out[2:])
 
 
+def head(data, mapping=""):
+    """The OpusHead packet, its channel mapping (from byte 21 on) replaced by mapping's digits."""
+    out = next(packets(data))
+    if mapping:
+        if not out[18] or len(mapping) != out[9]:
+            raise ValueError(f"no mapping of {len(mapping)} channels to replace")
+        out = out[:21] + bytes(int(c) for c in mapping) + out[21 + len(mapping) :]
+    return out
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4, 5):
         sys.exit(__doc__)
     with open(sys.argv[1], "rb") as f:
         body = units(f.read())
     with open(sys.argv[2], "wb") as f:
         f.write(body)
+    if len(sys.argv) > 3:
+        with open(sys.argv[1], "rb") as f:
+            out = head(f.read(), *sys.argv[4:])
+        with open(sys.argv[3], "wb") as f:
+            f.write(base64.b64encode(out))

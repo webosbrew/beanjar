@@ -13,3 +13,5 @@ gl_standard_abi = true
 # ships it (mole to qilian); K3LP's and K2LP's have none and leave this unset.
 gl_vendor_mali_pixmap = true
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
+# the Opus layout rules (src/video/meson.build): Realtek's decoder, 6 channels at most from K8 on
+opus_decoder = 'rtk-k8'

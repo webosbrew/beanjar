@@ -293,6 +293,155 @@ static uint8_t *caps_opus_head(const struct caps *c, int rate, int channels, int
     return extradata(h, n, size);
 }
 
+/* ---- the layout of an Opus stream, as the target's decoder picks it ---- */
+
+/* The guest's media elements name their target's rule in the stream's caps (OPUS_LAYOUT_FIELD), and
+ * where the decoder takes fewer channels than a stream names, OPUS_MAX_FIELD; which target takes
+ * which rule is theirs to know (docs/research/opus-layouts.md). The "fixed table" is RFC 7845's
+ * Vorbis-order table of caps_opus_head, by the channel count. The app's header is codec_data, or
+ * else the buffers of streamheader joined.
+ *   header-channels  fixed table; the channels (byte 9) and rate (bytes 12..13, 48000 or 44100)
+ *                    of a usable header, else the caps'
+ *   sink-channels    fixed table by the caps' channels; stereo without a header
+ *   table            fixed table by the caps' channels; 4 and more than 6 are refused (no sound),
+ * and a first buffer starting "OpusHead" is dropped unread header           a header of 19 bytes or
+ * more decides streams, coupled count and mapping, the output in the fixed table's channel order;
+ * shorter or none: fixed table Without a rule: codec_data as it is, else the caps' own layout or
+ * the fixed table. */
+#define OPUS_LAYOUT_FIELD "beanjar-opus-layout"
+#define OPUS_MAX_FIELD    "beanjar-opus-max-channels"
+
+/* The OpusHead of the header's own layout, or NULL with *why for one the decoder rejects. */
+static uint8_t *caps_opus_from_header(const uint8_t *h, int len, int *size, const char **why)
+{
+    int channels = h[9], family = h[18];
+    int streams = 1, coupled = channels - 1;
+    uint8_t map[8] = {0, 1};
+    *size = 0;
+    *why = "";
+    if (channels < 1 || channels > 8)
+        *why = "channel count";
+    else if (!family) {
+        if (channels > 2)
+            *why = "family 0 with more than 2 channels";
+    } else if (len < 21 + channels)
+        *why = "cut off before its mapping ends";
+    else {
+        streams = h[19];
+        coupled = h[20];
+        memcpy(map, h + 21, (size_t)channels);
+        if (streams < 1 || streams > 8)
+            *why = "stream count";
+        else if (coupled > streams)
+            *why = "more coupled streams than streams";
+        for (int i = 0; !**why && i < channels; i++)
+            if (map[i] != 255 && map[i] >= streams + coupled)
+                *why = "mapping entry";
+    }
+    if (**why)
+        return NULL;
+    uint8_t out[19 + 2 + 8];
+    memcpy(out, h, 19);
+    memcpy(out, "OpusHead", 8);
+    size_t n = 19;
+    if (family) {
+        out[18] = 1; /* the mapping is read in Vorbis order, whatever the header calls it */
+        out[n++] = (uint8_t)streams;
+        out[n++] = (uint8_t)coupled;
+        memcpy(out + n, map, (size_t)channels);
+        n += (size_t)channels;
+    }
+    return extradata(out, n, size);
+}
+
+/* "6 channels, 4 streams (2 coupled), mapping 0 4 1 2 3 5, from the fixed table" */
+static void opus_note(struct codec_params *p, const char *source)
+{
+    const uint8_t *h = p->extradata;
+    int size = p->extradata_size;
+    if (!h || size < 19 || size < (h[18] ? 21 + h[9] : 19))
+        return;
+    int channels = h[9];
+    int streams = h[18] ? h[19] : 1, coupled = h[18] ? h[20] : channels - 1;
+    int o = snprintf(p->note, sizeof p->note, "%d channels, %d streams (%d coupled), mapping",
+                     channels, streams, coupled);
+    for (int i = 0; i < channels && o > 0 && (size_t)o < sizeof p->note; i++)
+        o += snprintf(p->note + o, sizeof p->note - (size_t)o, " %d", h[18] ? h[21 + i] : i);
+    if (o > 0 && (size_t)o < sizeof p->note)
+        snprintf(p->note + o, sizeof p->note - (size_t)o, ", from the %s", source);
+}
+
+/* An Opus stream's extradata (p->extradata: its codec_data, if any) by its caps' rule. */
+static void caps_opus(const struct caps *c, struct codec_params *p)
+{
+    static const struct caps plain; /* no mapping fields: caps_opus_head's table alone */
+    const char *rule = caps_get(c, OPUS_LAYOUT_FIELD);
+    if (!rule) {
+        const char *source = p->extradata ? "header" : "fixed table";
+        if (caps_get(c, "channel-mapping") && !p->extradata)
+            source = "caps";
+        if (!p->extradata && p->channels > 0) {
+            p->extradata = caps_opus_head(c, p->rate, p->channels, &p->extradata_size);
+            if (!p->extradata)
+                p->id = AV_CODEC_ID_NONE;
+        }
+        opus_note(p, source);
+        return;
+    }
+    av_free(p->extradata);
+    p->extradata = NULL;
+    p->extradata_size = 0;
+    int len = 0;
+    uint8_t *h = caps_buffer(c, caps_get(c, "codec_data") ? "codec_data" : "streamheader", &len);
+    int channels = p->channels;
+    const char *source = "fixed table";
+    if (!strcmp(rule, "header") && len >= 19) {
+        const char *why;
+        p->extradata = caps_opus_from_header(h, len, &p->extradata_size, &why);
+        if (!p->extradata) {
+            p->id = AV_CODEC_ID_NONE;
+            snprintf(p->note, sizeof p->note, "the header is rejected: %s", why);
+        } else {
+            p->channels = p->extradata[9];
+            opus_note(p, "header");
+        }
+        av_free(h);
+        return;
+    }
+    if (!strcmp(rule, "header-channels") && len >= 14) {
+        int rate = h[12] | h[13] << 8;
+        if ((rate == 48000 || rate == 44100) && h[9]) {
+            channels = h[9];
+            p->rate = 48000;
+        }
+    } else if (!strcmp(rule, "sink-channels")) {
+        source = "sink";
+        if (!len)
+            channels = 2;
+    }
+    av_free(h);
+    if (!strcmp(rule, "table")) {
+        p->drop_head = 1;
+        if (channels == 4 || channels > 6) {
+            p->id = AV_CODEC_ID_NONE;
+            snprintf(p->note, sizeof p->note, "the DSP has no layout for %d channels", channels);
+            return;
+        }
+    }
+    int max = caps_int(c, OPUS_MAX_FIELD, 0);
+    if (max > 0 && channels > max)
+        channels = max;
+    p->channels = channels;
+    p->extradata =
+        caps_opus_head(&plain, p->rate > 0 ? p->rate : 48000, channels, &p->extradata_size);
+    if (!p->extradata) {
+        p->id = AV_CODEC_ID_NONE;
+        snprintf(p->note, sizeof p->note, "no layout for %d channels", channels);
+        return;
+    }
+    opus_note(p, source);
+}
+
 /* Whether a buffer starts a LOAS frame (11-bit sync 0x2b7, 13-bit length) of its own length. */
 static int has_loas(const uint8_t *d, int size)
 {
@@ -300,9 +449,14 @@ static int has_loas(const uint8_t *d, int size)
            ((d[1] & 0x1f) << 8 | d[2]) == size - 3;
 }
 
-int caps_prepare(const struct codec_params *p, uint8_t **data, int size, uint8_t **owned)
+int caps_prepare(struct codec_params *p, uint8_t **data, int size, uint8_t **owned)
 {
     *owned = NULL;
+    if (p->drop_head) { /* the stream's first buffer alone */
+        p->drop_head = 0;
+        if (size >= 8 && !memcmp(*data, "OpusHead", 8))
+            return 0;
+    }
     if (p->loas) {
         if (size <= 0 || size > 0x1fff || has_loas(*data, size))
             return size > 0x1fff ? 0 : size;
@@ -589,13 +743,8 @@ void caps_codec(const char *string, struct codec_params *p)
         p->extradata = caps_asc(&c, p->rate, p->channels, &p->extradata_size);
         if (!p->extradata) /* nothing for the decoder to start from: no decoder, cleanly */
             p->id = AV_CODEC_ID_NONE;
-    } else if (p->id == AV_CODEC_ID_OPUS && !p->extradata) {
-        /* caps without channels leave the decoder its stereo default */
-        if (p->channels > 0) {
-            p->extradata = caps_opus_head(&c, p->rate, p->channels, &p->extradata_size);
-            if (!p->extradata)
-                p->id = AV_CODEC_ID_NONE;
-        }
+    } else if (p->id == AV_CODEC_ID_OPUS) {
+        caps_opus(&c, p);
     } else if (p->id == AV_CODEC_ID_ALAC && p->extradata_size == 24) {
         /* the magic cookie alone: FFmpeg wants the whole 'alac' atom (size, "alac", version) */
         uint8_t atom[36] = {0, 0, 0, 36, 'a', 'l', 'a', 'c'};

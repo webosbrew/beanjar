@@ -34,3 +34,5 @@ gl_vendor_stubs = []
 gl_vendor_gl = 'mali'
 gl_vendor_gl_needs = ['EGL', 'GLESv2', 'GLESv1_CM']
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
+# the Opus layout rules (src/video/meson.build): LG's DSP
+opus_decoder = 'lg'

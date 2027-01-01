@@ -32,7 +32,7 @@ struct api {
 };
 
 extern const struct api api_ndl2, api_ndl2_opus, api_ndl2_opus_av, api_ndl1, api_ndl1_area,
-    api_esplayer, api_esplayer_pcm, api_lgnc;
+    api_ndl2_opus_stereo, api_esplayer, api_esplayer_pcm, api_lgnc;
 
 /* the API's own return value of the last video or audio call, for the log */
 extern int api_rc;

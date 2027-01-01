@@ -30,3 +30,5 @@ gl_vendor_gl = 'mali'
 gl_vendor_gl_soname = 'libmali.so.0'
 gl_vendor_gl_needs = ['EGL', 'GLESv2', 'GLESv1_CM']
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
+# the Opus layout rules (src/video/meson.build): MediaTek's LM21 sink
+opus_decoder = 'mtk-lm21'

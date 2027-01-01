@@ -3742,6 +3742,10 @@ def media_facts(d, rect=DECODE_RECT):
         digital.sort(key=lambda p: int(re.search(r"dout-(\d+)-", p).group(1)))
         out["digital"] = [recording_facts(p) for p in digital]
         out["speaker"] = recording_facts(wav) if os.path.exists(wav) else None
+    # an Opus layout run (the ndl step's, OPUS_RUNS): the speakers' mix and the layouts the helper says
+    if os.path.exists(os.path.join(d, "opus")):
+        out["speaker"] = recording_facts(wav) if os.path.exists(wav) else None
+        out["opus"] = list(dict.fromkeys(re.findall(r"media \d+: Opus: (.*)", helper)))
     return out
 
 
@@ -4801,6 +4805,92 @@ def dout_plan(chip, layers, run):
     """DOUT_RUNS for a chip of DOUT_CHIPS whose VM has the stockaudio layer and whose ndl step plays
     through NDL v2 (run: ndl_plan's APIs); elsewhere none: the checks do not exist there."""
     return list(DOUT_RUNS) if chip in DOUT_CHIPS and DOUT_LAYER in layers and "ndl2" in run else []
+
+
+# --- Opus layouts ---
+
+# The runs of NDL DirectMedia v2's ndl step that play 5.1 and stereo Opus with a tone per channel, as
+# apps send it: (item, app, the launch parameters, the source's channels). ndlcheck sends no stream
+# header (NDL's own, cut to 11 bytes); smpcheck (StarfishMediaAPIs, as ss4s's player) the encoder's
+# RFC 7845 header, and once with its mapping written in WAVE order over the same packets.
+OPUS_RUNS = (
+    ("ndl.opus-51", "ndl", {"api": "ndl2-opus"}, 6),
+    ("ndl.opus-20", "ndl", {"api": "ndl2-opus-st"}, 2),
+    ("ndl.opus-smp-51", "smp", {"opus": "opus51", "head": "opus51"}, 6),
+    ("ndl.opus-smp-wav51", "smp", {"opus": "opus51", "head": "wav51"}, 6),
+    ("ndl.opus-smp-20", "smp", {"opus": "opus20", "head": "opus20"}, 2),
+)
+OPUS_SECONDS = 6  # of the sound, at the least (smpcheck's clip is 8 s, ndlcheck's 10)
+# the decoder's output channel (FL FR FC LFE BL BR, or L R) to the host's stereo mix: dB, by side
+# (FFmpeg's default downmix: centre and surrounds at -3 dB, LFE dropped)
+OPUS_MIX = {6: ((0.0, None), (None, 0.0), (-3.01, -3.01), (None, None), (-3.01, None), (None, -3.01)),
+            2: ((0.0, None), (None, 0.0))}  # fmt: skip
+# the source channel each output channel carries when the header's mapping is taken as written: 5.1
+# packets with a WAVE-order mapping under a decoder that reads the app's header
+OPUS_AS_WRITTEN = (0, 2, 1, 5, 3, 4)
+# the targets whose decoder reads the app's header (docs/research/opus-layouts.md): LG's O22, O24,
+# O26 and M23 from ombre on
+OPUS_HEADER_CHIPS = ("o22", "o24", "o26", "m23")
+OPUS_HEADER_RELEASES = ("ombre", "ponytail", "queue", "spacebuns")
+
+
+def opus_reads_header(chip, release):
+    """Whether the target's decoder takes an Opus stream's layout from the app's header."""
+    return chip.startswith(OPUS_HEADER_CHIPS) and release in OPUS_HEADER_RELEASES
+
+
+def opus_plan(chip, release, run, layers):
+    """OPUS_RUNS where the ndl step plays through NDL v2 (run: ndl_plan's APIs), smpcheck's header
+    runs only where the decoder reads the header (opus_reads_header); none on a stockaudio VM,
+    whose speakers' mix is the audio CPU stand-in's (its checks: DOUT_RUNS)."""
+    if "ndl2" not in run or DOUT_LAYER in layers:
+        return []
+    header = opus_reads_header(chip, release)
+    return [x for x in OPUS_RUNS if x[1] == "ndl" or header]
+
+
+def judge_opus(item, chip, release, text, media):
+    """(item, PASS/FAIL, why) of one of OPUS_RUNS: the app fed all its sound, and the host's stereo mix
+    holds each source channel's tone where that channel belongs, by the target's rule."""
+    app, sources = next((a, n) for i, a, _, n in OPUS_RUNS if i == item)
+    lines = [ln[len(app) + 1 :] for ln in text.splitlines() if ln.startswith(app + "=")]
+    head = "api=" if app == "ndl" else "frames="
+    summary = next((ln for ln in reversed(lines) if ln.startswith(head)), None)
+    if not summary:
+        return item, "FAIL", f"no summary: {(lines[-1] if lines else 'nothing logged')[:200]}"
+    sm = dict(kv.split("=", 1) for kv in summary.split() if "=" in kv)
+    bad = []
+    if app == "ndl":
+        if int(sm["gaveup"]) or sm["fed_chunks"] != sm["chunks"]:
+            bad.append(f"fed {sm['fed_chunks']} of {sm['chunks']} audio units")
+    else:
+        units = next((ln for ln in reversed(lines) if ln.startswith("opus units=")), "")
+        if int(sm["gaveup"]) or not units.endswith("refused=0"):
+            bad.append(f"fed: {units or 'no sound'}")
+    if not media or "error" in media:
+        return item, "FAIL", "; ".join(bad + [f"no viewer facts ({(media or {}).get('error')})"])
+    speaker = media.get("speaker") or {}
+    gain = media.get("gain", SOUND_UNITY)
+    layout = "; ".join(media.get("opus") or []) or "the helper logged no layout"
+    if speaker.get("channels") != 2 or speaker.get("seconds", 0) < OPUS_SECONDS:
+        bad.append(f"the speakers' mix holds {speaker.get('seconds', 0)} s of sound")
+    elif media.get("mute") or not gain:
+        bad.append("the TV is muted")
+    else:
+        as_written = item == "ndl.opus-smp-wav51" and opus_reads_header(chip, release)
+        carries = OPUS_AS_WRITTEN if as_written else range(sources)
+        tones = DOUT_TONES if sources == 6 else (440, 550)
+        shift = gain_db(gain)
+        for side, name in enumerate(("left", "right")):
+            want = {
+                tones[s]: OPUS_MIX[sources][out][side]
+                for out, s in enumerate(carries)
+                if OPUS_MIX[sources][out][side] is not None
+            }
+            bad += _channel_off(name, speaker["levels"][side], want, shift)
+    if bad:
+        return item, "FAIL", "; ".join(bad[:6]) + f" | {layout}"
+    return item, "PASS", layout
 
 
 def float_wav(path):

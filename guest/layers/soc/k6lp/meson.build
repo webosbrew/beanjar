@@ -55,3 +55,5 @@ gl_vendor_mali_pixmap = true
 
 # this chip's part of the soc layer (guest/layers/soc/meson.build)
 soc_layer_trees += ['--tree', meson.current_source_dir() / 'rootfs', '.']
+# the Opus layout rules (src/video/meson.build): Realtek's decoder
+opus_decoder = 'rtk'

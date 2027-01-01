@@ -331,13 +331,21 @@ static enum adsp_in_event take_framed(const struct adsp_mem *m, struct adsp_in *
         if (adsp_ring_get(m, &in->bs, 0, au->buf, len))
             return ADSP_IN_NONE;
         /* Opus: the audio CPU's ParseFormat (acpu 0x9a53ad74) reads the first unit as the stream
-         * header, without looking for "OpusHead", and decodes from the second; its channels and
-         * rate count only if that rate is 44100 or 48000, else the format record's stand (what
-         * the host decoder is opened with here). NDL DirectMedia's streamHeader is that unit. */
+         * header, without looking for "OpusHead", and decodes from the second; its channels
+         * (byte 9) count only if its rate (bytes 12..13) is 44100 or 48000, else the format
+         * record's stand. A header that names others opens the host's decoder again (a second
+         * FORMAT). NDL DirectMedia's streamHeader is that unit. */
         if (in->format[3] == ADSP_CLASS_OPUS && !in->header_taken) {
+            u32 rate = len >= 14 ? (u32)au->buf[12] | (u32)au->buf[13] << 8 : 0;
+
             in->header_taken = true;
             in->have_pts = false;
             limit -= 8 + len;
+            if ((rate == 44100 || rate == 48000) && au->buf[9] && au->buf[9] != in->format[6]) {
+                in->format[6] = au->buf[9];
+                in->format[7] = 48000;
+                return ADSP_IN_FORMAT;
+            }
             continue;
         }
         au->len = len;
@@ -496,7 +504,9 @@ int adsp_caps(const u32 format[12], char *buf, u32 size)
             return -1;
         n = snprintf(buf, size,
                      "audio/x-opus, rate=(int)%u, channels=(int)%u, "
-                     "channel-mapping-family=(int)%u",
+                     "channel-mapping-family=(int)%u, "
+                     /* Realtek's layout rule (host/media/decode/caps.c) */
+                     "beanjar-opus-layout=(string)header-channels",
                      rate, ch, ch > 2 ? 1 : 0);
         break;
     case ADSP_CLASS_AAC: /* ADTS, or LOAS (LATM, w4 1): each frame says its format */

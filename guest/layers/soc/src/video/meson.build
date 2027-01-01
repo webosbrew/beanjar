@@ -231,6 +231,27 @@ video_args = ['-Wno-unused-parameter', '-Wno-deprecated-declarations', '-Wno-mis
   '-DGLIB_VERSION_MAX_ALLOWED=GLIB_VERSION_' + gst_set['glib'],
   '-DGST_DISABLE_DEPRECATED']
 video_args += gst_set['args']
+# How the target's decoder picks an Opus stream's layout (host/media/decode/caps.c,
+# docs/research/opus-layouts.md), by the chip's opus_decoder and the release: named in the caps the
+# elements send to the host (mediaport.c). None: the host's default.
+opus_decoder = get_variable('opus_decoder', '')
+opus_layout = ''
+if 'jhericurl' in webos_reached and 'spacebuns' not in webos_reached and opus_decoder.startswith('rtk')
+  opus_layout = 'header-channels'
+elif 'kisscurl' in webos_reached and 'spacebuns' not in webos_reached and opus_decoder == 'mtk-lm21'
+  opus_layout = 'sink-channels'
+elif 'jhericurl' in webos_reached and 'ombre' not in webos_reached and opus_decoder.startswith('lg')
+  opus_layout = 'table'
+elif 'ombre' in webos_reached and opus_decoder == 'lg-o22'
+  # O24, O24N and O26 take O22's rule as a guess: their DSP images are encrypted
+  opus_layout = 'header'
+endif
+if opus_layout != ''
+  video_args += '-DOPUS_LAYOUT="' + opus_layout + '"'
+  if opus_decoder in ['rtk-k8', 'mtk-lm21']
+    video_args += '-DOPUS_MAX_CHANNELS=6'
+  endif
+endif
 # The firmware's GStreamer and GLib: their stubs (fw_stubs, guest/targets/meson.build).
 video_link = ['-Wl,-z,defs', '-Wl,--allow-shlib-undefined', '-Wl,--as-needed']
 video_link_depends = []
